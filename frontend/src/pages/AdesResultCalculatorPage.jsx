@@ -46,7 +46,8 @@ import {
   Scale,
   GitCompare,
   ArrowRightLeft,
-  FileText
+  FileText,
+  Trash2
 } from "lucide-react";
 
 export const ADES_OUTPUT_HEADERS = [
@@ -360,6 +361,7 @@ export default function AdesResultCalculatorPage() {
   const [comparisonSearch, setComparisonSearch] = useState("");
   const [comparisonPage, setComparisonPage] = useState(0);
   const comparisonPageSize = 50;
+  const rowsPerPage = comparisonPageSize;
   const comparisonFileInputRef = useRef(null);
 
   // Table Filters & Pagination
@@ -662,7 +664,14 @@ export default function AdesResultCalculatorPage() {
     try {
       setStatus(`Loading comparison file "${file.name}"...`, "info");
       const data = await file.arrayBuffer();
-      const wb = XLSX.read(data, { type: "array" });
+      // Performance: skip formatting/style parsing — only need cell values
+      const wb = XLSX.read(data, {
+        type: "array",
+        cellStyles: false,
+        cellNF: false,
+        cellHTML: false,
+        sheetStubs: false
+      });
       setComparisonWorkbook(wb);
       setComparisonFile(file);
       setComparisonFileName(file.name);
@@ -957,14 +966,14 @@ export default function AdesResultCalculatorPage() {
       if (prof.eseMax > 0) {
         if (prof.eseThMax > 0 && prof.eseMax > prof.eseThMax) {
           // ESE TH accounts for less than ESE Max -> Must have ESE PR to make up the difference!
-          // Example: KU4DSCAFZ206 (ESE Max 65 > ESE TH Max 50, PR Max 15)
+          // Example: XT9DSCAFZ206 (ESE Max 65 > ESE TH Max 50, PR Max 15)
           prof.requiresEseTh = true;
           prof.requiresEsePr = true;
           if (prof.esePrMax === 0) prof.esePrMax = prof.eseMax - prof.eseThMax;
           prof.maxMarks.ESE_PR = Math.max(prof.maxMarks.ESE_PR, prof.esePrMax);
         } else if (prof.eseThMax > 0 && prof.eseMax === prof.eseThMax) {
           // ESE TH accounts for the entire ESE Max -> Theory Only, NO ESE PR!
-          // Example: KU4DSCCOM208 (ESE Max 70 === ESE TH Max 70)
+          // Example: XT9DSCCOM208 (ESE Max 70 === ESE TH Max 70)
           prof.requiresEseTh = true;
           prof.requiresEsePr = false;
         } else if (prof.esePrMax > 0 && prof.eseMax === prof.esePrMax) {
@@ -1114,8 +1123,8 @@ export default function AdesResultCalculatorPage() {
         if (heldbackEntry) {
           is_heldback = true;
           heldback_reason = heldbackEntry.reason || "Heldback at term-level";
-          ese_th_obtained = "Held";
-          ese_pr_obtained = "Held";
+          // NOTE: Do NOT overwrite ese marks here — let missing-component detection decide
+          // whether marks are actually present. Only override if marks are blank (handled below).
         } else if (malpracticeEntry) {
           is_malpractice = true;
           malpractice_status = malpracticeEntry.status;
@@ -1139,8 +1148,9 @@ export default function AdesResultCalculatorPage() {
         }
 
         // Check for Missing Component(s)
+        // Runs for ALL students including heldback — so we know if marks are actually present
         const missingComponents = [];
-        if (!is_heldback && !is_malpractice && !is_absent && prof) {
+        if (!is_malpractice && !is_absent && prof) {
           const isBlank = (val) => val === undefined || val === null || String(val).trim() === "";
           const rawEsePr = getCell(row, currentHeaderMap, "ESE - PR Obtained", "ESEPRObtained");
           const rawEseTh = getCell(row, currentHeaderMap, "ESE - TH Obtained", "ESETHObtained");
@@ -1162,7 +1172,10 @@ export default function AdesResultCalculatorPage() {
             missingComponents.push("CE-TH");
           }
         }
-        const is_held = missingComponents.length > 0;
+        // is_held = marks are actually missing (regardless of heldback status)
+        // heldback students with ALL marks present are NOT treated as held — they get pass/fail calculated
+        const is_missing = missingComponents.length > 0;
+        const is_held = is_missing; // heldback alone does NOT make is_held true if all marks exist
 
         let ese_obtained;
         if (is_held) {
@@ -1254,8 +1267,12 @@ export default function AdesResultCalculatorPage() {
           overall_deficit = 999;
         } else {
           const numEse = parseNumber(ese_obtained) || 0;
-          ese_deficit = Math.max(0, ese_min - numEse);
-          overall_deficit = Math.max(0, overall_min - (parseNumber(course_overall) || 0));
+          // If both ese_max and ese_obtained are 0, no marks exist → cannot satisfy 30% ESE rule
+          const eseHasNoMarks = (ese_max === 0 || ese_max === null) && numEse === 0;
+          ese_deficit = eseHasNoMarks ? 999 : Math.max(0, ese_min - numEse);
+          const numOverall = parseNumber(course_overall) || 0;
+          const overallHasNoMarks = (overall_max === 0 || overall_max === null) && numOverall === 0;
+          overall_deficit = overallHasNoMarks ? 999 : Math.max(0, overall_min - numOverall);
           raw_ese_pass = ese_deficit === 0;
           raw_overall_pass = overall_deficit === 0;
           raw_course_pass = raw_ese_pass && raw_overall_pass;
@@ -1402,10 +1419,11 @@ export default function AdesResultCalculatorPage() {
       const absent_status = absentEntry ? absentEntry.status : "";
 
       // Check for Missing Component(s)
+      // Runs for ALL students including heldback — so we know if marks are actually present
       const missingComponents = [];
       const isBlank = (val) => val === undefined || val === null || String(val).trim() === "";
 
-      if (!is_heldback && !is_malpractice && !is_absent && prof) {
+      if (!is_malpractice && !is_absent && prof) {
         // Check ESE_PR
         if (prof.requiresEsePr) {
           const c = components["ESE_PR"];
@@ -1435,8 +1453,9 @@ export default function AdesResultCalculatorPage() {
           }
         }
       }
+      // is_held = marks are actually missing (heldback with all marks present is NOT held)
       const is_missing = missingComponents.length > 0;
-      const is_held = is_heldback || is_missing;
+      const is_held = is_missing;
 
       const ese_pr = components["ESE_PR"];
       const ese_pr_max = (ese_pr && ese_pr.max !== null) ? ese_pr.max : (prof?.requiresEsePr ? (prof?.maxMarks?.ESE_PR || 0) : 0);
@@ -1446,10 +1465,7 @@ export default function AdesResultCalculatorPage() {
       const ese_th_max = (ese_th && ese_th.max !== null) ? ese_th.max : (prof?.requiresEseTh ? (prof?.maxMarks?.ESE_TH || 0) : 0);
       let ese_th_obtained = (ese_th && ese_th.marks !== null) ? ese_th.marks : (missingComponents.includes("ESE-TH") ? "Missing" : (prof?.requiresEseTh ? 0 : ""));
 
-      if (is_heldback) {
-        ese_th_obtained = "Held";
-        ese_pr_obtained = "Held";
-      } else if (is_malpractice && malpracticeEntry) {
+      if (is_malpractice && malpracticeEntry) {
         if (malpracticeEntry.isEseTh) {
           ese_th_obtained = "Malpractice (MP)";
         }
@@ -1537,8 +1553,12 @@ export default function AdesResultCalculatorPage() {
         overall_deficit = 999;
       } else {
         const numEse = parseNumber(ese_obtained) || 0;
-        ese_deficit = Math.max(0, ese_min - numEse);
-        overall_deficit = Math.max(0, overall_min - (parseNumber(course_overall) || 0));
+        // If both ese_max and ese_obtained are 0, no marks exist → cannot satisfy 30% ESE rule
+        const eseHasNoMarks = (ese_max === 0 || ese_max === null) && numEse === 0;
+        ese_deficit = eseHasNoMarks ? 999 : Math.max(0, ese_min - numEse);
+        const numOverall = parseNumber(course_overall) || 0;
+        const overallHasNoMarks = (overall_max === 0 || overall_max === null) && numOverall === 0;
+        overall_deficit = overallHasNoMarks ? 999 : Math.max(0, overall_min - numOverall);
         raw_ese_pass = ese_deficit === 0;
         raw_overall_pass = overall_deficit === 0;
         raw_course_pass = raw_ese_pass && raw_overall_pass;
@@ -1649,10 +1669,22 @@ export default function AdesResultCalculatorPage() {
       item.hasEsePr = item.hasEsePr || !!rec.has_ese_pr;
       item.isPrOnly = item.hasEsePr && !item.hasEseTh;
       item.totalStudents++;
-      if (rec.is_heldback) {
+      if (rec.is_heldback && rec.is_held) {
+        // Heldback + marks missing → fully excluded (cannot calculate)
         item.heldbackCount = (item.heldbackCount || 0) + 1;
         item.heldCount = (item.heldCount || 0) + 1;
-        // Heldback papers are strictly reserved/uncalculated
+      } else if (rec.is_heldback) {
+        // Heldback + marks present → count heldback but also participate in pass/fail stats
+        item.heldbackCount = (item.heldbackCount || 0) + 1;
+        if (rec.raw_course_pass) {
+          item.rawPassed++;
+        } else {
+          item.rawFailed++;
+          const maxDeficit = Math.max(rec.ese_deficit, rec.overall_deficit);
+          if (maxDeficit > 0 && maxDeficit <= 5) {
+            item.nearPassCount++;
+          }
+        }
       } else if (rec.is_held) {
         item.heldCount = (item.heldCount || 0) + 1;
         // Held papers are uncalculated: not rawPassed and not in nearPassCount
@@ -1688,11 +1720,16 @@ export default function AdesResultCalculatorPage() {
       const normCode = normalizeKey(rec.identifiers.code);
       const modLimit = courseModerationMap[normCode] || 0;
 
-      // Heldback Student Handling: Strictly locked from calculation, moderation, and pass simulation; Result Held
-      if (rec.is_heldback) {
-        row["ESE Pass"] = "Held";
-        row["Overall pass"] = "Held";
-        row["Course Pass/Fail"] = "Held (Heldback)";
+      // Heldback Student Handling:
+      // - If heldback AND marks are missing (CE-TH, CE-PR, ESE-TH, ESE-PR) → Result is Fail (Held - Missing, Heldback)
+      // - If heldback BUT all marks are present → Calculate pass/fail normally, but suffix result with "(Heldback)"
+      if (rec.is_heldback && rec.is_held) {
+        const missingComps = rec.missing_components || [];
+        const missingCompsStr = missingComps.length > 0 ? missingComps.join(", ") : "Marks Incomplete";
+        const hasEseMissing = missingComps.some(c => c.startsWith("ESE"));
+        row["ESE Pass"] = hasEseMissing ? "Held (Missing)" : (rec.raw_ese_pass ? "Pass" : "Fail");
+        row["Overall pass"] = "Held (Missing)";
+        row["Course Pass/Fail"] = `Fail (Held - Missing: ${missingCompsStr}, Heldback)`;
         row["Moderation Marks"] = 0;
 
         row._rawPass = false;
@@ -1706,8 +1743,9 @@ export default function AdesResultCalculatorPage() {
         row._isHeld = true;
         row._isHeldback = true;
         row._heldbackReason = rec.heldback_reason || "Heldback at term-level";
-        row._isMissingComp = false;
-        row._missingComponents = [];
+        row._isMissingComp = true;
+        row._missingComponents = missingComps;
+        row._heldReason = `Missing Component: ${missingCompsStr}`;
         row._modLimit = modLimit;
         row._isEligibleForMod = false;
         row._isPrOnly = rec.is_pr_only;
@@ -1715,12 +1753,19 @@ export default function AdesResultCalculatorPage() {
         row._overallDeficit = 999;
         return row;
       }
+      // If heldback but marks are fully present, fall through to normal calculation below
+      // (the result suffix "(Heldback)" is applied at the end)
 
-      // Held / Missing Component Handling: Never eligible for moderation, Result Held
+
+      // Held / Missing Component Handling (CE-TH, CE-PR, ESE-TH, ESE-PR):
+      // Considered Failed because marks are incomplete, but held status and missing components are displayed
       if (rec.is_held) {
-        row["ESE Pass"] = "Held";
-        row["Overall pass"] = "Held";
-        row["Course Pass/Fail"] = "Held (Missing Component)";
+        const missingComps = rec.missing_components || [];
+        const missingCompsStr = missingComps.length > 0 ? missingComps.join(", ") : "Marks Incomplete";
+        const hasEseMissing = missingComps.some(c => c.startsWith("ESE"));
+        row["ESE Pass"] = hasEseMissing ? "Held (Missing)" : (rec.raw_ese_pass ? "Pass" : "Fail");
+        row["Overall pass"] = "Held (Missing)";
+        row["Course Pass/Fail"] = `Fail (Held - Missing: ${missingCompsStr})`;
         row["Moderation Marks"] = 0;
 
         row._rawPass = false;
@@ -1735,7 +1780,8 @@ export default function AdesResultCalculatorPage() {
         row._isHeldback = false;
         row._heldbackReason = "";
         row._isMissingComp = true;
-        row._missingComponents = rec.missing_components || [];
+        row._missingComponents = missingComps;
+        row._heldReason = `Missing Component: ${missingCompsStr}`;
         row._modLimit = modLimit;
         row._isEligibleForMod = false;
         row._isPrOnly = rec.is_pr_only;
@@ -1822,7 +1868,8 @@ export default function AdesResultCalculatorPage() {
 
       row["ESE Pass"] = final_ese_pass;
       row["Overall pass"] = final_overall_pass;
-      row["Course Pass/Fail"] = final_course_pass;
+      // Suffix (Heldback) to show the administrative hold even though marks are calculable
+      row["Course Pass/Fail"] = rec.is_heldback ? `${final_course_pass} (Heldback)` : final_course_pass;
       row["Moderation Marks"] = moderation_awarded;
 
       // Internal flags for UI rendering & statistics
@@ -1835,8 +1882,8 @@ export default function AdesResultCalculatorPage() {
       row._malpracticeRemarks = "";
       row._malpracticeDate = "";
       row._isHeld = false;
-      row._isHeldback = false;
-      row._heldbackReason = "";
+      row._isHeldback = rec.is_heldback; // preserve heldback flag for UI colouring
+      row._heldbackReason = rec.is_heldback ? (rec.heldback_reason || "Heldback at term-level") : "";
       row._isMissingComp = false;
       row._missingComponents = [];
       row._modLimit = modLimit;
@@ -1844,6 +1891,13 @@ export default function AdesResultCalculatorPage() {
       row._isPrOnly = rec.is_pr_only;
       row._eseDeficit = rec.ese_deficit;
       row._overallDeficit = rec.overall_deficit;
+
+      // For heldback-with-marks students: store both raw and moderated results explicitly
+      if (rec.is_heldback) {
+        row._heldbackRawPass = rec.raw_course_pass;         // Pass/Fail without any moderation
+        row._heldbackModPass = (final_course_pass === "Pass"); // Pass/Fail with moderation applied
+        row._heldbackModMarks = moderation_awarded;          // Moderation marks used (0 if raw pass)
+      }
 
       return row;
     });
@@ -1896,11 +1950,17 @@ export default function AdesResultCalculatorPage() {
       item.isEligible = item.hasEseTh || (item.isPrOnly && allowPrOnlyModeration);
       item.totalStudents++;
 
-      // Heldback students are strictly locked and excluded from pass calculations at all moderation levels
-      if (rec.is_heldback) {
+      // Heldback + missing marks → strictly excluded (cannot calculate)
+      if (rec.is_heldback && rec.is_held) {
         item.heldbackCount = (item.heldbackCount || 0) + 1;
         item.heldCount = (item.heldCount || 0) + 1;
         return;
+      }
+
+      // Heldback + marks present → count as heldback but still participate in pass simulation
+      if (rec.is_heldback) {
+        item.heldbackCount = (item.heldbackCount || 0) + 1;
+        // Fall through to moderation loop below — result shown as Pass/Fail (Heldback) in detail view
       }
 
       // Held (Missing Component) records are strictly excluded from pass calculations at all moderation levels
@@ -1967,14 +2027,25 @@ export default function AdesResultCalculatorPage() {
 
   // Course Moderation Manager enriched dataset
   const moderationCoursesList = useMemo(() => {
+    // Pre-group processed rows by normalized course code (O(n)) to avoid O(n*m) inner filter
+    const rowsByCourse = new Map();
+    for (const r of processedRows) {
+      const norm = normalizeKey(r["Course Code"]);
+      if (!norm) continue;
+      let arr = rowsByCourse.get(norm);
+      if (!arr) { arr = []; rowsByCourse.set(norm, arr); }
+      arr.push(r);
+    }
+
     return distinctCourses.map(c => {
       const currentMod = courseModerationMap[c.normCode] || 0;
-      const courseRows = processedRows.filter(r => normalizeKey(r["Course Code"]) === c.normCode);
-      const rescuedInCourse = courseRows.filter(r => r._isModeratedPass).length;
-      const componentTypeStr = c.isPrOnly 
-        ? "ESE-PR Only" 
-        : c.hasEsePr 
-          ? "ESE-TH + PR" 
+      const courseRows = rowsByCourse.get(c.normCode) || [];
+      let rescuedInCourse = 0;
+      for (const r of courseRows) { if (r._isModeratedPass) rescuedInCourse++; }
+      const componentTypeStr = c.isPrOnly
+        ? "ESE-PR Only"
+        : c.hasEsePr
+          ? "ESE-TH + PR"
           : "ESE-TH Only";
 
       return {
@@ -2227,17 +2298,17 @@ export default function AdesResultCalculatorPage() {
       const st = map.get(key);
       st.totalCourses++;
 
-      const isRawCoursePass = row._rawPass;
-      const isFinalCoursePass = row["Course Pass/Fail"] === "Pass";
+      const isRawCoursePass = !!row._rawPass;
+      const isFinalCoursePass = row["Course Pass/Fail"] === "Pass" || (row._isHeldback && String(row["Course Pass/Fail"]).startsWith("Pass"));
       const modMarks = row["Moderation Marks"] || 0;
 
       if (row._isHeldback) {
         st.heldbackCourses = (st.heldbackCourses || 0) + 1;
-        st.heldCourses = (st.heldCourses || 0) + 1;
         if (!st.heldbackReason && row._heldbackReason) {
           st.heldbackReason = row._heldbackReason;
         }
-      } else if (row._isHeld) {
+      }
+      if (row._isHeld) {
         st.heldCourses = (st.heldCourses || 0) + 1;
       }
 
@@ -2280,6 +2351,9 @@ export default function AdesResultCalculatorPage() {
         isHeld: !!row._isHeld,
         isHeldback: !!row._isHeldback,
         heldbackReason: row._heldbackReason || "",
+        heldbackRawPass: row._heldbackRawPass,
+        heldbackModPass: row._heldbackModPass,
+        heldbackModMarks: row._heldbackModMarks,
         missingComponents: row._missingComponents || [],
         modMarks,
         eseOverall: row["ESE Overall"],
@@ -2291,40 +2365,74 @@ export default function AdesResultCalculatorPage() {
 
     const list = Array.from(map.values()).map(st => {
       const hasHeldback = (st.heldbackCourses || 0) > 0;
-      const hasHeld = (st.heldCourses || 0) > 0;
+      const hasMissingMarks = (st.heldCourses || 0) > 0;
       let semesterResult = "Fail";
       let rawSemesterResult = "Fail";
       let finalSemesterPass = false;
       let rawSemesterPass = false;
 
-      if (hasHeldback) {
-        semesterResult = "Held (Heldback)";
-        rawSemesterResult = "Held (Heldback)";
-        finalSemesterPass = false;
+      if (hasMissingMarks) {
+        // Collect missing component details across all held courses (CE-TH, CE-PR, ESE-TH, ESE-PR)
+        const heldCourses = st.courses.filter(c => c.isHeld);
+        const allMissingComps = Array.from(new Set(heldCourses.flatMap(c => c.missingComponents || [])));
+        const missingCompsSummary = allMissingComps.length > 0 ? allMissingComps.join(", ") : "Marks Incomplete";
+        const missingDetailStr = heldCourses.map(c => {
+          const comps = (c.missingComponents && c.missingComponents.length > 0) ? c.missingComponents.join(", ") : "Incomplete";
+          return `${cleanCourseCode(c.courseCode)} [Missing: ${comps}]`;
+        }).join("; ");
+
+        // Missing marks: considered Failed because marks are incomplete, but held status, reason and heldback are shown
         rawSemesterPass = false;
-      } else if (hasHeld) {
-        semesterResult = "Held (Missing Component)";
-        rawSemesterResult = "Held (Missing Component)";
         finalSemesterPass = false;
-        rawSemesterPass = false;
+        if (hasHeldback) {
+          semesterResult = `Fail (Held - Missing: ${missingCompsSummary}, Heldback)`;
+          rawSemesterResult = `Fail (Held - Missing: ${missingCompsSummary}, Heldback)`;
+        } else {
+          semesterResult = `Fail (Held - Missing: ${missingCompsSummary})`;
+          rawSemesterResult = `Fail (Held - Missing: ${missingCompsSummary})`;
+        }
       } else {
+        // All marks are available: calculate raw and final semester pass/fail
         rawSemesterPass = st.rawFailedCourses === 0;
         finalSemesterPass = st.finalFailedCourses === 0;
-        semesterResult = finalSemesterPass ? "Pass" : "Fail";
-        rawSemesterResult = rawSemesterPass ? "Pass" : "Fail";
+
+        if (hasHeldback) {
+          // Heldback student with all marks available: calculate pass/fail and suffix (Heldback)
+          rawSemesterResult = rawSemesterPass ? "Pass (Heldback)" : "Fail (Heldback)";
+          if (!rawSemesterPass && finalSemesterPass) {
+            semesterResult = "Pass (Rescued, Heldback)";
+          } else if (finalSemesterPass) {
+            semesterResult = "Pass (Heldback)";
+          } else {
+            semesterResult = `Fail (${st.finalFailedCourses} Failed, Heldback)`;
+          }
+        } else {
+          // Standard student
+          rawSemesterResult = rawSemesterPass ? "Pass" : "Fail";
+          semesterResult = finalSemesterPass ? "Pass" : "Fail";
+        }
       }
 
-      const isRescuedSemester = !hasHeld && !rawSemesterPass && finalSemesterPass;
+      const isRescuedSemester = !hasMissingMarks && !rawSemesterPass && finalSemesterPass;
+
+      const heldCourses = st.courses.filter(c => c.isHeld);
+      const allMissingComps = Array.from(new Set(heldCourses.flatMap(c => c.missingComponents || [])));
+      const missingDetailStr = heldCourses.map(c => {
+        const comps = (c.missingComponents && c.missingComponents.length > 0) ? c.missingComponents.join(", ") : "Incomplete";
+        return `${cleanCourseCode(c.courseCode)} [Missing: ${comps}]`;
+      }).join("; ");
 
       return {
         ...st,
-        isHeld: hasHeld,
+        isHeld: hasMissingMarks,
         isHeldback: hasHeldback,
         rawSemesterPass,
         finalSemesterPass,
         isRescuedSemester,
         semesterResult,
-        rawSemesterResult
+        rawSemesterResult,
+        missingComponents: allMissingComps,
+        missingDetailStr
       };
     });
 
@@ -2418,7 +2526,13 @@ export default function AdesResultCalculatorPage() {
       totalPapersAttempted += st.totalCourses;
       if (st.isHeldback) {
         heldbackStudents++;
-        heldStudents++;
+        if (st.isHeld) {
+          heldStudents++;
+        } else {
+          if (st.rawSemesterPass) rawPassedStudents++;
+          if (st.finalSemesterPass) finalPassedStudents++;
+          if (st.isRescuedSemester) rescuedStudents++;
+        }
       } else if (st.isHeld) {
         heldMissingStudents++;
         heldStudents++;
@@ -2501,7 +2615,13 @@ export default function AdesResultCalculatorPage() {
       totalPapersAttempted += st.totalCourses;
       if (st.isHeldback) {
         heldbackStudents++;
-        heldStudents++;
+        if (st.isHeld) {
+          heldStudents++;
+        } else {
+          if (st.rawSemesterPass) rawPassedStudents++;
+          if (st.finalSemesterPass) finalPassedStudents++;
+          if (st.isRescuedSemester) rescuedStudents++;
+        }
       } else if (st.isHeld) {
         heldMissingStudents++;
         heldStudents++;
@@ -2643,56 +2763,209 @@ export default function AdesResultCalculatorPage() {
       let calcFailedCourses = [];
       let calcIsHeld = false;
       let calcIsHeldback = false;
+      let calcHeldbackHasMarks = false; // true = marks present, result calculable without mod
       let calcHeldbackReason = "";
       let calcIsRescued = false;
+      let calcRawPass = false;
 
       if (st) {
         calcIsHeld = st.isHeld;
         calcIsHeldback = st.isHeldback;
         calcHeldbackReason = st.heldbackReason || "";
         calcIsRescued = st.isRescuedSemester;
-        calcModMarks = st.totalModerationMarks || 0;
-        calcResult = st.isHeldback ? "Heldback" : (st.isHeld ? "Held" : (st.finalSemesterPass ? "Pass" : "Fail"));
-        calcFailedCourses = st.courses.filter(c => c.coursePass !== "Pass" && !c.isHeld && !c.isHeldback).map(c => cleanCourseCode(c.courseCode));
+        calcRawPass = st.rawSemesterPass;
+
+        if (calcIsHeldback) {
+          // Heldback students: result is calculated WITHOUT moderation.
+          // Their results are NOT published by the university.
+          // Check if ALL marks are present (is_held = false on all courses) → calculable
+          const hasAnyHeldCourse = st.courses.some(c => c.isHeld);
+          calcHeldbackHasMarks = !hasAnyHeldCourse;
+          // No moderation is applied to heldback students — always 0
+          calcModMarks = 0;
+          if (calcHeldbackHasMarks) {
+            // All marks present → show raw pass/fail result (no moderation)
+            calcResult = st.rawSemesterPass ? "Pass (Heldback)" : "Fail (Heldback)";
+          } else {
+            // Marks missing → considered Failed as marks are incomplete, but held status and heldback are shown
+            calcResult = "Fail (Held - Missing, Heldback)";
+          }
+          const missingCodes = st.courses.filter(c => c.isHeld).map(c => {
+            const comps = (c.missingComponents && c.missingComponents.length > 0) ? c.missingComponents.join(", ") : "Incomplete";
+            return `${cleanCourseCode(c.courseCode)} (Missing: ${comps})`;
+          });
+          const regularFailed = st.courses.filter(c => !c.isHeld && c.rawPass === false).map(c => cleanCourseCode(c.courseCode));
+          calcFailedCourses = [...regularFailed, ...missingCodes];
+        } else if (st.isHeld) {
+          calcModMarks = 0;
+          calcResult = "Fail (Held - Missing)";
+          calcFailedCourses = st.courses.filter(c => c.isHeld).map(c => {
+            const comps = (c.missingComponents && c.missingComponents.length > 0) ? c.missingComponents.join(", ") : "Incomplete";
+            return `${cleanCourseCode(c.courseCode)} (Missing: ${comps})`;
+          });
+        } else {
+          calcModMarks = st.totalModerationMarks || 0;
+          calcResult = st.finalSemesterPass ? "Pass" : "Fail";
+          calcFailedCourses = st.courses.filter(c => c.coursePass !== "Pass" && !c.isHeld && !c.isHeldback).map(c => cleanCourseCode(c.courseCode));
+        }
       }
 
-      // Normalize published result
+      // Normalize published result and determine exact academic outcome
       const pubResRaw = String(pub.result || "").trim();
-      let pubResultStd = "Fail";
-      if (/pass/i.test(pubResRaw)) pubResultStd = "Pass";
-      else if (/held\s*back|hold\s*back/i.test(pubResRaw) || /explicitly\s*hold\s*back/i.test(pub.otherStatus)) pubResultStd = "Heldback";
-      else if (/held|hold/i.test(pubResRaw)) pubResultStd = "Held";
-      else pubResultStd = "Fail";
+      const pubOtherRaw = String(pub.otherStatus || "").trim();
+      const isPubHeldback = /held\s*back|hold\s*back/i.test(pubResRaw) || /held\s*back|hold\s*back/i.test(pubOtherRaw);
+
+      // Determine the published academic outcome (Pass / Fail / Held)
+      let pubAcademicResult = "Fail";
+      if (/pass/i.test(pubResRaw)) {
+        pubAcademicResult = "Pass";
+      } else if (/fail/i.test(pubResRaw)) {
+        pubAcademicResult = "Fail";
+      } else if (pub.failCount > 0 || (pub.reappear && pub.reappear.trim() !== "" && !/^(nil|none|-)$/i.test(pub.reappear.trim()))) {
+        pubAcademicResult = "Fail";
+      } else if (isPubHeldback) {
+        // When university published HELDBACK, deduce the underlying academic status:
+        if (st && (st.isHeld || !calcHeldbackHasMarks)) {
+          pubAcademicResult = "Fail";
+        } else if (st) {
+          pubAcademicResult = st.rawSemesterPass ? "Pass" : "Fail";
+        } else {
+          pubAcademicResult = "Heldback";
+        }
+      } else if (/held|hold/i.test(pubResRaw)) {
+        pubAcademicResult = (st && (st.isHeld || !calcHeldbackHasMarks)) ? "Fail" : "Held";
+      } else {
+        pubAcademicResult = "Fail";
+      }
+
+      // Exact published result string with (Heldback) bracket if applicable
+      let pubExactResult = pubAcademicResult;
+      if (isPubHeldback) {
+        if (/pass/i.test(pubResRaw)) {
+          pubExactResult = "Pass (Heldback)";
+        } else if (/fail/i.test(pubResRaw) || pub.failCount > 0 || (pub.reappear && pub.reappear.trim() !== "" && !/^(nil|none|-)$/i.test(pub.reappear.trim()))) {
+          pubExactResult = "Fail (Heldback)";
+        } else if (st && (st.isHeld || !calcHeldbackHasMarks)) {
+          pubExactResult = "Fail (Held - Missing, Heldback)";
+        } else if (st) {
+          pubExactResult = st.rawSemesterPass ? "Pass (Heldback)" : "Fail (Heldback)";
+        } else {
+          pubExactResult = "Heldback";
+        }
+      } else if (/held|hold/i.test(pubResRaw)) {
+        if (st && (st.isHeld || !calcHeldbackHasMarks)) {
+          pubExactResult = "Fail (Held - Missing)";
+        } else {
+          pubExactResult = "Held";
+        }
+      }
+
+      // Base published result for comparison
+      const pubResultStd = (pubAcademicResult === "Pass" || pubAcademicResult === "Fail") ? pubAcademicResult : (isPubHeldback ? "Heldback" : pubAcademicResult);
 
       const pubModMarks = pub.ordTotal || 0;
       const pubHasOrd = pub.ord === "YES" || pubModMarks > 0;
 
-      // Discrepancy checks
-      const isResultMatch = isFound && (calcResult === pubResultStd);
-      const isModMatch = isFound && (Math.round(calcModMarks) === Math.round(pubModMarks));
-      const isExactMatch = isResultMatch && isModMatch;
-      const modDiff = isFound ? (calcModMarks - pubModMarks) : 0;
+      // Heldback students: result is not published → comparison is N/A, not a real mismatch
+      let isResultMatch = null; // null = N/A
+      let isModMatch = null;    // null = N/A
+      let isExactMatch = null;  // null = N/A
+      let modDiff = 0;
 
       let category = "EXACT_MATCH";
       let discrepancyDescription = "Exact Match";
 
       if (!isFound) {
         category = "NOT_IN_DATA";
+        isResultMatch = false;
+        isModMatch = false;
+        isExactMatch = false;
         discrepancyDescription = "Student record not found in our loaded dataset";
-      } else if (!isResultMatch) {
-        if (calcResult === "Pass" && pubResultStd === "Fail") {
-          category = "PASSED_HERE_FAILED_PUB";
-          discrepancyDescription = "Passed in Our System, but Marked Fail in University Published Data";
-        } else if (calcResult === "Fail" && pubResultStd === "Pass") {
-          category = "FAILED_HERE_PASSED_PUB";
-          discrepancyDescription = "Failed in Our System, but Marked Pass in University Published Data";
+      } else if (calcIsHeldback) {
+        // Heldback students: calculated WITHOUT moderation (calcModMarks already = 0 above).
+        // Published result CAN be Pass, Fail, or Heldback — do a real comparison.
+        const baseRawResult = calcRawPass ? "Pass" : "Fail"; // raw result without moderation
+
+        if (!calcHeldbackHasMarks) {
+          // Marks missing: student is considered Failed due to missing marks, with held status and heldback shown
+          // If published result is Fail, Fail (Heldback), or Heldback → this is a MATCH!
+          if (pubResultStd === "Fail" || pubResultStd === "Heldback" || pubExactResult.startsWith("Fail")) {
+            isResultMatch = true;
+            isModMatch = Math.round(pubModMarks) === 0;
+            modDiff = -pubModMarks;
+            isExactMatch = isResultMatch && isModMatch;
+            category = isExactMatch ? "EXACT_MATCH" : "MOD_DIFF";
+            discrepancyDescription = isExactMatch
+              ? `Heldback student — held due to missing marks, considered Fail (Heldback). Matches published ${pubExactResult}. Exact match.`
+              : `Heldback student — held due to missing marks, considered Fail (Heldback). Mod diff: Our 0 vs Published ${pubModMarks}.`;
+          } else {
+            isResultMatch = false;
+            isModMatch = Math.round(pubModMarks) === 0;
+            modDiff = -pubModMarks;
+            isExactMatch = false;
+            category = "FAILED_HERE_PASSED_PUB";
+            discrepancyDescription = `Heldback student — marks missing on our side (Fail), but university published: ${pubExactResult}`;
+          }
+        } else if (pubResultStd === "Heldback") {
+          // University sheet only specified "Heldback" with no explicit marks/reappear info
+          isResultMatch = true;
+          isModMatch = Math.round(pubModMarks) === 0;
+          modDiff = -pubModMarks;
+          isExactMatch = isResultMatch && isModMatch;
+          category = isExactMatch ? "EXACT_MATCH" : "MOD_DIFF";
+          discrepancyDescription = isExactMatch
+            ? `Heldback confirmed — both systems show Heldback. Raw result (no mod): ${baseRawResult} (Heldback). Exact match.`
+            : `Heldback confirmed — both systems show Heldback. Raw result (no mod): ${baseRawResult}. Mod diff: Our 0 vs Published ${pubModMarks}.`;
         } else {
-          category = "HELD_MISMATCH";
-          discrepancyDescription = `Result status discrepancy: Our=${calcResult} vs Published=${pubResultStd}`;
+          // Published shows concrete academic outcome ("Pass" or "Fail")
+          isResultMatch = baseRawResult === pubResultStd;
+          isModMatch = Math.round(pubModMarks) === 0;
+          modDiff = -pubModMarks;
+          isExactMatch = isResultMatch && isModMatch;
+
+          if (!isResultMatch) {
+            if (baseRawResult === "Pass" && pubResultStd === "Fail") {
+              category = "PASSED_HERE_FAILED_PUB";
+              discrepancyDescription = `Heldback student — Our raw result: Pass (Heldback), but university published: ${pubExactResult}`;
+            } else if (baseRawResult === "Fail" && pubResultStd === "Pass") {
+              category = "FAILED_HERE_PASSED_PUB";
+              discrepancyDescription = `Heldback student — Our raw result: Fail (Heldback), but university published: ${pubExactResult}`;
+            } else {
+              category = "HELD_MISMATCH";
+              discrepancyDescription = `Heldback — result discrepancy: Our raw=${baseRawResult} (Heldback) vs Published=${pubExactResult}`;
+            }
+          } else if (!isModMatch) {
+            category = "MOD_DIFF";
+            discrepancyDescription = `Heldback student — result matches (${baseRawResult}), but mod diff: Our 0 vs Published ${pubModMarks}`;
+          } else {
+            category = "EXACT_MATCH";
+            discrepancyDescription = `Heldback student — exact match: ${baseRawResult} (Heldback) vs Published ${pubExactResult}`;
+          }
         }
-      } else if (!isModMatch) {
-        category = "MOD_DIFF";
-        discrepancyDescription = `Moderation difference: Our System=${calcModMarks} marks vs Published Ordinance=${pubModMarks} marks (Diff: ${modDiff > 0 ? "+" : ""}${modDiff})`;
+      } else {
+        // Normal comparison for non-heldback students
+        const baseCalcStd = calcResult.startsWith("Pass") ? "Pass" : (calcResult === "Held" || calcResult === "Heldback") ? calcResult : "Fail";
+        const basePubStd = pubResultStd.startsWith("Pass") ? "Pass" : (pubResultStd === "Held" || pubResultStd === "Heldback") ? pubResultStd : "Fail";
+        isResultMatch = baseCalcStd === basePubStd;
+        modDiff = calcModMarks - pubModMarks;
+        isModMatch = Math.round(calcModMarks) === Math.round(pubModMarks);
+        isExactMatch = isResultMatch && isModMatch;
+
+        if (!isResultMatch) {
+          if (calcResult === "Pass" && pubResultStd === "Fail") {
+            category = "PASSED_HERE_FAILED_PUB";
+            discrepancyDescription = "Passed in Our System, but Marked Fail in University Published Data";
+          } else if (calcResult === "Fail" && pubResultStd === "Pass") {
+            category = "FAILED_HERE_PASSED_PUB";
+            discrepancyDescription = "Failed in Our System, but Marked Pass in University Published Data";
+          } else {
+            category = "HELD_MISMATCH";
+            discrepancyDescription = `Result status discrepancy: Our=${calcResult} vs Published=${pubResultStd}`;
+          }
+        } else if (!isModMatch) {
+          category = "MOD_DIFF";
+          discrepancyDescription = `Moderation difference: Our System=${calcModMarks} marks vs Published Ordinance=${pubModMarks} marks (Diff: ${modDiff > 0 ? "+" : ""}${modDiff})`;
+        }
       }
 
       return {
@@ -2704,9 +2977,13 @@ export default function AdesResultCalculatorPage() {
         calcFailedCourses,
         calcIsHeld,
         calcIsHeldback,
+        calcHeldbackHasMarks,
         calcHeldbackReason,
         calcIsRescued,
+        calcRawPass,
         pubResultStd,
+        pubExactResult,
+        isPubHeldback,
         pubModMarks,
         pubHasOrd,
         isResultMatch,
@@ -2723,7 +3000,7 @@ export default function AdesResultCalculatorPage() {
   const comparisonKPIs = useMemo(() => {
     const total = comparisonRecords.length;
     if (total === 0) {
-      return { total: 0, matchedStudents: 0, matchRate: "0.0", resultMatches: 0, resultMatchRate: "0.0", resultMismatches: 0, modMatches: 0, modMatchRate: "0.0", modDiffs: 0, exactMatches: 0, exactMatchRate: "0.0", passedHereFailedPub: 0, failedHerePassedPub: 0, heldMismatches: 0, notInDataset: 0, totalCalcMod: 0, totalPubMod: 0, modTotalDiff: 0 };
+      return { total: 0, matchedStudents: 0, matchRate: "0.0", resultMatches: 0, resultMatchRate: "0.0", resultMismatches: 0, modMatches: 0, modMatchRate: "0.0", modDiffs: 0, exactMatches: 0, exactMatchRate: "0.0", passedHereFailedPub: 0, failedHerePassedPub: 0, heldMismatches: 0, notInDataset: 0, heldbackCount: 0, totalCalcMod: 0, totalPubMod: 0, modTotalDiff: 0 };
     }
 
     let matchedStudents = 0;
@@ -2736,27 +3013,26 @@ export default function AdesResultCalculatorPage() {
     let failedHerePassedPub = 0;
     let heldMismatches = 0;
     let notInDataset = 0;
+    let heldbackCount = 0; // informational: how many heldback students are in the dataset
     let totalCalcMod = 0;
     let totalPubMod = 0;
 
     comparisonRecords.forEach(r => {
-      if (r.isFound) {
-        matchedStudents++;
-        totalCalcMod += r.calcModMarks;
-        totalPubMod += r.pubModMarks;
-        if (r.isResultMatch) resultMatches++;
-        else {
-          resultMismatches++;
-          if (r.category === "PASSED_HERE_FAILED_PUB") passedHereFailedPub++;
-          else if (r.category === "FAILED_HERE_PASSED_PUB") failedHerePassedPub++;
-          else if (r.category === "HELD_MISMATCH") heldMismatches++;
-        }
-        if (r.isModMatch) modMatches++;
-        else modDiffs++;
-        if (r.isExactMatch) exactMatches++;
-      } else {
-        notInDataset++;
+      if (!r.isFound) { notInDataset++; return; }
+      matchedStudents++;
+      if (r.calcIsHeldback) heldbackCount++;
+      totalCalcMod += r.calcModMarks;
+      totalPubMod += r.pubModMarks;
+      if (r.isResultMatch) resultMatches++;
+      else {
+        resultMismatches++;
+        if (r.category === "PASSED_HERE_FAILED_PUB") passedHereFailedPub++;
+        else if (r.category === "FAILED_HERE_PASSED_PUB") failedHerePassedPub++;
+        else if (r.category === "HELD_MISMATCH") heldMismatches++;
       }
+      if (r.isModMatch) modMatches++;
+      else modDiffs++;
+      if (r.isExactMatch) exactMatches++;
     });
 
     return {
@@ -2775,6 +3051,7 @@ export default function AdesResultCalculatorPage() {
       failedHerePassedPub,
       heldMismatches,
       notInDataset,
+      heldbackCount,
       totalCalcMod,
       totalPubMod,
       modTotalDiff: totalCalcMod - totalPubMod
@@ -2797,19 +3074,21 @@ export default function AdesResultCalculatorPage() {
     }
 
     if (comparisonFilterStatus === "MISMATCH") {
-      list = list.filter(r => !r.isResultMatch && r.isFound);
+      list = list.filter(r => r.isResultMatch === false && r.isFound);
     } else if (comparisonFilterStatus === "MOD_DIFF") {
-      list = list.filter(r => !r.isModMatch && r.isFound);
+      list = list.filter(r => r.isModMatch === false && r.isFound);
     } else if (comparisonFilterStatus === "EXACT_MATCH") {
-      list = list.filter(r => r.isExactMatch);
+      list = list.filter(r => r.isExactMatch === true);
     } else if (comparisonFilterStatus === "PASSED_HERE_FAILED_PUB") {
       list = list.filter(r => r.category === "PASSED_HERE_FAILED_PUB");
     } else if (comparisonFilterStatus === "FAILED_HERE_PASSED_PUB") {
       list = list.filter(r => r.category === "FAILED_HERE_PASSED_PUB");
     } else if (comparisonFilterStatus === "HELD_MISMATCH") {
-      list = list.filter(r => r.category === "HELD_MISMATCH");
+      list = list.filter(r => r.category === "HELD_MISMATCH" && !r.calcIsHeldback);
     } else if (comparisonFilterStatus === "NOT_IN_DATA") {
       list = list.filter(r => !r.isFound);
+    } else if (comparisonFilterStatus === "HELDBACK") {
+      list = list.filter(r => !!r.calcIsHeldback);
     }
 
     if (comparisonSearch.trim()) {
@@ -2863,7 +3142,7 @@ export default function AdesResultCalculatorPage() {
           r.collegeCode,
           r.college,
           r.calcResult,
-          r.pubResultStd,
+          r.pubExactResult || r.pubResultStd,
           r.isResultMatch ? "MATCH" : "MISMATCH",
           r.calcModMarks,
           r.pubModMarks,
@@ -3015,7 +3294,8 @@ export default function AdesResultCalculatorPage() {
   };
 
   const parseSheetWithHeaderScan = (ws) => {
-    const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" });
+    // raw:true returns raw cell values (numbers stay numbers) — faster than formatted output
+    const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "", raw: true });
     if (!aoa || aoa.length === 0) return { rows: [], headerMap: {}, headerRowIdx: 0, score: 0, matchedHeaders: [] };
 
     let bestRowIdx = 0;
@@ -3042,18 +3322,27 @@ export default function AdesResultCalculatorPage() {
       if (name) {
         const norm = normalizeKey(name);
         headerMap[norm] = name;
-        validHeaderIndices.push({ idx, name, norm });
+        validHeaderIndices.push({ idx, name });
       }
     });
 
+    const numCols = validHeaderIndices.length;
     const rows = [];
     for (let r = bestRowIdx + 1; r < aoa.length; r++) {
       const rowArr = aoa[r];
-      if (!Array.isArray(rowArr) || rowArr.every(c => String(c || "").trim() === "")) continue;
+      if (!Array.isArray(rowArr) || rowArr.length === 0) continue;
+      // Fast empty-row check: look for any non-empty value in the row
+      let hasValue = false;
+      for (let c = 0; c < rowArr.length; c++) {
+        const v = rowArr[c];
+        if (v !== "" && v !== null && v !== undefined) { hasValue = true; break; }
+      }
+      if (!hasValue) continue;
       const rowObj = {};
-      validHeaderIndices.forEach(({ idx, name }) => {
+      for (let c = 0; c < numCols; c++) {
+        const { idx, name } = validHeaderIndices[c];
         rowObj[name] = rowArr[idx] !== undefined ? rowArr[idx] : "";
-      });
+      }
       rows.push(rowObj);
     }
 
@@ -3072,17 +3361,27 @@ export default function AdesResultCalculatorPage() {
     reader.onload = (evt) => {
       try {
         const data = new Uint8Array(evt.target.result);
-        const wb = XLSX.read(data, { type: "array" });
+        // Performance: skip cell styles, formatting, HTML and stub cells for faster parsing
+        const wb = XLSX.read(data, {
+          type: "array",
+          cellStyles: false,
+          cellNF: false,
+          cellHTML: false,
+          sheetStubs: false
+        });
         setWorkbook(wb);
         setSheetNames(wb.SheetNames);
 
         const meta = {};
         let bestSheet = wb.SheetNames[0];
         let highestTotalScore = -1;
+        const sheetParseCache = new Map(); // Cache parse results to avoid double-parsing
 
         wb.SheetNames.forEach((sName) => {
           const ws = wb.Sheets[sName];
-          const { score, matchedHeaders, headerRowIdx, rows } = parseSheetWithHeaderScan(ws);
+          const parsed = parseSheetWithHeaderScan(ws);
+          sheetParseCache.set(sName, parsed);
+          const { score, matchedHeaders, headerRowIdx, rows } = parsed;
           
           let nameBonus = 0;
           const sNorm = normalizeKey(sName);
@@ -3101,8 +3400,8 @@ export default function AdesResultCalculatorPage() {
         setSheetMetadata(meta);
         setSelectedSheet(bestSheet);
 
-        const ws = wb.Sheets[bestSheet];
-        const { rows, headerMap: hMap, headerRowIdx, matchedHeaders } = parseSheetWithHeaderScan(ws);
+        // Use cached result instead of re-parsing
+        const { rows, headerMap: hMap, headerRowIdx, matchedHeaders } = sheetParseCache.get(bestSheet);
 
         if (!rows || rows.length === 0) {
           setStatus("No valid data rows found in sheet " + bestSheet + ".", "warning");
@@ -3203,9 +3502,15 @@ export default function AdesResultCalculatorPage() {
     reader.onload = (evt) => {
       try {
         const data = new Uint8Array(evt.target.result);
-        const wb = XLSX.read(data, { type: "array" });
+        const wb = XLSX.read(data, {
+          type: "array",
+          cellStyles: false,
+          cellNF: false,
+          cellHTML: false,
+          sheetStubs: false
+        });
         const firstSheet = wb.Sheets[wb.SheetNames[0]];
-        const jsonRows = XLSX.utils.sheet_to_json(firstSheet, { defval: "" });
+        const jsonRows = XLSX.utils.sheet_to_json(firstSheet, { defval: "", raw: true });
 
         if (!jsonRows || jsonRows.length === 0) {
           setStatus("Uploaded moderation sheet is empty.", "warning");
@@ -3275,23 +3580,34 @@ export default function AdesResultCalculatorPage() {
   // Helper to read multiple Excel files and extract all rows across all sheets
   const readMultipleExcelFiles = async (fileList) => {
     const files = Array.from(fileList || []);
-    let allRows = [];
+    const allRows = [];
     const parsedFileNames = [];
 
     for (const file of files) {
       try {
         const buffer = await file.arrayBuffer();
         const data = new Uint8Array(buffer);
-        const wb = XLSX.read(data, { type: "array" });
+        // Performance: skip formatting/style parsing — only need cell values
+        const wb = XLSX.read(data, {
+          type: "array",
+          cellStyles: false,
+          cellNF: false,
+          cellHTML: false,
+          sheetStubs: false
+        });
         let fileRowsCount = 0;
 
         for (const sheetName of wb.SheetNames) {
           const ws = wb.Sheets[sheetName];
           if (!ws || !ws["!ref"]) continue;
           const { rows } = parseSheetWithHeaderScan(ws);
-          const effectiveRows = (rows && rows.length > 0) ? rows : XLSX.utils.sheet_to_json(ws, { defval: "" });
+          // Use parsed rows if header detection succeeded; otherwise raw JSON fallback
+          const effectiveRows = (rows && rows.length > 0) ? rows : XLSX.utils.sheet_to_json(ws, { defval: "", raw: true });
           if (effectiveRows && effectiveRows.length > 0) {
-            allRows = allRows.concat(effectiveRows);
+            // Push individually instead of concat to avoid repeated array copies
+            for (let i = 0; i < effectiveRows.length; i++) {
+              allRows.push(effectiveRows[i]);
+            }
             fileRowsCount += effectiveRows.length;
           }
         }
@@ -3359,10 +3675,29 @@ export default function AdesResultCalculatorPage() {
     setAbsentList([]);
     setAbsentFileName("");
 
-    if (rawRows && rawRows.length > 0 && headerMap) {
-      const resetGrouped = buildGroupedRecordsFromRows(rawRows, headerMap, new Map(), malpracticeRecordsMap, heldbackRecordsMap);
+    if (absentFileInputRef.current) {
+      absentFileInputRef.current.value = "";
+    }
+
+    let currentRows = rawRows;
+    let currentHMap = headerMap;
+    if ((!currentRows || currentRows.length === 0) && workbook && selectedSheet) {
+      const ws = workbook.Sheets[selectedSheet];
+      if (ws) {
+        const parsed = parseSheetWithHeaderScan(ws);
+        currentRows = parsed.rows;
+        currentHMap = parsed.headerMap;
+        setRawRows(currentRows);
+        setHeaderMap(currentHMap);
+      }
+    }
+
+    if (currentRows && currentRows.length > 0 && currentHMap) {
+      const resetGrouped = buildGroupedRecordsFromRows(currentRows, currentHMap, new Map(), malpracticeRecordsMap, heldbackRecordsMap);
       setGroupedRecords(resetGrouped);
     }
+    setPage(0);
+    setComparisonPage(0);
 
     setStatus("Cleared absent records. Source marks reverted to original.", "info");
   };
@@ -3391,38 +3726,38 @@ export default function AdesResultCalculatorPage() {
 
     const sampleRows = [
       [
-        "FATHIMATH SANAH",
-        "2024012600144595",
-        "KH24CCOR025",
-        "Bachelor of Commerce(Co-operation)",
-        "Commerce",
-        "FYUGP-2024",
-        "BCom Year II",
+        "STUDENT ALPHA",
+        "2099010000000001",
+        "AA99ARTS001",
+        "Bachelor of Arts in Sample Studies",
+        "Humanities",
+        "FYUGP-2099",
+        "BA Year II",
         "SEMESTER IV",
         "",
-        "KH",
-        "Khansa Women's College for Advanced Studies, Kumbla, Kasargod",
-        "KU4VACCOM101",
-        "Consumer Rights and Protection",
+        "AA",
+        "Alpha Arts and Science College, Sample City",
+        "XT9DSCSAM101",
+        "Introduction to Management",
         "Lec-Lab",
         "ESE",
         "TH",
         "Marked Absent During Mark Entry"
       ],
       [
-        "FATHIMATH SANAH",
-        "2024012600144595",
-        "KH24CCOR025",
-        "Bachelor of Commerce(Co-operation)",
-        "Commerce",
-        "FYUGP-2024",
-        "BCom Year II",
+        "STUDENT BETA",
+        "2099010000000002",
+        "AA99ARTS002",
+        "Bachelor of Arts in Sample Studies",
+        "Humanities",
+        "FYUGP-2099",
+        "BA Year II",
         "SEMESTER IV",
         "",
-        "KH",
-        "Khansa Women's College for Advanced Studies, Kumbla, Kasargod",
-        "KU4SECCOM100",
-        "Office Secretaryship and Practices",
+        "AA",
+        "Alpha Arts and Science College, Sample City",
+        "XT9DSCSAM102",
+        "Fundamentals of Economics",
         "Lec-Lab",
         "ESE",
         "TH",
@@ -3509,10 +3844,29 @@ export default function AdesResultCalculatorPage() {
     setMalpracticeList([]);
     setMalpracticeFileName("");
 
-    if (rawRows && rawRows.length > 0 && headerMap) {
-      const resetGrouped = buildGroupedRecordsFromRows(rawRows, headerMap, absentRecordsMap, new Map(), heldbackRecordsMap);
+    if (malpracticeFileInputRef.current) {
+      malpracticeFileInputRef.current.value = "";
+    }
+
+    let currentRows = rawRows;
+    let currentHMap = headerMap;
+    if ((!currentRows || currentRows.length === 0) && workbook && selectedSheet) {
+      const ws = workbook.Sheets[selectedSheet];
+      if (ws) {
+        const parsed = parseSheetWithHeaderScan(ws);
+        currentRows = parsed.rows;
+        currentHMap = parsed.headerMap;
+        setRawRows(currentRows);
+        setHeaderMap(currentHMap);
+      }
+    }
+
+    if (currentRows && currentRows.length > 0 && currentHMap) {
+      const resetGrouped = buildGroupedRecordsFromRows(currentRows, currentHMap, absentRecordsMap, new Map(), heldbackRecordsMap);
       setGroupedRecords(resetGrouped);
     }
+    setPage(0);
+    setComparisonPage(0);
 
     setStatus("Cleared malpractice records. Source marks reverted to original.", "info");
   };
@@ -3545,96 +3899,96 @@ export default function AdesResultCalculatorPage() {
 
     const sampleRows = [
       [
-        "HISHAM ABDULLA V P",
-        "2024012600145181",
-        "GD24CFIR018",
-        "Bachelor of Commerce(Finance)",
+        "STUDENT ALPHA",
+        "2099010000000001",
+        "BB99COMM001",
+        "Bachelor of Commerce (Sample)",
         "Commerce",
-        "FYUGP-2024",
+        "FYUGP-2099",
         "BCom Year II",
         "SEMESTER IV",
         "",
-        "GD",
-        "Gurudev Arts and Science College, Mathil",
-        "KU4VACCOM102",
+        "BB",
+        "Beta Commerce College, Sample City",
+        "XT9DSCSAM201",
         "1",
-        "Gurudev Arts and Science College, Mathil",
-        "Environmental Studies and Disaster Management",
+        "Beta Commerce College, Sample City",
+        "Environmental Studies",
         "Lec-Lab",
         "ESE",
         "TH",
         "EHB",
-        "malpractice entered",
-        "01/09/2026"
+        "malpractice sample entry",
+        "01/01/2099"
       ],
       [
-        "FATHIMA SAFA C P",
-        "2024012600141337",
-        "SS24ARBR019",
-        "Bachelor of Arts in Arabic",
-        "Arabic",
-        "FYUGP-2024",
+        "STUDENT BETA",
+        "2099010000000002",
+        "CC99ARTS001",
+        "Bachelor of Arts in Sample Studies",
+        "Humanities",
+        "FYUGP-2099",
         "BA Year II",
         "SEMESTER IV",
         "",
-        "SS",
-        "Sir Syed College,Taliparamba",
-        "KU4DSCARB207",
+        "CC",
+        "Gamma Science College, Sample District",
+        "XT9DSCSAM202",
         "1",
-        "Sir Syed College,Taliparamba",
-        "Classical and Medieval Arabic Prose",
+        "Gamma Science College, Sample District",
+        "Principles of Political Science",
         "Lec-Lab",
         "ESE",
         "TH",
         "EHB",
         "",
-        "13/08/2026"
+        "01/01/2099"
       ],
       [
-        "RIZA AMINA K",
-        "2024012600136085",
-        "SS24ECOR022",
-        "Bachelor of Arts in Economics",
-        "Economics",
-        "FYUGP-2024",
+        "STUDENT GAMMA",
+        "2099010000000003",
+        "CC99ARTS002",
+        "Bachelor of Arts in Sample Studies",
+        "Humanities",
+        "FYUGP-2099",
         "BA Year II",
         "SEMESTER IV",
         "",
-        "SS",
-        "Sir Syed College,Taliparamba",
-        "KU4VACHIS203",
+        "CC",
+        "Gamma Science College, Sample District",
+        "XT9DSCSAM203",
         "1",
-        "Sir Syed College,Taliparamba",
-        "Gandhian Political Ideologies and Practices",
+        "Gamma Science College, Sample District",
+        "Introduction to Sociology",
         "Lec-Lab",
         "ESE",
         "TH",
         "EHB",
         "",
-        "13/08/2026"
+        "01/01/2099"
       ],
       [
-        "YADHUKRISHNAN K K",
-        "2024012600132257",
-        "SE24CCOR042",
-        "Bachelor of Commerce(Co-operation)",
+        "STUDENT DELTA",
+        "2099010000000004",
+        "DD99COMM001",
+        "Bachelor of Commerce (Sample)",
         "Commerce",
-        "FYUGP-2024",
+        "FYUGP-2099",
         "BCom Year II",
         "SEMESTER IV",
         "",
-        "SE",
-        "SES College, Thaliparamba",
-        "KU4DSCCOM207",
+        "DD",
+        "Delta Academy, Sample Town",
+        "XT9DSCSAM204",
         "1",
-        "SES College, Thaliparamba",
-        "Cost Accounting",
+        "Delta Academy, Sample Town",
+        "Financial Accounting",
         "Lec-Lab",
         "ESE",
         "TH",
         "EHB",
         "SMP",
-        "19/08/2026"
+        "01/01/2099"
       ]
     ];
 
@@ -3699,14 +4053,40 @@ export default function AdesResultCalculatorPage() {
       setHeldbackList(list);
       setHeldbackFileName(fileDisplayName);
 
-      // If source records are already loaded, re-group them immediately with this heldback map!
-      if (rawRows && rawRows.length > 0 && headerMap) {
-        const updatedGrouped = buildGroupedRecordsFromRows(rawRows, headerMap, absentRecordsMap, malpracticeRecordsMap, map);
-        setGroupedRecords(updatedGrouped);
+      // Dynamically re-calculate grouped records and all downstream evaluations
+      let currentRows = rawRows;
+      let currentHMap = headerMap;
+      if ((!currentRows || currentRows.length === 0) && workbook && selectedSheet) {
+        const ws = workbook.Sheets[selectedSheet];
+        if (ws) {
+          const parsed = parseSheetWithHeaderScan(ws);
+          currentRows = parsed.rows;
+          currentHMap = parsed.headerMap;
+          setRawRows(currentRows);
+          setHeaderMap(currentHMap);
+        }
       }
 
+      if (currentRows && currentRows.length > 0 && currentHMap) {
+        const updatedGrouped = buildGroupedRecordsFromRows(currentRows, currentHMap, absentRecordsMap, malpracticeRecordsMap, map);
+        setGroupedRecords(updatedGrouped);
+      } else if (groupedRecords && groupedRecords.length > 0) {
+        // Fallback: direct in-memory update across existing grouped records
+        const updatedGrouped = groupedRecords.map(rec => {
+          const heldbackEntry = getHeldbackEntry(rec.identifiers.prn, rec.identifiers.seat, rec.identifiers.code, map);
+          return {
+            ...rec,
+            is_heldback: !!heldbackEntry,
+            heldback_reason: heldbackEntry ? (heldbackEntry.reason || "Heldback at term-level") : ""
+          };
+        });
+        setGroupedRecords(updatedGrouped);
+      }
+      setPage(0);
+      setComparisonPage(0);
+
       const fileDetails = parsedFileNames.length === 1 ? `"${parsedFileNames[0]}"` : `${parsedFileNames.length} programme file(s) [${parsedFileNames.join(", ")}]`;
-      setStatus(`Successfully imported ${list.length} heldback record(s) from ${fileDetails}. Matched students are locked from calculation, moderation, and pass simulation with "Held (Heldback)" status.`, "success");
+      setStatus(`Successfully imported ${list.length} heldback record(s) from ${fileDetails}. Calculations dynamically updated with "Held (Heldback)" status.`, "success");
     } catch (err) {
       console.error("Error importing heldback sheet(s):", err);
       setStatus("Failed to read heldback report: " + err.message, "error");
@@ -3715,18 +4095,44 @@ export default function AdesResultCalculatorPage() {
     }
   };
 
-  // Clear loaded Heldback Data and revert source marks
+  // Clear / Remove loaded Heldback Data and revert source marks dynamically
   const handleClearHeldbackData = () => {
     setHeldbackRecordsMap(new Map());
     setHeldbackList([]);
     setHeldbackFileName("");
 
-    if (rawRows && rawRows.length > 0 && headerMap) {
-      const resetGrouped = buildGroupedRecordsFromRows(rawRows, headerMap, absentRecordsMap, malpracticeRecordsMap, new Map());
-      setGroupedRecords(resetGrouped);
+    if (heldbackFileInputRef.current) {
+      heldbackFileInputRef.current.value = "";
     }
 
-    setStatus("Cleared heldback records. Student marks and evaluations restored.", "info");
+    let currentRows = rawRows;
+    let currentHMap = headerMap;
+    if ((!currentRows || currentRows.length === 0) && workbook && selectedSheet) {
+      const ws = workbook.Sheets[selectedSheet];
+      if (ws) {
+        const parsed = parseSheetWithHeaderScan(ws);
+        currentRows = parsed.rows;
+        currentHMap = parsed.headerMap;
+        setRawRows(currentRows);
+        setHeaderMap(currentHMap);
+      }
+    }
+
+    if (currentRows && currentRows.length > 0 && currentHMap) {
+      const resetGrouped = buildGroupedRecordsFromRows(currentRows, currentHMap, absentRecordsMap, malpracticeRecordsMap, new Map());
+      setGroupedRecords(resetGrouped);
+    } else if (groupedRecords && groupedRecords.length > 0) {
+      const resetGrouped = groupedRecords.map(rec => ({
+        ...rec,
+        is_heldback: false,
+        heldback_reason: ""
+      }));
+      setGroupedRecords(resetGrouped);
+    }
+    setPage(0);
+    setComparisonPage(0);
+
+    setStatus("Removed heldback records. Student evaluations and pass simulations dynamically recalculated.", "info");
   };
 
   // Download Heldback Report Template (.xlsx) with standard university APC / Heldback columns and sample rows
@@ -3746,50 +4152,50 @@ export default function AdesResultCalculatorPage() {
 
     const sampleRows = [
       [
-        "NK24ECOR020",
-        "2024012600000989",
+        "AA99ARTS001",
+        "2099010000000001",
         "APC WITHIN CONDONABLE LIMIT",
         "Heldback at term-level",
-        "NK",
-        "AHADAL JAMEEL. V.K",
+        "AA",
+        "STUDENT ALPHA",
         "Heldback at term-level",
-        "Naher Arts and Science College, Kanhirode",
-        "Heldback at term-level",
-        "Heldback at term-level"
-      ],
-      [
-        "EK24ECOR001",
-        "2024012600011711",
-        "APC WCL",
-        "Heldback at term-level",
-        "EK",
-        "AFNA RAHIMAN CA",
-        "Heldback at term-level",
-        "E.K. Nayanar Memorial Govt. College, Elerithattu",
+        "Alpha Arts and Science College, Sample Town",
         "Heldback at term-level",
         "Heldback at term-level"
       ],
       [
-        "EK24ECOR018",
-        "2024012600011831",
+        "BB99COMM001",
+        "2099010000000002",
         "APC WCL",
         "Heldback at term-level",
-        "EK",
-        "DEVIKA P C",
+        "BB",
+        "STUDENT BETA",
         "Heldback at term-level",
-        "E.K. Nayanar Memorial Govt. College, Elerithattu",
+        "Beta Commerce College, Example City",
         "Heldback at term-level",
         "Heldback at term-level"
       ],
       [
-        "EK24ECOR029",
-        "2024012600011909",
+        "CC99ARTS002",
+        "2099010000000003",
         "APC WCL",
         "Heldback at term-level",
-        "EK",
-        "ARJUN SAJI",
+        "CC",
+        "STUDENT GAMMA",
         "Heldback at term-level",
-        "E.K. Nayanar Memorial Govt. College, Elerithattu",
+        "Gamma Government College, Demo District",
+        "Heldback at term-level",
+        "Heldback at term-level"
+      ],
+      [
+        "DD99COMM002",
+        "2099010000000004",
+        "APC WCL",
+        "Heldback at term-level",
+        "DD",
+        "STUDENT DELTA",
+        "Heldback at term-level",
+        "Delta Science and Arts College, Test Town",
         "Heldback at term-level",
         "Heldback at term-level"
       ]
@@ -4213,50 +4619,42 @@ export default function AdesResultCalculatorPage() {
 
   // Context-Scoped Course Rows (Faculty, College, Program, Course, Search, Column Filters)
   const scopedCourseRows = useMemo(() => {
-    let result = [...processedRows];
-
-    // 1. Faculty filter
-    if (selectedFacultyFilter !== "ALL") {
-      result = result.filter(r => r["Faculty"] === selectedFacultyFilter);
-    }
-
-    // 2. College filter
-    if (selectedCollegeFilter !== "ALL") {
-      result = result.filter(r => (r._college || r["College Name"] || r["College Code"] || r["College"]) === selectedCollegeFilter);
-    }
-
-    // 3. Program filter
-    if (selectedProgramFilter !== "ALL") {
-      result = result.filter(r => r["Program Term Name"] === selectedProgramFilter);
-    }
-
-    // 4. Course filter
-    if (selectedCourseFilter !== "ALL") {
-      const cleanFilter = cleanCourseCode(selectedCourseFilter);
-      result = result.filter(r => cleanCourseCode(r["Course Code"]) === cleanFilter);
-    }
-
-    // 5. Search Query
-    if (searchQuery) {
-      const q = searchQuery.toLowerCase().trim();
-      result = result.filter(r =>
-        (r._college && r._college.toLowerCase().includes(q)) ||
-        Object.values(r).some(val => String(val || "").toLowerCase().includes(q))
-      );
-    }
-
-    // 6. Column Filters
+    const hasCollegeFilter = selectedCollegeFilter !== "ALL";
+    const hasProgFilter = selectedProgramFilter !== "ALL";
+    const hasCourseFilter = selectedCourseFilter !== "ALL";
+    const hasFacultyFilter = selectedFacultyFilter !== "ALL";
+    const hasSearch = !!searchQuery;
+    const q = hasSearch ? searchQuery.toLowerCase().trim() : "";
+    const cleanedCourseFilter = hasCourseFilter ? cleanCourseCode(selectedCourseFilter) : "";
     const activeFilterEntries = Object.entries(columnFilters);
-    if (activeFilterEntries.length > 0) {
-      result = result.filter(r => {
-        return activeFilterEntries.every(([colKey, filterVal]) => {
-          if (!filterVal || String(filterVal).trim() === "") return true;
-          const cellVal = String(r[colKey] !== undefined && r[colKey] !== null ? r[colKey] : "").toLowerCase();
-          return cellVal.includes(String(filterVal).toLowerCase().trim());
-        });
-      });
-    }
+    const hasColFilters = activeFilterEntries.length > 0;
 
+    // Single-pass filter — avoids 6× full array traversals
+    const result = [];
+    for (const r of processedRows) {
+      if (hasFacultyFilter && r["Faculty"] !== selectedFacultyFilter) continue;
+      if (hasCollegeFilter) {
+        const col = r._college || r["College Name"] || r["College Code"] || r["College"];
+        if (col !== selectedCollegeFilter) continue;
+      }
+      if (hasProgFilter && r["Program Term Name"] !== selectedProgramFilter) continue;
+      if (hasCourseFilter && cleanCourseCode(r["Course Code"]) !== cleanedCourseFilter) continue;
+      if (hasSearch) {
+        const col = r._college;
+        const colMatch = col && col.toLowerCase().includes(q);
+        if (!colMatch && !Object.values(r).some(val => String(val || "").toLowerCase().includes(q))) continue;
+      }
+      if (hasColFilters) {
+        let pass = true;
+        for (const [colKey, filterVal] of activeFilterEntries) {
+          if (!filterVal || filterVal.trim() === "") continue;
+          const cellVal = String(r[colKey] !== undefined && r[colKey] !== null ? r[colKey] : "").toLowerCase();
+          if (!cellVal.includes(filterVal.toLowerCase().trim())) { pass = false; break; }
+        }
+        if (!pass) continue;
+      }
+      result.push(r);
+    }
     return result;
   }, [processedRows, selectedFacultyFilter, selectedCollegeFilter, selectedProgramFilter, selectedCourseFilter, searchQuery, columnFilters]);
 
@@ -4707,8 +5105,43 @@ export default function AdesResultCalculatorPage() {
             <Calculator size={20} color="var(--accent)" />
             <h2 style={{ fontSize: "16px", fontWeight: 700, margin: 0 }}>ADES Result Calculator</h2>
             <span style={{ fontSize: "11px", background: "var(--accent-soft)", color: "var(--accent)", padding: "2px 8px", borderRadius: "12px", fontWeight: 600 }}>
-              ESE & CE Evaluator + Moderation
+              Regular Event
             </span>
+          </div>
+
+          {/* Mode Switcher Pill */}
+          <div style={{ display: "flex", gap: "4px", background: "var(--bg)", padding: "2px", borderRadius: "8px", border: "1px solid var(--line)" }}>
+            <span
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "4px",
+                padding: "3px 8px",
+                fontSize: "11px",
+                fontWeight: 700,
+                background: "var(--accent)",
+                color: "white",
+                borderRadius: "6px"
+              }}
+            >
+              🎓 Regular Event
+            </span>
+            <Link 
+              to="/ades-supplementary-calculator"
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "4px",
+                padding: "3px 8px",
+                fontSize: "11px",
+                fontWeight: 600,
+                color: "var(--muted)",
+                borderRadius: "6px",
+                textDecoration: "none"
+              }}
+            >
+              🔄 Supplementary &amp; Improvement
+            </Link>
           </div>
         </div>
 
@@ -4755,25 +5188,6 @@ export default function AdesResultCalculatorPage() {
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab("moderation")}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: "6px",
-                padding: "5px 12px",
-                fontSize: "12px",
-                fontWeight: 600,
-                borderRadius: "6px",
-                border: "none",
-                cursor: "pointer",
-                background: activeTab === "moderation" ? "var(--accent)" : "transparent",
-                color: activeTab === "moderation" ? "white" : "var(--muted)"
-              }}
-            >
-              <Sliders size={13} /> Moderation Matrix ({Object.values(courseModerationMap).filter(v => v > 0).length} Active)
-            </button>
-            <button
-              type="button"
               onClick={() => setActiveTab("simulation")}
               style={{
                 display: "flex",
@@ -4790,6 +5204,25 @@ export default function AdesResultCalculatorPage() {
               }}
             >
               <TrendingUp size={13} /> Pass Simulation (+0 to +10)
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("moderation")}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "6px",
+                padding: "5px 12px",
+                fontSize: "12px",
+                fontWeight: 600,
+                borderRadius: "6px",
+                border: "none",
+                cursor: "pointer",
+                background: activeTab === "moderation" ? "var(--accent)" : "transparent",
+                color: activeTab === "moderation" ? "white" : "var(--muted)"
+              }}
+            >
+              <Sliders size={13} /> Moderation Matrix ({Object.values(courseModerationMap).filter(v => v > 0).length} Active)
             </button>
             <button
               type="button"
@@ -5003,7 +5436,10 @@ export default function AdesResultCalculatorPage() {
             <div style={{ display: "flex", gap: "6px", marginTop: "2px" }}>
               <button 
                 type="button"
-                onClick={() => absentFileInputRef.current?.click()}
+                onClick={() => {
+                  if (absentFileInputRef.current) absentFileInputRef.current.value = "";
+                  absentFileInputRef.current?.click();
+                }}
                 style={{
                   flex: 1,
                   display: "flex",
@@ -5109,7 +5545,10 @@ export default function AdesResultCalculatorPage() {
             <div style={{ display: "flex", gap: "6px", marginTop: "2px" }}>
               <button 
                 type="button"
-                onClick={() => malpracticeFileInputRef.current?.click()}
+                onClick={() => {
+                  if (malpracticeFileInputRef.current) malpracticeFileInputRef.current.value = "";
+                  malpracticeFileInputRef.current?.click();
+                }}
                 style={{
                   flex: 1,
                   display: "flex",
@@ -5193,15 +5632,41 @@ export default function AdesResultCalculatorPage() {
               )}
             </div>
 
-            <div style={{ fontSize: "11px", color: "var(--muted)", lineHeight: "1.35" }}>
-              {heldbackList.length > 0 ? (
-                <span>
-                  Active: <strong>{heldbackFileName}</strong> ({heldbackList.length} mapped). Matched students are locked with <strong style={{ color: "#c026d3" }}>Held (Heldback)</strong> &amp; excluded from moderation/simulations.
-                </span>
-              ) : (
-                "Upload one or multiple heldback reports across programmes (select multiple .xlsx/.xls files together) to lock matched students across papers from pass calculation, moderation marks, and pass simulation."
-              )}
-            </div>
+            {heldbackList.length > 0 ? (
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", background: "rgba(192, 38, 211, 0.08)", border: "1px solid rgba(192, 38, 211, 0.25)", borderRadius: "6px", padding: "6px 10px", gap: "8px" }}>
+                <div style={{ fontSize: "11px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", display: "flex", alignItems: "center", gap: "5px" }}>
+                  <FileText size={13} color="#c026d3" style={{ flexShrink: 0 }} />
+                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    <strong style={{ color: "#c026d3" }}>{heldbackFileName}</strong> ({heldbackList.length} mapped)
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleClearHeldbackData}
+                  title="Remove uploaded heldback file and recalculate"
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "3px",
+                    background: "rgba(239, 68, 68, 0.12)",
+                    color: "#ef4444",
+                    border: "1px solid rgba(239, 68, 68, 0.3)",
+                    borderRadius: "4px",
+                    padding: "2px 7px",
+                    fontSize: "10.5px",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                    flexShrink: 0
+                  }}
+                >
+                  <Trash2 size={11} /> Remove
+                </button>
+              </div>
+            ) : (
+              <div style={{ fontSize: "11px", color: "var(--muted)", lineHeight: "1.35" }}>
+                Upload one or multiple heldback reports across programmes (select multiple .xlsx/.xls files together) to lock matched students across papers from pass calculation, moderation marks, and pass simulation.
+              </div>
+            )}
 
             <input 
               type="file" 
@@ -5215,7 +5680,10 @@ export default function AdesResultCalculatorPage() {
             <div style={{ display: "flex", gap: "6px", marginTop: "2px" }}>
               <button 
                 type="button"
-                onClick={() => heldbackFileInputRef.current?.click()}
+                onClick={() => {
+                  if (heldbackFileInputRef.current) heldbackFileInputRef.current.value = "";
+                  heldbackFileInputRef.current?.click();
+                }}
                 style={{
                   flex: 1,
                   display: "flex",
@@ -5232,7 +5700,7 @@ export default function AdesResultCalculatorPage() {
                   cursor: "pointer"
                 }}
               >
-                <FileUp size={12} /> {heldbackList.length > 0 ? "Replace / Upload Files" : "Upload Heldback"}
+                <FileUp size={12} /> {heldbackList.length > 0 ? "Replace with New File" : "Upload Heldback"}
               </button>
 
               <button 
@@ -5261,22 +5729,23 @@ export default function AdesResultCalculatorPage() {
                 <button 
                   type="button"
                   onClick={handleClearHeldbackData}
-                  title="Clear heldback data and restore student results"
+                  title="Remove uploaded heldback file and recalculate"
                   style={{
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
+                    gap: "3px",
                     padding: "5px 8px",
                     fontSize: "11px",
                     background: "transparent",
-                    color: "#c026d3",
-                    border: "1px solid #c026d3",
+                    color: "#ef4444",
+                    border: "1px solid rgba(239, 68, 68, 0.4)",
                     borderRadius: "4px",
                     fontWeight: 600,
                     cursor: "pointer"
                   }}
                 >
-                  Clear
+                  <Trash2 size={11} /> Remove
                 </button>
               )}
             </div>
@@ -5893,15 +6362,29 @@ export default function AdesResultCalculatorPage() {
                                 </span>
                               </td>
                               <td style={{ padding: "10px 12px", textAlign: "center" }}>
-                                {st.isHeldback ? (
-                                  <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", background: "rgba(192, 38, 211, 0.15)", color: "#c026d3", padding: "3px 8px", borderRadius: "10px", fontWeight: 700, fontSize: "11.5px" }} title={st.heldbackReason || "Heldback at term-level"}>
-                                    <Lock size={12} /> Held (Heldback)
-                                  </span>
-                                ) : st.isHeld ? (
-                                  <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", background: "rgba(147, 51, 234, 0.15)", color: "#7e22ce", padding: "3px 8px", borderRadius: "10px", fontWeight: 700, fontSize: "11.5px" }}>
-                                    <AlertTriangle size={12} /> Held ({st.heldCourses} {st.heldCourses === 1 ? "Paper" : "Papers"} Missing)
-                                  </span>
-                                ) : st.isRescuedSemester ? (
+                                  {st.isHeldback ? (
+                                    st.isHeld ? (
+                                      <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", background: "rgba(239, 68, 68, 0.12)", color: "#ef4444", padding: "3px 8px", borderRadius: "10px", fontWeight: 700, fontSize: "11.5px" }} title={`Held due to missing component(s): ${st.missingDetailStr || "Incomplete"} | Reason: ${st.heldbackReason || "Heldback"}`}>
+                                        <XCircle size={12} /> Fail <span style={{ fontSize: "10px", color: "#e11d48", fontWeight: 700 }}>(Held - Missing{st.missingComponents && st.missingComponents.length > 0 ? `: ${st.missingComponents.join(", ")}` : ""})</span> <span style={{ fontSize: "10px", color: "#a855f7", fontWeight: 700 }}>(Heldback)</span>
+                                      </span>
+                                    ) : st.isRescuedSemester ? (
+                                      <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", background: "rgba(245, 158, 11, 0.15)", color: "#d97706", padding: "3px 8px", borderRadius: "10px", fontWeight: 700, fontSize: "11.5px" }} title={`Rescued by moderation | Heldback: ${st.heldbackReason || "Heldback"}`}>
+                                        <Sparkles size={12} /> Pass (Rescued) <span style={{ fontSize: "10px", color: "#a855f7", fontWeight: 700 }}>(Heldback)</span>
+                                      </span>
+                                    ) : st.finalSemesterPass ? (
+                                      <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", background: "rgba(16, 185, 129, 0.15)", color: "#10b981", padding: "3px 8px", borderRadius: "10px", fontWeight: 700, fontSize: "11.5px" }} title={`Heldback: ${st.heldbackReason || "Heldback"}`}>
+                                        <CheckCircle2 size={12} /> Pass <span style={{ fontSize: "10px", color: "#a855f7", fontWeight: 700 }}>(Heldback)</span>
+                                      </span>
+                                    ) : (
+                                      <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", background: "rgba(239, 68, 68, 0.12)", color: "#ef4444", padding: "3px 8px", borderRadius: "10px", fontWeight: 700, fontSize: "11.5px" }} title={`Heldback: ${st.heldbackReason || "Heldback"}`}>
+                                        <XCircle size={12} /> Fail ({st.finalFailedCourses} Failed) <span style={{ fontSize: "10px", color: "#a855f7", fontWeight: 700 }}>(Heldback)</span>
+                                      </span>
+                                    )
+                                  ) : st.isHeld ? (
+                                    <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", background: "rgba(239, 68, 68, 0.12)", color: "#ef4444", padding: "3px 8px", borderRadius: "10px", fontWeight: 700, fontSize: "11.5px" }} title={`Failed due to missing component(s): ${st.missingDetailStr || "Marks Incomplete"}`}>
+                                      <XCircle size={12} /> Fail <span style={{ fontSize: "10px", color: "#e11d48", fontWeight: 700 }}>(Held - Missing{st.missingComponents && st.missingComponents.length > 0 ? `: ${st.missingComponents.join(", ")}` : ""})</span>
+                                    </span>
+                                  ) : st.isRescuedSemester ? (
                                   <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", background: "rgba(245, 158, 11, 0.15)", color: "#d97706", padding: "3px 8px", borderRadius: "10px", fontWeight: 700, fontSize: "11.5px" }}>
                                     <Sparkles size={12} /> Pass (Rescued)
                                   </span>
@@ -5948,11 +6431,7 @@ export default function AdesResultCalculatorPage() {
                                             <td style={{ padding: "6px 10px", fontWeight: 600 }}>{c.courseCode}</td>
                                             <td style={{ padding: "6px 10px" }}>{c.courseName}</td>
                                             <td style={{ padding: "6px 10px", textAlign: "center" }}>
-                                              {c.isHeldback ? (
-                                                <span style={{ color: "#c026d3", fontWeight: 700, background: "rgba(192, 38, 211, 0.12)", padding: "1px 6px", borderRadius: "4px" }}>
-                                                  Held
-                                                </span>
-                                              ) : c.isHeld ? (
+                                              {c.isHeld ? (
                                                 <span style={{ color: "#7e22ce", fontWeight: 700, background: "rgba(147, 51, 234, 0.12)", padding: "1px 6px", borderRadius: "4px" }}>
                                                   Held
                                                 </span>
@@ -5965,22 +6444,18 @@ export default function AdesResultCalculatorPage() {
                                               ) : "-"}
                                             </td>
                                             <td style={{ padding: "6px 10px", textAlign: "center" }}>
-                                              {c.isHeldback ? (
-                                                <span style={{ color: "#c026d3", fontWeight: 700, background: "rgba(192, 38, 211, 0.12)", padding: "1px 6px", borderRadius: "4px" }}>
-                                                  Held
-                                                </span>
-                                              ) : c.isHeld ? (
-                                                <span style={{ color: "#7e22ce", fontWeight: 700, background: "rgba(147, 51, 234, 0.12)", padding: "1px 6px", borderRadius: "4px" }}>
-                                                  Held
+                                              {c.isHeld ? (
+                                                <span style={{ color: "#e11d48", fontWeight: 700, background: "rgba(239, 68, 68, 0.12)", padding: "1px 6px", borderRadius: "4px", fontSize: "10.5px" }} title={`Missing component(s): ${c.missingComponents?.join(", ") || "Component"}`}>
+                                                  Held (Missing{c.missingComponents?.length ? `: ${c.missingComponents.join(", ")}` : ""})
                                                 </span>
                                               ) : c.courseOverall !== null ? (
                                                 `${c.courseOverall} / ${c.overallMin ?? "-"}`
                                               ) : "-"}
                                             </td>
-                                            <td style={{ padding: "6px 10px", textAlign: "center", fontWeight: 600, color: c.isHeldback ? "#c026d3" : c.isHeld ? "#7e22ce" : c.esePass === "Pass" ? "#10b981" : "#ef4444" }}>
+                                            <td style={{ padding: "6px 10px", textAlign: "center", fontWeight: 600, color: c.esePass === "Pass" ? "#10b981" : c.isHeld ? "#e11d48" : "#ef4444" }}>
                                               {c.esePass || "-"}
                                             </td>
-                                            <td style={{ padding: "6px 10px", textAlign: "center", fontWeight: 600, color: c.isHeldback ? "#c026d3" : c.isHeld ? "#7e22ce" : c.overallPass === "Pass" ? "#10b981" : "#ef4444" }}>
+                                            <td style={{ padding: "6px 10px", textAlign: "center", fontWeight: 600, color: c.overallPass === "Pass" ? "#10b981" : c.isHeld ? "#e11d48" : "#ef4444" }}>
                                               {c.overallPass || "-"}
                                             </td>
                                             <td style={{ padding: "6px 10px", textAlign: "center" }}>
@@ -5991,13 +6466,39 @@ export default function AdesResultCalculatorPage() {
                                               )}
                                             </td>
                                             <td style={{ padding: "6px 10px", textAlign: "center" }}>
-                                              {c.isHeldback ? (
-                                                <span style={{ color: "#c026d3", fontWeight: 700, background: "rgba(192, 38, 211, 0.15)", padding: "2px 6px", borderRadius: "4px", display: "inline-flex", alignItems: "center", gap: "3px" }} title={c.heldbackReason || "Heldback at term-level"}>
-                                                  <Lock size={11} /> Held (Heldback)
+                                              {c.isHeldback && c.isHeld ? (
+                                                <span style={{ display: "inline-flex", flexDirection: "column", alignItems: "center", gap: "2px" }}>
+                                                  <span style={{ color: "#ef4444", fontWeight: 700, fontSize: "11px", background: "rgba(239, 68, 68, 0.12)", padding: "1px 6px", borderRadius: "4px" }} title={`Course Failed: Missing component(s) ${c.missingComponents?.join(", ") || "Component"} | Reason: ${c.heldbackReason || "Heldback"}`}>
+                                                    Fail <span style={{ color: "#e11d48", fontWeight: 700 }}>(Held - Missing{c.missingComponents?.length ? `: ${c.missingComponents.join(", ")}` : ""})</span>
+                                                  </span>
+                                                  <span style={{ color: "#a855f7", fontWeight: 700, fontSize: "10px" }} title={c.heldbackReason || "Heldback record"}>
+                                                    (Heldback)
+                                                  </span>
+                                                </span>
+                                              ) : c.isHeldback ? (
+                                                <span style={{ display: "inline-flex", flexDirection: "column", alignItems: "center", gap: "2px" }}>
+                                                  {c.rawPass ? (
+                                                    <span style={{ color: "#10b981", fontWeight: 600, fontSize: "11px", background: "rgba(16, 185, 129, 0.12)", padding: "1px 6px", borderRadius: "4px" }} title="Pass without moderation | Heldback">
+                                                      Pass <span style={{ color: "#a855f7", fontWeight: 700 }}>(Heldback)</span>
+                                                    </span>
+                                                  ) : c.isModeratedPass ? (
+                                                    <>
+                                                      <span style={{ color: "#ef4444", fontSize: "10px", fontWeight: 500 }} title="Failed without moderation">
+                                                        Raw: Fail (No Mod)
+                                                      </span>
+                                                      <span style={{ color: "#d97706", fontWeight: 700, fontSize: "11px", background: "rgba(245, 158, 11, 0.15)", padding: "1px 6px", borderRadius: "4px" }} title={`Pass with +${c.modMarks} moderation marks | Heldback`}>
+                                                        Pass (Mod +{c.modMarks}) <span style={{ color: "#a855f7", fontWeight: 700 }}>(Heldback)</span>
+                                                      </span>
+                                                    </>
+                                                  ) : (
+                                                    <span style={{ color: "#ef4444", fontWeight: 600, fontSize: "11px", background: "rgba(239, 68, 68, 0.12)", padding: "1px 6px", borderRadius: "4px" }} title="Failed both raw and with moderation | Heldback">
+                                                      Fail <span style={{ color: "#a855f7", fontWeight: 700 }}>(Heldback)</span>
+                                                    </span>
+                                                  )}
                                                 </span>
                                               ) : c.isHeld ? (
-                                                <span style={{ color: "#7e22ce", fontWeight: 700, background: "rgba(147, 51, 234, 0.15)", padding: "2px 6px", borderRadius: "4px", display: "inline-flex", alignItems: "center", gap: "3px" }} title={`Missing: ${c.missingComponents && c.missingComponents.length > 0 ? c.missingComponents.join(", ") : "Required Component"}`}>
-                                                  <AlertTriangle size={11} /> Held (Missing {c.missingComponents && c.missingComponents.length > 0 ? c.missingComponents.join(", ") : "Component"})
+                                                <span style={{ color: "#ef4444", fontWeight: 700, background: "rgba(239, 68, 68, 0.12)", padding: "2px 6px", borderRadius: "4px", display: "inline-flex", alignItems: "center", gap: "3px", fontSize: "11px" }} title={`Course Failed: Missing component(s) ${c.missingComponents?.join(", ") || "Component"}`}>
+                                                  <XCircle size={11} /> Fail <span style={{ color: "#e11d48", fontWeight: 700 }}>(Held - Missing{c.missingComponents?.length ? `: ${c.missingComponents.join(", ")}` : ""})</span>
                                                 </span>
                                               ) : c.isMalpractice ? (
                                                 <span style={{ color: "#b45309", fontWeight: 700, background: "rgba(245, 158, 11, 0.15)", padding: "2px 6px", borderRadius: "4px", display: "inline-flex", alignItems: "center", gap: "3px" }} title={`Status: ${c.malpracticeStatus || "EHB"}${c.malpracticeRemarks ? ` | ${c.malpracticeRemarks}` : ""}${c.malpracticeDate ? ` | ${c.malpracticeDate}` : ""}`}>
@@ -7135,6 +7636,15 @@ export default function AdesResultCalculatorPage() {
                           Not In Dataset ({comparisonKPIs.notInDataset})
                         </button>
                       )}
+                      {comparisonKPIs.heldbackCount > 0 && (
+                        <button 
+                          type="button"
+                          onClick={() => { setComparisonFilterStatus("HELDBACK"); setComparisonPage(0); }}
+                          style={{ padding: "3px 8px", fontSize: "11px", fontWeight: 600, border: "none", borderRadius: "4px", cursor: "pointer", background: comparisonFilterStatus === "HELDBACK" ? "#7c3aed" : "transparent", color: comparisonFilterStatus === "HELDBACK" ? "white" : "var(--muted)" }}
+                        >
+                          🔒 Heldback ({comparisonKPIs.heldbackCount})
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -7197,9 +7707,27 @@ export default function AdesResultCalculatorPage() {
                                         <span style={{ fontSize: "10.5px", padding: "2px 6px", borderRadius: "4px", background: "rgba(148, 163, 184, 0.15)", color: "#64748b", fontWeight: 600 }}>
                                           Not Loaded
                                         </span>
-                                      ) : rec.calcResult === "Pass" ? (
+                                      ) : rec.calcIsHeldback ? (
+                                        rec.calcResult.startsWith("Pass") ? (
+                                          <span style={{ fontSize: "10.5px", padding: "2px 6px", borderRadius: "4px", background: "rgba(16, 185, 129, 0.15)", color: "#10b981", fontWeight: 600 }}>
+                                            PASS <span style={{ fontSize: "9.5px", color: "#a855f7", fontWeight: 700 }}>(Heldback)</span>
+                                          </span>
+                                        ) : (rec.calcIsHeld || !rec.calcHeldbackHasMarks || rec.calcResult.includes("Held - Missing")) ? (
+                                          <span style={{ fontSize: "10.5px", padding: "2px 6px", borderRadius: "4px", background: "rgba(239, 68, 68, 0.15)", color: "#ef4444", fontWeight: 600 }}>
+                                            FAIL <span style={{ fontSize: "9.5px", color: "#e11d48", fontWeight: 600 }}>(Held - Missing)</span> <span style={{ fontSize: "9.5px", color: "#a855f7", fontWeight: 700 }}>(Heldback)</span>
+                                          </span>
+                                        ) : (
+                                          <span style={{ fontSize: "10.5px", padding: "2px 6px", borderRadius: "4px", background: "rgba(239, 68, 68, 0.15)", color: "#ef4444", fontWeight: 600 }}>
+                                            FAIL <span style={{ fontSize: "9.5px", color: "#a855f7", fontWeight: 700 }}>(Heldback)</span>
+                                          </span>
+                                        )
+                                      ) : rec.calcResult.startsWith("Pass") || rec.calcResult === "Pass" ? (
                                         <span style={{ fontSize: "10.5px", padding: "2px 6px", borderRadius: "4px", background: "rgba(16, 185, 129, 0.15)", color: "#10b981", fontWeight: 600 }}>
                                           PASS {rec.calcIsRescued ? "(Mod)" : ""}
+                                        </span>
+                                      ) : (rec.calcIsHeld || rec.calcResult.includes("Held - Missing") || rec.calcResult === "Held (Missing Component)") ? (
+                                        <span style={{ fontSize: "10.5px", padding: "2px 6px", borderRadius: "4px", background: "rgba(239, 68, 68, 0.15)", color: "#ef4444", fontWeight: 600 }}>
+                                          FAIL <span style={{ fontSize: "9.5px", color: "#e11d48", fontWeight: 600 }}>(Held - Missing)</span>
                                         </span>
                                       ) : rec.calcResult === "Held" || rec.calcResult === "Heldback" ? (
                                         <span style={{ fontSize: "10.5px", padding: "2px 6px", borderRadius: "4px", background: "rgba(192, 38, 211, 0.15)", color: "#c026d3", fontWeight: 600 }}>
@@ -7214,17 +7742,25 @@ export default function AdesResultCalculatorPage() {
 
                                     {/* Published Result */}
                                     <td style={{ padding: "7px 10px", textAlign: "center" }}>
-                                      {rec.pubResultStd === "Pass" ? (
+                                      {rec.pubExactResult?.startsWith("Pass") ? (
                                         <span style={{ fontSize: "10.5px", padding: "2px 6px", borderRadius: "4px", background: "rgba(16, 185, 129, 0.15)", color: "#10b981", fontWeight: 600 }}>
-                                          PASS
+                                          PASS {rec.isPubHeldback && <span style={{ fontSize: "9.5px", color: "#a855f7", fontWeight: 700 }}>(Heldback)</span>}
+                                        </span>
+                                      ) : rec.pubExactResult?.includes("Held - Missing") ? (
+                                        <span style={{ fontSize: "10.5px", padding: "2px 6px", borderRadius: "4px", background: "rgba(239, 68, 68, 0.15)", color: "#ef4444", fontWeight: 600 }}>
+                                          FAIL <span style={{ fontSize: "9.5px", color: "#e11d48", fontWeight: 600 }}>(Held - Missing)</span> {rec.isPubHeldback && <span style={{ fontSize: "9.5px", color: "#a855f7", fontWeight: 700 }}>(Heldback)</span>}
+                                        </span>
+                                      ) : rec.pubExactResult?.startsWith("Fail") || (!rec.isPubHeldback && rec.pubResultStd === "Fail") ? (
+                                        <span style={{ fontSize: "10.5px", padding: "2px 6px", borderRadius: "4px", background: "rgba(239, 68, 68, 0.15)", color: "#ef4444", fontWeight: 600 }}>
+                                          FAIL {rec.isPubHeldback && <span style={{ fontSize: "9.5px", color: "#a855f7", fontWeight: 700 }}>(Heldback)</span>}
                                         </span>
                                       ) : rec.pubResultStd === "Held" || rec.pubResultStd === "Heldback" ? (
                                         <span style={{ fontSize: "10.5px", padding: "2px 6px", borderRadius: "4px", background: "rgba(192, 38, 211, 0.15)", color: "#c026d3", fontWeight: 600 }}>
-                                          {rec.pubResultStd.toUpperCase()}
+                                          {rec.pubResultStd.toUpperCase()} {rec.isPubHeldback && rec.pubResultStd !== "Heldback" && <span style={{ fontSize: "9.5px", color: "#a855f7", fontWeight: 700 }}>(Heldback)</span>}
                                         </span>
                                       ) : (
                                         <span style={{ fontSize: "10.5px", padding: "2px 6px", borderRadius: "4px", background: "rgba(239, 68, 68, 0.15)", color: "#ef4444", fontWeight: 600 }}>
-                                          FAIL
+                                          {String(rec.pubExactResult || rec.pubResultStd || "FAIL").toUpperCase()}
                                         </span>
                                       )}
                                     </td>
@@ -7678,7 +8214,44 @@ export default function AdesResultCalculatorPage() {
                               if (isCoursePass) {
                                 return (
                                   <td key={col} style={{ padding: "5px 8px", borderRight: "1px solid var(--line)", textAlign: "center" }}>
-                                    {isHeldback ? (
+                                     {isHeldback && !isHeld ? (
+                                      // Heldback but marks are present — show both raw & moderated result
+                                      <span style={{ display: "inline-flex", flexDirection: "column", alignItems: "center", gap: "3px" }}>
+                                        {/* Raw result (no moderation) */}
+                                        <span
+                                          style={{
+                                            display: "inline-flex", alignItems: "center", gap: "3px",
+                                            background: row._heldbackRawPass ? "rgba(16,185,129,0.12)" : "rgba(239,68,68,0.12)",
+                                            color: row._heldbackRawPass ? "#10b981" : "#ef4444",
+                                            padding: "2px 6px", borderRadius: "4px", fontWeight: 600, fontSize: "11px",
+                                            border: "1px solid rgba(192,38,211,0.3)"
+                                          }}
+                                          title={`Without moderation | Heldback: ${row._heldbackReason || "Heldback at term-level"}`}
+                                        >
+                                          {row._heldbackRawPass
+                                            ? <><CheckCircle2 size={10} /> Pass (No Mod)</>
+                                            : <><XCircle size={10} /> Fail (No Mod)</>
+                                          }
+                                        </span>
+                                        {/* Moderated result */}
+                                        <span
+                                          style={{
+                                            display: "inline-flex", alignItems: "center", gap: "3px",
+                                            background: row._heldbackModPass ? "rgba(16,185,129,0.2)" : "rgba(239,68,68,0.18)",
+                                            color: row._heldbackModPass ? "#059669" : "#dc2626",
+                                            padding: "2px 6px", borderRadius: "4px", fontWeight: 700, fontSize: "11px",
+                                            border: "1px solid rgba(192,38,211,0.4)"
+                                          }}
+                                          title={`With moderation (+${row._heldbackModMarks || 0}) | Heldback: ${row._heldbackReason || "Heldback at term-level"}`}
+                                        >
+                                          <Lock size={10} />
+                                          {row._heldbackModPass
+                                            ? `Pass +${row._heldbackModMarks || 0} (Heldback)`
+                                            : "Fail (Heldback)"
+                                          }
+                                        </span>
+                                      </span>
+                                    ) : isHeldback ? (
                                       <span 
                                         style={{ display: "inline-flex", alignItems: "center", gap: "3px", background: "rgba(192, 38, 211, 0.2)", color: "#c026d3", padding: "2px 6px", borderRadius: "4px", fontWeight: 700 }} 
                                         title={`Heldback: ${row._heldbackReason || "APC Within Condonable Limit"}`}
@@ -7849,6 +8422,29 @@ export default function AdesResultCalculatorPage() {
             {/* Modal Body */}
             <div style={{ padding: "20px", overflowY: "auto", display: "flex", flexDirection: "column", gap: "16px", fontSize: "13px", lineHeight: "1.5" }}>
               
+              <div style={{ background: "rgba(16, 185, 129, 0.08)", border: "1px solid rgba(16, 185, 129, 0.25)", borderRadius: "8px", padding: "12px 14px" }}>
+                <h4 style={{ margin: "0 0 8px", fontSize: "14px", color: "#10b981", display: "flex", alignItems: "center", gap: "6px" }}>
+                  <TrendingUp size={16} /> ADES Result Calculation Lifecycle &amp; Sequence of Events
+                </h4>
+                <ol style={{ margin: 0, paddingLeft: "18px", color: "var(--ink)", display: "flex", flexDirection: "column", gap: "6px" }}>
+                  <li>
+                    <strong>Step 1: Course &amp; Student Semester Result Calculation (Raw):</strong> Results are evaluated based on available assessment conditions (30% ESE threshold, 35% overall threshold, absentees, malpractices, held/missing components, and heldback entries) <em>without moderation</em>.
+                  </li>
+                  <li>
+                    <strong>Step 2: Pass Simulation Generation (+0 to +10):</strong> Based on raw conditions from Step 1, what-if pass simulations across 0 to +10 moderation marks are modeled course-wise and institution-wide to project pass percentage improvements.
+                  </li>
+                  <li>
+                    <strong>Step 3: University Decision:</strong> Examination authorities review the Pass Simulation and decide what moderation marks policy/limit to approve.
+                  </li>
+                  <li>
+                    <strong>Step 4: Approved Moderation Application:</strong> The approved moderation rule is entered into the Moderation Matrix and applied to eligible students to finalize moderated semester results, SGPA, and rescued status.
+                  </li>
+                  <li>
+                    <strong>Step 5: Reconciliation &amp; Audit:</strong> Results are reconciled against university published gazettes to confirm exact agreement and ordinance concordance.
+                  </li>
+                </ol>
+              </div>
+
               <div>
                 <h4 style={{ margin: "0 0 6px", fontSize: "14px", color: "var(--accent)" }}>1. Student-Course Level Grouping</h4>
                 <p style={{ margin: 0, color: "var(--muted)" }}>
