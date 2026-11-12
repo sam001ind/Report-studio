@@ -29,42 +29,9 @@ import {
   ChevronDown
 } from 'lucide-react';
 import { readSpreadsheetAsAoa, cleanTimeText, normalizeKeyText, cleanDisplayField } from '../utils/excelParser';
+import { DEFAULT_COLLEGE_EMAILS } from '../utils/venueEmailHelpers';
 
-// Official Kannur University Default College Email Directory
-export const DEFAULT_COLLEGE_EMAILS = [
-  // Affiliated Colleges
-  { code: '200', name: 'Govt. College Mananthavady', email: 'college@example.edu' },
-  { code: '201', name: 'Govt. Brennen College, Thalassery', email: 'college@example.edu' },
-  { code: '205', name: 'Govt. College Kasaragod', email: 'college@example.edu' },
-  { code: '207', name: "K.M.M. Govt. Women's College, Kannur", email: 'college@example.edu' },
-  { code: '209', name: 'Payyannur College, Payyannur', email: 'college@example.edu' },
-  { code: '211', name: 'Sir Syed College, Taliparamba', email: 'college@example.edu' },
-  { code: '212', name: 'Sree Narayana College, Kannur', email: 'college@example.edu' },
-  { code: '214', name: 'Nirmalagiri College, Kuthuparamba', email: 'college@example.edu' },
-  { code: '215', name: 'Mahatma Gandhi College, Iritty', email: 'college@example.edu' },
-  { code: '216', name: 'N.A.M. College, Kallikandy', email: 'college@example.edu' },
-  { code: '241', name: 'Nehru Arts and Science College, Kanhangad', email: 'college@example.edu' },
-  { code: '251', name: 'St. Pius X College, Rajapuram', email: 'college@example.edu' },
-  { code: '265', name: 'SES College, Sreekandapuram', email: 'college@example.edu' },
-  { code: '266', name: 'Wadihuda Institute of Research and Advanced Studies', email: 'college@example.edu' },
-
-  // University Teaching Departments & Campuses
-  { code: '435', name: 'Department of Anthropology', email: 'college@example.edu' },
-  { code: '432', name: 'School of Behavioural Sciences, Mangattuparamba', email: 'college@example.edu' },
-  { code: '434', name: 'Department of Commerce and Business Studies', email: 'college@example.edu' },
-  { code: '430', name: 'Department of Information Technology, Mangattuparamba', email: 'college@example.edu' },
-  { code: '433', name: 'Department of Physics, Swami Anandatheertha Campus', email: 'college@example.edu' },
-  { code: '431', name: 'School of Physical Education and Sport Sciences', email: 'college@example.edu' },
-  { code: '131', name: 'Department of Economics', email: 'college@example.edu' },
-  { code: '125', name: 'Department of Geography', email: 'college@example.edu' },
-  { code: '133', name: 'Department of Management Studies', email: 'college@example.edu' },
-  { code: '128', name: 'Department of Environmental Studies', email: 'college@example.edu' },
-  { code: '124', name: 'Department of History', email: 'college@example.edu' },
-  { code: '130', name: 'Department of Studies in English', email: 'college@example.edu' },
-  { code: '129', name: 'Department of Mathematical Sciences', email: 'college@example.edu' },
-  { code: '132', name: 'IT Education Centre', email: 'college@example.edu' },
-  { code: '127', name: 'Department of Music', email: 'college@example.edu' }
-];
+export { DEFAULT_COLLEGE_EMAILS };
 
 // Sample Dataset for instant demonstration
 export const SAMPLE_EXAM_SCHEDULE_ROWS = [
