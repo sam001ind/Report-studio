@@ -1,7 +1,13 @@
 import { useState, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { readSpreadsheetFile } from '../utils/excelParser';
-import { consolidateSchedulerRows, countSlotConflicts, matchesTwoTierRule, scheduleTimetableSlots } from '../utils/schedulerHelpers';
+import {
+  checkGroupDayFeasibility,
+  consolidateSchedulerRows,
+  countSlotConflicts,
+  matchesTwoTierRule,
+  scheduleTimetableSlots
+} from '../utils/schedulerHelpers';
 
 const EMPTY_STATS = { rawRows: 0, students: 0, papers: 0 };
 
@@ -15,6 +21,7 @@ const SchedulerPage = () => {
   const [finalSlots, setFinalSlots] = useState([]);
   const [slotDetails, setSlotDetails] = useState([]);
   const [rulesDirty, setRulesDirty] = useState(false);
+  const [feasibilityByRule, setFeasibilityByRule] = useState({});
   const [paperMap, setPaperMap] = useState(new Map());
   const [enrollmentMapState, setEnrollmentMapState] = useState(new Map());
   const [hierarchicalMap, setHierarchicalMap] = useState(new Map());
@@ -63,6 +70,7 @@ const SchedulerPage = () => {
     setFinalSlots([]);
     setSlotDetails([]);
     setRulesDirty(false);
+    setFeasibilityByRule({});
   };
 
   const syncPackageMetadata = (packages) => {
@@ -148,9 +156,16 @@ const SchedulerPage = () => {
   const addRule = () => {
     setRules(prev => [
       ...prev,
-      { id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, type: 'pool', mainGroup: '', subGroups: [] }
+      { id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, type: 'pool', mainGroup: '', subGroups: [], targetDays: 2 }
     ]);
     if (finalSlots.length > 0) setRulesDirty(true);
+  };
+
+  const runFeasibilityCheck = (rule, matchedPapers, targetDaysOverride) => {
+    const days = Math.max(1, Math.floor(Number(targetDaysOverride ?? rule.targetDays ?? 2) || 2));
+    const sig = `${stats.rawRows}_${rule.mainGroup}_${rule.subGroups.join(',')}_${days}`;
+    const result = checkGroupDayFeasibility(matchedPapers, enrollmentMapState, days);
+    setFeasibilityByRule(prev => ({ ...prev, [rule.id]: { sig, result } }));
   };
 
   const updateRule = (id, field, value) => {
@@ -544,6 +559,115 @@ const SchedulerPage = () => {
                     </button>
                   </div>
                 )}
+                {rule.mainGroup && matchedPaperCount > 0 && (() => {
+                  const targetDays = Math.max(1, Math.floor(Number(rule.targetDays ?? 2) || 2));
+                  const currentSig = `${stats.rawRows}_${rule.mainGroup}_${rule.subGroups.join(',')}_${targetDays}`;
+                  const savedCheck = feasibilityByRule[rule.id];
+                  const activeCheck = savedCheck && savedCheck.sig === currentSig ? savedCheck.result : null;
+
+                  return (
+                    <div style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px dashed var(--line)' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: '11px', color: 'var(--muted)', fontWeight: 600 }}>Can conduct in</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={20}
+                          value={rule.targetDays ?? 2}
+                          onChange={(e) => {
+                            const val = Math.max(1, Math.min(20, Number(e.target.value) || 2));
+                            updateRule(rule.id, 'targetDays', val);
+                            if (savedCheck) runFeasibilityCheck(rule, matchedPapers, val);
+                          }}
+                          style={{ width: '48px', padding: '3px 6px', fontSize: '12px', fontWeight: 700, borderRadius: '4px', border: '1px solid var(--line)', textAlign: 'center' }}
+                        />
+                        <span style={{ fontSize: '11px', color: 'var(--muted)', fontWeight: 600 }}>days?</span>
+                        <button
+                          type="button"
+                          onClick={() => runFeasibilityCheck(rule, matchedPapers, targetDays)}
+                          style={{
+                            marginLeft: 'auto',
+                            padding: '4px 10px',
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            borderRadius: '6px',
+                            border: '1px solid var(--accent)',
+                            background: 'white',
+                            color: 'var(--accent)',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          Check Days Feasibility
+                        </button>
+                      </div>
+
+                      {activeCheck && (
+                        <div style={{
+                          marginTop: '8px',
+                          padding: '8px 10px',
+                          borderRadius: '6px',
+                          fontSize: '11px',
+                          background: activeCheck.canFitTarget ? '#ecfdf5' : '#fef2f2',
+                          border: `1px solid ${activeCheck.canFitTarget ? '#6ee7b7' : '#fecaca'}`,
+                          color: activeCheck.canFitTarget ? '#065f46' : '#991b1b'
+                        }}>
+                          <div style={{ fontWeight: 700 }}>
+                            {activeCheck.canFitTarget
+                              ? `✓ Yes — ${rule.mainGroup} (${activeCheck.paperCount} papers) fits in ${activeCheck.minDays} conflict-free day${activeCheck.minDays === 1 ? '' : 's'}!`
+                              : `✕ No — ${rule.mainGroup} needs at least ${activeCheck.minDays} conflict-free days (cannot fit in ${activeCheck.targetDays}).`}
+                          </div>
+                          <div style={{ marginTop: '4px', display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                            {activeCheck.dayBuckets.map((bucket, dIdx) => (
+                              <span
+                                key={dIdx}
+                                title={bucket.join(', ')}
+                                style={{
+                                  padding: '2px 6px',
+                                  borderRadius: '4px',
+                                  background: 'white',
+                                  border: '1px solid rgba(0,0,0,0.1)',
+                                  fontFamily: 'monospace',
+                                  fontSize: '10px'
+                                }}
+                              >
+                                Day {dIdx + 1}: {bucket.length} paper{bucket.length === 1 ? '' : 's'}
+                              </span>
+                            ))}
+                          </div>
+                          {!activeCheck.canFitTarget && activeCheck.blockingCycle && (
+                            <div style={{ marginTop: '6px', fontSize: '10.5px' }}>
+                              Blocking overlap loop: <code style={{ fontFamily: 'monospace' }}>{activeCheck.blockingCycle.join(' ↔ ')}</code>
+                            </div>
+                          )}
+                          {!activeCheck.canFitTarget && activeCheck.sampleConflicts.length > 0 && (
+                            <div style={{ marginTop: '4px', fontSize: '10.5px' }}>
+                              Sample conflict: {activeCheck.sampleConflicts[0].a} &amp; {activeCheck.sampleConflicts[0].b} share {creatorMode === 'group' ? 'group' : 'PRN'} <strong>{activeCheck.sampleConflicts[0].entity}</strong>
+                            </div>
+                          )}
+                          {activeCheck.canFitTarget && rule.type !== 'pool' && (
+                            <button
+                              type="button"
+                              onClick={() => updateRule(rule.id, 'type', 'pool')}
+                              style={{
+                                marginTop: '6px',
+                                padding: '4px 8px',
+                                fontSize: '11px',
+                                fontWeight: 700,
+                                borderRadius: '4px',
+                                border: '1px solid #059669',
+                                background: '#d1fae5',
+                                color: '#065f46',
+                                cursor: 'pointer'
+                              }}
+                            >
+                              Switch to Parallel Pool ({activeCheck.minDays} Conflict-Free Day{activeCheck.minDays === 1 ? '' : 's'})
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             </div>
             );

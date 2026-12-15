@@ -181,6 +181,256 @@ export const countSlotConflicts = (slotPapers, enrollmentMap) => {
 };
 
 /**
+ * Builds paper-to-paper conflict adjacency map and collects sample shared entities.
+ */
+export const buildConflictAdjacency = (papers, enrollmentMap, maxSampleConflicts = 5) => {
+  const adj = new Map();
+  papers.forEach(p => adj.set(p, new Set()));
+  const sampleConflicts = [];
+  let conflictPairs = 0;
+
+  for (let i = 0; i < papers.length; i++) {
+    const pA = papers[i];
+    const setA = enrollmentMap?.get(pA);
+    if (!setA || setA.size === 0) continue;
+
+    for (let j = i + 1; j < papers.length; j++) {
+      const pB = papers[j];
+      const setB = enrollmentMap?.get(pB);
+      if (!setB || setB.size === 0) continue;
+
+      const [smaller, larger] = setA.size <= setB.size ? [setA, setB] : [setB, setA];
+      for (const entity of smaller) {
+        if (larger.has(entity)) {
+          adj.get(pA).add(pB);
+          adj.get(pB).add(pA);
+          conflictPairs++;
+          if (sampleConflicts.length < maxSampleConflicts) {
+            sampleConflicts.push({ a: pA, b: pB, entity });
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  return { adj, conflictPairs, sampleConflicts };
+};
+
+/**
+ * Exact BFS 2-coloring (bipartite check). Returns 2 buckets if feasible, or { blockingCycle } if not.
+ */
+const tryTwoColoring = (papers, adj) => {
+  const color = new Map(); // paper -> 0 | 1
+  const parent = new Map();
+
+  for (const start of papers) {
+    if (color.has(start)) continue;
+    color.set(start, 0);
+    parent.set(start, null);
+    const queue = [start];
+
+    for (let qIdx = 0; qIdx < queue.length; qIdx++) {
+      const u = queue[qIdx];
+      const uColor = color.get(u);
+      for (const v of adj.get(u) || []) {
+        if (!color.has(v)) {
+          color.set(v, 1 - uColor);
+          parent.set(v, u);
+          queue.push(v);
+        } else if (color.get(v) === uColor) {
+          // Extract odd cycle between u and v via LCA in BFS tree
+          const ancestorsU = [];
+          let cur = u;
+          while (cur !== null) {
+            ancestorsU.push(cur);
+            cur = parent.get(cur) ?? null;
+          }
+          const ancSetU = new Set(ancestorsU);
+          const pathV = [];
+          cur = v;
+          while (cur !== null && !ancSetU.has(cur)) {
+            pathV.push(cur);
+            cur = parent.get(cur) ?? null;
+          }
+          const lca = cur;
+          const pathU = [];
+          for (const node of ancestorsU) {
+            pathU.push(node);
+            if (node === lca) break;
+          }
+          const cycle = [...pathU.reverse(), ...pathV];
+          return { feasible: false, blockingCycle: cycle };
+        }
+      }
+    }
+  }
+
+  const day1 = [];
+  const day2 = [];
+  for (const p of papers) {
+    if (color.get(p) === 0) day1.push(p);
+    else day2.push(p);
+  }
+  const buckets = [day1, day2].filter(b => b.length > 0);
+  return { feasible: true, buckets };
+};
+
+/**
+ * DSATUR graph coloring: assigns conflict-free slots minimizing total days.
+ */
+const colorGraphDsatur = (papers, adj) => {
+  if (papers.length === 0) return [];
+  const colors = new Map();
+  const neighborColors = new Map(papers.map(p => [p, new Set()]));
+  const uncolored = new Set(papers);
+
+  while (uncolored.size > 0) {
+    // Pick uncolored vertex with highest saturation degree (tie-break by total degree)
+    let best = null;
+    let bestSat = -1;
+    let bestDeg = -1;
+    for (const p of uncolored) {
+      const sat = neighborColors.get(p).size;
+      const deg = (adj.get(p) || new Set()).size;
+      if (sat > bestSat || (sat === bestSat && deg > bestDeg)) {
+        best = p;
+        bestSat = sat;
+        bestDeg = deg;
+      }
+    }
+
+    const used = neighborColors.get(best);
+    let c = 0;
+    while (used.has(c)) c++;
+    colors.set(best, c);
+    uncolored.delete(best);
+
+    for (const nb of adj.get(best) || []) {
+      if (uncolored.has(nb)) {
+        neighborColors.get(nb).add(c);
+      }
+    }
+  }
+
+  const maxColor = Math.max(...colors.values());
+  const buckets = Array.from({ length: maxColor + 1 }, () => []);
+  for (const p of papers) {
+    buckets[colors.get(p)].push(p);
+  }
+  return buckets;
+};
+
+/**
+ * Bounded exact K-coloring check when targetDays >= 3 and DSATUR exceeds targetDays.
+ */
+const tryExactKColoring = (papers, adj, k, maxSteps = 30000) => {
+  if (k <= 0) return { feasible: false };
+  const ordered = [...papers].sort((a, b) => (adj.get(b)?.size || 0) - (adj.get(a)?.size || 0));
+  const color = new Map();
+  let steps = 0;
+
+  const backtrack = (idx, usedColors) => {
+    if (++steps > maxSteps) return false;
+    if (idx === ordered.length) return true;
+    const node = ordered[idx];
+    const neighbors = adj.get(node) || new Set();
+    const limit = Math.min(k, usedColors + 1);
+    for (let c = 0; c < limit; c++) {
+      let ok = true;
+      for (const nb of neighbors) {
+        if (color.get(nb) === c) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) {
+        color.set(node, c);
+        if (backtrack(idx + 1, Math.max(usedColors, c + 1))) return true;
+        color.delete(node);
+      }
+    }
+    return false;
+  };
+
+  if (!backtrack(0, 0)) return { feasible: false };
+  const buckets = Array.from({ length: k }, () => []);
+  for (const p of papers) {
+    buckets[color.get(p)].push(p);
+  }
+  return { feasible: true, buckets: buckets.filter(b => b.length > 0) };
+};
+
+/**
+ * Checks whether a subset of papers can be conducted in `targetDays` conflict-free days.
+ * Exact for 1 day (0 conflicts) and 2 days (BFS bipartite check), plus DSATUR / exact K-coloring for 3+.
+ */
+export const checkGroupDayFeasibility = (papers, enrollmentMap, targetDays = 2) => {
+  const safeTarget = Math.max(1, Math.floor(Number(targetDays) || 2));
+  if (!Array.isArray(papers) || papers.length === 0) {
+    return {
+      paperCount: 0,
+      conflictPairs: 0,
+      minDays: 0,
+      targetDays: safeTarget,
+      canFitTarget: true,
+      dayBuckets: [],
+      blockingCycle: null,
+      sampleConflicts: []
+    };
+  }
+
+  const { adj, conflictPairs, sampleConflicts } = buildConflictAdjacency(papers, enrollmentMap);
+
+  if (conflictPairs === 0) {
+    return {
+      paperCount: papers.length,
+      conflictPairs: 0,
+      minDays: 1,
+      targetDays: safeTarget,
+      canFitTarget: true,
+      dayBuckets: [[...papers]],
+      blockingCycle: null,
+      sampleConflicts
+    };
+  }
+
+  const twoColorRes = tryTwoColoring(papers, adj);
+  if (twoColorRes.feasible) {
+    return {
+      paperCount: papers.length,
+      conflictPairs,
+      minDays: twoColorRes.buckets.length,
+      targetDays: safeTarget,
+      canFitTarget: twoColorRes.buckets.length <= safeTarget,
+      dayBuckets: twoColorRes.buckets,
+      blockingCycle: null,
+      sampleConflicts
+    };
+  }
+
+  // Not 2-colorable -> requires >= 3 days
+  let bestBuckets = colorGraphDsatur(papers, adj);
+  if (safeTarget >= 3 && bestBuckets.length > safeTarget) {
+    const exactRes = tryExactKColoring(papers, adj, safeTarget);
+    if (exactRes.feasible) {
+      bestBuckets = exactRes.buckets;
+    }
+  }
+
+  return {
+    paperCount: papers.length,
+    conflictPairs,
+    minDays: bestBuckets.length,
+    targetDays: safeTarget,
+    canFitTarget: bestBuckets.length <= safeTarget,
+    dayBuckets: bestBuckets,
+    blockingCycle: twoColorRes.blockingCycle || null,
+    sampleConflicts
+  };
+};
+
+/**
  * Generates conflict-free examination slots from consolidated enrollment maps and rules.
  */
 export const scheduleTimetableSlots = ({ uniquePapers, enrollmentMap, rules }) => {
@@ -197,27 +447,18 @@ export const scheduleTimetableSlots = ({ uniquePapers, enrollmentMap, rules }) =
     }
   });
 
-  // PASS 2: ELECTIVE PARALLEL POOLS
+  // PASS 2: ELECTIVE PARALLEL POOLS (Optimal 2-coloring / DSATUR graph coloring)
   rules.filter(r => r.type === 'pool').forEach(rule => {
     if (!rule.mainGroup) return;
-    let poolCandidates = Array.from(remainingSet).filter(code => matchesTwoTierRule(code, rule));
-    while (poolCandidates.length > 0) {
-      const conflictVerifiedPool = [];
-      const nextCandidates = [];
-      poolCandidates.forEach(code => {
-        if (!hasPaperConflict(code, conflictVerifiedPool, enrollmentMap)) {
-          conflictVerifiedPool.push(code);
-          remainingSet.delete(code);
-        } else {
-          nextCandidates.push(code);
+    const poolCandidates = Array.from(remainingSet).filter(code => matchesTwoTierRule(code, rule));
+    if (poolCandidates.length > 0) {
+      const feasibility = checkGroupDayFeasibility(poolCandidates, enrollmentMap, 2);
+      feasibility.dayBuckets.forEach(bucket => {
+        if (bucket.length > 0) {
+          structuredSlots.push(bucket);
+          bucket.forEach(c => remainingSet.delete(c));
         }
       });
-      if (conflictVerifiedPool.length > 0) {
-        structuredSlots.push(conflictVerifiedPool);
-      } else {
-        break;
-      }
-      poolCandidates = nextCandidates;
     }
   });
 
