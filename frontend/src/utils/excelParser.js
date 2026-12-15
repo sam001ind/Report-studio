@@ -20,6 +20,24 @@ const hasSpreadsheetExtension = (name) => {
 };
 
 /**
+ * Safely determines if an uploaded File or Blob represents a ZIP archive.
+ */
+const isZipFileInput = (file) => {
+  if (!file) return false;
+  const name = String(file.name || "").toLowerCase();
+  const type = String(file.type || "").toLowerCase();
+  return name.endsWith(".zip") || type === "application/zip" || type === "application/x-zip-compressed";
+};
+
+/**
+ * Loads a ZIP archive reliably from either a File/Blob or binary buffer.
+ */
+const loadZipArchive = async (file) => {
+  const input = typeof file?.arrayBuffer === "function" ? await file.arrayBuffer() : file;
+  return JSZip.loadAsync(input);
+};
+
+/**
  * Strips 1899 / 1900 date and GMT timezone artifacts from time strings.
  * Excel stores time-only values with base epoch Dec 30, 1899, which SheetJS
  * converts to e.g. "Sat Dec 30 1899 13:30:00 GMT+0521 (India Standard Time)".
@@ -154,11 +172,11 @@ export const readSpreadsheetFile = async (file) => {
   let allRows = [];
   let detectedCols = [];
 
-  const isZip = file.name.toLowerCase().endsWith(".zip") || file.type === "application/zip" || file.type === "application/x-zip-compressed";
+  const isZip = isZipFileInput(file);
 
   if (isZip) {
     try {
-      const zip = await JSZip.loadAsync(file);
+      const zip = await loadZipArchive(file);
       const allEntries = Object.keys(zip.files).filter(name => !isIgnoredZipEntry(name, zip.files[name]));
 
       // 1. Try files with spreadsheet extensions first
@@ -240,11 +258,11 @@ export const readSpreadsheetAsAoa = async (file) => {
   let combinedAoa = [];
   let headerRow = null;
 
-  const isZip = file.name.toLowerCase().endsWith(".zip") || file.type === "application/zip" || file.type === "application/x-zip-compressed";
+  const isZip = isZipFileInput(file);
 
   if (isZip) {
     try {
-      const zip = await JSZip.loadAsync(file);
+      const zip = await loadZipArchive(file);
       const allEntries = Object.keys(zip.files).filter(name => !isIgnoredZipEntry(name, zip.files[name]));
 
       let targetFiles = allEntries.filter(hasSpreadsheetExtension);
@@ -308,10 +326,10 @@ export const readSpreadsheetAsAoa = async (file) => {
  * Universal Workbook Reader (Returns Workbook instance + SheetNames)
  */
 export const readSpreadsheetWorkbook = async (file) => {
-  const isZip = file.name.toLowerCase().endsWith(".zip") || file.type === "application/zip" || file.type === "application/x-zip-compressed";
+  const isZip = isZipFileInput(file);
 
   if (isZip) {
-    const zip = await JSZip.loadAsync(file);
+    const zip = await loadZipArchive(file);
     const allEntries = Object.keys(zip.files).filter(name => !isIgnoredZipEntry(name, zip.files[name]));
 
     let targetFiles = allEntries.filter(hasSpreadsheetExtension);
