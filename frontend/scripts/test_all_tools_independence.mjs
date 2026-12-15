@@ -44,6 +44,7 @@ import {
   resolveCollegeEmail
 } from '../src/utils/confisectionHelpers.js';
 import {
+  checkGroupDayFeasibility,
   consolidateSchedulerRows,
   countSlotConflicts,
   matchesTwoTierRule,
@@ -932,6 +933,55 @@ test('All FYUGP groups (AEC, MDC, SEC, VAC, DSC, DSE) consolidate into single da
   assert.deepEqual(slots[3].sort(), ['KU1VACENG101', 'KU1VACHIS101']);
   assert.deepEqual(slots[4].sort(), ['KU1DSEMAT101', 'KU1DSEPHY101']);
   assert.deepEqual(slots[5], ['KU1DSCECO101']);
+});
+
+test('checkGroupDayFeasibility detects 2-day bipartite AEC feasibility vs 3-day odd-cycle impossibility', () => {
+  // Case 1: Path graph A-B-D-C (bipartite: Day 1 = {A, D}, Day 2 = {B, C} -> feasible in 2 days)
+  const bipartiteRows = [
+    { PRN: 'S1', PaperCode: 'KU1AECAAA101', PaperName: 'AEC A' },
+    { PRN: 'S1', PaperCode: 'KU1AECBBB101', PaperName: 'AEC B' },
+    { PRN: 'S2', PaperCode: 'KU1AECCCC101', PaperName: 'AEC C' },
+    { PRN: 'S2', PaperCode: 'KU1AECDDD101', PaperName: 'AEC D' },
+    { PRN: 'S3', PaperCode: 'KU1AECBBB101', PaperName: 'AEC B' },
+    { PRN: 'S3', PaperCode: 'KU1AECDDD101', PaperName: 'AEC D' }
+  ];
+  const biCons = consolidateSchedulerRows(bipartiteRows, 'course');
+  const biPapers = Array.from(biCons.uniquePapers.keys());
+  const biCheck = checkGroupDayFeasibility(biPapers, biCons.enrollmentMap, 2);
+
+  assert.equal(biCheck.canFitTarget, true);
+  assert.equal(biCheck.minDays, 2);
+  assert.equal(biCheck.blockingCycle, null);
+  assert.equal(biCheck.dayBuckets.length, 2);
+  biCheck.dayBuckets.forEach(bucket => {
+    assert.equal(countSlotConflicts(bucket, biCons.enrollmentMap), 0);
+  });
+
+  // Pass 2 pool also achieves optimal 2 slots (not 3)
+  const biSlots = scheduleTimetableSlots({
+    uniquePapers: biCons.uniquePapers,
+    enrollmentMap: biCons.enrollmentMap,
+    rules: [{ id: 'r1', type: 'pool', mainGroup: 'AEC', subGroups: ['ALL'] }]
+  });
+  assert.equal(biSlots.length, 2);
+
+  // Case 2: Triangle A-B-C (odd cycle: requires 3 days, cannot fit in 2 days)
+  const triangleRows = [
+    { PRN: 'P1', PaperCode: 'KU1AECENG101', PaperName: 'AEC ENG' },
+    { PRN: 'P1', PaperCode: 'KU1AECHIN101', PaperName: 'AEC HIN' },
+    { PRN: 'P2', PaperCode: 'KU1AECHIN101', PaperName: 'AEC HIN' },
+    { PRN: 'P2', PaperCode: 'KU1AECMAL101', PaperName: 'AEC MAL' },
+    { PRN: 'P3', PaperCode: 'KU1AECMAL101', PaperName: 'AEC MAL' },
+    { PRN: 'P3', PaperCode: 'KU1AECENG101', PaperName: 'AEC ENG' }
+  ];
+  const triCons = consolidateSchedulerRows(triangleRows, 'course');
+  const triPapers = Array.from(triCons.uniquePapers.keys());
+  const triCheck = checkGroupDayFeasibility(triPapers, triCons.enrollmentMap, 2);
+
+  assert.equal(triCheck.canFitTarget, false);
+  assert.equal(triCheck.minDays, 3);
+  assert.ok(Array.isArray(triCheck.blockingCycle) && triCheck.blockingCycle.length === 3);
+  assert.ok(triCheck.sampleConflicts.length > 0);
 });
 
 // -------------------------------------------------------------
