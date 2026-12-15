@@ -43,6 +43,10 @@ import {
   getExamSession,
   resolveCollegeEmail
 } from '../src/utils/confisectionHelpers.js';
+import {
+  consolidateSchedulerRows,
+  scheduleTimetableSlots
+} from '../src/utils/schedulerHelpers.js';
 
 console.log('=== STARTING AUTOMATED TEST SUITE FOR REPORT STUDIO ENGINES ===\n');
 
@@ -791,6 +795,54 @@ await test('readSpreadsheetFile extracts spreadsheets from ZIP archive and safel
   const blobResult = await readSpreadsheetFile(namelessBlob);
   assert.equal(blobResult.rows.length, 2);
   assert.equal(blobResult.rows[0].PaperCode, 'KU01DSCANT101');
+});
+
+await test('Consolidates multiple ZIP uploads, deduplicates overlapping enrollments, and resolves cross-ZIP slot conflicts', async () => {
+  const buildZip = async (rows, zipName) => {
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.json_to_sheet(rows);
+    XLSX.utils.book_append_sheet(wb, ws, 'Data');
+    const xlsxUint8 = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+    const zip = new JSZip();
+    zip.file(`${zipName}.xlsx`, xlsxUint8);
+    const zipBuf = await zip.generateAsync({ type: 'arraybuffer' });
+    return new File([zipBuf], `${zipName}.zip`, { type: 'application/zip' });
+  };
+
+  const zip1 = await buildZip([
+    { PRN: 'S1', PaperCode: 'KU01DSCHIS101', PaperName: 'History Core' },
+    { PRN: 'S2', PaperCode: 'KU01DSCECO101', PaperName: 'Economics Core' }
+  ], 'sem1');
+
+  const zip2 = await buildZip([
+    // Overlapping duplicate row (S1 + KU01DSCHIS101) plus cross-ZIP conflict for S1 (KU01AECENG101)
+    { PRN: 'S1', PaperCode: 'KU01DSCHIS101', PaperName: 'History Core' },
+    { PRN: 'S1', PaperCode: 'KU01AECENG101', PaperName: 'English AEC' },
+    { PRN: 'S3', PaperCode: 'KU01MDCMAT101', PaperName: 'Math MDC' }
+  ], 'sem2');
+
+  const parsed1 = await readSpreadsheetFile(zip1);
+  const parsed2 = await readSpreadsheetFile(zip2);
+
+  const consolidated = consolidateSchedulerRows([...parsed1.rows, ...parsed2.rows], 'course');
+  assert.equal(consolidated.stats.rawRows, 4); // 5 input rows deduplicated to 4 unique (PRN, PaperCode)
+  assert.equal(consolidated.stats.students, 3); // S1, S2, S3
+  assert.equal(consolidated.stats.papers, 4);
+  assert.ok(consolidated.hierarchicalMap.get('DSC')?.has('HIS'));
+  assert.ok(consolidated.hierarchicalMap.get('AEC')?.has('ENG'));
+
+  const slots = scheduleTimetableSlots({
+    uniquePapers: consolidated.uniquePapers,
+    enrollmentMap: consolidated.enrollmentMap,
+    rules: []
+  });
+
+  // Ensure S1's conflicting papers from ZIP 1 and ZIP 2 never land in the same slot
+  const historySlotIdx = slots.findIndex(slot => slot.includes('KU01DSCHIS101'));
+  const englishSlotIdx = slots.findIndex(slot => slot.includes('KU01AECENG101'));
+  assert.notEqual(historySlotIdx, -1);
+  assert.notEqual(englishSlotIdx, -1);
+  assert.notEqual(historySlotIdx, englishSlotIdx);
 });
 
 // -------------------------------------------------------------
