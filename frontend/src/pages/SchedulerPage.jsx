@@ -1,6 +1,5 @@
 import { useState, useRef } from 'react';
 import { Link } from 'react-router-dom';
-import JSZip from 'jszip';
 import { readSpreadsheetFile } from '../utils/excelParser';
 
 const SchedulerPage = () => {
@@ -25,11 +24,13 @@ const SchedulerPage = () => {
     if (!row) return null;
     const keys = Object.keys(row);
     for (const name of possibleNames) {
-      const found = keys.find(k => k.toLowerCase() === name.toLowerCase());
+      const target = String(name || '').toLowerCase();
+      const found = keys.find(k => String(k || '').toLowerCase() === target);
       if (found) return found;
     }
     for (const name of possibleNames) {
-      const found = keys.find(k => k.toLowerCase().includes(name.toLowerCase()));
+      const target = String(name || '').toLowerCase();
+      const found = keys.find(k => String(k || '').toLowerCase().includes(target));
       if (found) return found;
     }
     return null;
@@ -43,29 +44,14 @@ const SchedulerPage = () => {
     setLoadingText("Scanning binary data packages...");
     
     try {
-      const extension = file.name.split('.').pop().toLowerCase();
-      let rawData = [];
-
-      if (extension === 'zip') {
-        const jszip = new JSZip();
-        const unzipped = await jszip.loadAsync(file);
-        for (const filename of Object.keys(unzipped.files)) {
-          if (!unzipped.files[filename].dir && (filename.endsWith('.xlsx') || filename.endsWith('.xls') || filename.endsWith('.csv'))) {
-            const blob = await unzipped.files[filename].async("blob");
-            const sheetRows = await extractSpreadsheetRows(blob);
-            rawData = rawData.concat(sheetRows);
-          }
-        }
-      } else {
-        rawData = await extractSpreadsheetRows(file);
-      }
-      
+      const rawData = await extractSpreadsheetRows(file);
       alignAndConsolidateData(rawData);
     } catch (err) {
       console.error(err);
       alert("Processing Exception: " + err.message);
     } finally {
       setLoading(false);
+      if (e.target) e.target.value = '';
     }
   };
 
@@ -103,8 +89,11 @@ const SchedulerPage = () => {
         entity = prnKey ? String(r[prnKey]).trim() : (r["PRN"] ? String(r["PRN"]).trim() : "");
       }
       
-      let code = r["PaperCode"] ? String(r["PaperCode"]).trim() : "";
-      const name = r["PaperName"] ? String(r["PaperName"]).trim() : `Course Code ${code}`;
+      const paperCodeKey = findRowKey(r, ['papercode', 'paper code', 'coursecode', 'course code']);
+      const paperNameKey = findRowKey(r, ['papername', 'paper name', 'coursename', 'course name']);
+      let code = paperCodeKey ? String(r[paperCodeKey] ?? '').trim() : (r["PaperCode"] ? String(r["PaperCode"]).trim() : "");
+      const rawName = paperNameKey ? String(r[paperNameKey] ?? '').trim() : (r["PaperName"] ? String(r["PaperName"]).trim() : "");
+      const name = rawName || `Course Code ${code}`;
 
       if (!entity || !code) continue;
 
@@ -137,7 +126,7 @@ const SchedulerPage = () => {
             const alphaSubMatch = code.match(new RegExp(`${stemKey}([A-Z]+)`, 'i'));
             if (alphaSubMatch && alphaSubMatch[1]) {
               newHierarchicalMap.get(stemKey).add(alphaSubMatch[1].toUpperCase());
-            } else {
+            } else if (alphaSubMatch && alphaSubMatch[0]) {
               newHierarchicalMap.get(stemKey).add(alphaSubMatch[0]);
             }
           }

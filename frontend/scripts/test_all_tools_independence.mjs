@@ -17,7 +17,8 @@ import JSZip from 'jszip';
 import { 
   normalizeKeyText, 
   cleanDisplayField,
-  parseAdmissionWideWorkbookBuffer 
+  parseAdmissionWideWorkbookBuffer,
+  readSpreadsheetFile
 } from '../src/utils/excelParser.js';
 import { 
   DEFAULT_LOOKUP_DATA, 
@@ -760,6 +761,36 @@ test('Detects clashes when student or program has two exams in same slot', () =>
   assert.equal(clashes.length, 1);
   assert.equal(clashes[0].c1, 'KU01DSCANT101');
   assert.equal(clashes[0].c2, 'KU01AECENG101');
+});
+
+await test('readSpreadsheetFile extracts spreadsheets from ZIP archive and safely handles nameless Blobs', async () => {
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.json_to_sheet([
+    { PRN: 'PRN001', PaperCode: 'KU01DSCANT101', PaperName: 'Anthropology I' },
+    { PRN: 'PRN002', PaperCode: 'KU01AECENG101', PaperName: 'English I' }
+  ]);
+  XLSX.utils.book_append_sheet(wb, ws, 'Schedule');
+  const xlsxUint8 = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+
+  // 1. Upload as .zip (including a __MACOSX artifact entry)
+  const zip = new JSZip();
+  zip.file('dataset.xlsx', xlsxUint8);
+  zip.file('__MACOSX/._dataset.xlsx', new Uint8Array([0, 1, 2]));
+  const zipBuf = await zip.generateAsync({ type: 'arraybuffer' });
+  const zipFile = new File([zipBuf], 'scheduler_upload.zip', { type: 'application/zip' });
+
+  const zipResult = await readSpreadsheetFile(zipFile);
+  assert.equal(zipResult.rows.length, 2);
+  assert.equal(zipResult.rows[0].PRN, 'PRN001');
+  assert.equal(zipResult.rows[1].PaperCode, 'KU01AECENG101');
+
+  // 2. Nameless Blob-like input (name is undefined) must not throw toLowerCase TypeError
+  const namelessBlob = new Blob([xlsxUint8], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  });
+  const blobResult = await readSpreadsheetFile(namelessBlob);
+  assert.equal(blobResult.rows.length, 2);
+  assert.equal(blobResult.rows[0].PaperCode, 'KU01DSCANT101');
 });
 
 // -------------------------------------------------------------
