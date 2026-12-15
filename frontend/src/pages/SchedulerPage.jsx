@@ -1,7 +1,7 @@
 import { useState, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { readSpreadsheetFile } from '../utils/excelParser';
-import { consolidateSchedulerRows, matchesTwoTierRule, scheduleTimetableSlots } from '../utils/schedulerHelpers';
+import { consolidateSchedulerRows, countSlotConflicts, matchesTwoTierRule, scheduleTimetableSlots } from '../utils/schedulerHelpers';
 
 const EMPTY_STATS = { rawRows: 0, students: 0, papers: 0 };
 
@@ -13,6 +13,8 @@ const SchedulerPage = () => {
   const [stats, setStats] = useState(EMPTY_STATS);
   const [rules, setRules] = useState([]);
   const [finalSlots, setFinalSlots] = useState([]);
+  const [slotDetails, setSlotDetails] = useState([]);
+  const [rulesDirty, setRulesDirty] = useState(false);
   const [paperMap, setPaperMap] = useState(new Map());
   const [hierarchicalMap, setHierarchicalMap] = useState(new Map());
   const [creatorMode, setCreatorMode] = useState('course'); // 'course' | 'group'
@@ -56,6 +58,8 @@ const SchedulerPage = () => {
     setHierarchicalMap(result.hierarchicalMap);
     setStats(result.stats);
     setFinalSlots([]);
+    setSlotDetails([]);
+    setRulesDirty(false);
   };
 
   const syncPackageMetadata = (packages) => {
@@ -143,18 +147,22 @@ const SchedulerPage = () => {
       ...prev,
       { id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, type: 'pool', mainGroup: '', subGroups: [] }
     ]);
+    if (finalSlots.length > 0) setRulesDirty(true);
   };
 
   const updateRule = (id, field, value) => {
     setRules(prev => prev.map(r => r.id === id ? { ...r, [field]: value } : r));
+    if (finalSlots.length > 0) setRulesDirty(true);
   };
 
   const updateRuleFields = (id, patch) => {
     setRules(prev => prev.map(r => r.id === id ? { ...r, ...patch } : r));
+    if (finalSlots.length > 0) setRulesDirty(true);
   };
 
   const removeRule = (id) => {
     setRules(prev => prev.filter(r => r.id !== id));
+    if (finalSlots.length > 0) setRulesDirty(true);
   };
 
   const buildTimetable = () => {
@@ -166,7 +174,19 @@ const SchedulerPage = () => {
       try {
         const { uniquePapers, enrollmentMap } = dataRef.current;
         const structuredSlots = scheduleTimetableSlots({ uniquePapers, enrollmentMap, rules });
+        const computedDetails = structuredSlots.map(slotPapers => {
+          const matchedRule = rules.find(
+            r => r.mainGroup && r.subGroups.length > 0 && slotPapers.some(c => matchesTwoTierRule(c, r))
+          );
+          const clashCount = countSlotConflicts(slotPapers, enrollmentMap);
+          const slotLabel = matchedRule
+            ? `${matchedRule.type === 'universal-group' ? 'Universal' : 'Parallel Pool'}: ${matchedRule.mainGroup}`
+            : 'Auto-Scheduled Core';
+          return { slotLabel, clashCount };
+        });
         setFinalSlots(structuredSlots);
+        setSlotDetails(computedDetails);
+        setRulesDirty(false);
       } catch (e) {
         console.error(e);
         alert("Scheduling Error: " + e.message);
@@ -365,14 +385,29 @@ const SchedulerPage = () => {
 
       {/* Step 2: Rules */}
       <div style={{ background: 'white', padding: '24px', borderRadius: '12px', border: '1px solid var(--line)', boxShadow: 'var(--shadow)', marginBottom: '32px', opacity: stats.rawRows === 0 ? 0.5 : 1, pointerEvents: stats.rawRows === 0 ? 'none' : 'auto' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '16px' }}>
           <h3 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
             <span>⚙️</span> Step 2: Configure Two-Tier Allocation Checklists
           </h3>
-          <button className="secondary" onClick={addRule}>+ Add New Custom Rule</button>
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+            <button type="button" className="secondary" onClick={addRule}>+ Add New Custom Rule</button>
+            <button
+              type="button"
+              className="primary"
+              disabled={stats.rawRows === 0}
+              onClick={buildTimetable}
+            >
+              ⚡ Build Rule-Compliant Timetable
+            </button>
+          </div>
         </div>
+        {rulesDirty && (
+          <div style={{ marginBottom: '16px', padding: '10px 14px', borderRadius: '8px', background: '#fffbeb', border: '1px solid #fcd34d', color: '#92400e', fontSize: '13px', fontWeight: 600 }}>
+            Rule settings were modified. Click <strong>⚡ Build Rule-Compliant Timetable</strong> to regenerate Master Plan Slots with the updated settings.
+          </div>
+        )}
         <p style={{ color: 'var(--muted)', fontSize: '14px', marginBottom: '24px' }}>
-          Click **Add New Custom Rule** to insert a configuration block. Select your discovered Main Group and pick which subgroup patterns should bundle together into isolated slots.
+          Click <strong>+ Add New Custom Rule</strong> to insert a configuration block. Select your discovered Main Group, pick which subgroup patterns should bundle together into isolated slots, and click <strong>⚡ Build Rule-Compliant Timetable</strong>.
         </p>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: '16px' }}>
@@ -487,15 +522,29 @@ const SchedulerPage = () => {
       {/* Output Grid */}
       {finalSlots.length > 0 && (
         <div style={{ background: 'white', padding: '24px', borderRadius: '12px', border: '1px solid var(--line)', boxShadow: 'var(--shadow)' }}>
-          <h3 style={{ marginTop: 0 }}>🗓️ Master Plan Slots</h3>
-          <p style={{ color: 'var(--muted)', fontSize: '14px', marginBottom: '24px' }}>Generated non-overlapping conflict-free slots. Assign formal calendar dates below.</p>
+          <h3 style={{ marginTop: 0 }}>🗓️ Master Plan Slots ({finalSlots.length} Days)</h3>
+          <p style={{ color: 'var(--muted)', fontSize: '14px', marginBottom: '24px' }}>Generated schedule slots showing applied Step 2 rules and conflict verification. Assign formal calendar dates below.</p>
           
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))', gap: '16px' }}>
-            {finalSlots.map((slotPapers, index) => (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(270px, 1fr))', gap: '16px' }}>
+            {finalSlots.map((slotPapers, index) => {
+              const details = slotDetails[index] || { slotLabel: 'Auto-Scheduled Core', clashCount: 0 };
+              const { slotLabel, clashCount } = details;
+
+              return (
               <div key={index} style={{ border: '1px solid var(--line)', borderRadius: '8px', overflow: 'hidden' }}>
-                <div style={{ background: 'var(--bg)', padding: '8px 12px', borderBottom: '1px solid var(--line)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <strong>Day {index + 1} Slot</strong>
-                  <input type="date" style={{ padding: '4px', borderRadius: '4px', border: '1px solid var(--line)', fontSize: '12px' }} />
+                <div style={{ background: 'var(--bg)', padding: '8px 12px', borderBottom: '1px solid var(--line)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                  <div>
+                    <strong>Day {index + 1} Slot</strong>
+                    <div style={{ fontSize: '11px', color: 'var(--muted)' }}>
+                      {slotPapers.length} paper{slotPapers.length === 1 ? '' : 's'} · {slotLabel}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px' }}>
+                    <input type="date" style={{ padding: '4px', borderRadius: '4px', border: '1px solid var(--line)', fontSize: '12px' }} />
+                    <span style={{ fontSize: '10px', fontWeight: 700, color: clashCount === 0 ? '#047857' : '#b45309' }}>
+                      {clashCount === 0 ? '✓ 0 Conflicts' : `⚠ ${clashCount} Clash Pair${clashCount === 1 ? '' : 's'}`}
+                    </span>
+                  </div>
                 </div>
                 <div style={{ padding: '12px', maxHeight: '200px', overflowY: 'auto' }}>
                   {slotPapers.map(code => (
@@ -508,7 +557,8 @@ const SchedulerPage = () => {
                   ))}
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
