@@ -132,7 +132,9 @@ export const matchesTwoTierRule = (paperCode, rule) => {
   if (mainIdx === -1) return false;
   if (rule.subGroups.includes('ALL')) return true;
   const textAfterMain = upperCode.substring(mainIdx + upperMain.length).replace(/^[-_\s]+/, '');
-  return rule.subGroups.some(sub => textAfterMain.startsWith(String(sub).toUpperCase()));
+  const tokenMatch = textAfterMain.match(/^([A-Z]+)/);
+  const subToken = tokenMatch ? tokenMatch[1] : textAfterMain;
+  return rule.subGroups.some(sub => subToken === String(sub).toUpperCase());
 };
 
 /**
@@ -140,43 +142,72 @@ export const matchesTwoTierRule = (paperCode, rule) => {
  */
 const hasPaperConflict = (code, candidateList, enrollmentMap) => {
   const codeStudents = enrollmentMap.get(code);
+  if (!codeStudents) return false;
   for (const existingCode of candidateList) {
     const existingStudents = enrollmentMap.get(existingCode);
-    for (const entity of codeStudents) {
-      if (existingStudents.has(entity)) return true;
+    if (!existingStudents) continue;
+    const [smaller, larger] = codeStudents.size <= existingStudents.size
+      ? [codeStudents, existingStudents]
+      : [existingStudents, codeStudents];
+    for (const entity of smaller) {
+      if (larger.has(entity)) return true;
     }
   }
   return false;
 };
 
 /**
+ * Counts pairs of papers within a slot that share at least one enrolled student/group.
+ */
+export const countSlotConflicts = (slotPapers, enrollmentMap) => {
+  if (!Array.isArray(slotPapers) || slotPapers.length < 2 || !enrollmentMap) return 0;
+  let conflicts = 0;
+  for (let i = 0; i < slotPapers.length; i++) {
+    const setA = enrollmentMap.get(slotPapers[i]);
+    if (!setA) continue;
+    for (let j = i + 1; j < slotPapers.length; j++) {
+      const setB = enrollmentMap.get(slotPapers[j]);
+      if (!setB) continue;
+      const [smaller, larger] = setA.size <= setB.size ? [setA, setB] : [setB, setA];
+      for (const entity of smaller) {
+        if (larger.has(entity)) {
+          conflicts++;
+          break;
+        }
+      }
+    }
+  }
+  return conflicts;
+};
+
+/**
  * Generates conflict-free examination slots from consolidated enrollment maps and rules.
  */
 export const scheduleTimetableSlots = ({ uniquePapers, enrollmentMap, rules }) => {
-  let remainingPapers = Array.from(uniquePapers.keys());
+  const remainingSet = new Set(uniquePapers.keys());
   const structuredSlots = [];
 
   // PASS 1: UNIVERSAL CONSOLIDATED GROUPS
   rules.filter(r => r.type === 'universal-group').forEach(rule => {
     if (!rule.mainGroup) return;
-    const matches = remainingPapers.filter(code => matchesTwoTierRule(code, rule));
+    const matches = Array.from(remainingSet).filter(code => matchesTwoTierRule(code, rule));
     if (matches.length > 0) {
       structuredSlots.push(matches);
-      remainingPapers = remainingPapers.filter(c => !matches.includes(c));
+      matches.forEach(c => remainingSet.delete(c));
     }
   });
 
   // PASS 2: ELECTIVE PARALLEL POOLS
   rules.filter(r => r.type === 'pool').forEach(rule => {
     if (!rule.mainGroup) return;
-    let poolCandidates = remainingPapers.filter(code => matchesTwoTierRule(code, rule));
+    let poolCandidates = Array.from(remainingSet).filter(code => matchesTwoTierRule(code, rule));
     while (poolCandidates.length > 0) {
       const conflictVerifiedPool = [];
       const nextCandidates = [];
       poolCandidates.forEach(code => {
         if (!hasPaperConflict(code, conflictVerifiedPool, enrollmentMap)) {
           conflictVerifiedPool.push(code);
-          remainingPapers = remainingPapers.filter(c => c !== code);
+          remainingSet.delete(code);
         } else {
           nextCandidates.push(code);
         }
@@ -191,7 +222,9 @@ export const scheduleTimetableSlots = ({ uniquePapers, enrollmentMap, rules }) =
   });
 
   // PASS 3: CORE MAJOR DOMAIN PAPERS
-  remainingPapers.sort((a, b) => enrollmentMap.get(b).size - enrollmentMap.get(a).size);
+  const remainingPapers = Array.from(remainingSet).sort(
+    (a, b) => (enrollmentMap.get(b)?.size || 0) - (enrollmentMap.get(a)?.size || 0)
+  );
   remainingPapers.forEach(code => {
     let placed = false;
     for (let i = 0; i < structuredSlots.length; i++) {

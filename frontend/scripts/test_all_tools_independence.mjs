@@ -45,6 +45,7 @@ import {
 } from '../src/utils/confisectionHelpers.js';
 import {
   consolidateSchedulerRows,
+  countSlotConflicts,
   matchesTwoTierRule,
   scheduleTimetableSlots
 } from '../src/utils/schedulerHelpers.js';
@@ -869,6 +870,9 @@ test('Two-Tier Allocation Checklists bundle universal-group and pool rules case-
   assert.equal(matchesTwoTierRule('ku01aeceng101', rules[0]), true);
   assert.equal(matchesTwoTierRule('KU01MDC-ECO101', rules[1]), true);
   assert.equal(matchesTwoTierRule('KU01DSCHIS101', rules[1]), false);
+  // Exact subgroup token check: CS must not match CSC
+  assert.equal(matchesTwoTierRule('KU01DSCCSC101', { mainGroup: 'DSC', subGroups: ['CS'] }), false);
+  assert.equal(matchesTwoTierRule('KU01DSCCSC101', { mainGroup: 'DSC', subGroups: ['CSC'] }), true);
 
   const slots = scheduleTimetableSlots({
     uniquePapers: consolidated.uniquePapers,
@@ -876,10 +880,12 @@ test('Two-Tier Allocation Checklists bundle universal-group and pool rules case-
     rules
   });
 
-  // Slot 0: universal AEC day bundles both AEC papers together
+  // Slot 0: universal AEC day bundles both AEC papers together (and counts 1 student conflict S1)
   assert.deepEqual(slots[0].sort(), ['KU01AECHIN101', 'ku01aeceng101'].sort());
-  // Slot 1: parallel MDC pool bundles ECO and CHE MDC together
+  assert.equal(countSlotConflicts(slots[0], consolidated.enrollmentMap), 1);
+  // Slot 1: parallel MDC pool bundles ECO and CHE MDC together cleanly with 0 conflicts
   assert.deepEqual(slots[1].sort(), ['KU01MDC-ECO101', 'KU01MDCCHE101'].sort());
+  assert.equal(countSlotConflicts(slots[1], consolidated.enrollmentMap), 0);
   // Slot 2: DSC core paper stays isolated from strict rule slots
   assert.deepEqual(slots[2], ['KU01DSCHIS101']);
 });
