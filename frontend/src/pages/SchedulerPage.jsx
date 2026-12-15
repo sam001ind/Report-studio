@@ -1,7 +1,9 @@
 import { useState, useRef } from 'react';
 import { Link } from 'react-router-dom';
+import * as XLSX from 'xlsx';
 import { readSpreadsheetFile } from '../utils/excelParser';
 import {
+  buildSchedulerExportData,
   checkGroupDayFeasibility,
   consolidateSchedulerRows,
   countSlotConflicts,
@@ -20,6 +22,7 @@ const SchedulerPage = () => {
   const [rules, setRules] = useState([]);
   const [finalSlots, setFinalSlots] = useState([]);
   const [slotDetails, setSlotDetails] = useState([]);
+  const [slotDates, setSlotDates] = useState({});
   const [rulesDirty, setRulesDirty] = useState(false);
   const [feasibilityByRule, setFeasibilityByRule] = useState({});
   const [paperMap, setPaperMap] = useState(new Map());
@@ -49,6 +52,8 @@ const SchedulerPage = () => {
       setHierarchicalMap(new Map());
       setStats(EMPTY_STATS);
       setFinalSlots([]);
+      setSlotDetails([]);
+      setSlotDates({});
       return;
     }
 
@@ -69,6 +74,7 @@ const SchedulerPage = () => {
     setStats(result.stats);
     setFinalSlots([]);
     setSlotDetails([]);
+    setSlotDates({});
     setRulesDirty(false);
     setFeasibilityByRule({});
   };
@@ -204,6 +210,7 @@ const SchedulerPage = () => {
         });
         setFinalSlots(structuredSlots);
         setSlotDetails(computedDetails);
+        setSlotDates({});
         setRulesDirty(false);
       } catch (e) {
         console.error(e);
@@ -212,6 +219,46 @@ const SchedulerPage = () => {
         setLoading(false);
       }
     }, 50);
+  };
+
+  const handleExportExcel = () => {
+    if (!finalSlots || finalSlots.length === 0) return;
+    const { scheduleRows, summaryRows } = buildSchedulerExportData({
+      finalSlots,
+      slotDetails,
+      slotDates,
+      paperMap,
+      enrollmentMap: enrollmentMapState,
+      creatorMode
+    });
+
+    const wb = XLSX.utils.book_new();
+    const wsSchedule = XLSX.utils.json_to_sheet(scheduleRows);
+    wsSchedule['!cols'] = [
+      { wch: 14 },
+      { wch: 14 },
+      { wch: 24 },
+      { wch: 20 },
+      { wch: 46 },
+      { wch: 18 },
+      { wch: 16 }
+    ];
+    XLSX.utils.book_append_sheet(wb, wsSchedule, 'Timetable Schedule');
+
+    const wsSummary = XLSX.utils.json_to_sheet(summaryRows);
+    wsSummary['!cols'] = [
+      { wch: 14 },
+      { wch: 14 },
+      { wch: 24 },
+      { wch: 14 },
+      { wch: 18 },
+      { wch: 14 },
+      { wch: 60 }
+    ];
+    XLSX.utils.book_append_sheet(wb, wsSummary, 'Day Summary');
+
+    const timestamp = new Date().toISOString().slice(0, 10);
+    XLSX.writeFile(wb, `Master_Timetable_${creatorMode}_${timestamp}.xlsx`);
   };
 
   return (
@@ -678,8 +725,18 @@ const SchedulerPage = () => {
       {/* Output Grid */}
       {finalSlots.length > 0 && (
         <div style={{ background: 'white', padding: '24px', borderRadius: '12px', border: '1px solid var(--line)', boxShadow: 'var(--shadow)' }}>
-          <h3 style={{ marginTop: 0 }}>🗓️ Master Plan Slots ({finalSlots.length} Days)</h3>
-          <p style={{ color: 'var(--muted)', fontSize: '14px', marginBottom: '24px' }}>Generated schedule slots showing applied Step 2 rules and conflict verification. Assign formal calendar dates below.</p>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '8px' }}>
+            <h3 style={{ margin: 0 }}>🗓️ Master Plan Slots ({finalSlots.length} Days)</h3>
+            <button
+              type="button"
+              className="primary"
+              onClick={handleExportExcel}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+            >
+              📥 Export Master Timetable (.xlsx)
+            </button>
+          </div>
+          <p style={{ color: 'var(--muted)', fontSize: '14px', marginBottom: '24px' }}>Generated schedule slots showing applied Step 2 rules and conflict verification. Assign formal calendar dates below and export to Excel.</p>
           
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(270px, 1fr))', gap: '16px' }}>
             {finalSlots.map((slotPapers, index) => {
@@ -696,7 +753,12 @@ const SchedulerPage = () => {
                     </div>
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px' }}>
-                    <input type="date" style={{ padding: '4px', borderRadius: '4px', border: '1px solid var(--line)', fontSize: '12px' }} />
+                    <input
+                      type="date"
+                      value={slotDates[index] || ''}
+                      onChange={(e) => setSlotDates(prev => ({ ...prev, [index]: e.target.value }))}
+                      style={{ padding: '4px', borderRadius: '4px', border: '1px solid var(--line)', fontSize: '12px' }}
+                    />
                     <span style={{ fontSize: '10px', fontWeight: 700, color: clashCount === 0 ? '#047857' : '#b45309' }}>
                       {clashCount === 0 ? '✓ 0 Conflicts' : `⚠ ${clashCount} Clash Pair${clashCount === 1 ? '' : 's'}`}
                     </span>
