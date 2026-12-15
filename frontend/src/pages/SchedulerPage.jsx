@@ -1,18 +1,24 @@
 import { useState, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { readSpreadsheetFile } from '../utils/excelParser';
+import { consolidateSchedulerRows, scheduleTimetableSlots } from '../utils/schedulerHelpers';
+
+const EMPTY_STATS = { rawRows: 0, students: 0, papers: 0 };
 
 const SchedulerPage = () => {
   const [loading, setLoading] = useState(false);
   const [loadingText, setLoadingText] = useState("");
-  const [stats, setStats] = useState({ rawRows: 0, students: 0, papers: 0 });
+  const [isDragging, setIsDragging] = useState(false);
+  const [uploadedPackages, setUploadedPackages] = useState([]);
+  const [stats, setStats] = useState(EMPTY_STATS);
   const [rules, setRules] = useState([]);
   const [finalSlots, setFinalSlots] = useState([]);
   const [paperMap, setPaperMap] = useState(new Map());
   const [hierarchicalMap, setHierarchicalMap] = useState(new Map());
   const [creatorMode, setCreatorMode] = useState('course'); // 'course' | 'group'
-  
-  // Ref for holding massive datasets without triggering endless re-renders
+
+  // Refs for holding massive datasets without triggering unnecessary re-renders
+  const packagesRef = useRef([]);
   const dataRef = useRef({
     masterDataset: [],
     uniquePrns: new Set(),
@@ -20,136 +26,116 @@ const SchedulerPage = () => {
     enrollmentMap: new Map()
   });
 
-  const findRowKey = (row, possibleNames) => {
-    if (!row) return null;
-    const keys = Object.keys(row);
-    for (const name of possibleNames) {
-      const target = String(name || '').toLowerCase();
-      const found = keys.find(k => String(k || '').toLowerCase() === target);
-      if (found) return found;
+  const applyConsolidation = (packages, mode) => {
+    if (!packages || packages.length === 0) {
+      dataRef.current = {
+        masterDataset: [],
+        uniquePrns: new Set(),
+        uniquePapers: new Map(),
+        enrollmentMap: new Map()
+      };
+      setPaperMap(new Map());
+      setHierarchicalMap(new Map());
+      setStats(EMPTY_STATS);
+      setFinalSlots([]);
+      return;
     }
-    for (const name of possibleNames) {
-      const target = String(name || '').toLowerCase();
-      const found = keys.find(k => String(k || '').toLowerCase().includes(target));
-      if (found) return found;
+
+    setLoadingText(`Consolidating ${packages.length} package${packages.length > 1 ? 's' : ''} and deduplicating entries...`);
+    const combinedRawRows = packages.flatMap(pkg => pkg.rows);
+    const result = consolidateSchedulerRows(combinedRawRows, mode);
+
+    dataRef.current = {
+      masterDataset: result.masterDataset,
+      uniquePrns: result.uniquePrns,
+      uniquePapers: result.uniquePapers,
+      enrollmentMap: result.enrollmentMap
+    };
+
+    setPaperMap(new Map(result.uniquePapers));
+    setHierarchicalMap(result.hierarchicalMap);
+    setStats(result.stats);
+    setFinalSlots([]);
+  };
+
+  const syncPackageMetadata = (packages) => {
+    setUploadedPackages(packages.map(({ id, name, rowCount }) => ({ id, name, rowCount })));
+  };
+
+  const processSelectedFiles = async (fileList) => {
+    const files = Array.from(fileList || []);
+    if (files.length === 0) return;
+
+    setLoading(true);
+    const newlyParsed = [];
+    const errors = [];
+
+    try {
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        setLoadingText(`Scanning package ${i + 1} of ${files.length}: ${file.name}...`);
+        try {
+          const { rows } = await readSpreadsheetFile(file);
+          newlyParsed.push({
+            id: `${Date.now()}_${i}_${Math.random().toString(36).slice(2, 8)}`,
+            name: file.name,
+            rowCount: rows.length,
+            rows
+          });
+        } catch (fileErr) {
+          console.error(fileErr);
+          errors.push(`${file.name}: ${fileErr.message}`);
+        }
+      }
+
+      if (newlyParsed.length > 0) {
+        const nextPackages = [...packagesRef.current, ...newlyParsed];
+        packagesRef.current = nextPackages;
+        syncPackageMetadata(nextPackages);
+        applyConsolidation(nextPackages, creatorMode);
+      }
+
+      if (errors.length > 0) {
+        alert(`Processing Exception:\n${errors.join('\n')}`);
+      }
+    } finally {
+      setLoading(false);
     }
-    return null;
   };
 
   const handleFileUpload = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    await processSelectedFiles(files);
+    if (e.target) e.target.value = '';
+  };
 
-    setLoading(true);
-    setLoadingText("Scanning binary data packages...");
-    
-    try {
-      const rawData = await extractSpreadsheetRows(file);
-      alignAndConsolidateData(rawData);
-    } catch (err) {
-      console.error(err);
-      alert("Processing Exception: " + err.message);
-    } finally {
-      setLoading(false);
-      if (e.target) e.target.value = '';
+  const handleDrop = async (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+    if (e.dataTransfer?.files?.length) {
+      await processSelectedFiles(e.dataTransfer.files);
     }
   };
 
-  const extractSpreadsheetRows = async (fileBlob) => {
-    try {
-      const { rows } = await readSpreadsheetFile(fileBlob);
-      return rows;
-    } catch (ex) {
-      throw new Error(ex.message, { cause: ex });
-    }
+  const removePackage = (packageId) => {
+    const nextPackages = packagesRef.current.filter(pkg => pkg.id !== packageId);
+    packagesRef.current = nextPackages;
+    syncPackageMetadata(nextPackages);
+    applyConsolidation(nextPackages, creatorMode);
   };
 
-  const alignAndConsolidateData = (rawData) => {
-    setLoadingText("Deduplicating entries and capturing valid parent groups...");
-    
-    const filteringMap = new Set();
-    const consolidated = [];
-    const uniquePrns = new Set();
-    const uniqueGroups = new Set();
-    const uniquePapers = new Map();
-    const newHierarchicalMap = new Map();
-    const enrollmentMap = new Map();
+  const clearAllPackages = () => {
+    packagesRef.current = [];
+    setUploadedPackages([]);
+    applyConsolidation([], creatorMode);
+  };
 
-    const strictValidMainGroups = ["AEC", "MDC", "SEC", "VAC", "DSC"];
-
-    for (let i = 0; i < rawData.length; i++) {
-      const r = rawData[i];
-      
-      let entity;
-      if (creatorMode === 'group') {
-        const groupKey = findRowKey(r, ['group', 'division', 'class', 'batch', 'section']);
-        entity = groupKey ? String(r[groupKey]).trim() : "";
-      } else {
-        const prnKey = findRowKey(r, ['prn', 'prn number', 'prnno', 'prn no']);
-        entity = prnKey ? String(r[prnKey]).trim() : (r["PRN"] ? String(r["PRN"]).trim() : "");
-      }
-      
-      const paperCodeKey = findRowKey(r, ['papercode', 'paper code', 'coursecode', 'course code']);
-      const paperNameKey = findRowKey(r, ['papername', 'paper name', 'coursename', 'course name']);
-      let code = paperCodeKey ? String(r[paperCodeKey] ?? '').trim() : (r["PaperCode"] ? String(r["PaperCode"]).trim() : "");
-      const rawName = paperNameKey ? String(r[paperNameKey] ?? '').trim() : (r["PaperName"] ? String(r["PaperName"]).trim() : "");
-      const name = rawName || `Course Code ${code}`;
-
-      if (!entity || !code) continue;
-
-      // Strip trailing formatting artifacts/dots
-      code = code.replace(/[.,\s_-]+$/, ""); 
-
-      const trackingKey = `${entity}_${code}`;
-      if (!filteringMap.has(trackingKey)) {
-        filteringMap.add(trackingKey);
-        
-        if (creatorMode === 'group') {
-          uniqueGroups.add(entity);
-        } else {
-          uniquePrns.add(entity);
-        }
-        
-        uniquePapers.set(code, name);
-        consolidated.push({ prn: entity, code, name, raw: r });
-        
-        if (!enrollmentMap.has(code)) enrollmentMap.set(code, new Set());
-        enrollmentMap.get(code).add(entity);
-
-        // Strict Two-Tier Regex Sorter Pass
-        strictValidMainGroups.forEach(stemKey => {
-          if (code.includes(stemKey)) {
-            if (!newHierarchicalMap.has(stemKey)) {
-              newHierarchicalMap.set(stemKey, new Set());
-            }
-            // Isolate standard departmental prefix (e.g., MDCENG -> ENG)
-            const alphaSubMatch = code.match(new RegExp(`${stemKey}([A-Z]+)`, 'i'));
-            if (alphaSubMatch && alphaSubMatch[1]) {
-              newHierarchicalMap.get(stemKey).add(alphaSubMatch[1].toUpperCase());
-            } else if (alphaSubMatch && alphaSubMatch[0]) {
-              newHierarchicalMap.get(stemKey).add(alphaSubMatch[0]);
-            }
-          }
-        });
-      }
-    }
-
-    dataRef.current = {
-      masterDataset: consolidated,
-      uniquePrns: creatorMode === 'group' ? uniqueGroups : uniquePrns,
-      uniquePapers,
-      enrollmentMap
-    };
-
-    setPaperMap(new Map(uniquePapers));
-
-    setStats({
-      rawRows: consolidated.length,
-      students: creatorMode === 'group' ? uniqueGroups.size : uniquePrns.size,
-      papers: uniquePapers.size
-    });
-
-    setHierarchicalMap(newHierarchicalMap);
+  const handleModeSwitch = (nextMode) => {
+    if (nextMode === creatorMode) return;
+    setCreatorMode(nextMode);
+    applyConsolidation(packagesRef.current, nextMode);
   };
 
   const addRule = () => {
@@ -159,94 +145,20 @@ const SchedulerPage = () => {
   const updateRule = (id, field, value) => {
     setRules(rules.map(r => r.id === id ? { ...r, [field]: value } : r));
   };
-  
+
   const removeRule = (id) => {
     setRules(rules.filter(r => r.id !== id));
-  };
-
-  const matchesTwoTierRule = (paperCode, rule) => {
-    const mainIdx = paperCode.indexOf(rule.mainGroup);
-    if (mainIdx === -1) return false;
-    if (rule.subGroups.includes("ALL")) return true;
-    const textAfterMain = paperCode.substring(mainIdx + rule.mainGroup.length);
-    return rule.subGroups.some(sub => textAfterMain.startsWith(sub));
   };
 
   const buildTimetable = () => {
     setLoading(true);
     setLoadingText("Resolving non-overlapping graph matrices...");
-    
+
     // Use timeout to allow UI to update loading state before heavy calculation
     setTimeout(() => {
       try {
         const { uniquePapers, enrollmentMap } = dataRef.current;
-        let remainingPapers = Array.from(uniquePapers.keys());
-        const structuredSlots = []; 
-
-        // PASS 1: UNIVERSAL CONSOLIDATED GROUPS
-        rules.filter(r => r.type === 'universal-group').forEach(rule => {
-          if (!rule.mainGroup) return;
-          const matches = remainingPapers.filter(code => matchesTwoTierRule(code, rule));
-          if (matches.length > 0) {
-            structuredSlots.push(matches);
-            remainingPapers = remainingPapers.filter(c => !matches.includes(c));
-          }
-        });
-
-        // PASS 2: ELECTIVE PARALLEL POOLS
-        rules.filter(r => r.type === 'pool').forEach(rule => {
-          if (!rule.mainGroup) return;
-          const matches = remainingPapers.filter(code => matchesTwoTierRule(code, rule));
-          if (matches.length > 0) {
-            const conflictVerifiedPool = [];
-            matches.forEach(code => {
-              const codeStudents = enrollmentMap.get(code);
-              let safeToPool = true;
-              for(const allocated of conflictVerifiedPool) {
-                const allocatedStudents = enrollmentMap.get(allocated);
-                for(const prn of codeStudents) { 
-                  if(allocatedStudents.has(prn)) { safeToPool = false; break; } 
-                }
-                if(!safeToPool) break;
-              }
-              if(safeToPool) { 
-                conflictVerifiedPool.push(code); 
-                remainingPapers = remainingPapers.filter(c => c !== code); 
-              }
-            });
-            if(conflictVerifiedPool.length > 0) structuredSlots.push(conflictVerifiedPool);
-          }
-        });
-
-        // PASS 3: CORE MAJOR DOMAIN PAPERS
-        remainingPapers.sort((a, b) => enrollmentMap.get(b).size - enrollmentMap.get(a).size);
-        remainingPapers.forEach(code => {
-          const currentStudents = enrollmentMap.get(code);
-          let placed = false;
-
-          for (let i = 0; i < structuredSlots.length; i++) {
-            const targetSlot = structuredSlots[i];
-            
-            // Do not merge into strict rule slots
-            if (targetSlot.some(c => rules.some(rule => rule.mainGroup && matchesTwoTierRule(c, rule)))) continue;
-
-            let conflict = false;
-            for (const existingCode of targetSlot) {
-              const existingStudents = enrollmentMap.get(existingCode);
-              for (const student of currentStudents) { 
-                if (existingStudents.has(student)) { conflict = true; break; } 
-              }
-              if (conflict) break;
-            }
-            if (!conflict) { 
-              targetSlot.push(code); 
-              placed = true; 
-              break; 
-            }
-          }
-          if (!placed) structuredSlots.push([code]);
-        });
-
+        const structuredSlots = scheduleTimetableSlots({ uniquePapers, enrollmentMap, rules });
         setFinalSlots(structuredSlots);
       } catch (e) {
         console.error(e);
@@ -263,15 +175,11 @@ const SchedulerPage = () => {
         ← Back to Portal
       </Link>
       <h2 style={{ marginTop: 0 }}>Timetable Scheduler</h2>
-      
+
       {/* Mode Selector Toggle */}
       <div style={{ display: 'flex', gap: '12px', marginBottom: '24px' }}>
         <button
-          onClick={() => {
-            setCreatorMode('course');
-            setStats({ rawRows: 0, students: 0, papers: 0 });
-            setFinalSlots([]);
-          }}
+          onClick={() => handleModeSwitch('course')}
           style={{
             padding: '10px 20px',
             borderRadius: '8px',
@@ -285,11 +193,7 @@ const SchedulerPage = () => {
           Course-Based Creator (PRN Conflicts)
         </button>
         <button
-          onClick={() => {
-            setCreatorMode('group');
-            setStats({ rawRows: 0, students: 0, papers: 0 });
-            setFinalSlots([]);
-          }}
+          onClick={() => handleModeSwitch('group')}
           style={{
             padding: '10px 20px',
             borderRadius: '8px',
@@ -304,34 +208,111 @@ const SchedulerPage = () => {
         </button>
       </div>
 
-      <p className="subtitle">Isolate structural blocks, map calendar execution dates, and generate sorted venue logs.</p>
+      <p className="subtitle">Consolidate one or more ZIP/Excel datasets, isolate structural blocks, map calendar execution dates, and generate sorted venue logs.</p>
 
       <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '32px', marginBottom: '32px' }}>
-        
+
         {/* Step 1: Upload */}
         <div style={{ background: 'white', padding: '24px', borderRadius: '12px', border: '1px solid var(--line)', boxShadow: 'var(--shadow)' }}>
-          <h3 style={{ marginTop: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span>📁</span> Step 1: Drop & Import ZIP or {creatorMode === 'group' ? 'Group' : 'Student'} Excel Dataset
-          </h3>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', marginBottom: '8px' }}>
+            <h3 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <span>📁</span> Step 1: Drop & Import Multiple ZIPs or {creatorMode === 'group' ? 'Group' : 'Student'} Excel Datasets
+            </h3>
+            {uploadedPackages.length > 0 && (
+              <button
+                type="button"
+                onClick={clearAllPackages}
+                style={{
+                  background: 'transparent',
+                  border: '1px solid #fecaca',
+                  color: '#dc2626',
+                  borderRadius: '6px',
+                  padding: '4px 10px',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  cursor: 'pointer'
+                }}
+              >
+                Clear All ({uploadedPackages.length})
+              </button>
+            )}
+          </div>
           <p style={{ color: 'var(--muted)', fontSize: '14px', marginBottom: '16px' }}>
-            Import your master dataset compressed folder (.zip) or workbook (.xlsx) directly containing {creatorMode === 'group' ? 'group and paper details' : 'student PRN and paper details'}.
+            Select or drop one or more compressed archives (.zip) or workbooks (.xlsx, .xls, .csv) containing {creatorMode === 'group' ? 'group and paper details' : 'student PRN and paper details'}. You can upload additional ZIPs anytime to merge into the consolidated dataset.
           </p>
-          
-          <label style={{
-            display: 'block',
-            border: '2px dashed var(--line)',
-            borderRadius: '12px',
-            padding: '40px',
-            textAlign: 'center',
-            cursor: 'pointer',
-            background: 'var(--bg)',
-            transition: 'all 0.2s'
-          }}>
-            <input type="file" style={{ display: 'none' }} accept=".zip,.xlsx,.xls,.csv" onChange={handleFileUpload} />
+
+          <label
+            onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); setIsDragging(true); }}
+            onDragLeave={(e) => { e.preventDefault(); e.stopPropagation(); setIsDragging(false); }}
+            onDrop={handleDrop}
+            style={{
+              display: 'block',
+              border: `2px dashed ${isDragging ? 'var(--accent)' : 'var(--line)'}`,
+              borderRadius: '12px',
+              padding: '32px 24px',
+              textAlign: 'center',
+              cursor: 'pointer',
+              background: isDragging ? 'var(--accent-soft)' : 'var(--bg)',
+              transition: 'all 0.2s'
+            }}
+          >
+            <input type="file" multiple style={{ display: 'none' }} accept=".zip,.xlsx,.xls,.xlsm,.csv,.tsv" onChange={handleFileUpload} />
             <div style={{ fontSize: '32px', marginBottom: '8px' }}>📥</div>
-            <div style={{ fontWeight: 600 }}>Click to browse or drop ZIP/Excel dataset here</div>
-            <div style={{ fontSize: '12px', color: 'var(--muted)', marginTop: '4px' }}>Processes and consolidates structures safely in the browser</div>
+            <div style={{ fontWeight: 600 }}>
+              {uploadedPackages.length > 0
+                ? 'Click to add more ZIP/Excel datasets or drag & drop here'
+                : 'Click to browse or drop multiple ZIP/Excel datasets here'}
+            </div>
+            <div style={{ fontSize: '12px', color: 'var(--muted)', marginTop: '4px' }}>
+              Supports multiple .zip archives and spreadsheets — merges and deduplicates automatically in browser
+            </div>
           </label>
+
+          {uploadedPackages.length > 0 && (
+            <div style={{ marginTop: '16px' }}>
+              <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--muted)', marginBottom: '8px' }}>
+                Consolidated Source Packages ({uploadedPackages.length})
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                {uploadedPackages.map(pkg => (
+                  <div
+                    key={pkg.id}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      padding: '6px 10px',
+                      borderRadius: '8px',
+                      border: '1px solid var(--line)',
+                      background: 'var(--bg)',
+                      fontSize: '12px'
+                    }}
+                  >
+                    <span style={{ fontWeight: 600 }}>{pkg.name}</span>
+                    <span style={{ color: 'var(--muted)', fontFamily: 'monospace' }}>
+                      ({pkg.rowCount.toLocaleString()} rows)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => removePackage(pkg.id)}
+                      title={`Remove ${pkg.name}`}
+                      style={{
+                        background: 'transparent',
+                        border: 'none',
+                        color: '#ef4444',
+                        cursor: 'pointer',
+                        fontWeight: 700,
+                        padding: '0 2px',
+                        lineHeight: 1
+                      }}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {loading && (
             <div style={{ marginTop: '16px', padding: '12px', background: 'var(--accent-soft)', color: 'var(--accent)', borderRadius: '8px', fontWeight: 500, display: 'flex', gap: '8px', alignItems: 'center' }}>
@@ -347,6 +328,10 @@ const SchedulerPage = () => {
               <span>📊</span> Structural Overview
             </h3>
             <div style={{ display: 'flex', justifyContent: 'space-between', padding: '12px 0', borderBottom: '1px solid var(--line)' }}>
+              <span style={{ color: 'var(--muted)' }}>Loaded Packages:</span>
+              <strong style={{ fontFamily: 'monospace' }}>{uploadedPackages.length || '-'}</strong>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', padding: '12px 0', borderBottom: '1px solid var(--line)' }}>
               <span style={{ color: 'var(--muted)' }}>Total Valid Records:</span>
               <strong style={{ fontFamily: 'monospace' }}>{stats.rawRows || '-'}</strong>
             </div>
@@ -359,9 +344,9 @@ const SchedulerPage = () => {
               <strong style={{ fontFamily: 'monospace' }}>{stats.papers || '-'}</strong>
             </div>
           </div>
-          
-          <button 
-            className="primary" 
+
+          <button
+            className="primary"
             style={{ width: '100%', marginTop: '24px', opacity: stats.rawRows === 0 ? 0.5 : 1 }}
             disabled={stats.rawRows === 0}
             onClick={buildTimetable}
