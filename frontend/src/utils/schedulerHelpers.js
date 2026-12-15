@@ -484,3 +484,61 @@ export const scheduleTimetableSlots = ({ uniquePapers, enrollmentMap, rules }) =
 
   return structuredSlots;
 };
+
+/**
+ * Formats an HTML date input string (YYYY-MM-DD) safely as DD/MM/YYYY without timezone shifts.
+ */
+const formatSlotDateDisplay = (isoDate) => {
+  if (!isoDate) return '';
+  const match = String(isoDate).trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : String(isoDate).trim();
+};
+
+/**
+ * Builds structured Excel export sheets (`scheduleRows` and `summaryRows`) from generated slots.
+ */
+export const buildSchedulerExportData = ({
+  finalSlots,
+  slotDetails = [],
+  slotDates = {},
+  paperMap,
+  enrollmentMap,
+  creatorMode = 'course'
+}) => {
+  const entityCol = creatorMode === 'group' ? 'Enrolled Groups' : 'Enrolled Students';
+  const scheduleRows = [];
+  const summaryRows = [];
+
+  (finalSlots || []).forEach((slotPapers, idx) => {
+    const slotTitle = `Day ${idx + 1} Slot`;
+    const dateStr = formatSlotDateDisplay(slotDates[idx] || '');
+    const details = slotDetails[idx] || { slotLabel: 'Auto-Scheduled Core', clashCount: 0 };
+    let totalEntities = 0;
+
+    slotPapers.forEach(code => {
+      const count = enrollmentMap?.get(code)?.size || 0;
+      totalEntities += count;
+      scheduleRows.push({
+        Slot: slotTitle,
+        'Exam Date': dateStr,
+        'Rule / Category': details.slotLabel,
+        PaperCode: code,
+        PaperName: paperMap?.get(code) || `Course Code ${code}`,
+        [entityCol]: count,
+        'Slot Clash Pairs': details.clashCount
+      });
+    });
+
+    summaryRows.push({
+      Slot: slotTitle,
+      'Exam Date': dateStr,
+      'Rule / Category': details.slotLabel,
+      'Paper Count': slotPapers.length,
+      [`Total ${entityCol}`]: totalEntities,
+      'Clash Pairs': details.clashCount,
+      'Paper Codes': slotPapers.join(', ')
+    });
+  });
+
+  return { scheduleRows, summaryRows };
+};

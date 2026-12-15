@@ -44,6 +44,7 @@ import {
   resolveCollegeEmail
 } from '../src/utils/confisectionHelpers.js';
 import {
+  buildSchedulerExportData,
   checkGroupDayFeasibility,
   consolidateSchedulerRows,
   countSlotConflicts,
@@ -982,6 +983,39 @@ test('checkGroupDayFeasibility detects 2-day bipartite AEC feasibility vs 3-day 
   assert.equal(triCheck.minDays, 3);
   assert.ok(Array.isArray(triCheck.blockingCycle) && triCheck.blockingCycle.length === 3);
   assert.ok(triCheck.sampleConflicts.length > 0);
+});
+
+test('buildSchedulerExportData generates Timetable Schedule and Day Summary rows with formatted dates', () => {
+  const { scheduleRows, summaryRows } = buildSchedulerExportData({
+    finalSlots: [['KU1AECENG101', 'KU1AECHIN101'], ['KU1DSCECO101']],
+    slotDetails: [
+      { slotLabel: 'Universal: AEC', clashCount: 1 },
+      { slotLabel: 'Auto-Scheduled Core', clashCount: 0 }
+    ],
+    slotDates: { 0: '2026-11-20', 1: '2026-11-22' },
+    paperMap: new Map([
+      ['KU1AECENG101', 'English AEC'],
+      ['KU1AECHIN101', 'Hindi AEC'],
+      ['KU1DSCECO101', 'Economics DSC']
+    ]),
+    enrollmentMap: new Map([
+      ['KU1AECENG101', new Set(['S1', 'S2'])],
+      ['KU1AECHIN101', new Set(['S1'])],
+      ['KU1DSCECO101', new Set(['S3'])]
+    ]),
+    creatorMode: 'course'
+  });
+
+  assert.equal(scheduleRows.length, 3);
+  assert.equal(scheduleRows[0].Slot, 'Day 1 Slot');
+  assert.equal(scheduleRows[0]['Exam Date'], '20/11/2026');
+  assert.equal(scheduleRows[0]['Enrolled Students'], 2);
+  assert.equal(scheduleRows[0]['Rule / Category'], 'Universal: AEC');
+
+  assert.equal(summaryRows.length, 2);
+  assert.equal(summaryRows[0]['Paper Count'], 2);
+  assert.equal(summaryRows[0]['Total Enrolled Students'], 3);
+  assert.equal(summaryRows[1]['Exam Date'], '22/11/2026');
 });
 
 // -------------------------------------------------------------
