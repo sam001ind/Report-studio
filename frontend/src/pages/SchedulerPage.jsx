@@ -7,6 +7,7 @@ import {
   checkGroupDayFeasibility,
   consolidateSchedulerRows,
   countSlotConflicts,
+  findSampleRuleConflicts,
   matchesTwoTierRule,
   scheduleTimetableSlots
 } from '../utils/schedulerHelpers';
@@ -189,7 +190,8 @@ const SchedulerPage = () => {
     if (finalSlots.length > 0) setRulesDirty(true);
   };
 
-  const buildTimetable = () => {
+  const buildTimetable = (rulesOverride) => {
+    const activeRules = Array.isArray(rulesOverride) ? rulesOverride : rules;
     setLoading(true);
     setLoadingText("Resolving non-overlapping graph matrices...");
 
@@ -197,9 +199,9 @@ const SchedulerPage = () => {
     setTimeout(() => {
       try {
         const { uniquePapers, enrollmentMap } = dataRef.current;
-        const structuredSlots = scheduleTimetableSlots({ uniquePapers, enrollmentMap, rules });
+        const structuredSlots = scheduleTimetableSlots({ uniquePapers, enrollmentMap, rules: activeRules });
         const computedDetails = structuredSlots.map(slotPapers => {
-          const matchedRule = rules.find(
+          const matchedRule = activeRules.find(
             r => r.mainGroup && r.subGroups.length > 0 && slotPapers.some(c => matchesTwoTierRule(c, r))
           );
           const clashCount = countSlotConflicts(slotPapers, enrollmentMap);
@@ -219,6 +221,14 @@ const SchedulerPage = () => {
         setLoading(false);
       }
     }, 50);
+  };
+
+  const switchRuleTypeAndRebuild = (ruleId, nextType) => {
+    const updatedRules = rules.map(r => r.id === ruleId ? { ...r, type: nextType } : r);
+    setRules(updatedRules);
+    if (stats.rawRows > 0) {
+      buildTimetable(updatedRules);
+    }
   };
 
   const handleExportExcel = () => {
@@ -487,6 +497,9 @@ const SchedulerPage = () => {
             const ruleConflictPairs = rule.type === 'pool' && matchedPaperCount > 1
               ? countSlotConflicts(matchedPapers, enrollmentMapState)
               : 0;
+            const ruleSampleConflicts = ruleConflictPairs > 0
+              ? findSampleRuleConflicts(matchedPapers, enrollmentMapState, 3)
+              : [];
 
             return (
             <div key={rule.id} style={{ 
@@ -587,9 +600,18 @@ const SchedulerPage = () => {
                     <div>
                       <strong>Note:</strong> {ruleConflictPairs} paper pair{ruleConflictPairs === 1 ? '' : 's'} share {creatorMode === 'group' ? 'groups' : 'PRNs'}, so Parallel Pool will split across multiple days.
                     </div>
+                    {ruleSampleConflicts.length > 0 && (
+                      <div style={{ marginTop: '4px', fontSize: '10.5px', lineHeight: 1.4 }}>
+                        {ruleSampleConflicts.map((c, idx) => (
+                          <div key={idx}>
+                            • <code>{c.a}</code> ↔ <code>{c.b}</code> ({creatorMode === 'group' ? 'Group' : 'PRN'}: <strong>{c.entity}</strong>)
+                          </div>
+                        ))}
+                      </div>
+                    )}
                     <button
                       type="button"
-                      onClick={() => updateRule(rule.id, 'type', 'universal-group')}
+                      onClick={() => switchRuleTypeAndRebuild(rule.id, 'universal-group')}
                       style={{
                         marginTop: '6px',
                         padding: '4px 8px',
@@ -602,7 +624,7 @@ const SchedulerPage = () => {
                         cursor: 'pointer'
                       }}
                     >
-                      Force All {matchedPaperCount} Papers into 1 Day
+                      Force All {matchedPaperCount} Papers into 1 Day &amp; Rebuild
                     </button>
                   </div>
                 )}
@@ -694,7 +716,7 @@ const SchedulerPage = () => {
                           {activeCheck.canFitTarget && rule.type !== 'pool' && (
                             <button
                               type="button"
-                              onClick={() => updateRule(rule.id, 'type', 'pool')}
+                              onClick={() => switchRuleTypeAndRebuild(rule.id, 'pool')}
                               style={{
                                 marginTop: '6px',
                                 padding: '4px 8px',

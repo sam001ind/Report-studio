@@ -53,8 +53,8 @@ export const consolidateSchedulerRows = (rawData, creatorMode = 'course') => {
 
     if (!entity || !code) continue;
 
-    // Strip trailing formatting artifacts/dots
-    code = code.replace(/[.,\s_-]+$/, '');
+    // Strip invisible characters and trailing formatting artifacts/dots
+    code = code.replace(/[\u200B\uFEFF]/g, '').replace(/[.,\s_-]+$/, '');
     if (!code) continue;
 
     const trackingKey = `${entity}_${code}`;
@@ -178,6 +178,30 @@ export const countSlotConflicts = (slotPapers, enrollmentMap) => {
     }
   }
   return conflicts;
+};
+
+/**
+ * Returns up to `limit` sample conflicting paper pairs and their shared student/group ID.
+ */
+export const findSampleRuleConflicts = (papers, enrollmentMap, limit = 3) => {
+  const samples = [];
+  if (!Array.isArray(papers) || papers.length < 2 || !enrollmentMap) return samples;
+  for (let i = 0; i < papers.length && samples.length < limit; i++) {
+    const setA = enrollmentMap.get(papers[i]);
+    if (!setA) continue;
+    for (let j = i + 1; j < papers.length && samples.length < limit; j++) {
+      const setB = enrollmentMap.get(papers[j]);
+      if (!setB) continue;
+      const [smaller, larger] = setA.size <= setB.size ? [setA, setB] : [setB, setA];
+      for (const entity of smaller) {
+        if (larger.has(entity)) {
+          samples.push({ a: papers[i], b: papers[j], entity });
+          break;
+        }
+      }
+    }
+  }
+  return samples;
 };
 
 /**
