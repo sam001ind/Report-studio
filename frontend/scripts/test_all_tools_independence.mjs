@@ -890,6 +890,50 @@ test('Two-Tier Allocation Checklists bundle universal-group and pool rules case-
   assert.deepEqual(slots[2], ['KU01DSCHIS101']);
 });
 
+test('All FYUGP groups (AEC, MDC, SEC, VAC, DSC, DSE) consolidate into single day with Universal Consolidated Day', () => {
+  const rows = [
+    { PRN: 'S1', PaperCode: 'KU1AECENG101', PaperName: 'AEC English' },
+    { PRN: 'S1', PaperCode: 'KU1AECMAL101', PaperName: 'AEC Malayalam' },
+    { PRN: 'S1', PaperCode: 'KU1MDCENG101', PaperName: 'MDC English' },
+    { PRN: 'S1', PaperCode: 'KU1MDCCSC101', PaperName: 'MDC CS' },
+    { PRN: 'S1', PaperCode: 'KU1SECENG101', PaperName: 'SEC English' },
+    { PRN: 'S1', PaperCode: 'KU1SECECO101', PaperName: 'SEC Eco' },
+    { PRN: 'S1', PaperCode: 'KU1VACENG101', PaperName: 'VAC English' },
+    { PRN: 'S1', PaperCode: 'KU1VACHIS101', PaperName: 'VAC His' },
+    { PRN: 'S1', PaperCode: 'KU1DSEMAT101', PaperName: 'DSE Math' },
+    { PRN: 'S1', PaperCode: 'KU1DSEPHY101', PaperName: 'DSE Physics' },
+    { PRN: 'S2', PaperCode: 'KU1DSCECO101', PaperName: 'DSC Eco' }
+  ];
+
+  const consolidated = consolidateSchedulerRows(rows, 'course');
+  for (const grp of ['AEC', 'MDC', 'SEC', 'VAC', 'DSC', 'DSE']) {
+    assert.ok(consolidated.hierarchicalMap.has(grp), `Expected hierarchicalMap to contain ${grp}`);
+  }
+
+  const rules = [
+    { id: 'r_aec', type: 'universal-group', mainGroup: 'AEC', subGroups: ['ALL'] },
+    { id: 'r_mdc', type: 'universal-group', mainGroup: 'MDC', subGroups: ['ALL'] },
+    { id: 'r_sec', type: 'universal-group', mainGroup: 'SEC', subGroups: ['ALL'] },
+    { id: 'r_vac', type: 'universal-group', mainGroup: 'VAC', subGroups: ['ALL'] },
+    { id: 'r_dse', type: 'universal-group', mainGroup: 'DSE', subGroups: ['ALL'] }
+  ];
+
+  const slots = scheduleTimetableSlots({
+    uniquePapers: consolidated.uniquePapers,
+    enrollmentMap: consolidated.enrollmentMap,
+    rules
+  });
+
+  // 5 universal single-day slots (AEC, MDC, SEC, VAC, DSE) + 1 remaining DSC slot = 6 slots total
+  assert.equal(slots.length, 6);
+  assert.deepEqual(slots[0].sort(), ['KU1AECENG101', 'KU1AECMAL101']);
+  assert.deepEqual(slots[1].sort(), ['KU1MDCCSC101', 'KU1MDCENG101']);
+  assert.deepEqual(slots[2].sort(), ['KU1SECECO101', 'KU1SECENG101']);
+  assert.deepEqual(slots[3].sort(), ['KU1VACENG101', 'KU1VACHIS101']);
+  assert.deepEqual(slots[4].sort(), ['KU1DSEMAT101', 'KU1DSEPHY101']);
+  assert.deepEqual(slots[5], ['KU1DSCECO101']);
+});
+
 // -------------------------------------------------------------
 // 11. Admission Import & Transformation Engine Test
 // -------------------------------------------------------------
