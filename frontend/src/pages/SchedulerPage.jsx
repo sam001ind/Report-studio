@@ -1,7 +1,7 @@
 import { useState, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { readSpreadsheetFile } from '../utils/excelParser';
-import { consolidateSchedulerRows, scheduleTimetableSlots } from '../utils/schedulerHelpers';
+import { consolidateSchedulerRows, matchesTwoTierRule, scheduleTimetableSlots } from '../utils/schedulerHelpers';
 
 const EMPTY_STATS = { rawRows: 0, students: 0, papers: 0 };
 
@@ -139,15 +139,22 @@ const SchedulerPage = () => {
   };
 
   const addRule = () => {
-    setRules([...rules, { id: Date.now(), type: 'pool', mainGroup: '', subGroups: [] }]);
+    setRules(prev => [
+      ...prev,
+      { id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, type: 'pool', mainGroup: '', subGroups: [] }
+    ]);
   };
 
   const updateRule = (id, field, value) => {
-    setRules(rules.map(r => r.id === id ? { ...r, [field]: value } : r));
+    setRules(prev => prev.map(r => r.id === id ? { ...r, [field]: value } : r));
+  };
+
+  const updateRuleFields = (id, patch) => {
+    setRules(prev => prev.map(r => r.id === id ? { ...r, ...patch } : r));
   };
 
   const removeRule = (id) => {
-    setRules(rules.filter(r => r.id !== id));
+    setRules(prev => prev.filter(r => r.id !== id));
   };
 
   const buildTimetable = () => {
@@ -369,7 +376,15 @@ const SchedulerPage = () => {
         </p>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: '16px' }}>
-          {rules.map(rule => (
+          {rules.map(rule => {
+            const discoveredSubs = rule.mainGroup
+              ? Array.from(hierarchicalMap.get(rule.mainGroup) || []).sort()
+              : [];
+            const matchedPaperCount = rule.mainGroup && rule.subGroups.length > 0
+              ? Array.from(paperMap.keys()).filter(code => matchesTwoTierRule(code, rule)).length
+              : 0;
+
+            return (
             <div key={rule.id} style={{ 
               padding: '16px', 
               borderRadius: '12px', 
@@ -385,7 +400,7 @@ const SchedulerPage = () => {
                   <option value="pool">Elective Parallel Pool</option>
                   <option value="universal-group">Universal Consolidated Day</option>
                 </select>
-                <button onClick={() => removeRule(rule.id)} style={{ background: 'transparent', border: 'none', color: '#ef4444', cursor: 'pointer', fontWeight: 'bold' }}>✕</button>
+                <button type="button" onClick={() => removeRule(rule.id)} style={{ background: 'transparent', border: 'none', color: '#ef4444', cursor: 'pointer', fontWeight: 'bold' }}>✕</button>
               </div>
 
               <div className="form-group" style={{ marginBottom: '12px' }}>
@@ -393,8 +408,7 @@ const SchedulerPage = () => {
                 <select 
                   value={rule.mainGroup} 
                   onChange={e => {
-                    updateRule(rule.id, 'mainGroup', e.target.value);
-                    updateRule(rule.id, 'subGroups', []); // Reset subgroups on change
+                    updateRuleFields(rule.id, { mainGroup: e.target.value, subGroups: [] });
                   }}
                   style={{ width: '100%', padding: '6px', borderRadius: '6px', border: '1px solid var(--line)' }}
                 >
@@ -407,12 +421,12 @@ const SchedulerPage = () => {
 
               <div className="form-group" style={{ marginBottom: 0 }}>
                 <label style={{ fontSize: '11px', textTransform: 'uppercase', color: 'var(--muted)' }}>2. Refine Subgroups (Multi-Select)</label>
-                <div style={{ background: 'white', border: '1px solid var(--line)', borderRadius: '6px', padding: '8px', maxHeight: '120px', overflowY: 'auto' }}>
+                <div style={{ background: 'white', border: '1px solid var(--line)', borderRadius: '6px', padding: '8px', maxHeight: '140px', overflowY: 'auto' }}>
                   {!rule.mainGroup ? (
                     <div style={{ fontSize: '12px', color: 'var(--muted)', fontStyle: 'italic' }}>Select a main group first...</div>
                   ) : (
                     <>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', fontWeight: 'bold', color: 'var(--accent)', borderBottom: '1px solid var(--line)', paddingBottom: '4px', marginBottom: '4px' }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', fontWeight: 'bold', color: 'var(--accent)', borderBottom: '1px solid var(--line)', paddingBottom: '4px', marginBottom: '4px', cursor: 'pointer' }}>
                         <input 
                           type="checkbox" 
                           checked={rule.subGroups.includes('ALL')}
@@ -420,29 +434,53 @@ const SchedulerPage = () => {
                         />
                         [Select All Subgroups]
                       </label>
-                      {Array.from(hierarchicalMap.get(rule.mainGroup) || []).sort().map(sub => (
-                        <label key={sub} style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: 'var(--ink)' }}>
-                          <input 
-                            type="checkbox" 
-                            checked={rule.subGroups.includes('ALL') || rule.subGroups.includes(sub)}
-                            onChange={(e) => {
-                              if (rule.subGroups.includes('ALL')) return; // handled by select all
-                              const current = rule.subGroups;
-                              const updated = e.target.checked 
-                                ? [...current, sub] 
-                                : current.filter(s => s !== sub);
-                              updateRule(rule.id, 'subGroups', updated);
-                            }}
-                          />
-                          <span style={{ fontFamily: 'monospace', background: 'var(--bg)', padding: '0 4px', border: '1px solid var(--line)', borderRadius: '4px' }}>{sub}</span>
-                        </label>
-                      ))}
+                      {discoveredSubs.length === 0 ? (
+                        <div style={{ fontSize: '11px', color: 'var(--muted)', fontStyle: 'italic', padding: '2px 0' }}>
+                          No department sub-prefixes detected; use [Select All Subgroups] above.
+                        </div>
+                      ) : (
+                        discoveredSubs.map(sub => {
+                          const isChecked = rule.subGroups.includes('ALL') || rule.subGroups.includes(sub);
+                          return (
+                            <label key={sub} style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: 'var(--ink)', cursor: 'pointer', padding: '2px 0' }}>
+                              <input 
+                                type="checkbox" 
+                                checked={isChecked}
+                                onChange={(e) => {
+                                  if (rule.subGroups.includes('ALL')) {
+                                    // Expand ALL into all other subgroups when unchecking a specific one
+                                    const updated = e.target.checked
+                                      ? ['ALL']
+                                      : discoveredSubs.filter(s => s !== sub);
+                                    updateRule(rule.id, 'subGroups', updated);
+                                    return;
+                                  }
+                                  const current = rule.subGroups;
+                                  const updated = e.target.checked 
+                                    ? [...current, sub] 
+                                    : current.filter(s => s !== sub);
+                                  updateRule(rule.id, 'subGroups', updated);
+                                }}
+                              />
+                              <span style={{ fontFamily: 'monospace', background: 'var(--bg)', padding: '0 4px', border: '1px solid var(--line)', borderRadius: '4px' }}>{sub}</span>
+                            </label>
+                          );
+                        })
+                      )}
                     </>
                   )}
                 </div>
+                {rule.mainGroup && (
+                  <div style={{ marginTop: '8px', fontSize: '11px', fontWeight: 600, color: matchedPaperCount > 0 ? '#047857' : '#b45309' }}>
+                    {rule.subGroups.length === 0
+                      ? 'Select at least 1 subgroup (or [Select All Subgroups]) to apply this rule.'
+                      : `Matches ${matchedPaperCount} paper${matchedPaperCount === 1 ? '' : 's'}`}
+                  </div>
+                )}
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       </div>
 
