@@ -16,6 +16,7 @@ const SchedulerPage = () => {
   const [slotDetails, setSlotDetails] = useState([]);
   const [rulesDirty, setRulesDirty] = useState(false);
   const [paperMap, setPaperMap] = useState(new Map());
+  const [enrollmentMapState, setEnrollmentMapState] = useState(new Map());
   const [hierarchicalMap, setHierarchicalMap] = useState(new Map());
   const [creatorMode, setCreatorMode] = useState('course'); // 'course' | 'group'
 
@@ -37,6 +38,7 @@ const SchedulerPage = () => {
         enrollmentMap: new Map()
       };
       setPaperMap(new Map());
+      setEnrollmentMapState(new Map());
       setHierarchicalMap(new Map());
       setStats(EMPTY_STATS);
       setFinalSlots([]);
@@ -55,6 +57,7 @@ const SchedulerPage = () => {
     };
 
     setPaperMap(new Map(result.uniquePapers));
+    setEnrollmentMapState(result.enrollmentMap);
     setHierarchicalMap(result.hierarchicalMap);
     setStats(result.stats);
     setFinalSlots([]);
@@ -410,13 +413,17 @@ const SchedulerPage = () => {
           Click <strong>+ Add New Custom Rule</strong> to insert a configuration block. Select your discovered Main Group, pick which subgroup patterns should bundle together into isolated slots, and click <strong>⚡ Build Rule-Compliant Timetable</strong>.
         </p>
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: '16px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '16px' }}>
           {rules.map(rule => {
             const discoveredSubs = rule.mainGroup
               ? Array.from(hierarchicalMap.get(rule.mainGroup) || []).sort()
               : [];
-            const matchedPaperCount = rule.mainGroup && rule.subGroups.length > 0
-              ? Array.from(paperMap.keys()).filter(code => matchesTwoTierRule(code, rule)).length
+            const matchedPapers = rule.mainGroup && rule.subGroups.length > 0
+              ? Array.from(paperMap.keys()).filter(code => matchesTwoTierRule(code, rule))
+              : [];
+            const matchedPaperCount = matchedPapers.length;
+            const ruleConflictPairs = rule.type === 'pool' && matchedPaperCount > 1
+              ? countSlotConflicts(matchedPapers, enrollmentMapState)
               : 0;
 
             return (
@@ -426,14 +433,14 @@ const SchedulerPage = () => {
               border: `1px solid ${rule.type === 'universal-group' ? '#fcd34d' : '#6ee7b7'}`,
               background: rule.type === 'universal-group' ? '#fffbeb' : '#ecfdf5' 
             }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '12px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '12px', gap: '8px' }}>
                 <select 
                   value={rule.type} 
                   onChange={e => updateRule(rule.id, 'type', e.target.value)}
-                  style={{ fontWeight: 600, padding: '4px 8px', borderRadius: '4px', border: '1px solid var(--line)' }}
+                  style={{ fontWeight: 600, padding: '4px 8px', borderRadius: '4px', border: '1px solid var(--line)', flex: 1, minWidth: 0 }}
                 >
-                  <option value="pool">Elective Parallel Pool</option>
-                  <option value="universal-group">Universal Consolidated Day</option>
+                  <option value="pool">Elective Parallel Pool (Splits on Overlaps)</option>
+                  <option value="universal-group">Universal Consolidated Day (All in 1 Day)</option>
                 </select>
                 <button type="button" onClick={() => removeRule(rule.id)} style={{ background: 'transparent', border: 'none', color: '#ef4444', cursor: 'pointer', fontWeight: 'bold' }}>✕</button>
               </div>
@@ -443,7 +450,8 @@ const SchedulerPage = () => {
                 <select 
                   value={rule.mainGroup} 
                   onChange={e => {
-                    updateRuleFields(rule.id, { mainGroup: e.target.value, subGroups: [] });
+                    const nextMain = e.target.value;
+                    updateRuleFields(rule.id, { mainGroup: nextMain, subGroups: nextMain ? ['ALL'] : [] });
                   }}
                   style={{ width: '100%', padding: '6px', borderRadius: '6px', border: '1px solid var(--line)' }}
                 >
@@ -509,7 +517,31 @@ const SchedulerPage = () => {
                   <div style={{ marginTop: '8px', fontSize: '11px', fontWeight: 600, color: matchedPaperCount > 0 ? '#047857' : '#b45309' }}>
                     {rule.subGroups.length === 0
                       ? 'Select at least 1 subgroup (or [Select All Subgroups]) to apply this rule.'
-                      : `Matches ${matchedPaperCount} paper${matchedPaperCount === 1 ? '' : 's'}`}
+                      : `Matches ${matchedPaperCount} paper${matchedPaperCount === 1 ? '' : 's'}${rule.type === 'universal-group' ? ' → grouped into 1 single day' : ''}`}
+                  </div>
+                )}
+                {ruleConflictPairs > 0 && (
+                  <div style={{ marginTop: '8px', padding: '8px', borderRadius: '6px', background: '#fffbeb', border: '1px solid #fcd34d', fontSize: '11px', color: '#92400e' }}>
+                    <div>
+                      <strong>Note:</strong> {ruleConflictPairs} paper pair{ruleConflictPairs === 1 ? '' : 's'} share {creatorMode === 'group' ? 'groups' : 'PRNs'}, so Parallel Pool will split across multiple days.
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => updateRule(rule.id, 'type', 'universal-group')}
+                      style={{
+                        marginTop: '6px',
+                        padding: '4px 8px',
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        borderRadius: '4px',
+                        border: '1px solid #d97706',
+                        background: '#fef3c7',
+                        color: '#92400e',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      Force All {matchedPaperCount} Papers into 1 Day
+                    </button>
                   </div>
                 )}
               </div>
