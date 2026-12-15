@@ -175,19 +175,32 @@ const SchedulerPage = () => {
     setFeasibilityByRule(prev => ({ ...prev, [rule.id]: { sig, result } }));
   };
 
-  const updateRule = (id, field, value) => {
-    setRules(prev => prev.map(r => r.id === id ? { ...r, [field]: value } : r));
-    if (finalSlots.length > 0) setRulesDirty(true);
+  const updateRule = (id, field, value, autoRebuild = true) => {
+    const nextRules = rules.map(r => r.id === id ? { ...r, [field]: value } : r);
+    setRules(nextRules);
+    if (finalSlots.length > 0) {
+      if (autoRebuild && stats.rawRows > 0) {
+        buildTimetable(nextRules);
+      } else {
+        setRulesDirty(true);
+      }
+    }
   };
 
   const updateRuleFields = (id, patch) => {
-    setRules(prev => prev.map(r => r.id === id ? { ...r, ...patch } : r));
-    if (finalSlots.length > 0) setRulesDirty(true);
+    const nextRules = rules.map(r => r.id === id ? { ...r, ...patch } : r);
+    setRules(nextRules);
+    if (finalSlots.length > 0 && stats.rawRows > 0) {
+      buildTimetable(nextRules);
+    }
   };
 
   const removeRule = (id) => {
-    setRules(prev => prev.filter(r => r.id !== id));
-    if (finalSlots.length > 0) setRulesDirty(true);
+    const nextRules = rules.filter(r => r.id !== id);
+    setRules(nextRules);
+    if (finalSlots.length > 0 && stats.rawRows > 0) {
+      buildTimetable(nextRules);
+    }
   };
 
   const buildTimetable = (rulesOverride) => {
@@ -198,7 +211,8 @@ const SchedulerPage = () => {
     // Use timeout to allow UI to update loading state before heavy calculation
     setTimeout(() => {
       try {
-        const { uniquePapers, enrollmentMap } = dataRef.current;
+        const uniquePapers = paperMap;
+        const enrollmentMap = enrollmentMapState;
         const structuredSlots = scheduleTimetableSlots({ uniquePapers, enrollmentMap, rules: activeRules });
         const computedDetails = structuredSlots.map(slotPapers => {
           const matchedRule = activeRules.find(
@@ -645,7 +659,7 @@ const SchedulerPage = () => {
                           value={rule.targetDays ?? 2}
                           onChange={(e) => {
                             const val = Math.max(1, Math.min(20, Number(e.target.value) || 2));
-                            updateRule(rule.id, 'targetDays', val);
+                            updateRule(rule.id, 'targetDays', val, false);
                             if (savedCheck) runFeasibilityCheck(rule, matchedPapers, val);
                           }}
                           style={{ width: '48px', padding: '3px 6px', fontSize: '12px', fontWeight: 700, borderRadius: '4px', border: '1px solid var(--line)', textAlign: 'center' }}
