@@ -31,7 +31,7 @@ export const consolidateSchedulerRows = (rawData, creatorMode = 'course') => {
   const newHierarchicalMap = new Map();
   const enrollmentMap = new Map();
 
-  const strictValidMainGroups = ['AEC', 'MDC', 'SEC', 'VAC', 'DSC'];
+  const strictValidMainGroups = ['AEC', 'MDC', 'SEC', 'VAC', 'DSC', 'DSE'];
 
   for (let i = 0; i < rawData.length; i++) {
     const r = rawData[i];
@@ -73,21 +73,36 @@ export const consolidateSchedulerRows = (rawData, creatorMode = 'course') => {
       if (!enrollmentMap.has(code)) enrollmentMap.set(code, new Set());
       enrollmentMap.get(code).add(entity);
 
-      // Strict Two-Tier Regex Sorter Pass
+      // Strict Two-Tier Regex Sorter Pass (case-insensitive, supports separators like DSC-ENG)
+      const upperCode = code.toUpperCase();
       strictValidMainGroups.forEach(stemKey => {
-        if (code.includes(stemKey)) {
+        if (upperCode.includes(stemKey)) {
           if (!newHierarchicalMap.has(stemKey)) {
             newHierarchicalMap.set(stemKey, new Set());
           }
-          // Isolate standard departmental prefix (e.g., MDCENG -> ENG)
-          const alphaSubMatch = code.match(new RegExp(`${stemKey}([A-Z]+)`, 'i'));
+          // Isolate standard departmental prefix (e.g., MDCENG -> ENG, DSC-ENG -> ENG)
+          const alphaSubMatch = upperCode.match(new RegExp(`${stemKey}[-_\\s]*([A-Z]+)`));
           if (alphaSubMatch && alphaSubMatch[1]) {
             newHierarchicalMap.get(stemKey).add(alphaSubMatch[1].toUpperCase());
-          } else if (alphaSubMatch && alphaSubMatch[0]) {
-            newHierarchicalMap.get(stemKey).add(alphaSubMatch[0]);
           }
         }
       });
+    }
+  }
+
+  // Fallback prefix grouping when paper codes don't use standard FYUGP category stems
+  if (newHierarchicalMap.size === 0 && uniquePapers.size > 0) {
+    for (const code of uniquePapers.keys()) {
+      const prefixMatch = String(code).toUpperCase().match(/^([A-Z]{2,5})[-_\s]*([A-Z]*)/);
+      if (prefixMatch && prefixMatch[1]) {
+        const mainPrefix = prefixMatch[1];
+        if (!newHierarchicalMap.has(mainPrefix)) {
+          newHierarchicalMap.set(mainPrefix, new Set());
+        }
+        if (prefixMatch[2]) {
+          newHierarchicalMap.get(mainPrefix).add(prefixMatch[2]);
+        }
+      }
     }
   }
 
@@ -108,11 +123,16 @@ export const consolidateSchedulerRows = (rawData, creatorMode = 'course') => {
 };
 
 export const matchesTwoTierRule = (paperCode, rule) => {
-  const mainIdx = paperCode.indexOf(rule.mainGroup);
+  if (!paperCode || !rule?.mainGroup || !Array.isArray(rule.subGroups) || rule.subGroups.length === 0) {
+    return false;
+  }
+  const upperCode = String(paperCode).toUpperCase();
+  const upperMain = String(rule.mainGroup).toUpperCase();
+  const mainIdx = upperCode.indexOf(upperMain);
   if (mainIdx === -1) return false;
   if (rule.subGroups.includes('ALL')) return true;
-  const textAfterMain = paperCode.substring(mainIdx + rule.mainGroup.length);
-  return rule.subGroups.some(sub => textAfterMain.startsWith(sub));
+  const textAfterMain = upperCode.substring(mainIdx + upperMain.length).replace(/^[-_\s]+/, '');
+  return rule.subGroups.some(sub => textAfterMain.startsWith(String(sub).toUpperCase()));
 };
 
 /**
@@ -149,16 +169,24 @@ export const scheduleTimetableSlots = ({ uniquePapers, enrollmentMap, rules }) =
   // PASS 2: ELECTIVE PARALLEL POOLS
   rules.filter(r => r.type === 'pool').forEach(rule => {
     if (!rule.mainGroup) return;
-    const matches = remainingPapers.filter(code => matchesTwoTierRule(code, rule));
-    if (matches.length > 0) {
+    let poolCandidates = remainingPapers.filter(code => matchesTwoTierRule(code, rule));
+    while (poolCandidates.length > 0) {
       const conflictVerifiedPool = [];
-      matches.forEach(code => {
+      const nextCandidates = [];
+      poolCandidates.forEach(code => {
         if (!hasPaperConflict(code, conflictVerifiedPool, enrollmentMap)) {
           conflictVerifiedPool.push(code);
           remainingPapers = remainingPapers.filter(c => c !== code);
+        } else {
+          nextCandidates.push(code);
         }
       });
-      if (conflictVerifiedPool.length > 0) structuredSlots.push(conflictVerifiedPool);
+      if (conflictVerifiedPool.length > 0) {
+        structuredSlots.push(conflictVerifiedPool);
+      } else {
+        break;
+      }
+      poolCandidates = nextCandidates;
     }
   });
 

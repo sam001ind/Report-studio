@@ -45,6 +45,7 @@ import {
 } from '../src/utils/confisectionHelpers.js';
 import {
   consolidateSchedulerRows,
+  matchesTwoTierRule,
   scheduleTimetableSlots
 } from '../src/utils/schedulerHelpers.js';
 
@@ -843,6 +844,44 @@ await test('Consolidates multiple ZIP uploads, deduplicates overlapping enrollme
   assert.notEqual(historySlotIdx, -1);
   assert.notEqual(englishSlotIdx, -1);
   assert.notEqual(historySlotIdx, englishSlotIdx);
+});
+
+test('Two-Tier Allocation Checklists bundle universal-group and pool rules case-insensitively and isolate rule slots', () => {
+  const rows = [
+    { PRN: 'S1', PaperCode: 'ku01aeceng101', PaperName: 'English AEC 1' },
+    { PRN: 'S1', PaperCode: 'KU01AECHIN101', PaperName: 'Hindi AEC 1' },
+    { PRN: 'S2', PaperCode: 'KU01MDC-ECO101', PaperName: 'Eco MDC' },
+    { PRN: 'S3', PaperCode: 'KU01MDCCHE101', PaperName: 'Chem MDC' },
+    { PRN: 'S4', PaperCode: 'KU01DSCHIS101', PaperName: 'History DSC' }
+  ];
+
+  const consolidated = consolidateSchedulerRows(rows, 'course');
+  assert.ok(consolidated.hierarchicalMap.get('AEC')?.has('ENG'));
+  assert.ok(consolidated.hierarchicalMap.get('AEC')?.has('HIN'));
+  assert.ok(consolidated.hierarchicalMap.get('MDC')?.has('ECO'));
+  assert.ok(consolidated.hierarchicalMap.get('MDC')?.has('CHE'));
+
+  const rules = [
+    { id: 'r1', type: 'universal-group', mainGroup: 'AEC', subGroups: ['ALL'] },
+    { id: 'r2', type: 'pool', mainGroup: 'MDC', subGroups: ['ECO', 'CHE'] }
+  ];
+
+  assert.equal(matchesTwoTierRule('ku01aeceng101', rules[0]), true);
+  assert.equal(matchesTwoTierRule('KU01MDC-ECO101', rules[1]), true);
+  assert.equal(matchesTwoTierRule('KU01DSCHIS101', rules[1]), false);
+
+  const slots = scheduleTimetableSlots({
+    uniquePapers: consolidated.uniquePapers,
+    enrollmentMap: consolidated.enrollmentMap,
+    rules
+  });
+
+  // Slot 0: universal AEC day bundles both AEC papers together
+  assert.deepEqual(slots[0].sort(), ['KU01AECHIN101', 'ku01aeceng101'].sort());
+  // Slot 1: parallel MDC pool bundles ECO and CHE MDC together
+  assert.deepEqual(slots[1].sort(), ['KU01MDC-ECO101', 'KU01MDCCHE101'].sort());
+  // Slot 2: DSC core paper stays isolated from strict rule slots
+  assert.deepEqual(slots[2], ['KU01DSCHIS101']);
 });
 
 // -------------------------------------------------------------
