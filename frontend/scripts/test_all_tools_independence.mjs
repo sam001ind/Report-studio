@@ -48,6 +48,7 @@ import {
   checkGroupDayFeasibility,
   consolidateSchedulerRows,
   countSlotConflicts,
+  findSampleRuleConflicts,
   matchesTwoTierRule,
   scheduleTimetableSlots
 } from '../src/utils/schedulerHelpers.js';
@@ -1016,6 +1017,40 @@ test('buildSchedulerExportData generates Timetable Schedule and Day Summary rows
   assert.equal(summaryRows[0]['Paper Count'], 2);
   assert.equal(summaryRows[0]['Total Enrolled Students'], 3);
   assert.equal(summaryRows[1]['Exam Date'], '22/11/2026');
+});
+
+test('KU01MDCCHE102 groups with all MDCs in Universal Consolidated Day and reports exact overlapping PRN in Parallel Pool', () => {
+  const rows = [
+    { PRN: 'S100', PaperCode: 'KU01MDCCHE101', PaperName: 'MDC Chem 1' },
+    { PRN: 'S100', PaperCode: 'KU01MDCCHE102', PaperName: 'MDC Chem 2' },
+    { PRN: 'S101', PaperCode: 'KU01MDCECO101', PaperName: 'MDC Eco 1' }
+  ];
+  const cons = consolidateSchedulerRows(rows, 'course');
+  assert.ok(cons.hierarchicalMap.get('MDC')?.has('CHE'));
+  assert.ok(cons.hierarchicalMap.get('MDC')?.has('ECO'));
+
+  const poolRule = { id: 'r_mdc', type: 'pool', mainGroup: 'MDC', subGroups: ['ALL'] };
+  const samples = findSampleRuleConflicts(Array.from(cons.uniquePapers.keys()), cons.enrollmentMap, 3);
+  assert.equal(samples.length, 1);
+  assert.equal(samples[0].entity, 'S100');
+
+  // Parallel Pool splits KU01MDCCHE102 onto a 2nd day because PRN S100 overlaps
+  const poolSlots = scheduleTimetableSlots({
+    uniquePapers: cons.uniquePapers,
+    enrollmentMap: cons.enrollmentMap,
+    rules: [poolRule]
+  });
+  assert.equal(poolSlots.length, 2);
+
+  // Universal Consolidated Day forces ALL MDCs (including KU01MDCCHE102) onto 1 single day
+  const univRule = { id: 'r_mdc', type: 'universal-group', mainGroup: 'MDC', subGroups: ['ALL'] };
+  const univSlots = scheduleTimetableSlots({
+    uniquePapers: cons.uniquePapers,
+    enrollmentMap: cons.enrollmentMap,
+    rules: [univRule]
+  });
+  assert.equal(univSlots.length, 1);
+  assert.deepEqual(univSlots[0].sort(), ['KU01MDCCHE101', 'KU01MDCCHE102', 'KU01MDCECO101']);
 });
 
 // -------------------------------------------------------------
