@@ -71,7 +71,9 @@ import {
   computeMarkChangeStepCounts,
   filterStudentSimulationByMarkChange,
   buildOfficialCourseReportRows,
-  inferOfficialExamTitle
+  inferOfficialExamTitle,
+  extractSubjectFromCourseCode,
+  groupCoursesBySubject
 } from '../src/utils/adesSimulationHelpers.js';
 
 console.log('=== STARTING AUTOMATED TEST SUITE FOR REPORT STUDIO ENGINES ===\n');
@@ -3700,6 +3702,36 @@ test('Official Course Statistics Report formatting & max/min marks extraction', 
     'Statistics Report Semester - III, V'
   );
   assert.equal(inferOfficialExamTitle([{ courseCode: 'OTHER101' }], 'BA English'), 'Statistics Report - BA English');
+});
+
+test('Subject extraction and grouping from FYUGP course codes (e.g. KU5DSCAAM301)', () => {
+  const aam = extractSubjectFromCourseCode('KU5DSCAAM301');
+  assert.equal(aam.subjectCode, 'AAM');
+  assert.equal(aam.subjectName, 'Aviation and Airport Management');
+  assert.equal(aam.displayLabel, 'AAM - Aviation and Airport Management');
+
+  const aamDse = extractSubjectFromCourseCode('KU5DSEAAM302');
+  assert.equal(aamDse.subjectCode, 'AAM');
+  assert.equal(aamDse.subjectName, 'Aviation and Airport Management');
+
+  const eng = extractSubjectFromCourseCode('KU5DSCENG301');
+  assert.equal(eng.subjectCode, 'ENG');
+  assert.equal(eng.subjectName, 'English');
+
+  const unknown = extractSubjectFromCourseCode('OTHER999', 'Custom Fallback Program');
+  assert.equal(unknown.subjectCode, 'OTHER');
+  assert.equal(unknown.subjectName, 'Custom Fallback Program');
+
+  const grouped = groupCoursesBySubject([
+    { courseCode: 'KU5DSCAAM301', courseName: 'Aviation Ops' },
+    { courseCode: 'KU5DSCENG301', courseName: 'Literary Theory' },
+    { courseCode: 'KU5DSEAAM302', courseName: 'Airport Safety' }
+  ]);
+  assert.equal(grouped.length, 2);
+  assert.equal(grouped[0].subjectCode, 'AAM');
+  assert.equal(grouped[0].courses.length, 2);
+  assert.equal(grouped[1].subjectCode, 'ENG');
+  assert.equal(grouped[1].courses.length, 1);
 });
 
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);
