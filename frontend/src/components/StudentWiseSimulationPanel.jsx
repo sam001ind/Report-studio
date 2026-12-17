@@ -9,7 +9,9 @@ import {
 import {
   computeStudentCourseSimulationData,
   computeStudentSummarySimulationData,
-  computeStudentComparisonStats
+  computeStudentComparisonStats,
+  computeMarkChangeStepCounts,
+  filterStudentSimulationByMarkChange
 } from '../utils/adesSimulationHelpers';
 
 const PAGE_SIZE = 200;
@@ -28,6 +30,8 @@ const StudentWiseSimulationPanel = ({
   const [programFilter, setProgramFilter] = useState('ALL');
   const [courseFilter, setCourseFilter] = useState('ALL');
   const [outcomeFilter, setOutcomeFilter] = useState('ALL');
+  const [markChangeStep, setMarkChangeStep] = useState('ALL'); // 'ALL' | 0..10
+  const [markChangeMode, setMarkChangeMode] = useState('exact'); // 'exact' | 'any_paper_exact' | 'cumulative'
   const [expandedStudentKeys, setExpandedStudentKeys] = useState(() => new Set());
   const [currentPage, setCurrentPage] = useState(1);
 
@@ -54,7 +58,7 @@ const StudentWiseSimulationPanel = ({
     return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
   }, [allStudentCourseRows]);
 
-  const filteredStudentCourseRows = useMemo(() => {
+  const scopedCourseRows = useMemo(() => {
     let list = allStudentCourseRows;
     if (programFilter !== 'ALL') {
       list = list.filter((r) => r.program === programFilter);
@@ -74,24 +78,52 @@ const StudentWiseSimulationPanel = ({
           r.program.toLowerCase().includes(q)
       );
     }
-    if (outcomeFilter === 'RESCUED_AB') {
-      list = list.filter((r) => !r.passAtMod[compareLevelA] && r.passAtMod[compareLevelB]);
-    } else if (outcomeFilter === 'RESCUED_ANY') {
-      list = list.filter((r) => !r.isExcluded && !r.passAtMod[0] && r.passAtMod[10]);
-    } else if (outcomeFilter === 'RAW_PASS') {
-      list = list.filter((r) => r.passAtMod[0]);
-    } else if (outcomeFilter === 'FAIL_AT_B') {
-      list = list.filter((r) => !r.isExcluded && !r.passAtMod[compareLevelB]);
-    } else if (outcomeFilter === 'EXCEPTIONS') {
-      list = list.filter((r) => r.isAbsent || r.isMalpractice || r.isHeldback || r.isHeld);
-    }
     return list;
-  }, [allStudentCourseRows, programFilter, courseFilter, searchQuery, outcomeFilter, compareLevelA, compareLevelB]);
+  }, [allStudentCourseRows, programFilter, courseFilter, searchQuery]);
 
-  const studentSummaries = useMemo(
-    () => computeStudentSummarySimulationData(filteredStudentCourseRows, allowPrOnlyModeration),
-    [filteredStudentCourseRows, allowPrOnlyModeration]
+  const scopedSummaries = useMemo(
+    () => computeStudentSummarySimulationData(scopedCourseRows, allowPrOnlyModeration),
+    [scopedCourseRows, allowPrOnlyModeration]
   );
+
+  const markStepCounts = useMemo(
+    () => computeMarkChangeStepCounts(scopedCourseRows, scopedSummaries),
+    [scopedCourseRows, scopedSummaries]
+  );
+
+  const { filteredStudentCourseRows, studentSummaries } = useMemo(() => {
+    let courses = scopedCourseRows;
+    let summaries = scopedSummaries;
+
+    if (outcomeFilter === 'RESCUED_AB') {
+      courses = courses.filter((r) => !r.passAtMod[compareLevelA] && r.passAtMod[compareLevelB]);
+      summaries = summaries.filter((s) => !s.allPassedAtMod[compareLevelA] && s.allPassedAtMod[compareLevelB]);
+    } else if (outcomeFilter === 'RESCUED_ANY') {
+      courses = courses.filter((r) => !r.isExcluded && !r.passAtMod[0] && r.passAtMod[10]);
+      summaries = summaries.filter((s) => !s.allPassedAtMod[0] && s.allPassedAtMod[10]);
+    } else if (outcomeFilter === 'RAW_PASS') {
+      courses = courses.filter((r) => r.passAtMod[0]);
+      summaries = summaries.filter((s) => s.allPassedAtMod[0]);
+    } else if (outcomeFilter === 'FAIL_AT_B') {
+      courses = courses.filter((r) => !r.isExcluded && !r.passAtMod[compareLevelB]);
+      summaries = summaries.filter((s) => s.excludedCourses === 0 && !s.allPassedAtMod[compareLevelB]);
+    } else if (outcomeFilter === 'EXCEPTIONS') {
+      courses = courses.filter((r) => r.isAbsent || r.isMalpractice || r.isHeldback || r.isHeld);
+      summaries = summaries.filter((s) => s.excludedCourses > 0 || s.heldbackCourses > 0);
+    }
+
+    const { filteredCourses, filteredSummaries } = filterStudentSimulationByMarkChange({
+      studentCourseRows: courses,
+      studentSummaries: summaries,
+      markChangeStep,
+      markChangeMode
+    });
+
+    return {
+      filteredStudentCourseRows: filteredCourses,
+      studentSummaries: filteredSummaries
+    };
+  }, [scopedCourseRows, scopedSummaries, outcomeFilter, compareLevelA, compareLevelB, markChangeStep, markChangeMode]);
 
   const comparisonStats = useMemo(
     () => computeStudentComparisonStats(studentSummaries, filteredStudentCourseRows, compareLevelA, compareLevelB),
@@ -265,6 +297,111 @@ const StudentWiseSimulationPanel = ({
 
         <div style={{ fontSize: '11.5px', color: 'var(--muted)', fontWeight: 600 }}>
           {studentSummaries.length} students · {filteredStudentCourseRows.length} course attempts
+        </div>
+      </div>
+
+      {/* Mark Change (+0 to +10) Step Filter Strip */}
+      <div style={{ background: 'var(--panel)', padding: '10px 14px', borderRadius: '8px', border: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+          <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--ink)' }}>
+            Filter by Mark Change (+0 to +10):
+            {markChangeStep !== 'ALL' && (
+              <span style={{ marginLeft: '8px', fontWeight: 600, color: '#059669', fontSize: '11.5px' }}>
+                {markChangeMode === 'cumulative'
+                  ? `Showing passes at ≤ +${markChangeStep} mark(s)`
+                  : markChangeMode === 'any_paper_exact'
+                    ? `Showing students/papers gaining a pass at exact +${markChangeStep}`
+                    : viewMode === 'summary'
+                      ? `Showing students achieving Full Pass at exact +${markChangeStep}`
+                      : `Showing papers newly passing at exact +${markChangeStep} mark(s)`}
+              </span>
+            )}
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+            <select
+              aria-label="Mark change filter mode"
+              value={markChangeMode}
+              onChange={(e) => { setMarkChangeMode(e.target.value); setCurrentPage(1); }}
+              style={{ padding: '4px 8px', borderRadius: '6px', border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--ink)', fontSize: '11.5px', fontWeight: 600 }}
+            >
+              <option value="exact">Exact Mark Change (+m needed)</option>
+              <option value="any_paper_exact">Student Has Any Paper Rescued at +m</option>
+              <option value="cumulative">Cumulative Passes (≤ +m)</option>
+            </select>
+            {markChangeStep !== 'ALL' && (
+              <button
+                type="button"
+                onClick={() => { setMarkChangeStep('ALL'); setCurrentPage(1); }}
+                style={{ padding: '4px 8px', borderRadius: '6px', border: '1px solid var(--line)', background: 'transparent', color: '#dc2626', fontSize: '11.5px', fontWeight: 600, cursor: 'pointer' }}
+              >
+                Reset Step
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={() => { setMarkChangeStep('ALL'); setCurrentPage(1); }}
+            style={{
+              padding: '4px 10px',
+              borderRadius: '14px',
+              border: markChangeStep === 'ALL' ? '1.5px solid #0ea5e9' : '1px solid var(--line)',
+              background: markChangeStep === 'ALL' ? '#0ea5e9' : 'var(--bg)',
+              color: markChangeStep === 'ALL' ? 'white' : 'var(--ink)',
+              fontSize: '11.5px',
+              fontWeight: 700,
+              cursor: 'pointer'
+            }}
+          >
+            All ({viewMode === 'summary' ? scopedSummaries.length : scopedCourseRows.length})
+          </button>
+
+          {Array.from({ length: 11 }, (_, m) => {
+            const count = viewMode === 'summary'
+              ? (markChangeMode === 'cumulative'
+                  ? markStepCounts.cumulativeStudentFullPassCounts[m]
+                  : markChangeMode === 'any_paper_exact'
+                    ? markStepCounts.anyPaperRescuedStudentCounts[m]
+                    : markStepCounts.exactStudentFullPassCounts[m])
+              : (markChangeMode === 'cumulative'
+                  ? markStepCounts.cumulativePaperCounts[m]
+                  : markStepCounts.exactPaperCounts[m]);
+            const isSelected = markChangeStep === m;
+            return (
+              <button
+                key={m}
+                type="button"
+                onClick={() => { setMarkChangeStep(isSelected ? 'ALL' : m); setCurrentPage(1); }}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  padding: '4px 9px',
+                  borderRadius: '14px',
+                  border: isSelected ? '1.5px solid #10b981' : '1px solid var(--line)',
+                  background: isSelected ? '#10b981' : count > 0 ? 'rgba(16, 185, 129, 0.08)' : 'var(--bg)',
+                  color: isSelected ? 'white' : count > 0 ? '#059669' : 'var(--muted)',
+                  fontSize: '11.5px',
+                  fontWeight: 700,
+                  cursor: 'pointer'
+                }}
+              >
+                <span>{m === 0 ? '+0 Normal' : `+${m}`}</span>
+                <span
+                  style={{
+                    fontSize: '10.5px',
+                    padding: '0 5px',
+                    borderRadius: '8px',
+                    background: isSelected ? 'rgba(255,255,255,0.22)' : 'rgba(0,0,0,0.06)'
+                  }}
+                >
+                  {count}
+                </span>
+              </button>
+            );
+          })}
         </div>
       </div>
 
