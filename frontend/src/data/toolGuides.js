@@ -361,6 +361,29 @@ export const TOOL_GUIDES = {
       }
     ]
   },
+  'ades-pass-simulation': {
+    title: 'ADES Pass Simulation (+0 to +10) - Guide',
+    icon: 'TrendingUp',
+    description: 'Standalone course-wise what-if pass simulation engine (+0 to +10 moderation marks) enforcing both the 30% ESE ceiling and 35% aggregate pass rules.',
+    sections: [
+      {
+        heading: '1. Supported Input Files',
+        content: 'Accepts raw student-component Excel/CSV/ZIP dumps (AM/AT assessment marks) or already-calculated 31-column ADES Result Calculator workbooks.'
+      },
+      {
+        heading: '2. Dual Pass Condition Enforcement',
+        content: 'At every moderation level m from +0 to +10, a student passes a course only if BOTH rules pass: ESE Overall + m >= ceil(0.30 × ESE Max) AND Course Overall + m >= ceil(0.35 × Overall Max).'
+      },
+      {
+        heading: '3. Absentees, Malpractice & Held Exclusions',
+        content: 'Absent (Ab), Malpractice (MP), and Held (missing component) entries are automatically excluded from pass counts at all moderation levels.'
+      },
+      {
+        heading: '4. PR-Only Course Policy & Excel Export',
+        content: 'Practical-only courses are excluded from moderation by default (toggleable via "Allow Moderation on PR-Only Courses"). Export the 28-column Course_Pass_Simulation sheet (.xlsx) with one click.'
+      }
+    ]
+  },
   'scheduler': {
     title: 'Timetable Scheduler - Logic & Guide',
     icon: 'CalendarDays',

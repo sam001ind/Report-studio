@@ -52,6 +52,13 @@ import {
   matchesTwoTierRule,
   scheduleTimetableSlots
 } from '../src/utils/schedulerHelpers.js';
+import {
+  parseSheetWithHeaderScan,
+  buildSimulationRecordsFromRows,
+  computeCourseSimulationData,
+  computeSimulationTotals,
+  buildSimulationExportWorkbook
+} from '../src/utils/adesSimulationHelpers.js';
 
 console.log('=== STARTING AUTOMATED TEST SUITE FOR REPORT STUDIO ENGINES ===\n');
 
@@ -3332,6 +3339,69 @@ test('Confisection Exam Report - calculates QP packet bundles, buffer reserves, 
   assert.equal(mappingQp.courseName, 2, 'Must map Course  Name to index 2');
   assert.equal(mappingQp.venueCode, 3, 'Must map Venue Code to index 3');
   assert.equal(mappingQp.venueName, 4, 'Must map Venue Name to index 4');
+});
+
+console.log('\n[Test Suite 27: ADES Standalone Pass Simulation Engine (+0 to +10)]');
+
+test('ADES Pass Simulation - evaluates raw assessment rows, enforces 30% ESE & 35% Aggregate, PR-only policy, and builds 28-column Excel', () => {
+  // Course KU1DSCENG101 (TH): ESE Max = 60 (min 18), CE Max = 15 -> Overall Max = 75 (min 27)
+  // Student 1: ESE=18, CE=10 -> Raw Pass (0 mod needed)
+  // Student 2: ESE=16, CE=15 -> ESE deficit=2, Overall deficit=0 -> Rescued at +2 mod
+  // Student 3: Absent (Ab) -> Excluded at all moderation levels
+  // Course KU1PRLAB102 (PR-only): ESE PR Max = 50 (min 15), CE Max = 0 -> Overall Max = 50 (min 18)
+  // Student 4: ESE PR=14 -> Rescued at +4 ONLY when allowPrOnlyModeration=true
+  const aoa = [
+    ['UNIVERSITY EXAM MARKS SHEET'],
+    ['Faculty', 'Program Term Name', 'PRN', 'Seat Number', 'Course Code', 'Course Name', 'Assessment Method', 'Assessment Type', 'AT Max Marks', 'Marks'],
+    ['Arts', 'BA English Sem 1', 'PRN1', 'S1', 'KU1DSCENG101', 'English Core', 'ESE', 'TH', 60, 18],
+    ['Arts', 'BA English Sem 1', 'PRN1', 'S1', 'KU1DSCENG101', 'English Core', 'CE', 'TH', 15, 10],
+    ['Arts', 'BA English Sem 1', 'PRN2', 'S2', 'KU1DSCENG101', 'English Core', 'ESE', 'TH', 60, 16],
+    ['Arts', 'BA English Sem 1', 'PRN2', 'S2', 'KU1DSCENG101', 'English Core', 'CE', 'TH', 15, 15],
+    ['Arts', 'BA English Sem 1', 'PRN3', 'S3', 'KU1DSCENG101', 'English Core', 'ESE', 'TH', 60, 'Absent (Ab)'],
+    ['Arts', 'BA English Sem 1', 'PRN3', 'S3', 'KU1DSCENG101', 'English Core', 'CE', 'TH', 15, 10],
+    ['Science', 'BSc Lab Sem 1', 'PRN4', 'S4', 'KU1PRLAB102', 'Practical Lab', 'ESE', 'PR', 50, 14]
+  ];
+
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  const parsed = parseSheetWithHeaderScan(ws);
+  assert.equal(parsed.headerRowIdx, 1);
+  assert.equal(parsed.rows.length, 7);
+
+  const records = buildSimulationRecordsFromRows(parsed.rows, parsed.headerMap);
+  assert.equal(records.length, 4);
+
+  // Default: allowPrOnlyModeration = false
+  const simDefault = computeCourseSimulationData(records, false);
+  const eng = simDefault.find(c => c.courseCode === 'KU1DSCENG101');
+  const lab = simDefault.find(c => c.courseCode === 'KU1PRLAB102');
+  assert.ok(eng && lab);
+  assert.equal(eng.totalStudents, 3);
+  assert.equal(eng.absentCount, 1);
+  assert.equal(eng.rawPassCount, 1);
+  assert.equal(eng.passCountAtMod[1], 1);
+  assert.equal(eng.passCountAtMod[2], 2);
+  assert.equal(eng.passCountAtMod[10], 2);
+  assert.equal(lab.isPrOnly, true);
+  assert.equal(lab.passCountAtMod[10], 0);
+
+  // With allowPrOnlyModeration = true, PRN4 (ESE=14, min=15, overall=14, min=18 -> deficit=4) passes at +4
+  const simPrAllowed = computeCourseSimulationData(records, true);
+  const labAllowed = simPrAllowed.find(c => c.courseCode === 'KU1PRLAB102');
+  assert.equal(labAllowed.passCountAtMod[3], 0);
+  assert.equal(labAllowed.passCountAtMod[4], 1);
+
+  const totals = computeSimulationTotals(simDefault);
+  assert.equal(totals.totalCourses, 2);
+  assert.equal(totals.totalStudents, 4);
+  assert.equal(totals.totalAbsent, 1);
+  assert.equal(totals.rawPass, 1);
+  assert.equal(totals.modPass[10], 2);
+
+  const wbOut = buildSimulationExportWorkbook(simDefault);
+  assert.deepEqual(wbOut.SheetNames, ['Course_Pass_Simulation']);
+  const outRows = XLSX.utils.sheet_to_json(wbOut.Sheets['Course_Pass_Simulation'], { header: 1 });
+  assert.equal(outRows[0].length, 28);
+  assert.equal(outRows[outRows.length - 1][0], 'TOTAL / ALL COURSES');
 });
 
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);

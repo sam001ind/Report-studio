@@ -21,7 +21,8 @@ import {
   ArrowRight,
   Mail,
   SlidersHorizontal,
-  ShieldCheck
+  ShieldCheck,
+  TrendingUp
 } from 'lucide-react';
 import ThemeToggle from '../components/ThemeToggle';
 import { TOOL_GUIDES } from '../data/toolGuides';
@@ -434,6 +435,25 @@ const LandingPage = () => {
             </div>
           </div>
 
+          {/* 15c. Standalone ADES Pass Simulation (+0 to +10) */}
+          <div 
+            style={{...styles.featureCard, cursor: 'pointer', border: '1.5px solid #10b981', background: 'linear-gradient(135deg, rgba(16,185,129,0.08), transparent)'}} 
+            onClick={() => navigate('/ades-pass-simulation')}
+          >
+            <div style={styles.featureIcon}><TrendingUp size={24} color="#10b981" /></div>
+            <h3 style={styles.featureTitle}>ADES Pass Simulation (+0 to +10)</h3>
+            <p style={styles.featureText}>Dedicated course-wise pass rate simulation across +0 to +10 moderation marks with 30% ESE &amp; 35% aggregate checks and Excel export.</p>
+            <div style={styles.cardFooter}>
+              <button 
+                type="button" 
+                style={styles.guideBtn} 
+                onClick={(e) => { e.stopPropagation(); setActiveGuideKey('ades-pass-simulation'); }}
+              >
+                <HelpCircle size={13} /> Extraction Logic & Guide
+              </button>
+            </div>
+          </div>
+
           {/* 16. Timetable Scheduler */}
           <div 
             style={{...styles.featureCard, cursor: 'pointer', border: '1px solid var(--accent)'}} 
@@ -610,6 +630,7 @@ const LandingPage = () => {
                   else if (key === 'affiliated-programs') navigate('/affiliated-programs');
                   else if (key === 'ades-result-calculator') navigate('/ades-result-calculator');
                   else if (key === 'ades-supplementary-calculator') navigate('/ades-supplementary-calculator');
+                  else if (key === 'ades-pass-simulation') navigate('/ades-pass-simulation');
                   else if (key === 'scheduler') navigate('/scheduler');
                   else if (key === 'payment-reconciler') navigate('/payment-reconciler');
                 }}
