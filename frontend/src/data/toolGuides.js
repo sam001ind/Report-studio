@@ -384,6 +384,25 @@ export const TOOL_GUIDES = {
       }
     ]
   },
+  'ades-student-simulation': {
+    title: 'ADES Student-Wise Simulation (+0 to +10) - Guide',
+    icon: 'Users',
+    description: 'Student-level pass simulation and side-by-side comparison across +0 to +10 moderation levels with per-paper marks, deficits, and exception overlays.',
+    sections: [
+      {
+        heading: '1. Student × Course Matrix & Student Summary',
+        content: 'Switch between individual paper-attempt rows (ESE/CE/Overall marks, deficits, +0..+10 pass badges) and grouped Student Summary rows showing Full Pass status across all courses.'
+      },
+      {
+        heading: '2. Side-by-Side Moderation Comparison (+A vs +B)',
+        content: 'Pick any two moderation levels (e.g. +0 vs +5 or +0 vs +10) to isolate newly rescued papers and students, filter by Rescued / Fail / Exception outcomes, and compare counts against Course-Wise Simulation.'
+      },
+      {
+        heading: '3. Exception Sheets & 2-Sheet Excel Export',
+        content: 'Upload Absent, Malpractice, and Heldback sheets (same precedence: Heldback -> Malpractice -> Absent) and export student_wise_pass_simulation.xlsx with Student_Summary and Student_Course_Comparison sheets.'
+      }
+    ]
+  },
   'scheduler': {
     title: 'Timetable Scheduler - Logic & Guide',
     icon: 'CalendarDays',
