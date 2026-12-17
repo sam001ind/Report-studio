@@ -67,7 +67,9 @@ import {
   computeStudentCourseSimulationData,
   computeStudentSummarySimulationData,
   computeStudentComparisonStats,
-  buildStudentSimulationExportWorkbook
+  buildStudentSimulationExportWorkbook,
+  computeMarkChangeStepCounts,
+  filterStudentSimulationByMarkChange
 } from '../src/utils/adesSimulationHelpers.js';
 
 console.log('=== STARTING AUTOMATED TEST SUITE FOR REPORT STUDIO ENGINES ===\n');
@@ -3592,6 +3594,33 @@ test('ADES Student-Wise Simulation - computes per-paper marks/deficits, grouped 
   assert.equal(summarySheetRows.length, 3); // header + 2 students
   assert.equal(detailSheetRows.length, 5); // header + 4 student-course attempts
   assert.equal(detailSheetRows[1][0], 'PRN1');
+
+  // Verify Mark Change Step Counts & Filters (+0 to +10)
+  const stepCounts = computeMarkChangeStepCounts(stuCourses, stuSummaries);
+  assert.equal(stepCounts.exactPaperCounts[0], 2, '2 papers pass at +0');
+  assert.equal(stepCounts.exactPaperCounts[3], 1, 'PRN1 C2 passes at exact +3');
+  assert.equal(stepCounts.exactStudentFullPassCounts[3], 1, 'PRN1 achieves full pass at +3');
+  assert.equal(stepCounts.cumulativePaperCounts[3], 3, '3 papers pass by +3 cumulative');
+
+  const exactAt3 = filterStudentSimulationByMarkChange({
+    studentCourseRows: stuCourses,
+    studentSummaries: stuSummaries,
+    markChangeStep: 3,
+    markChangeMode: 'exact'
+  });
+  assert.equal(exactAt3.filteredCourses.length, 1);
+  assert.equal(exactAt3.filteredCourses[0].courseCode, 'C2');
+  assert.equal(exactAt3.filteredSummaries.length, 1);
+  assert.equal(exactAt3.filteredSummaries[0].prn, 'PRN1');
+
+  const cumAt3 = filterStudentSimulationByMarkChange({
+    studentCourseRows: stuCourses,
+    studentSummaries: stuSummaries,
+    markChangeStep: 3,
+    markChangeMode: 'cumulative'
+  });
+  assert.equal(cumAt3.filteredCourses.length, 3);
+  assert.equal(cumAt3.filteredSummaries.length, 1);
 });
 
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);

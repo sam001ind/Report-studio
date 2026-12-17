@@ -1599,3 +1599,75 @@ export const buildStudentSimulationExportWorkbook = (studentSummaries, studentCo
 
   return wb;
 };
+
+/**
+ * Computes exact (+m) and cumulative (<= +m) passing counts across moderation steps 0..10
+ * for both student-course attempts and student summaries.
+ */
+export const computeMarkChangeStepCounts = (courseRows, studentSummaries) => {
+  const exactPaperCounts = Array(11).fill(0);
+  const cumulativePaperCounts = Array(11).fill(0);
+  const exactStudentFullPassCounts = Array(11).fill(0);
+  const anyPaperRescuedStudentCounts = Array(11).fill(0);
+  const cumulativeStudentFullPassCounts = Array(11).fill(0);
+
+  (courseRows || []).forEach((r) => {
+    if (r.requiredMod !== null && r.requiredMod >= 0 && r.requiredMod <= 10) {
+      exactPaperCounts[r.requiredMod]++;
+    }
+    for (let m = 0; m <= 10; m++) {
+      if (r.passAtMod[m]) cumulativePaperCounts[m]++;
+    }
+  });
+
+  (studentSummaries || []).forEach((s) => {
+    if (s.minModForFullPass !== null && s.minModForFullPass >= 0 && s.minModForFullPass <= 10) {
+      exactStudentFullPassCounts[s.minModForFullPass]++;
+    }
+    for (let m = 0; m <= 10; m++) {
+      if (s.allPassedAtMod[m]) cumulativeStudentFullPassCounts[m]++;
+      if (s.courses?.some((c) => c.requiredMod === m)) {
+        anyPaperRescuedStudentCounts[m]++;
+      }
+    }
+  });
+
+  return {
+    exactPaperCounts,
+    cumulativePaperCounts,
+    exactStudentFullPassCounts,
+    anyPaperRescuedStudentCounts,
+    cumulativeStudentFullPassCounts
+  };
+};
+
+/**
+ * Filters student-course attempts and student summaries for a selected moderation mark change (0..10).
+ * Modes: 'exact' (newly passes at +m), 'any_paper_exact' (student has a paper rescued at +m), 'cumulative' (passes at <= +m).
+ */
+export const filterStudentSimulationByMarkChange = ({
+  studentCourseRows = [],
+  studentSummaries = [],
+  markChangeStep = 'ALL',
+  markChangeMode = 'exact'
+}) => {
+  if (markChangeStep === 'ALL' || markChangeStep === null || markChangeStep === undefined) {
+    return { filteredCourses: studentCourseRows, filteredSummaries: studentSummaries };
+  }
+  const m = Number(markChangeStep);
+  if (Number.isNaN(m) || m < 0 || m > 10) {
+    return { filteredCourses: studentCourseRows, filteredSummaries: studentSummaries };
+  }
+
+  const filteredCourses = markChangeMode === 'cumulative'
+    ? studentCourseRows.filter((r) => Boolean(r.passAtMod[m]))
+    : studentCourseRows.filter((r) => r.requiredMod === m);
+
+  const filteredSummaries = studentSummaries.filter((s) => {
+    if (markChangeMode === 'cumulative') return Boolean(s.allPassedAtMod[m]);
+    if (markChangeMode === 'any_paper_exact') return Boolean(s.courses?.some((c) => c.requiredMod === m));
+    return s.minModForFullPass === m;
+  });
+
+  return { filteredCourses, filteredSummaries };
+};
