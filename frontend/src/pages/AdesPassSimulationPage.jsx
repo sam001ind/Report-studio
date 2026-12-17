@@ -1,0 +1,729 @@
+import { useState, useMemo } from 'react';
+import { Link } from 'react-router-dom';
+import * as XLSX from 'xlsx';
+import JSZip from 'jszip';
+import {
+  ArrowLeft,
+  TrendingUp,
+  Download,
+  Upload,
+  Search,
+  X,
+  Sparkles,
+  FileSpreadsheet,
+  Sliders,
+  Calculator,
+  Trash2
+} from 'lucide-react';
+import {
+  parseSheetWithHeaderScan,
+  buildSimulationRecordsFromRows,
+  computeCourseSimulationData,
+  computeSimulationTotals,
+  buildSimulationExportWorkbook,
+  normalizeKey
+} from '../utils/adesSimulationHelpers';
+
+const AdesPassSimulationPage = () => {
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [statusMsg, setStatusMsg] = useState(null); // { text, type: 'info'|'success'|'warning'|'error' }
+  const [uploadedFiles, setUploadedFiles] = useState([]);
+  const [workbook, setWorkbook] = useState(null);
+  const [sheetNames, setSheetNames] = useState([]);
+  const [selectedSheet, setSelectedSheet] = useState('');
+  const [records, setRecords] = useState([]);
+  const [simSearchQuery, setSimSearchQuery] = useState('');
+  const [programFilter, setProgramFilter] = useState('ALL');
+  const [allowPrOnlyModeration, setAllowPrOnlyModeration] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
+
+  const scoreSheetNameBonus = (sName) => {
+    const sNorm = normalizeKey(sName);
+    if (sNorm.includes('sourcefile') || sNorm.includes('source') || sNorm.includes('raw')) return 10;
+    if (sNorm.includes('result') || sNorm.includes('marks') || sNorm.includes('exam') || sNorm.includes('output')) return 6;
+    return 0;
+  };
+
+  const extractBestSheetFromWorkbook = (wb) => {
+    let bestSheet = wb.SheetNames[0];
+    let highestTotalScore = -1;
+    let bestParsed = null;
+
+    wb.SheetNames.forEach((sName) => {
+      const ws = wb.Sheets[sName];
+      const parsed = parseSheetWithHeaderScan(ws);
+      const totalScore = parsed.score + scoreSheetNameBonus(sName) + (parsed.rows.length > 0 ? 4 : 0);
+      if (totalScore > highestTotalScore) {
+        highestTotalScore = totalScore;
+        bestSheet = sName;
+        bestParsed = parsed;
+      }
+    });
+
+    return { bestSheet, bestParsed };
+  };
+
+  const processFiles = async (fileList) => {
+    const files = Array.from(fileList || []);
+    if (files.length === 0) return;
+
+    setIsProcessing(true);
+    setStatusMsg({ text: `Analyzing ${files.length} file(s)...`, type: 'info' });
+
+    try {
+      const combinedRecords = [];
+      const fileNames = [];
+      let singleWorkbook = null;
+      let singleSheetNames = [];
+      let singleBestSheet = '';
+
+      for (const file of files) {
+        const lowerName = String(file.name || '').toLowerCase();
+        if (lowerName.endsWith('.zip')) {
+          const buf = await file.arrayBuffer();
+          const zip = await JSZip.loadAsync(buf);
+          const entries = Object.keys(zip.files).filter(
+            (n) => !zip.files[n].dir && !n.includes('__MACOSX') && /\.(xlsx|xls|xlsm|csv)$/i.test(n)
+          );
+          for (const entryName of entries) {
+            const uint8 = await zip.files[entryName].async('uint8array');
+            const wb = XLSX.read(uint8, { type: 'array', cellStyles: false, cellNF: false, cellHTML: false, sheetStubs: false });
+            if (wb?.SheetNames?.length) {
+              const { bestParsed } = extractBestSheetFromWorkbook(wb);
+              if (bestParsed && bestParsed.rows.length > 0) {
+                combinedRecords.push(...buildSimulationRecordsFromRows(bestParsed.rows, bestParsed.headerMap));
+              }
+            }
+          }
+          fileNames.push(file.name);
+        } else {
+          const buf = await file.arrayBuffer();
+          const data = new Uint8Array(buf);
+          const wb = XLSX.read(data, { type: 'array', cellStyles: false, cellNF: false, cellHTML: false, sheetStubs: false });
+          if (wb?.SheetNames?.length) {
+            const { bestSheet, bestParsed } = extractBestSheetFromWorkbook(wb);
+            if (files.length === 1) {
+              singleWorkbook = wb;
+              singleSheetNames = wb.SheetNames;
+              singleBestSheet = bestSheet;
+            }
+            if (bestParsed && bestParsed.rows.length > 0) {
+              combinedRecords.push(...buildSimulationRecordsFromRows(bestParsed.rows, bestParsed.headerMap));
+            }
+          }
+          fileNames.push(file.name);
+        }
+      }
+
+      if (combinedRecords.length === 0) {
+        setStatusMsg({ text: 'No valid ADES course/mark rows found in uploaded file(s).', type: 'warning' });
+        setIsProcessing(false);
+        return;
+      }
+
+      setWorkbook(singleWorkbook);
+      setSheetNames(singleSheetNames);
+      setSelectedSheet(singleBestSheet);
+      setUploadedFiles(fileNames);
+      setRecords(combinedRecords);
+      setProgramFilter('ALL');
+      setSimSearchQuery('');
+      setStatusMsg({
+        text: `Loaded ${combinedRecords.length.toLocaleString()} student-course records from ${fileNames.join(', ')}.`,
+        type: 'success'
+      });
+    } catch (err) {
+      console.error('ADES Pass Simulation upload failed:', err);
+      setStatusMsg({ text: `Failed to parse file: ${err.message}`, type: 'error' });
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  const handleFileUpload = async (e) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    await processFiles(files);
+    if (e.target) e.target.value = '';
+  };
+
+  const handleDrop = async (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+    if (e.dataTransfer?.files?.length) {
+      await processFiles(e.dataTransfer.files);
+    }
+  };
+
+  const handleSheetChange = (sheetName) => {
+    if (!workbook) return;
+    setSelectedSheet(sheetName);
+    const ws = workbook.Sheets[sheetName];
+    const parsed = parseSheetWithHeaderScan(ws);
+    if (!parsed.rows || parsed.rows.length === 0) {
+      setRecords([]);
+      setStatusMsg({ text: `Sheet "${sheetName}" has no valid rows.`, type: 'warning' });
+      return;
+    }
+    const nextRecords = buildSimulationRecordsFromRows(parsed.rows, parsed.headerMap);
+    setRecords(nextRecords);
+    setProgramFilter('ALL');
+    setStatusMsg({
+      text: `Switched to "${sheetName}": ${nextRecords.length.toLocaleString()} student-course records.`,
+      type: 'success'
+    });
+  };
+
+  const handleReset = () => {
+    setUploadedFiles([]);
+    setWorkbook(null);
+    setSheetNames([]);
+    setSelectedSheet('');
+    setRecords([]);
+    setSimSearchQuery('');
+    setProgramFilter('ALL');
+    setStatusMsg(null);
+  };
+
+  const courseSimulationData = useMemo(
+    () => computeCourseSimulationData(records, allowPrOnlyModeration),
+    [records, allowPrOnlyModeration]
+  );
+
+  const distinctPrograms = useMemo(() => {
+    const set = new Set();
+    courseSimulationData.forEach((c) => {
+      if (c.program) set.add(c.program);
+    });
+    return Array.from(set).sort();
+  }, [courseSimulationData]);
+
+  const filteredSimulationCourses = useMemo(() => {
+    let list = courseSimulationData;
+    if (programFilter !== 'ALL') {
+      list = list.filter((c) => c.program === programFilter);
+    }
+    if (simSearchQuery.trim()) {
+      const q = simSearchQuery.toLowerCase().trim();
+      list = list.filter(
+        (c) =>
+          c.courseCode.toLowerCase().includes(q) ||
+          c.courseName.toLowerCase().includes(q) ||
+          c.faculty.toLowerCase().includes(q) ||
+          c.program.toLowerCase().includes(q)
+      );
+    }
+    return list;
+  }, [courseSimulationData, programFilter, simSearchQuery]);
+
+  const simTotals = useMemo(
+    () => computeSimulationTotals(filteredSimulationCourses),
+    [filteredSimulationCourses]
+  );
+
+  const handleExportSimulationExcel = () => {
+    const exportSource = filteredSimulationCourses.length > 0 ? filteredSimulationCourses : courseSimulationData;
+    if (!exportSource || exportSource.length === 0) {
+      setStatusMsg({ text: 'No course simulation data available to export. Please upload a source file first.', type: 'error' });
+      return;
+    }
+    const wb = buildSimulationExportWorkbook(exportSource);
+    XLSX.writeFile(wb, 'course_wise_pass_simulation.xlsx');
+    setStatusMsg({
+      text: `Downloaded course_wise_pass_simulation.xlsx (${exportSource.length} courses, +0 to +10 moderation).`,
+      type: 'success'
+    });
+  };
+
+  return (
+    <div style={{ padding: '28px 32px', maxWidth: '1500px', margin: '0 auto', minHeight: '100vh' }}>
+      {/* Top Bar */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '20px' }}>
+        <div>
+          <Link
+            to="/"
+            style={{
+              textDecoration: 'none',
+              color: 'var(--accent)',
+              fontWeight: 600,
+              fontSize: '13px',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              marginBottom: '8px'
+            }}
+          >
+            <ArrowLeft size={14} /> Back to Portal
+          </Link>
+          <h2 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '10px', fontSize: '22px' }}>
+            <TrendingUp size={24} color="#10b981" />
+            <span>ADES Course-Wise Pass Simulation (+0 to +10)</span>
+          </h2>
+          <p style={{ margin: '4px 0 0', color: 'var(--muted)', fontSize: '13.5px' }}>
+            Model raw pass rates and simulated moderation gains (+1 to +10 marks) enforcing both the 30% ESE and 35% Aggregate pass rules.
+          </p>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+          <Link
+            to="/ades-result-calculator"
+            style={{
+              textDecoration: 'none',
+              padding: '7px 12px',
+              borderRadius: '6px',
+              border: '1px solid var(--line)',
+              background: 'var(--panel)',
+              color: 'var(--ink)',
+              fontSize: '12.5px',
+              fontWeight: 600,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px'
+            }}
+          >
+            <Calculator size={14} color="var(--accent)" /> Full ADES Result Calculator
+          </Link>
+          {courseSimulationData.length > 0 && (
+            <button
+              type="button"
+              onClick={handleExportSimulationExcel}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                fontSize: '12.5px',
+                padding: '8px 14px',
+                background: '#10b981',
+                color: 'white',
+                border: 'none',
+                borderRadius: '6px',
+                fontWeight: 700,
+                cursor: 'pointer'
+              }}
+            >
+              <Download size={14} /> Download Simulation Excel (.xlsx)
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Upload & Options Card */}
+      <div style={{ background: 'var(--panel)', padding: '18px 20px', borderRadius: '10px', border: '1px solid var(--line)', marginBottom: '16px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '12px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 700, fontSize: '14px' }}>
+            <FileSpreadsheet size={18} color="var(--accent)" />
+            <span>Upload ADES Assessment File or Calculated Result Workbook</span>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap' }}>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 600, cursor: 'pointer', color: 'var(--ink)' }}>
+              <Sliders size={13} color="var(--accent)" />
+              <input
+                type="checkbox"
+                checked={allowPrOnlyModeration}
+                onChange={(e) => setAllowPrOnlyModeration(e.target.checked)}
+              />
+              Allow Moderation on PR-Only Courses
+            </label>
+
+            {uploadedFiles.length > 0 && (
+              <button
+                type="button"
+                onClick={handleReset}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  padding: '5px 10px',
+                  borderRadius: '6px',
+                  border: '1px solid #fecaca',
+                  background: 'transparent',
+                  color: '#dc2626',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  cursor: 'pointer'
+                }}
+              >
+                <Trash2 size={13} /> Clear
+              </button>
+            )}
+          </div>
+        </div>
+
+        <label
+          onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); setIsDragging(true); }}
+          onDragLeave={(e) => { e.preventDefault(); e.stopPropagation(); setIsDragging(false); }}
+          onDrop={handleDrop}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '12px',
+            border: `2px dashed ${isDragging ? '#10b981' : 'var(--line)'}`,
+            borderRadius: '10px',
+            padding: courseSimulationData.length > 0 ? '14px 18px' : '36px 24px',
+            cursor: 'pointer',
+            background: isDragging ? 'rgba(16, 185, 129, 0.08)' : 'var(--bg)',
+            transition: 'all 0.2s',
+            textAlign: 'center'
+          }}
+        >
+          <input
+            type="file"
+            multiple
+            accept=".xlsx,.xls,.xlsm,.csv,.zip"
+            onChange={handleFileUpload}
+            style={{ display: 'none' }}
+          />
+          <Upload size={courseSimulationData.length > 0 ? 18 : 28} color="#10b981" />
+          <div style={{ textAlign: courseSimulationData.length > 0 ? 'left' : 'center' }}>
+            <div style={{ fontWeight: 700, fontSize: '13.5px', color: 'var(--ink)' }}>
+              {isProcessing
+                ? 'Processing workbook...'
+                : uploadedFiles.length > 0
+                  ? `Loaded: ${uploadedFiles.join(', ')} — Click or drop to replace with new file(s)`
+                  : 'Click to browse or drag & drop ADES Excel / CSV / ZIP file(s)'}
+            </div>
+            <div style={{ fontSize: '11.5px', color: 'var(--muted)', marginTop: '2px' }}>
+              Supports raw student-component dumps (AM/AT) as well as exported 31-column ADES Result sheets
+            </div>
+          </div>
+        </label>
+
+        {sheetNames.length > 1 && (
+          <div style={{ marginTop: '10px', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px' }}>
+            <span style={{ color: 'var(--muted)', fontWeight: 600 }}>Active Sheet:</span>
+            <select
+              value={selectedSheet}
+              onChange={(e) => handleSheetChange(e.target.value)}
+              style={{ padding: '4px 8px', borderRadius: '6px', border: '1px solid var(--line)', fontSize: '12px', fontWeight: 600 }}
+            >
+              {sheetNames.map((s) => (
+                <option key={s} value={s}>{s}</option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {statusMsg && (
+          <div
+            style={{
+              marginTop: '10px',
+              padding: '8px 12px',
+              borderRadius: '6px',
+              fontSize: '12px',
+              fontWeight: 600,
+              background:
+                statusMsg.type === 'error'
+                  ? 'rgba(239, 68, 68, 0.1)'
+                  : statusMsg.type === 'warning'
+                    ? 'rgba(245, 158, 11, 0.12)'
+                    : statusMsg.type === 'success'
+                      ? 'rgba(16, 185, 129, 0.12)'
+                      : 'rgba(59, 130, 246, 0.1)',
+              color:
+                statusMsg.type === 'error'
+                  ? '#dc2626'
+                  : statusMsg.type === 'warning'
+                    ? '#b45309'
+                    : statusMsg.type === 'success'
+                      ? '#047857'
+                      : '#2563eb'
+            }}
+          >
+            {statusMsg.text}
+          </div>
+        )}
+      </div>
+
+      {/* Simulation Dashboard */}
+      {courseSimulationData.length > 0 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          {/* Filter Controls */}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', background: 'var(--panel)', padding: '12px 14px', borderRadius: '8px', border: '1px solid var(--line)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+              <div style={{ position: 'relative', width: '260px' }}>
+                <Search size={14} style={{ position: 'absolute', left: '9px', top: '50%', transform: 'translateY(-50%)', color: 'var(--muted)' }} />
+                <input
+                  type="text"
+                  placeholder="Filter courses, code, faculty..."
+                  value={simSearchQuery}
+                  onChange={(e) => setSimSearchQuery(e.target.value)}
+                  style={{ width: '100%', padding: '6px 28px 6px 28px', fontSize: '12px', borderRadius: '6px', border: '1px solid var(--line)', background: 'var(--bg)' }}
+                />
+                {simSearchQuery && (
+                  <X
+                    size={13}
+                    onClick={() => setSimSearchQuery('')}
+                    style={{ position: 'absolute', right: '8px', top: '50%', transform: 'translateY(-50%)', cursor: 'pointer', color: 'var(--muted)' }}
+                  />
+                )}
+              </div>
+
+              {distinctPrograms.length > 1 && (
+                <select
+                  value={programFilter}
+                  onChange={(e) => setProgramFilter(e.target.value)}
+                  style={{ padding: '6px 10px', fontSize: '12px', borderRadius: '6px', border: '1px solid var(--line)', background: 'var(--bg)', maxWidth: '320px' }}
+                >
+                  <option value="ALL">All Programs ({distinctPrograms.length})</option>
+                  {distinctPrograms.map((p) => (
+                    <option key={p} value={p}>{p}</option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            <div style={{ fontSize: '11.5px', color: 'var(--muted)', fontWeight: 600 }}>
+              Showing {filteredSimulationCourses.length} of {courseSimulationData.length} courses
+            </div>
+          </div>
+
+          {/* Dual Pass Condition Verification Banner */}
+          <div style={{ background: 'rgba(59, 130, 246, 0.08)', border: '1px solid rgba(59, 130, 246, 0.25)', borderRadius: '8px', padding: '10px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px', fontSize: '11.5px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Sparkles size={16} color="#3b82f6" />
+              <div>
+                <strong style={{ color: 'var(--ink)' }}>Dual Pass Conditions Enforced for All Simulation Levels (+0 to +10):</strong>
+                <span style={{ color: 'var(--muted)', marginLeft: '6px' }}>
+                  1. <strong>30% ESE Rule</strong> (<code>ESE Overall + Mod ≥ ESE Min</code>) &nbsp;|&nbsp;
+                  2. <strong>35% Overall Rule</strong> (<code>Course Overall + Mod ≥ Overall Min</code>) &nbsp;→&nbsp;
+                  <span style={{ color: '#10b981', fontWeight: 700 }}>Pass awarded ONLY if BOTH rules pass.</span>
+                </span>
+              </div>
+            </div>
+            <div style={{ fontSize: '11px', color: 'var(--muted)', background: 'var(--bg)', padding: '3px 8px', borderRadius: '4px', border: '1px solid var(--line)' }}>
+              Eligibility: {allowPrOnlyModeration ? 'Applied to TH & PR-Only' : 'Restricted to ESE-TH courses (Default)'}
+            </div>
+          </div>
+
+          {/* KPI Summary Cards */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '10px' }}>
+            <div style={{ background: 'var(--panel)', padding: '10px 12px', borderRadius: '8px', border: '1px solid var(--line)' }}>
+              <div style={{ fontSize: '10.5px', color: 'var(--muted)', fontWeight: 600 }}>Total Courses</div>
+              <div style={{ fontSize: '17px', fontWeight: 700, color: 'var(--ink)', marginTop: '2px' }}>{simTotals.totalCourses}</div>
+              <div style={{ fontSize: '10.5px', color: 'var(--muted)' }}>{simTotals.totalStudents} student entries</div>
+            </div>
+
+            <div style={{ background: 'rgba(239, 68, 68, 0.08)', padding: '10px 12px', borderRadius: '8px', border: '1px solid rgba(239, 68, 68, 0.25)' }}>
+              <div style={{ fontSize: '10.5px', color: '#ef4444', fontWeight: 600 }}>Absentees (Ab)</div>
+              <div style={{ fontSize: '17px', fontWeight: 700, color: '#ef4444', marginTop: '2px' }}>{simTotals.totalAbsent}</div>
+              <div style={{ fontSize: '10.5px', color: '#ef4444' }}>Excluded from pass</div>
+            </div>
+
+            <div style={{ background: 'rgba(249, 115, 22, 0.08)', padding: '10px 12px', borderRadius: '8px', border: '1px solid rgba(249, 115, 22, 0.25)' }}>
+              <div style={{ fontSize: '10.5px', color: '#f97316', fontWeight: 600 }}>Malpractice (MP)</div>
+              <div style={{ fontSize: '17px', fontWeight: 700, color: '#f97316', marginTop: '2px' }}>{simTotals.totalMalpractice}</div>
+              <div style={{ fontSize: '10.5px', color: '#f97316' }}>Excluded from pass</div>
+            </div>
+
+            <div style={{ background: 'var(--panel)', padding: '10px 12px', borderRadius: '8px', border: '1px solid var(--line)' }}>
+              <div style={{ fontSize: '10.5px', color: 'var(--muted)', fontWeight: 600 }}>30% ESE Pass (0 Mod)</div>
+              <div style={{ fontSize: '17px', fontWeight: 700, color: '#6366f1', marginTop: '2px' }}>{simTotals.rawEsePass}</div>
+              <div style={{ fontSize: '10.5px', color: '#6366f1', fontWeight: 600 }}>{simTotals.rawEsePassPct}% meet ESE ≥ 30%</div>
+            </div>
+
+            <div style={{ background: 'var(--panel)', padding: '10px 12px', borderRadius: '8px', border: '1px solid var(--line)' }}>
+              <div style={{ fontSize: '10.5px', color: 'var(--muted)', fontWeight: 600 }}>35% Overall Pass (0 Mod)</div>
+              <div style={{ fontSize: '17px', fontWeight: 700, color: '#8b5cf6', marginTop: '2px' }}>{simTotals.rawOverallPass}</div>
+              <div style={{ fontSize: '10.5px', color: '#8b5cf6', fontWeight: 600 }}>{simTotals.rawOverallPassPct}% meet Agg ≥ 35%</div>
+            </div>
+
+            <div style={{ background: 'rgba(59, 130, 246, 0.08)', padding: '10px 12px', borderRadius: '8px', border: '1px solid rgba(59, 130, 246, 0.25)' }}>
+              <div style={{ fontSize: '10.5px', color: '#3b82f6', fontWeight: 600 }}>Normal Pass (Both Met)</div>
+              <div style={{ fontSize: '17px', fontWeight: 700, color: '#3b82f6', marginTop: '2px' }}>{simTotals.rawPass}</div>
+              <div style={{ fontSize: '10.5px', color: '#3b82f6', fontWeight: 600 }}>{simTotals.rawPassPct}% raw combined pass</div>
+            </div>
+
+            <div style={{ background: 'rgba(245, 158, 11, 0.1)', padding: '10px 12px', borderRadius: '8px', border: '1px solid rgba(245, 158, 11, 0.3)' }}>
+              <div style={{ fontSize: '10.5px', color: '#d97706', fontWeight: 600 }}>Pass at +5 Mod</div>
+              <div style={{ fontSize: '17px', fontWeight: 700, color: '#d97706', marginTop: '2px' }}>{simTotals.modPass[5]}</div>
+              <div style={{ fontSize: '10.5px', color: '#d97706', fontWeight: 600 }}>{simTotals.modPassPct(5)}% (+{simTotals.rescuedAtMod(5)})</div>
+            </div>
+
+            <div style={{ background: 'rgba(16, 185, 129, 0.12)', padding: '10px 12px', borderRadius: '8px', border: '1px solid rgba(16, 185, 129, 0.35)' }}>
+              <div style={{ fontSize: '10.5px', color: '#10b981', fontWeight: 600 }}>Pass at +10 Mod</div>
+              <div style={{ fontSize: '17px', fontWeight: 700, color: '#10b981', marginTop: '2px' }}>{simTotals.modPass[10]}</div>
+              <div style={{ fontSize: '10.5px', color: '#10b981', fontWeight: 600 }}>{simTotals.modPassPct(10)}% (+{simTotals.rescuedAtMod(10)})</div>
+            </div>
+          </div>
+
+          {/* Simulation Table Container */}
+          <div style={{ overflow: 'auto', maxHeight: '62vh', border: '1px solid var(--line)', borderRadius: '8px', background: 'var(--panel)' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
+              <thead style={{ position: 'sticky', top: 0, background: 'var(--bg)', zIndex: 10, borderBottom: '2px solid var(--line)' }}>
+                <tr>
+                  <th style={{ padding: '10px 12px', textAlign: 'left', color: 'var(--muted)', fontWeight: 600, width: '110px' }}>Course Code</th>
+                  <th style={{ padding: '10px 12px', textAlign: 'left', color: 'var(--muted)', fontWeight: 600, minWidth: '160px' }}>Course Name</th>
+                  <th style={{ padding: '10px 12px', textAlign: 'center', color: 'var(--muted)', fontWeight: 600, width: '90px' }}>Type</th>
+                  <th style={{ padding: '10px 12px', textAlign: 'center', color: 'var(--muted)', fontWeight: 600, width: '65px' }}>Total</th>
+                  <th style={{ padding: '10px 8px', textAlign: 'center', color: '#ef4444', fontWeight: 600, width: '65px', background: 'rgba(239, 68, 68, 0.05)' }}>Absent</th>
+                  <th style={{ padding: '10px 8px', textAlign: 'center', color: '#f97316', fontWeight: 600, width: '65px', background: 'rgba(249, 115, 22, 0.05)' }}>MP</th>
+                  <th style={{ padding: '10px 8px', textAlign: 'center', color: '#6366f1', fontWeight: 600, width: '75px', background: 'rgba(99, 102, 241, 0.05)' }}>30% ESE</th>
+                  <th style={{ padding: '10px 8px', textAlign: 'center', color: '#8b5cf6', fontWeight: 600, width: '75px', background: 'rgba(139, 92, 246, 0.05)' }}>35% Agg</th>
+                  <th style={{ padding: '10px 10px', textAlign: 'center', color: 'var(--ink)', fontWeight: 700, width: '95px', background: 'rgba(59, 130, 246, 0.1)' }}>Normal (Both)</th>
+                  {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((m) => (
+                    <th
+                      key={m}
+                      style={{
+                        padding: '10px 6px',
+                        textAlign: 'center',
+                        color: m === 5 ? '#d97706' : m === 10 ? '#10b981' : 'var(--muted)',
+                        fontWeight: m === 5 || m === 10 ? 700 : 600,
+                        width: '50px',
+                        background: m === 5 ? 'rgba(245, 158, 11, 0.1)' : m === 10 ? 'rgba(16, 185, 129, 0.1)' : 'transparent'
+                      }}
+                    >
+                      +{m}
+                    </th>
+                  ))}
+                  <th style={{ padding: '10px 12px', textAlign: 'center', color: '#10b981', fontWeight: 700, width: '95px', background: 'rgba(16, 185, 129, 0.08)' }}>Max Gain (+10)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredSimulationCourses.length === 0 ? (
+                  <tr>
+                    <td colSpan={20} style={{ padding: '32px', textAlign: 'center', color: 'var(--muted)' }}>
+                      No matching courses found.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredSimulationCourses.map((c, idx) => {
+                    const rawPct = c.totalStudents > 0 ? ((c.rawPassCount / c.totalStudents) * 100).toFixed(0) : '0';
+                    const maxRescued = c.passCountAtMod[10] - c.rawPassCount;
+                    const plus10Pct = c.totalStudents > 0 ? ((c.passCountAtMod[10] / c.totalStudents) * 100).toFixed(0) : '0';
+
+                    return (
+                      <tr key={c.normCode} style={{ borderBottom: '1px solid var(--line)', background: idx % 2 === 0 ? 'transparent' : 'rgba(255, 255, 255, 0.02)' }}>
+                        <td style={{ padding: '8px 12px', fontWeight: 600, color: 'var(--ink)' }}>{c.courseCode}</td>
+                        <td style={{ padding: '8px 12px', color: 'var(--muted)' }}>
+                          <div style={{ fontWeight: 500, color: 'var(--ink)' }}>{c.courseName}</div>
+                          {c.program && <div style={{ fontSize: '10.5px', color: 'var(--muted)' }}>{c.program}</div>}
+                        </td>
+                        <td style={{ padding: '8px 12px', textAlign: 'center' }}>
+                          {c.hasEseTh && c.hasEsePr ? (
+                            <span style={{ fontSize: '10.5px', padding: '2px 6px', borderRadius: '4px', background: 'rgba(59, 130, 246, 0.12)', color: '#3b82f6', fontWeight: 600 }}>
+                              TH + PR
+                            </span>
+                          ) : c.isPrOnly ? (
+                            <span
+                              style={{
+                                fontSize: '10.5px',
+                                padding: '2px 6px',
+                                borderRadius: '4px',
+                                background: allowPrOnlyModeration ? 'rgba(16, 185, 129, 0.12)' : 'rgba(239, 68, 68, 0.12)',
+                                color: allowPrOnlyModeration ? '#10b981' : '#ef4444',
+                                fontWeight: 600
+                              }}
+                            >
+                              PR-Only {allowPrOnlyModeration ? '✓' : '✗'}
+                            </span>
+                          ) : (
+                            <span style={{ fontSize: '10.5px', padding: '2px 6px', borderRadius: '4px', background: 'rgba(99, 102, 241, 0.12)', color: '#6366f1', fontWeight: 600 }}>
+                              Theory (TH)
+                            </span>
+                          )}
+                        </td>
+                        <td style={{ padding: '8px 12px', textAlign: 'center', fontWeight: 600 }}>
+                          {c.totalStudents}
+                          {c.heldCount > 0 && (
+                            <div style={{ fontSize: '9.5px', color: '#9333ea', fontWeight: 600 }}>
+                              {c.heldCount} held
+                            </div>
+                          )}
+                        </td>
+                        <td style={{ padding: '8px 8px', textAlign: 'center', color: (c.absentCount || 0) > 0 ? '#ef4444' : 'var(--muted)', fontWeight: (c.absentCount || 0) > 0 ? 600 : 400, background: 'rgba(239, 68, 68, 0.03)' }}>
+                          {c.absentCount || 0}
+                        </td>
+                        <td style={{ padding: '8px 8px', textAlign: 'center', color: (c.malpracticeCount || 0) > 0 ? '#f97316' : 'var(--muted)', fontWeight: (c.malpracticeCount || 0) > 0 ? 600 : 400, background: 'rgba(249, 115, 22, 0.03)' }}>
+                          {c.malpracticeCount || 0}
+                        </td>
+                        <td style={{ padding: '8px 8px', textAlign: 'center', color: '#6366f1', background: 'rgba(99, 102, 241, 0.03)' }}>
+                          {c.rawEsePassCount}
+                        </td>
+                        <td style={{ padding: '8px 8px', textAlign: 'center', color: '#8b5cf6', background: 'rgba(139, 92, 246, 0.03)' }}>
+                          {c.rawOverallPassCount}
+                        </td>
+                        <td style={{ padding: '8px 10px', textAlign: 'center', background: 'rgba(59, 130, 246, 0.06)' }}>
+                          <span style={{ fontWeight: 700, color: 'var(--ink)' }}>{c.rawPassCount}</span>
+                          <span style={{ fontSize: '10.5px', color: 'var(--muted)', marginLeft: '3px' }}>({rawPct}%)</span>
+                        </td>
+                        {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((m) => {
+                          const cnt = c.passCountAtMod[m];
+                          const diff = cnt - c.rawPassCount;
+                          const isHighlight = m === 5 || m === 10;
+                          return (
+                            <td
+                              key={m}
+                              style={{
+                                padding: '8px 5px',
+                                textAlign: 'center',
+                                fontWeight: diff > 0 ? 600 : 400,
+                                color: diff > 0 ? (m === 10 ? '#10b981' : m >= 5 ? '#d97706' : 'var(--ink)') : 'var(--muted)',
+                                background: isHighlight ? (m === 10 ? 'rgba(16, 185, 129, 0.05)' : 'rgba(245, 158, 11, 0.05)') : 'transparent'
+                              }}
+                            >
+                              {cnt}
+                              {diff > 0 && (
+                                <div style={{ fontSize: '9.5px', color: m === 10 ? '#10b981' : '#f59e0b', fontWeight: 700 }}>
+                                  +{diff}
+                                </div>
+                              )}
+                            </td>
+                          );
+                        })}
+                        <td style={{ padding: '8px 12px', textAlign: 'center', background: 'rgba(16, 185, 129, 0.05)' }}>
+                          {maxRescued > 0 ? (
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '2px', background: 'rgba(16, 185, 129, 0.15)', color: '#10b981', padding: '2px 6px', borderRadius: '10px', fontWeight: 700, fontSize: '11px' }}>
+                              +{maxRescued} ({plus10Pct}%)
+                            </span>
+                          ) : (
+                            <span style={{ color: 'var(--muted)', fontSize: '11px' }}>0</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+              {filteredSimulationCourses.length > 0 && (
+                <tfoot style={{ position: 'sticky', bottom: 0, background: 'var(--bg)', borderTop: '2px solid var(--line)', fontWeight: 700 }}>
+                  <tr>
+                    <td colSpan={3} style={{ padding: '10px 12px', color: 'var(--ink)' }}>TOTAL (All Filtered Courses)</td>
+                    <td style={{ padding: '10px 12px', textAlign: 'center', color: 'var(--ink)' }}>{simTotals.totalStudents}</td>
+                    <td style={{ padding: '10px 8px', textAlign: 'center', color: '#ef4444' }}>{simTotals.totalAbsent}</td>
+                    <td style={{ padding: '10px 8px', textAlign: 'center', color: '#f97316' }}>{simTotals.totalMalpractice}</td>
+                    <td style={{ padding: '10px 8px', textAlign: 'center', color: '#6366f1' }}>{simTotals.rawEsePass}</td>
+                    <td style={{ padding: '10px 8px', textAlign: 'center', color: '#8b5cf6' }}>{simTotals.rawOverallPass}</td>
+                    <td style={{ padding: '10px 10px', textAlign: 'center', color: '#3b82f6', background: 'rgba(59, 130, 246, 0.08)' }}>
+                      {simTotals.rawPass} ({simTotals.rawPassPct}%)
+                    </td>
+                    {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((m) => (
+                      <td
+                        key={m}
+                        style={{
+                          padding: '10px 5px',
+                          textAlign: 'center',
+                          color: m === 10 ? '#10b981' : m === 5 ? '#d97706' : 'var(--ink)',
+                          background: m === 10 ? 'rgba(16, 185, 129, 0.1)' : m === 5 ? 'rgba(245, 158, 11, 0.1)' : 'transparent'
+                        }}
+                      >
+                        {simTotals.modPass[m]}
+                      </td>
+                    ))}
+                    <td style={{ padding: '10px 12px', textAlign: 'center', color: '#10b981', background: 'rgba(16, 185, 129, 0.1)' }}>
+                      +{simTotals.rescuedAtMod(10)} ({simTotals.modPassPct(10)}%)
+                    </td>
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default AdesPassSimulationPage;
