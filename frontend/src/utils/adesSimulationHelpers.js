@@ -1606,8 +1606,10 @@ export const buildStudentSimulationExportWorkbook = (studentSummaries, studentCo
  */
 export const computeMarkChangeStepCounts = (courseRows, studentSummaries) => {
   const exactPaperCounts = Array(11).fill(0);
+  const rescuedRangePaperCounts = Array(11).fill(0);
   const cumulativePaperCounts = Array(11).fill(0);
   const exactStudentFullPassCounts = Array(11).fill(0);
+  const rescuedRangeStudentFullPassCounts = Array(11).fill(0);
   const anyPaperRescuedStudentCounts = Array(11).fill(0);
   const cumulativeStudentFullPassCounts = Array(11).fill(0);
 
@@ -1617,6 +1619,9 @@ export const computeMarkChangeStepCounts = (courseRows, studentSummaries) => {
     }
     for (let m = 0; m <= 10; m++) {
       if (r.passAtMod[m]) cumulativePaperCounts[m]++;
+      if (m >= 1 && r.requiredMod !== null && r.requiredMod >= 1 && r.requiredMod <= m) {
+        rescuedRangePaperCounts[m]++;
+      }
     }
   });
 
@@ -1626,6 +1631,9 @@ export const computeMarkChangeStepCounts = (courseRows, studentSummaries) => {
     }
     for (let m = 0; m <= 10; m++) {
       if (s.allPassedAtMod[m]) cumulativeStudentFullPassCounts[m]++;
+      if (m >= 1 && s.minModForFullPass !== null && s.minModForFullPass >= 1 && s.minModForFullPass <= m) {
+        rescuedRangeStudentFullPassCounts[m]++;
+      }
       if (s.courses?.some((c) => c.requiredMod === m)) {
         anyPaperRescuedStudentCounts[m]++;
       }
@@ -1634,8 +1642,10 @@ export const computeMarkChangeStepCounts = (courseRows, studentSummaries) => {
 
   return {
     exactPaperCounts,
+    rescuedRangePaperCounts,
     cumulativePaperCounts,
     exactStudentFullPassCounts,
+    rescuedRangeStudentFullPassCounts,
     anyPaperRescuedStudentCounts,
     cumulativeStudentFullPassCounts
   };
@@ -1643,7 +1653,11 @@ export const computeMarkChangeStepCounts = (courseRows, studentSummaries) => {
 
 /**
  * Filters student-course attempts and student summaries for a selected moderation mark change (0..10).
- * Modes: 'exact' (newly passes at +m), 'any_paper_exact' (student has a paper rescued at +m), 'cumulative' (passes at <= +m).
+ * Modes:
+ *  - 'rescued_range': passes with +1..+m additional marks ONLY (excludes +0 Normal passes)
+ *  - 'exact': newly passes specifically at exact +m
+ *  - 'any_paper_exact': student has at least one paper rescued at exact +m
+ *  - 'cumulative': all passes at <= +m (includes +0 Normal)
  */
 export const filterStudentSimulationByMarkChange = ({
   studentCourseRows = [],
@@ -1659,11 +1673,20 @@ export const filterStudentSimulationByMarkChange = ({
     return { filteredCourses: studentCourseRows, filteredSummaries: studentSummaries };
   }
 
-  const filteredCourses = markChangeMode === 'cumulative'
-    ? studentCourseRows.filter((r) => Boolean(r.passAtMod[m]))
-    : studentCourseRows.filter((r) => r.requiredMod === m);
+  const filteredCourses = studentCourseRows.filter((r) => {
+    if (markChangeMode === 'rescued_range') {
+      return m >= 1 && r.requiredMod !== null && r.requiredMod >= 1 && r.requiredMod <= m;
+    }
+    if (markChangeMode === 'cumulative') {
+      return Boolean(r.passAtMod[m]);
+    }
+    return r.requiredMod === m;
+  });
 
   const filteredSummaries = studentSummaries.filter((s) => {
+    if (markChangeMode === 'rescued_range') {
+      return m >= 1 && s.minModForFullPass !== null && s.minModForFullPass >= 1 && s.minModForFullPass <= m;
+    }
     if (markChangeMode === 'cumulative') return Boolean(s.allPassedAtMod[m]);
     if (markChangeMode === 'any_paper_exact') return Boolean(s.courses?.some((c) => c.requiredMod === m));
     return s.minModForFullPass === m;
