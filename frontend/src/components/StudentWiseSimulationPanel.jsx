@@ -31,7 +31,7 @@ const StudentWiseSimulationPanel = ({
   const [courseFilter, setCourseFilter] = useState('ALL');
   const [outcomeFilter, setOutcomeFilter] = useState('ALL');
   const [markChangeStep, setMarkChangeStep] = useState('ALL'); // 'ALL' | 0..10
-  const [markChangeMode, setMarkChangeMode] = useState('exact'); // 'exact' | 'any_paper_exact' | 'cumulative'
+  const [markChangeMode, setMarkChangeMode] = useState('rescued_range'); // 'rescued_range' | 'exact' | 'any_paper_exact' | 'cumulative'
   const [expandedStudentKeys, setExpandedStudentKeys] = useState(() => new Set());
   const [currentPage, setCurrentPage] = useState(1);
 
@@ -307,13 +307,17 @@ const StudentWiseSimulationPanel = ({
             Filter by Mark Change (+0 to +10):
             {markChangeStep !== 'ALL' && (
               <span style={{ marginLeft: '8px', fontWeight: 600, color: '#059669', fontSize: '11.5px' }}>
-                {markChangeMode === 'cumulative'
-                  ? `Showing passes at ≤ +${markChangeStep} mark(s)`
-                  : markChangeMode === 'any_paper_exact'
-                    ? `Showing students/papers gaining a pass at exact +${markChangeStep}`
-                    : viewMode === 'summary'
-                      ? `Showing students achieving Full Pass at exact +${markChangeStep}`
-                      : `Showing papers newly passing at exact +${markChangeStep} mark(s)`}
+                {markChangeMode === 'rescued_range'
+                  ? (markChangeStep === 0
+                      ? '0 rescued without additional marks'
+                      : `Showing ONLY students/papers rescued with +1 to +${markChangeStep} additional marks (excludes +0 Normal)`)
+                  : markChangeMode === 'cumulative'
+                    ? `Showing all passes at 0 to +${markChangeStep} mark(s)`
+                    : markChangeMode === 'any_paper_exact'
+                      ? `Showing students/papers gaining a pass at exact +${markChangeStep}`
+                      : viewMode === 'summary'
+                        ? `Showing students achieving Full Pass at exact +${markChangeStep}`
+                        : `Showing papers newly passing at exact +${markChangeStep} mark(s)`}
               </span>
             )}
           </div>
@@ -321,12 +325,20 @@ const StudentWiseSimulationPanel = ({
             <select
               aria-label="Mark change filter mode"
               value={markChangeMode}
-              onChange={(e) => { setMarkChangeMode(e.target.value); setCurrentPage(1); }}
+              onChange={(e) => {
+                const nextMode = e.target.value;
+                setMarkChangeMode(nextMode);
+                if (nextMode === 'rescued_range' && markChangeStep === 0) {
+                  setMarkChangeStep('ALL');
+                }
+                setCurrentPage(1);
+              }}
               style={{ padding: '4px 8px', borderRadius: '6px', border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--ink)', fontSize: '11.5px', fontWeight: 600 }}
             >
+              <option value="rescued_range">Rescued Only (+1 to +m, Excl. +0 Normal)</option>
               <option value="exact">Exact Mark Change (+m needed)</option>
               <option value="any_paper_exact">Student Has Any Paper Rescued at +m</option>
-              <option value="cumulative">Cumulative Passes (≤ +m)</option>
+              <option value="cumulative">All Passing (0 to +m incl. Normal)</option>
             </select>
             {markChangeStep !== 'ALL' && (
               <button
@@ -359,15 +371,20 @@ const StudentWiseSimulationPanel = ({
           </button>
 
           {Array.from({ length: 11 }, (_, m) => {
+            if (markChangeMode === 'rescued_range' && m === 0) return null;
             const count = viewMode === 'summary'
-              ? (markChangeMode === 'cumulative'
-                  ? markStepCounts.cumulativeStudentFullPassCounts[m]
-                  : markChangeMode === 'any_paper_exact'
-                    ? markStepCounts.anyPaperRescuedStudentCounts[m]
-                    : markStepCounts.exactStudentFullPassCounts[m])
-              : (markChangeMode === 'cumulative'
-                  ? markStepCounts.cumulativePaperCounts[m]
-                  : markStepCounts.exactPaperCounts[m]);
+              ? (markChangeMode === 'rescued_range'
+                  ? markStepCounts.rescuedRangeStudentFullPassCounts[m]
+                  : markChangeMode === 'cumulative'
+                    ? markStepCounts.cumulativeStudentFullPassCounts[m]
+                    : markChangeMode === 'any_paper_exact'
+                      ? markStepCounts.anyPaperRescuedStudentCounts[m]
+                      : markStepCounts.exactStudentFullPassCounts[m])
+              : (markChangeMode === 'rescued_range'
+                  ? markStepCounts.rescuedRangePaperCounts[m]
+                  : markChangeMode === 'cumulative'
+                    ? markStepCounts.cumulativePaperCounts[m]
+                    : markStepCounts.exactPaperCounts[m]);
             const isSelected = markChangeStep === m;
             return (
               <button
@@ -388,7 +405,7 @@ const StudentWiseSimulationPanel = ({
                   cursor: 'pointer'
                 }}
               >
-                <span>{m === 0 ? '+0 Normal' : `+${m}`}</span>
+                <span>{m === 0 ? '+0 Normal' : markChangeMode === 'rescued_range' ? `+1..+${m}` : `+${m}`}</span>
                 <span
                   style={{
                     fontSize: '10.5px',
