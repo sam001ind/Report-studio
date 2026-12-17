@@ -1,5 +1,5 @@
-import { useState, useMemo, useEffect } from 'react';
-import { Link, useNavigate, useLocation } from 'react-router-dom';
+import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import JSZip from 'jszip';
 import {
@@ -25,19 +25,21 @@ import {
   computeCourseSimulationData,
   computeSimulationTotals,
   buildSimulationExportWorkbook,
+  computeStudentSummarySimulationData,
+  computeStudentCourseSimulationData,
+  buildStudentSimulationExportWorkbook,
   buildAbsentLookup,
   buildMalpracticeLookup,
   buildHeldbackLookup,
   createAbsentTemplateWorkbook,
   createMalpracticeTemplateWorkbook,
   createHeldbackTemplateWorkbook,
-  saveSimulationSessionSnapshot,
-  getSimulationSessionSnapshot,
+  parseExceptionFiles,
   normalizeKey
 } from '../utils/adesSimulationHelpers';
+import StudentWiseSimulationPanel from '../components/StudentWiseSimulationPanel';
 
 const AdesPassSimulationPage = () => {
-  const navigate = useNavigate();
   const location = useLocation();
   const [isProcessing, setIsProcessing] = useState(false);
   const [statusMsg, setStatusMsg] = useState(null); // { text, type: 'info'|'success'|'warning'|'error' }
@@ -55,65 +57,28 @@ const AdesPassSimulationPage = () => {
   const [heldbackMap, setHeldbackMap] = useState(null);
   const [heldbackList, setHeldbackList] = useState([]);
   const [heldbackFileNames, setHeldbackFileNames] = useState([]);
+  const [activeTab, setActiveTab] = useState(() => {
+    const params = new URLSearchParams(location.search);
+    return params.get('tab') === 'student' ? 'student' : 'course';
+  });
+  const [compareLevelA, setCompareLevelA] = useState(0);
+  const [compareLevelB, setCompareLevelB] = useState(5);
   const [simSearchQuery, setSimSearchQuery] = useState('');
   const [programFilter, setProgramFilter] = useState('ALL');
   const [allowPrOnlyModeration, setAllowPrOnlyModeration] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
 
+  const studentExportRef = useRef({ studentSummaries: null, filteredStudentCourseRows: null });
+  const handleStudentFilteredChange = useCallback((payload) => {
+    studentExportRef.current = payload;
+  }, []);
+
   useEffect(() => {
     const params = new URLSearchParams(location.search);
-    if (params.get('sync') === '1') {
-      const snap = getSimulationSessionSnapshot();
-      if (snap?.sourceDatasets?.length) {
-        setUploadedFiles(snap.uploadedFiles || []);
-        setWorkbook(snap.workbook || null);
-        setSheetNames(snap.sheetNames || []);
-        setSelectedSheet(snap.selectedSheet || '');
-        setSourceDatasets(snap.sourceDatasets || []);
-        setAbsentMap(snap.absentMap || null);
-        setAbsentList(snap.absentList || []);
-        setAbsentFileNames(snap.absentFileNames || []);
-        setMalpracticeMap(snap.malpracticeMap || null);
-        setMalpracticeList(snap.malpracticeList || []);
-        setMalpracticeFileNames(snap.malpracticeFileNames || []);
-        setHeldbackMap(snap.heldbackMap || null);
-        setHeldbackList(snap.heldbackList || []);
-        setHeldbackFileNames(snap.heldbackFileNames || []);
-        setAllowPrOnlyModeration(Boolean(snap.allowPrOnlyModeration));
-        setProgramFilter('ALL');
-        setSimSearchQuery('');
-        setStatusMsg({
-          text: `Synced ${snap.uploadedFiles?.join(', ') || 'simulation data'} from active Pass Simulation session.`,
-          type: 'success'
-        });
-      }
+    if (params.get('tab') === 'student') {
+      setActiveTab('student');
     }
   }, [location.search]);
-
-  const handleOpenStudentWise = () => {
-    if (sourceDatasets.length > 0) {
-      saveSimulationSessionSnapshot({
-        uploadedFiles,
-        workbook,
-        sheetNames,
-        selectedSheet,
-        sourceDatasets,
-        absentMap,
-        absentList,
-        absentFileNames,
-        malpracticeMap,
-        malpracticeList,
-        malpracticeFileNames,
-        heldbackMap,
-        heldbackList,
-        heldbackFileNames,
-        allowPrOnlyModeration
-      });
-      navigate('/ades-student-simulation?sync=1');
-    } else {
-      navigate('/ades-student-simulation');
-    }
-  };
 
   const scoreSheetNameBonus = (sName) => {
     const sNorm = normalizeKey(sName);
@@ -240,32 +205,6 @@ const AdesPassSimulationPage = () => {
     if (e.dataTransfer?.files?.length) {
       await processFiles(e.dataTransfer.files);
     }
-  };
-
-  const parseExceptionFiles = async (fileList, builderFn) => {
-    const files = Array.from(fileList || []);
-    const names = [];
-    let acc = { map: new Map(), list: [] };
-
-    for (const file of files) {
-      const buf = await file.arrayBuffer();
-      const wb = XLSX.read(new Uint8Array(buf), { type: 'array', cellStyles: false, cellNF: false, cellHTML: false, sheetStubs: false });
-      (wb?.SheetNames || []).forEach((sName) => {
-        const ws = wb.Sheets[sName];
-        const scanned = parseSheetWithHeaderScan(ws);
-        if (scanned.rows && scanned.rows.length > 0) {
-          acc = builderFn(scanned.rows, scanned.headerMap, acc);
-        } else {
-          const rawRows = XLSX.utils.sheet_to_json(ws, { defval: '', raw: true });
-          if (rawRows.length > 0) {
-            acc = builderFn(rawRows, {}, acc);
-          }
-        }
-      });
-      names.push(file.name);
-    }
-
-    return { ...acc, names };
   };
 
   const handleAbsentExcelUpload = async (e) => {
@@ -459,6 +398,35 @@ const AdesPassSimulationPage = () => {
     });
   };
 
+  const handleExportStudentSimulationExcel = () => {
+    if (!records || records.length === 0) {
+      setStatusMsg({ text: 'No student simulation data available to export. Please upload a source file first.', type: 'error' });
+      return;
+    }
+    const cached = studentExportRef.current;
+    const courseRows = cached?.filteredStudentCourseRows?.length
+      ? cached.filteredStudentCourseRows
+      : computeStudentCourseSimulationData(records, allowPrOnlyModeration);
+    const summaries = cached?.studentSummaries?.length
+      ? cached.studentSummaries
+      : computeStudentSummarySimulationData(courseRows, allowPrOnlyModeration);
+    const wb = buildStudentSimulationExportWorkbook(summaries, courseRows, compareLevelA, compareLevelB);
+    XLSX.writeFile(wb, 'student_wise_pass_simulation.xlsx');
+    setStatusMsg({
+      text: `Downloaded student_wise_pass_simulation.xlsx (${summaries.length} students, ${courseRows.length} paper rows).`,
+      type: 'success'
+    });
+  };
+
+  const totalUniqueStudents = useMemo(() => {
+    const keys = new Set();
+    records.forEach((r, idx) => {
+      const k = normalizeKey(r.identifiers?.prn) || normalizeKey(r.identifiers?.seat) || `row_${idx}`;
+      keys.add(k);
+    });
+    return keys.size;
+  }, [records]);
+
   return (
     <div style={{ padding: '28px 32px', maxWidth: '1500px', margin: '0 auto', minHeight: '100vh' }}>
       {/* Top Bar */}
@@ -481,33 +449,14 @@ const AdesPassSimulationPage = () => {
           </Link>
           <h2 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '10px', fontSize: '22px' }}>
             <TrendingUp size={24} color="#10b981" />
-            <span>ADES Course-Wise Pass Simulation (+0 to +10)</span>
+            <span>ADES Pass Simulation (+0 to +10)</span>
           </h2>
           <p style={{ margin: '4px 0 0', color: 'var(--muted)', fontSize: '13.5px' }}>
-            Model raw pass rates and simulated moderation gains (+1 to +10 marks) enforcing both the 30% ESE and 35% Aggregate pass rules.
+            Compare Course-Wise pass rates and Student-Wise moderation outcomes (+0 to +10) enforcing both 30% ESE &amp; 35% Aggregate pass rules.
           </p>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            onClick={handleOpenStudentWise}
-            style={{
-              padding: '7px 12px',
-              borderRadius: '6px',
-              border: '1px solid #0ea5e9',
-              background: 'rgba(14, 165, 233, 0.08)',
-              color: '#0284c7',
-              fontSize: '12.5px',
-              fontWeight: 700,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              cursor: 'pointer'
-            }}
-          >
-            <Users size={14} /> Student-Wise Simulation
-          </button>
           <Link
             to="/ades-result-calculator"
             style={{
@@ -527,25 +476,46 @@ const AdesPassSimulationPage = () => {
             <Calculator size={14} color="var(--accent)" /> Full ADES Result Calculator
           </Link>
           {courseSimulationData.length > 0 && (
-            <button
-              type="button"
-              onClick={handleExportSimulationExcel}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                fontSize: '12.5px',
-                padding: '8px 14px',
-                background: '#10b981',
-                color: 'white',
-                border: 'none',
-                borderRadius: '6px',
-                fontWeight: 700,
-                cursor: 'pointer'
-              }}
-            >
-              <Download size={14} /> Download Simulation Excel (.xlsx)
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={handleExportSimulationExcel}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  fontSize: '12.5px',
+                  padding: '8px 14px',
+                  background: activeTab === 'course' ? '#10b981' : 'transparent',
+                  color: activeTab === 'course' ? 'white' : '#059669',
+                  border: activeTab === 'course' ? 'none' : '1px solid #10b981',
+                  borderRadius: '6px',
+                  fontWeight: 700,
+                  cursor: 'pointer'
+                }}
+              >
+                <Download size={14} /> Download Course Excel (.xlsx)
+              </button>
+              <button
+                type="button"
+                onClick={handleExportStudentSimulationExcel}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  fontSize: '12.5px',
+                  padding: '8px 14px',
+                  background: activeTab === 'student' ? '#0ea5e9' : 'transparent',
+                  color: activeTab === 'student' ? 'white' : '#0284c7',
+                  border: activeTab === 'student' ? 'none' : '1px solid #0ea5e9',
+                  borderRadius: '6px',
+                  fontWeight: 700,
+                  cursor: 'pointer'
+                }}
+              >
+                <Download size={14} /> Download Student Excel (.xlsx)
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -810,9 +780,72 @@ const AdesPassSimulationPage = () => {
         )}
       </div>
 
-      {/* Simulation Dashboard */}
+      {/* Simulation Dashboard with Tabs */}
       {courseSimulationData.length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          {/* Primary Tabs: Course-Wise Simulation vs Student-Wise Simulation */}
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', borderBottom: '2px solid var(--line)', paddingBottom: '10px' }}>
+            <button
+              type="button"
+              onClick={() => setActiveTab('course')}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '8px',
+                padding: '9px 16px',
+                borderRadius: '8px',
+                border: activeTab === 'course' ? '1.5px solid #10b981' : '1px solid var(--line)',
+                background: activeTab === 'course' ? '#10b981' : 'var(--panel)',
+                color: activeTab === 'course' ? 'white' : 'var(--ink)',
+                fontWeight: 700,
+                fontSize: '13px',
+                cursor: 'pointer'
+              }}
+            >
+              <TrendingUp size={15} />
+              <span>Course-Wise Simulation</span>
+              <span style={{ fontSize: '11px', padding: '1px 7px', borderRadius: '10px', background: activeTab === 'course' ? 'rgba(255,255,255,0.22)' : 'var(--bg)' }}>
+                {courseSimulationData.length} courses
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('student')}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '8px',
+                padding: '9px 16px',
+                borderRadius: '8px',
+                border: activeTab === 'student' ? '1.5px solid #0ea5e9' : '1px solid var(--line)',
+                background: activeTab === 'student' ? '#0ea5e9' : 'var(--panel)',
+                color: activeTab === 'student' ? 'white' : 'var(--ink)',
+                fontWeight: 700,
+                fontSize: '13px',
+                cursor: 'pointer'
+              }}
+            >
+              <Users size={15} />
+              <span>Student-Wise Simulation</span>
+              <span style={{ fontSize: '11px', padding: '1px 7px', borderRadius: '10px', background: activeTab === 'student' ? 'rgba(255,255,255,0.22)' : 'var(--bg)' }}>
+                {totalUniqueStudents} students · {records.length} papers
+              </span>
+            </button>
+          </div>
+
+          {activeTab === 'student' ? (
+            <StudentWiseSimulationPanel
+              records={records}
+              allowPrOnlyModeration={allowPrOnlyModeration}
+              compareLevelA={compareLevelA}
+              setCompareLevelA={setCompareLevelA}
+              compareLevelB={compareLevelB}
+              setCompareLevelB={setCompareLevelB}
+              onFilteredDataChange={handleStudentFilteredChange}
+            />
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
           {/* Filter Controls */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', background: 'var(--panel)', padding: '12px 14px', borderRadius: '8px', border: '1px solid var(--line)' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
@@ -1104,6 +1137,8 @@ const AdesPassSimulationPage = () => {
               )}
             </table>
           </div>
+            </div>
+          )}
         </div>
       )}
     </div>

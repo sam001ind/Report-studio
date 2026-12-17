@@ -26,7 +26,6 @@ const AffiliatedProgrammePage = lazy(() => import('./pages/AffiliatedProgrammePa
 const AdesResultCalculatorPage = lazy(() => import('./pages/AdesResultCalculatorPage'));
 const AdesSupplementaryCalculatorPage = lazy(() => import('./pages/AdesSupplementaryCalculatorPage'));
 const AdesPassSimulationPage = lazy(() => import('./pages/AdesPassSimulationPage'));
-const AdesStudentSimulationPage = lazy(() => import('./pages/AdesStudentSimulationPage'));
 const PaymentReconciliationPage = lazy(() => import('./pages/PaymentReconciliationPage'));
 const CourseWiseVenueDatePage = lazy(() => import('./pages/CourseWiseVenueDatePage'));
 const VenueDateCourseEmailPage = lazy(() => import('./pages/VenueDateCourseEmailPage'));
@@ -275,16 +274,8 @@ function App() {
                   <AdesPassSimulationPage />
                 </ProtectedRoute>
               } />
-              <Route path="/ades-student-simulation" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
-                  <AdesStudentSimulationPage />
-                </ProtectedRoute>
-              } />
-              <Route path="/student-pass-simulation" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
-                  <AdesStudentSimulationPage />
-                </ProtectedRoute>
-              } />
+              <Route path="/ades-student-simulation" element={<Navigate to="/ades-pass-simulation?tab=student" replace />} />
+              <Route path="/student-pass-simulation" element={<Navigate to="/ades-pass-simulation?tab=student" replace />} />
               <Route path="/payment-reconciler" element={
                 <ProtectedRoute requiredPermission="can_access_studio">
                   <PaymentReconciliationPage />
