@@ -13,7 +13,10 @@ import {
   FileSpreadsheet,
   Sliders,
   Calculator,
-  Trash2
+  Trash2,
+  UserX,
+  AlertTriangle,
+  PauseCircle
 } from 'lucide-react';
 import {
   parseSheetWithHeaderScan,
@@ -21,6 +24,12 @@ import {
   computeCourseSimulationData,
   computeSimulationTotals,
   buildSimulationExportWorkbook,
+  buildAbsentLookup,
+  buildMalpracticeLookup,
+  buildHeldbackLookup,
+  createAbsentTemplateWorkbook,
+  createMalpracticeTemplateWorkbook,
+  createHeldbackTemplateWorkbook,
   normalizeKey
 } from '../utils/adesSimulationHelpers';
 
@@ -31,7 +40,16 @@ const AdesPassSimulationPage = () => {
   const [workbook, setWorkbook] = useState(null);
   const [sheetNames, setSheetNames] = useState([]);
   const [selectedSheet, setSelectedSheet] = useState('');
-  const [records, setRecords] = useState([]);
+  const [sourceDatasets, setSourceDatasets] = useState([]); // Array<{ rows, headerMap }>
+  const [absentMap, setAbsentMap] = useState(null);
+  const [absentList, setAbsentList] = useState([]);
+  const [absentFileNames, setAbsentFileNames] = useState([]);
+  const [malpracticeMap, setMalpracticeMap] = useState(null);
+  const [malpracticeList, setMalpracticeList] = useState([]);
+  const [malpracticeFileNames, setMalpracticeFileNames] = useState([]);
+  const [heldbackMap, setHeldbackMap] = useState(null);
+  const [heldbackList, setHeldbackList] = useState([]);
+  const [heldbackFileNames, setHeldbackFileNames] = useState([]);
   const [simSearchQuery, setSimSearchQuery] = useState('');
   const [programFilter, setProgramFilter] = useState('ALL');
   const [allowPrOnlyModeration, setAllowPrOnlyModeration] = useState(false);
@@ -71,7 +89,8 @@ const AdesPassSimulationPage = () => {
     setStatusMsg({ text: `Analyzing ${files.length} file(s)...`, type: 'info' });
 
     try {
-      const combinedRecords = [];
+      const nextDatasets = [];
+      let totalEvaluatedRows = 0;
       const fileNames = [];
       let singleWorkbook = null;
       let singleSheetNames = [];
@@ -91,7 +110,8 @@ const AdesPassSimulationPage = () => {
             if (wb?.SheetNames?.length) {
               const { bestParsed } = extractBestSheetFromWorkbook(wb);
               if (bestParsed && bestParsed.rows.length > 0) {
-                combinedRecords.push(...buildSimulationRecordsFromRows(bestParsed.rows, bestParsed.headerMap));
+                nextDatasets.push({ rows: bestParsed.rows, headerMap: bestParsed.headerMap });
+                totalEvaluatedRows += bestParsed.rows.length;
               }
             }
           }
@@ -108,28 +128,34 @@ const AdesPassSimulationPage = () => {
               singleBestSheet = bestSheet;
             }
             if (bestParsed && bestParsed.rows.length > 0) {
-              combinedRecords.push(...buildSimulationRecordsFromRows(bestParsed.rows, bestParsed.headerMap));
+              nextDatasets.push({ rows: bestParsed.rows, headerMap: bestParsed.headerMap });
+              totalEvaluatedRows += bestParsed.rows.length;
             }
           }
           fileNames.push(file.name);
         }
       }
 
-      if (combinedRecords.length === 0) {
+      if (nextDatasets.length === 0 || totalEvaluatedRows === 0) {
         setStatusMsg({ text: 'No valid ADES course/mark rows found in uploaded file(s).', type: 'warning' });
         setIsProcessing(false);
         return;
       }
 
+      const estimatedCount = nextDatasets.reduce(
+        (sum, ds) => sum + buildSimulationRecordsFromRows(ds.rows, ds.headerMap, { absentMap, malpracticeMap, heldbackMap }).length,
+        0
+      );
+
       setWorkbook(singleWorkbook);
       setSheetNames(singleSheetNames);
       setSelectedSheet(singleBestSheet);
       setUploadedFiles(fileNames);
-      setRecords(combinedRecords);
+      setSourceDatasets(nextDatasets);
       setProgramFilter('ALL');
       setSimSearchQuery('');
       setStatusMsg({
-        text: `Loaded ${combinedRecords.length.toLocaleString()} student-course records from ${fileNames.join(', ')}.`,
+        text: `Loaded ${estimatedCount.toLocaleString()} student-course records from ${fileNames.join(', ')}.`,
         type: 'success'
       });
     } catch (err) {
@@ -156,21 +182,147 @@ const AdesPassSimulationPage = () => {
     }
   };
 
+  const parseExceptionFiles = async (fileList, builderFn) => {
+    const files = Array.from(fileList || []);
+    const names = [];
+    let acc = { map: new Map(), list: [] };
+
+    for (const file of files) {
+      const buf = await file.arrayBuffer();
+      const wb = XLSX.read(new Uint8Array(buf), { type: 'array', cellStyles: false, cellNF: false, cellHTML: false, sheetStubs: false });
+      (wb?.SheetNames || []).forEach((sName) => {
+        const ws = wb.Sheets[sName];
+        const scanned = parseSheetWithHeaderScan(ws);
+        if (scanned.rows && scanned.rows.length > 0) {
+          acc = builderFn(scanned.rows, scanned.headerMap, acc);
+        } else {
+          const rawRows = XLSX.utils.sheet_to_json(ws, { defval: '', raw: true });
+          if (rawRows.length > 0) {
+            acc = builderFn(rawRows, {}, acc);
+          }
+        }
+      });
+      names.push(file.name);
+    }
+
+    return { ...acc, names };
+  };
+
+  const handleAbsentExcelUpload = async (e) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    try {
+      const { map, list, names } = await parseExceptionFiles(files, buildAbsentLookup);
+      setAbsentMap(map);
+      setAbsentList(list);
+      setAbsentFileNames(names);
+      setStatusMsg({
+        text: `Loaded ${list.length} Absent Mark Entry record(s) from ${names.join(', ')}.`,
+        type: 'success'
+      });
+    } catch (err) {
+      console.error('Absent report upload error:', err);
+      setStatusMsg({ text: `Failed to parse Absent Entry file: ${err.message}`, type: 'error' });
+    } finally {
+      if (e.target) e.target.value = '';
+    }
+  };
+
+  const handleClearAbsentData = () => {
+    setAbsentMap(null);
+    setAbsentList([]);
+    setAbsentFileNames([]);
+    setStatusMsg({ text: 'Cleared Absent Mark Entry records.', type: 'info' });
+  };
+
+  const handleDownloadAbsentTemplate = () => {
+    const wb = createAbsentTemplateWorkbook();
+    XLSX.writeFile(wb, 'absent_report_template.xlsx');
+  };
+
+  const handleMalpracticeExcelUpload = async (e) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    try {
+      const { map, list, names } = await parseExceptionFiles(files, buildMalpracticeLookup);
+      setMalpracticeMap(map);
+      setMalpracticeList(list);
+      setMalpracticeFileNames(names);
+      setStatusMsg({
+        text: `Loaded ${list.length} Malpractice Record Entry item(s) from ${names.join(', ')}.`,
+        type: 'success'
+      });
+    } catch (err) {
+      console.error('Malpractice report upload error:', err);
+      setStatusMsg({ text: `Failed to parse Malpractice Entry file: ${err.message}`, type: 'error' });
+    } finally {
+      if (e.target) e.target.value = '';
+    }
+  };
+
+  const handleClearMalpracticeData = () => {
+    setMalpracticeMap(null);
+    setMalpracticeList([]);
+    setMalpracticeFileNames([]);
+    setStatusMsg({ text: 'Cleared Malpractice Record Entry data.', type: 'info' });
+  };
+
+  const handleDownloadMalpracticeTemplate = () => {
+    const wb = createMalpracticeTemplateWorkbook();
+    XLSX.writeFile(wb, 'malpractice_report_template.xlsx');
+  };
+
+  const handleHeldbackExcelUpload = async (e) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    try {
+      const { map, list, names } = await parseExceptionFiles(files, buildHeldbackLookup);
+      setHeldbackMap(map);
+      setHeldbackList(list);
+      setHeldbackFileNames(names);
+      setStatusMsg({
+        text: `Loaded ${list.length} Heldback Record Entry item(s) from ${names.join(', ')}.`,
+        type: 'success'
+      });
+    } catch (err) {
+      console.error('Heldback report upload error:', err);
+      setStatusMsg({ text: `Failed to parse Heldback Entry file: ${err.message}`, type: 'error' });
+    } finally {
+      if (e.target) e.target.value = '';
+    }
+  };
+
+  const handleClearHeldbackData = () => {
+    setHeldbackMap(null);
+    setHeldbackList([]);
+    setHeldbackFileNames([]);
+    setStatusMsg({ text: 'Cleared Heldback Record Entry data.', type: 'info' });
+  };
+
+  const handleDownloadHeldbackTemplate = () => {
+    const wb = createHeldbackTemplateWorkbook();
+    XLSX.writeFile(wb, 'heldback_report_template.xlsx');
+  };
+
   const handleSheetChange = (sheetName) => {
     if (!workbook) return;
     setSelectedSheet(sheetName);
     const ws = workbook.Sheets[sheetName];
     const parsed = parseSheetWithHeaderScan(ws);
     if (!parsed.rows || parsed.rows.length === 0) {
-      setRecords([]);
+      setSourceDatasets([]);
       setStatusMsg({ text: `Sheet "${sheetName}" has no valid rows.`, type: 'warning' });
       return;
     }
-    const nextRecords = buildSimulationRecordsFromRows(parsed.rows, parsed.headerMap);
-    setRecords(nextRecords);
+    const nextCount = buildSimulationRecordsFromRows(parsed.rows, parsed.headerMap, {
+      absentMap,
+      malpracticeMap,
+      heldbackMap
+    }).length;
+    setSourceDatasets([{ rows: parsed.rows, headerMap: parsed.headerMap }]);
     setProgramFilter('ALL');
     setStatusMsg({
-      text: `Switched to "${sheetName}": ${nextRecords.length.toLocaleString()} student-course records.`,
+      text: `Switched to "${sheetName}": ${nextCount.toLocaleString()} student-course records.`,
       type: 'success'
     });
   };
@@ -180,11 +332,22 @@ const AdesPassSimulationPage = () => {
     setWorkbook(null);
     setSheetNames([]);
     setSelectedSheet('');
-    setRecords([]);
+    setSourceDatasets([]);
     setSimSearchQuery('');
     setProgramFilter('ALL');
     setStatusMsg(null);
   };
+
+  const records = useMemo(() => {
+    if (!sourceDatasets || sourceDatasets.length === 0) return [];
+    return sourceDatasets.flatMap((ds) =>
+      buildSimulationRecordsFromRows(ds.rows, ds.headerMap, {
+        absentMap,
+        malpracticeMap,
+        heldbackMap
+      })
+    );
+  }, [sourceDatasets, absentMap, malpracticeMap, heldbackMap]);
 
   const courseSimulationData = useMemo(
     () => computeCourseSimulationData(records, allowPrOnlyModeration),
@@ -406,6 +569,137 @@ const AdesPassSimulationPage = () => {
           </div>
         )}
 
+        {/* Exception Sheets Upload Grid (Absent / Malpractice / Heldback) */}
+        <div style={{ marginTop: '14px', paddingTop: '14px', borderTop: '1px solid var(--line)' }}>
+          <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--ink)', marginBottom: '8px' }}>
+            Optional Exception Sheets (Applied &amp; Included in Pass Simulation &amp; Excel Export)
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '10px' }}>
+            {/* Absent Mark Entry */}
+            <div style={{ background: 'rgba(239, 68, 68, 0.05)', border: '1px solid rgba(239, 68, 68, 0.25)', borderRadius: '8px', padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 700, fontSize: '12.5px', color: '#dc2626' }}>
+                  <UserX size={14} /> Absent Mark Entry
+                </div>
+                {absentList.length > 0 && (
+                  <span style={{ fontSize: '11px', fontWeight: 700, padding: '2px 7px', borderRadius: '10px', background: 'rgba(239, 68, 68, 0.14)', color: '#dc2626' }}>
+                    {absentList.length} loaded
+                  </span>
+                )}
+              </div>
+              <div style={{ fontSize: '11px', color: 'var(--muted)' }}>
+                {absentFileNames.length > 0
+                  ? `Files: ${absentFileNames.join(', ')}`
+                  : 'Marks matching PRN/Seat + Course as Ab and excludes from passes.'}
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', padding: '4px 10px', borderRadius: '6px', background: '#ef4444', color: 'white', fontSize: '11.5px', fontWeight: 600, cursor: 'pointer' }}>
+                  <Upload size={12} /> {absentList.length > 0 ? 'Replace' : 'Upload Absent'}
+                  <input type="file" multiple accept=".xlsx,.xls,.csv" onChange={handleAbsentExcelUpload} style={{ display: 'none' }} />
+                </label>
+                <button
+                  type="button"
+                  onClick={handleDownloadAbsentTemplate}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '4px 9px', borderRadius: '6px', border: '1px solid rgba(239, 68, 68, 0.35)', background: 'transparent', color: '#dc2626', fontSize: '11.5px', fontWeight: 600, cursor: 'pointer' }}
+                >
+                  <Download size={12} /> Template
+                </button>
+                {absentList.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleClearAbsentData}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '4px 8px', borderRadius: '6px', border: '1px solid var(--line)', background: 'transparent', color: 'var(--muted)', fontSize: '11.5px', fontWeight: 600, cursor: 'pointer' }}
+                  >
+                    <Trash2 size={12} /> Clear
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Malpractice Record Entry */}
+            <div style={{ background: 'rgba(249, 115, 22, 0.05)', border: '1px solid rgba(249, 115, 22, 0.25)', borderRadius: '8px', padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 700, fontSize: '12.5px', color: '#ea580c' }}>
+                  <AlertTriangle size={14} /> Malpractice Record Entry
+                </div>
+                {malpracticeList.length > 0 && (
+                  <span style={{ fontSize: '11px', fontWeight: 700, padding: '2px 7px', borderRadius: '10px', background: 'rgba(249, 115, 22, 0.14)', color: '#ea580c' }}>
+                    {malpracticeList.length} loaded
+                  </span>
+                )}
+              </div>
+              <div style={{ fontSize: '11px', color: 'var(--muted)' }}>
+                {malpracticeFileNames.length > 0
+                  ? `Files: ${malpracticeFileNames.join(', ')}`
+                  : 'Flags matching PRN/Seat + Course as MP and excludes from passes.'}
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', padding: '4px 10px', borderRadius: '6px', background: '#f97316', color: 'white', fontSize: '11.5px', fontWeight: 600, cursor: 'pointer' }}>
+                  <Upload size={12} /> {malpracticeList.length > 0 ? 'Replace' : 'Upload Malpractice'}
+                  <input type="file" multiple accept=".xlsx,.xls,.csv" onChange={handleMalpracticeExcelUpload} style={{ display: 'none' }} />
+                </label>
+                <button
+                  type="button"
+                  onClick={handleDownloadMalpracticeTemplate}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '4px 9px', borderRadius: '6px', border: '1px solid rgba(249, 115, 22, 0.35)', background: 'transparent', color: '#ea580c', fontSize: '11.5px', fontWeight: 600, cursor: 'pointer' }}
+                >
+                  <Download size={12} /> Template
+                </button>
+                {malpracticeList.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleClearMalpracticeData}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '4px 8px', borderRadius: '6px', border: '1px solid var(--line)', background: 'transparent', color: 'var(--muted)', fontSize: '11.5px', fontWeight: 600, cursor: 'pointer' }}
+                  >
+                    <Trash2 size={12} /> Clear
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Heldback Record Entry */}
+            <div style={{ background: 'rgba(147, 51, 234, 0.05)', border: '1px solid rgba(147, 51, 234, 0.25)', borderRadius: '8px', padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 700, fontSize: '12.5px', color: '#9333ea' }}>
+                  <PauseCircle size={14} /> Heldback Record Entry
+                </div>
+                {heldbackList.length > 0 && (
+                  <span style={{ fontSize: '11px', fontWeight: 700, padding: '2px 7px', borderRadius: '10px', background: 'rgba(147, 51, 234, 0.14)', color: '#9333ea' }}>
+                    {heldbackList.length} loaded
+                  </span>
+                )}
+              </div>
+              <div style={{ fontSize: '11px', color: 'var(--muted)' }}>
+                {heldbackFileNames.length > 0
+                  ? `Files: ${heldbackFileNames.join(', ')}`
+                  : 'Tracks term-level or paper heldbacks (marks intact still simulate).'}
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', padding: '4px 10px', borderRadius: '6px', background: '#9333ea', color: 'white', fontSize: '11.5px', fontWeight: 600, cursor: 'pointer' }}>
+                  <Upload size={12} /> {heldbackList.length > 0 ? 'Replace' : 'Upload Heldback'}
+                  <input type="file" multiple accept=".xlsx,.xls,.csv" onChange={handleHeldbackExcelUpload} style={{ display: 'none' }} />
+                </label>
+                <button
+                  type="button"
+                  onClick={handleDownloadHeldbackTemplate}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '4px 9px', borderRadius: '6px', border: '1px solid rgba(147, 51, 234, 0.35)', background: 'transparent', color: '#9333ea', fontSize: '11.5px', fontWeight: 600, cursor: 'pointer' }}
+                >
+                  <Download size={12} /> Template
+                </button>
+                {heldbackList.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleClearHeldbackData}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '4px 8px', borderRadius: '6px', border: '1px solid var(--line)', background: 'transparent', color: 'var(--muted)', fontSize: '11.5px', fontWeight: 600, cursor: 'pointer' }}
+                  >
+                    <Trash2 size={12} /> Clear
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+
         {statusMsg && (
           <div
             style={{
@@ -518,6 +812,12 @@ const AdesPassSimulationPage = () => {
               <div style={{ fontSize: '10.5px', color: '#f97316' }}>Excluded from pass</div>
             </div>
 
+            <div style={{ background: 'rgba(147, 51, 234, 0.08)', padding: '10px 12px', borderRadius: '8px', border: '1px solid rgba(147, 51, 234, 0.25)' }}>
+              <div style={{ fontSize: '10.5px', color: '#9333ea', fontWeight: 600 }}>Heldback / Held</div>
+              <div style={{ fontSize: '17px', fontWeight: 700, color: '#9333ea', marginTop: '2px' }}>{simTotals.totalHeldback}</div>
+              <div style={{ fontSize: '10.5px', color: '#9333ea' }}>{simTotals.totalHeldMissing} missing comp.</div>
+            </div>
+
             <div style={{ background: 'var(--panel)', padding: '10px 12px', borderRadius: '8px', border: '1px solid var(--line)' }}>
               <div style={{ fontSize: '10.5px', color: 'var(--muted)', fontWeight: 600 }}>30% ESE Pass (0 Mod)</div>
               <div style={{ fontSize: '17px', fontWeight: 700, color: '#6366f1', marginTop: '2px' }}>{simTotals.rawEsePass}</div>
@@ -560,6 +860,7 @@ const AdesPassSimulationPage = () => {
                   <th style={{ padding: '10px 12px', textAlign: 'center', color: 'var(--muted)', fontWeight: 600, width: '65px' }}>Total</th>
                   <th style={{ padding: '10px 8px', textAlign: 'center', color: '#ef4444', fontWeight: 600, width: '65px', background: 'rgba(239, 68, 68, 0.05)' }}>Absent</th>
                   <th style={{ padding: '10px 8px', textAlign: 'center', color: '#f97316', fontWeight: 600, width: '65px', background: 'rgba(249, 115, 22, 0.05)' }}>MP</th>
+                  <th style={{ padding: '10px 8px', textAlign: 'center', color: '#9333ea', fontWeight: 600, width: '75px', background: 'rgba(147, 51, 234, 0.05)' }}>Heldback</th>
                   <th style={{ padding: '10px 8px', textAlign: 'center', color: '#6366f1', fontWeight: 600, width: '75px', background: 'rgba(99, 102, 241, 0.05)' }}>30% ESE</th>
                   <th style={{ padding: '10px 8px', textAlign: 'center', color: '#8b5cf6', fontWeight: 600, width: '75px', background: 'rgba(139, 92, 246, 0.05)' }}>35% Agg</th>
                   <th style={{ padding: '10px 10px', textAlign: 'center', color: 'var(--ink)', fontWeight: 700, width: '95px', background: 'rgba(59, 130, 246, 0.1)' }}>Normal (Both)</th>
@@ -584,7 +885,7 @@ const AdesPassSimulationPage = () => {
               <tbody>
                 {filteredSimulationCourses.length === 0 ? (
                   <tr>
-                    <td colSpan={20} style={{ padding: '32px', textAlign: 'center', color: 'var(--muted)' }}>
+                    <td colSpan={21} style={{ padding: '32px', textAlign: 'center', color: 'var(--muted)' }}>
                       No matching courses found.
                     </td>
                   </tr>
@@ -638,6 +939,9 @@ const AdesPassSimulationPage = () => {
                         </td>
                         <td style={{ padding: '8px 8px', textAlign: 'center', color: (c.malpracticeCount || 0) > 0 ? '#f97316' : 'var(--muted)', fontWeight: (c.malpracticeCount || 0) > 0 ? 600 : 400, background: 'rgba(249, 115, 22, 0.03)' }}>
                           {c.malpracticeCount || 0}
+                        </td>
+                        <td style={{ padding: '8px 8px', textAlign: 'center', color: (c.heldbackCount || 0) > 0 ? '#9333ea' : 'var(--muted)', fontWeight: (c.heldbackCount || 0) > 0 ? 600 : 400, background: 'rgba(147, 51, 234, 0.03)' }}>
+                          {c.heldbackCount || 0}
                         </td>
                         <td style={{ padding: '8px 8px', textAlign: 'center', color: '#6366f1', background: 'rgba(99, 102, 241, 0.03)' }}>
                           {c.rawEsePassCount}
@@ -694,6 +998,7 @@ const AdesPassSimulationPage = () => {
                     <td style={{ padding: '10px 12px', textAlign: 'center', color: 'var(--ink)' }}>{simTotals.totalStudents}</td>
                     <td style={{ padding: '10px 8px', textAlign: 'center', color: '#ef4444' }}>{simTotals.totalAbsent}</td>
                     <td style={{ padding: '10px 8px', textAlign: 'center', color: '#f97316' }}>{simTotals.totalMalpractice}</td>
+                    <td style={{ padding: '10px 8px', textAlign: 'center', color: '#9333ea' }}>{simTotals.totalHeldback}</td>
                     <td style={{ padding: '10px 8px', textAlign: 'center', color: '#6366f1' }}>{simTotals.rawEsePass}</td>
                     <td style={{ padding: '10px 8px', textAlign: 'center', color: '#8b5cf6' }}>{simTotals.rawOverallPass}</td>
                     <td style={{ padding: '10px 10px', textAlign: 'center', color: '#3b82f6', background: 'rgba(59, 130, 246, 0.08)' }}>
