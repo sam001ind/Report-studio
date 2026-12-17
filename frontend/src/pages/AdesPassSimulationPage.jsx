@@ -1,10 +1,11 @@
-import { useState, useMemo } from 'react';
-import { Link } from 'react-router-dom';
+import { useState, useMemo, useEffect } from 'react';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import JSZip from 'jszip';
 import {
   ArrowLeft,
   TrendingUp,
+  Users,
   Download,
   Upload,
   Search,
@@ -30,10 +31,14 @@ import {
   createAbsentTemplateWorkbook,
   createMalpracticeTemplateWorkbook,
   createHeldbackTemplateWorkbook,
+  saveSimulationSessionSnapshot,
+  getSimulationSessionSnapshot,
   normalizeKey
 } from '../utils/adesSimulationHelpers';
 
 const AdesPassSimulationPage = () => {
+  const navigate = useNavigate();
+  const location = useLocation();
   const [isProcessing, setIsProcessing] = useState(false);
   const [statusMsg, setStatusMsg] = useState(null); // { text, type: 'info'|'success'|'warning'|'error' }
   const [uploadedFiles, setUploadedFiles] = useState([]);
@@ -54,6 +59,61 @@ const AdesPassSimulationPage = () => {
   const [programFilter, setProgramFilter] = useState('ALL');
   const [allowPrOnlyModeration, setAllowPrOnlyModeration] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
+
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    if (params.get('sync') === '1') {
+      const snap = getSimulationSessionSnapshot();
+      if (snap?.sourceDatasets?.length) {
+        setUploadedFiles(snap.uploadedFiles || []);
+        setWorkbook(snap.workbook || null);
+        setSheetNames(snap.sheetNames || []);
+        setSelectedSheet(snap.selectedSheet || '');
+        setSourceDatasets(snap.sourceDatasets || []);
+        setAbsentMap(snap.absentMap || null);
+        setAbsentList(snap.absentList || []);
+        setAbsentFileNames(snap.absentFileNames || []);
+        setMalpracticeMap(snap.malpracticeMap || null);
+        setMalpracticeList(snap.malpracticeList || []);
+        setMalpracticeFileNames(snap.malpracticeFileNames || []);
+        setHeldbackMap(snap.heldbackMap || null);
+        setHeldbackList(snap.heldbackList || []);
+        setHeldbackFileNames(snap.heldbackFileNames || []);
+        setAllowPrOnlyModeration(Boolean(snap.allowPrOnlyModeration));
+        setProgramFilter('ALL');
+        setSimSearchQuery('');
+        setStatusMsg({
+          text: `Synced ${snap.uploadedFiles?.join(', ') || 'simulation data'} from active Pass Simulation session.`,
+          type: 'success'
+        });
+      }
+    }
+  }, [location.search]);
+
+  const handleOpenStudentWise = () => {
+    if (sourceDatasets.length > 0) {
+      saveSimulationSessionSnapshot({
+        uploadedFiles,
+        workbook,
+        sheetNames,
+        selectedSheet,
+        sourceDatasets,
+        absentMap,
+        absentList,
+        absentFileNames,
+        malpracticeMap,
+        malpracticeList,
+        malpracticeFileNames,
+        heldbackMap,
+        heldbackList,
+        heldbackFileNames,
+        allowPrOnlyModeration
+      });
+      navigate('/ades-student-simulation?sync=1');
+    } else {
+      navigate('/ades-student-simulation');
+    }
+  };
 
   const scoreSheetNameBonus = (sName) => {
     const sNorm = normalizeKey(sName);
@@ -429,6 +489,25 @@ const AdesPassSimulationPage = () => {
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={handleOpenStudentWise}
+            style={{
+              padding: '7px 12px',
+              borderRadius: '6px',
+              border: '1px solid #0ea5e9',
+              background: 'rgba(14, 165, 233, 0.08)',
+              color: '#0284c7',
+              fontSize: '12.5px',
+              fontWeight: 700,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              cursor: 'pointer'
+            }}
+          >
+            <Users size={14} /> Student-Wise Simulation
+          </button>
           <Link
             to="/ades-result-calculator"
             style={{

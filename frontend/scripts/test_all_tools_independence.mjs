@@ -63,7 +63,11 @@ import {
   buildHeldbackLookup,
   createAbsentTemplateWorkbook,
   createMalpracticeTemplateWorkbook,
-  createHeldbackTemplateWorkbook
+  createHeldbackTemplateWorkbook,
+  computeStudentCourseSimulationData,
+  computeStudentSummarySimulationData,
+  computeStudentComparisonStats,
+  buildStudentSimulationExportWorkbook
 } from '../src/utils/adesSimulationHelpers.js';
 
 console.log('=== STARTING AUTOMATED TEST SUITE FOR REPORT STUDIO ENGINES ===\n');
@@ -3519,6 +3523,75 @@ test('ADES Pass Simulation - applies external Absent, Malpractice, and Heldback 
   assert.equal(createAbsentTemplateWorkbook().SheetNames[0], 'Absent_Template');
   assert.equal(createMalpracticeTemplateWorkbook().SheetNames[0], 'Malpractice_Template');
   assert.equal(createHeldbackTemplateWorkbook().SheetNames[0], 'Heldback_Template');
+});
+
+console.log('\n[Test Suite 28: ADES Student-Wise Pass Simulation & Side-by-Side Comparison Engine]');
+
+test('ADES Student-Wise Simulation - computes per-paper marks/deficits, grouped student full-pass counts, matches course-wise totals, and exports 2-sheet Excel', () => {
+  // 2 Students across 2 Courses (ESE Max=60 min=18, CE Max=15, Overall Max=75 min=27)
+  // PRN1 (Ananya): C1 ESE=20, CE=10 (Raw Pass); C2 ESE=15, CE=15 (ESE deficit=3 -> Rescued at +3)
+  //   -> Student PRN1 Full Pass requires +3 moderation!
+  // PRN2 (Rohan): C1 ESE=22, CE=10 (Raw Pass); C2 Absent (external Ab) -> Excluded
+  //   -> Student PRN2 Full Pass = Blocked (null) even at +10
+  const aoa = [
+    ['Faculty', 'Program Term Name', 'PRN', 'Seat Number', 'Student Name', 'Course Code', 'Course Name', 'Assessment Method', 'Assessment Type', 'AT Max Marks', 'Marks'],
+    ['Arts', 'BA English', 'PRN1', 'S1', 'Ananya', 'C1', 'Paper One', 'ESE', 'TH', 60, 20],
+    ['Arts', 'BA English', 'PRN1', 'S1', 'Ananya', 'C1', 'Paper One', 'CE', 'TH', 15, 10],
+    ['Arts', 'BA English', 'PRN1', 'S1', 'Ananya', 'C2', 'Paper Two', 'ESE', 'TH', 60, 15],
+    ['Arts', 'BA English', 'PRN1', 'S1', 'Ananya', 'C2', 'Paper Two', 'CE', 'TH', 15, 15],
+    ['Arts', 'BA English', 'PRN2', 'S2', 'Rohan', 'C1', 'Paper One', 'ESE', 'TH', 60, 22],
+    ['Arts', 'BA English', 'PRN2', 'S2', 'Rohan', 'C1', 'Paper One', 'CE', 'TH', 15, 10],
+    ['Arts', 'BA English', 'PRN2', 'S2', 'Rohan', 'C2', 'Paper Two', 'ESE', 'TH', 60, 24],
+    ['Arts', 'BA English', 'PRN2', 'S2', 'Rohan', 'C2', 'Paper Two', 'CE', 'TH', 15, 10]
+  ];
+  const absentAoa = [
+    ['PRN', 'Seat Number', 'Course Code', 'AM', 'AT'],
+    ['PRN2', 'S2', 'C2', 'ESE', 'TH']
+  ];
+
+  const parsedSource = parseSheetWithHeaderScan(XLSX.utils.aoa_to_sheet(aoa));
+  const parsedAbs = parseSheetWithHeaderScan(XLSX.utils.aoa_to_sheet(absentAoa));
+  const absentLookup = buildAbsentLookup(parsedAbs.rows, parsedAbs.headerMap);
+
+  const records = buildSimulationRecordsFromRows(parsedSource.rows, parsedSource.headerMap, { absentMap: absentLookup.map });
+  const courseTotals = computeSimulationTotals(computeCourseSimulationData(records, false));
+  const stuCourses = computeStudentCourseSimulationData(records, false);
+  const stuSummaries = computeStudentSummarySimulationData(stuCourses, false);
+  const stats = computeStudentComparisonStats(stuSummaries, stuCourses, 0, 5);
+
+  assert.equal(stuCourses.length, 4);
+  assert.equal(stuSummaries.length, 2);
+
+  // Verify student-wise attempt totals match course-wise totals 1:1
+  assert.equal(stats.attemptsTotal, courseTotals.totalStudents);
+  assert.equal(stats.absentCount, courseTotals.totalAbsent);
+  assert.equal(stats.attemptPassAtA, courseTotals.rawPass);
+  assert.equal(stats.attemptPassAtB, courseTotals.modPass[5]);
+  assert.equal(stats.attemptGain, courseTotals.modPass[5] - courseTotals.rawPass);
+
+  const prn1 = stuSummaries.find(s => s.prn === 'PRN1');
+  const prn2 = stuSummaries.find(s => s.prn === 'PRN2');
+  assert.equal(prn1.studentName, 'Ananya');
+  assert.equal(prn1.minModForFullPass, 3);
+  assert.equal(prn1.allPassedAtMod[2], false);
+  assert.equal(prn1.allPassedAtMod[3], true);
+
+  assert.equal(prn2.absentCourses, 1);
+  assert.equal(prn2.minModForFullPass, null);
+  assert.equal(prn2.allPassedAtMod[10], false);
+
+  assert.equal(stats.fullPassAtA, 0);
+  assert.equal(stats.fullPassAtB, 1);
+  assert.equal(stats.newlyFullPassedStudents, 1);
+  assert.equal(stats.newlyPassedAttempts, 1);
+
+  const wbOut = buildStudentSimulationExportWorkbook(stuSummaries, stuCourses, 0, 5);
+  assert.deepEqual(wbOut.SheetNames, ['Student_Summary', 'Student_Course_Comparison']);
+  const summarySheetRows = XLSX.utils.sheet_to_json(wbOut.Sheets['Student_Summary'], { header: 1 });
+  const detailSheetRows = XLSX.utils.sheet_to_json(wbOut.Sheets['Student_Course_Comparison'], { header: 1 });
+  assert.equal(summarySheetRows.length, 3); // header + 2 students
+  assert.equal(detailSheetRows.length, 5); // header + 4 student-course attempts
+  assert.equal(detailSheetRows[1][0], 'PRN1');
 });
 
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);
