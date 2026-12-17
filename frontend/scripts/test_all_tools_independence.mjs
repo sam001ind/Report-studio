@@ -3691,8 +3691,15 @@ test('Official Course Statistics Report formatting & max/min marks extraction', 
   assert.equal(engReport.malpracticeCount, 1);
   assert.equal(engReport.remarks, '');
 
-  assert.equal(inferOfficialExamTitle(courses, 'ALL'), 'SEMESTER V FYUGP Examination - V Sem(R)');
-  assert.equal(inferOfficialExamTitle(courses, 'BA English'), 'BA English Examination');
+  assert.equal(inferOfficialExamTitle(courses, 'ALL'), 'Statistics Report Semester - V');
+  assert.equal(inferOfficialExamTitle(courses, 'BA English'), 'Statistics Report Semester - V');
+  assert.equal(inferOfficialExamTitle([{ courseCode: 'KU5DSCBHA301' }], 'ALL'), 'Statistics Report Semester - V');
+  assert.equal(inferOfficialExamTitle([{ courseCode: 'KU01MDCCHE102' }], 'ALL'), 'Statistics Report Semester - I');
+  assert.equal(
+    inferOfficialExamTitle([{ courseCode: 'KU5DSCBHA301' }, { courseCode: 'KU3DSCENG201' }], 'ALL'),
+    'Statistics Report Semester - III, V'
+  );
+  assert.equal(inferOfficialExamTitle([{ courseCode: 'OTHER101' }], 'BA English'), 'Statistics Report - BA English');
 });
 
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);
