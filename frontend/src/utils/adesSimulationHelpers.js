@@ -1160,14 +1160,6 @@ export const createHeldbackTemplateWorkbook = () => {
   return wb;
 };
 
-let simulationSessionSnapshot = null;
-
-export const saveSimulationSessionSnapshot = (snapshot) => {
-  simulationSessionSnapshot = snapshot ? { ...snapshot, savedAt: Date.now() } : null;
-};
-
-export const getSimulationSessionSnapshot = () => simulationSessionSnapshot;
-
 export const parseExceptionFiles = async (fileList, builderFn) => {
   const files = Array.from(fileList || []);
   const names = [];

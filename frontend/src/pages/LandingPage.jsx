@@ -22,8 +22,7 @@ import {
   Mail,
   SlidersHorizontal,
   ShieldCheck,
-  TrendingUp,
-  Users
+  TrendingUp
 } from 'lucide-react';
 import ThemeToggle from '../components/ThemeToggle';
 import { TOOL_GUIDES } from '../data/toolGuides';
@@ -443,31 +442,12 @@ const LandingPage = () => {
           >
             <div style={styles.featureIcon}><TrendingUp size={24} color="#10b981" /></div>
             <h3 style={styles.featureTitle}>ADES Pass Simulation (+0 to +10)</h3>
-            <p style={styles.featureText}>Dedicated course-wise pass rate simulation across +0 to +10 moderation marks with 30% ESE &amp; 35% aggregate checks and Excel export.</p>
+            <p style={styles.featureText}>Course-wise &amp; student-wise pass simulation across +0 to +10 moderation marks with exception sheets, comparison views, and Excel exports.</p>
             <div style={styles.cardFooter}>
               <button 
                 type="button" 
                 style={styles.guideBtn} 
                 onClick={(e) => { e.stopPropagation(); setActiveGuideKey('ades-pass-simulation'); }}
-              >
-                <HelpCircle size={13} /> Extraction Logic & Guide
-              </button>
-            </div>
-          </div>
-
-          {/* 15d. ADES Student-Wise Pass Simulation (+0 to +10 Comparison) */}
-          <div 
-            style={{...styles.featureCard, cursor: 'pointer', border: '1.5px solid #0ea5e9', background: 'linear-gradient(135deg, rgba(14,165,233,0.08), transparent)'}} 
-            onClick={() => navigate('/ades-student-simulation')}
-          >
-            <div style={styles.featureIcon}><Users size={24} color="#0ea5e9" /></div>
-            <h3 style={styles.featureTitle}>ADES Student-Wise Simulation (+0 to +10)</h3>
-            <p style={styles.featureText}>Inspect individual student marks, deficits, and exceptions side-by-side across +0 to +10 moderation levels to compare student impact.</p>
-            <div style={styles.cardFooter}>
-              <button 
-                type="button" 
-                style={styles.guideBtn} 
-                onClick={(e) => { e.stopPropagation(); setActiveGuideKey('ades-student-simulation'); }}
               >
                 <HelpCircle size={13} /> Extraction Logic & Guide
               </button>
@@ -651,7 +631,6 @@ const LandingPage = () => {
                   else if (key === 'ades-result-calculator') navigate('/ades-result-calculator');
                   else if (key === 'ades-supplementary-calculator') navigate('/ades-supplementary-calculator');
                   else if (key === 'ades-pass-simulation') navigate('/ades-pass-simulation');
-                  else if (key === 'ades-student-simulation') navigate('/ades-student-simulation');
                   else if (key === 'scheduler') navigate('/scheduler');
                   else if (key === 'payment-reconciler') navigate('/payment-reconciler');
                 }}
