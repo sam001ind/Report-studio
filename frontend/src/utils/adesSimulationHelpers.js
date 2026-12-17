@@ -880,6 +880,10 @@ export const computeCourseSimulationData = (records, allowPrOnlyModeration = fal
         hasEsePr: rec.has_ese_pr ?? false,
         isPrOnly: rec.is_pr_only ?? false,
         isEligible: (rec.has_ese_th ?? !rec.has_ese_pr) || (rec.is_pr_only && allowPrOnlyModeration),
+        eseMax: rec.eseMax || 0,
+        eseMin: rec.eseMin || 0,
+        overallMax: rec.overallMax || 0,
+        overallMin: rec.overallMin || 0,
         totalStudents: 0,
         heldCount: 0,
         heldMissingCount: 0,
@@ -903,6 +907,14 @@ export const computeCourseSimulationData = (records, allowPrOnlyModeration = fal
     item.hasEsePr = item.hasEsePr || !!rec.has_ese_pr;
     item.isPrOnly = item.hasEsePr && !item.hasEseTh;
     item.isEligible = item.hasEseTh || (item.isPrOnly && allowPrOnlyModeration);
+    if ((rec.eseMax || 0) > (item.eseMax || 0)) {
+      item.eseMax = rec.eseMax;
+      item.eseMin = rec.eseMin || Math.ceil(0.3 * rec.eseMax);
+    }
+    if ((rec.overallMax || 0) > (item.overallMax || 0)) {
+      item.overallMax = rec.overallMax;
+      item.overallMin = rec.overallMin || Math.ceil(0.35 * rec.overallMax);
+    }
     item.totalStudents++;
 
     if (rec.is_heldback && rec.is_held) {
@@ -1694,3 +1706,92 @@ export const filterStudentSimulationByMarkChange = ({
 
   return { filteredCourses, filteredSummaries };
 };
+
+const formatMaxMarkValue = (val) => {
+  const num = Number(val || 0);
+  if (!Number.isFinite(num)) return '0';
+  return Number.isInteger(num) ? String(num) : num.toFixed(2);
+};
+
+/**
+ * Formats Course-Wise simulation rows into the 16-column Kannur University
+ * Official Examination Statistics layout.
+ */
+export const buildOfficialCourseReportRows = (courseSimulationData = [], { includeHeldRemarks = true } = {}) => {
+  return (courseSimulationData || []).map((c) => {
+    const titlePart = [c.courseCode, c.courseName].filter(Boolean).join(' ').trim();
+    const eseMaxVal = Number(c.eseMax || 0);
+    const eseMinVal = Number(c.eseMin ?? (eseMaxVal > 0 ? Math.ceil(0.3 * eseMaxVal) : 0));
+    const overallMaxVal = Number(c.overallMax || 0);
+    const overallMinVal = Number(c.overallMin ?? (overallMaxVal > 0 ? Math.ceil(0.35 * overallMaxVal) : 0));
+
+    const courseNameCell = [
+      titlePart,
+      `ESE Max Mark - ${formatMaxMarkValue(eseMaxVal)}: Min Mark - ${eseMinVal.toFixed(2)}`,
+      `Tot. Mark ${formatMaxMarkValue(overallMaxVal)}: Min Mark - ${overallMinVal.toFixed(2)}`
+    ].join('\n');
+
+    const totalRegistered = c.totalStudents || 0;
+    const totalPassed = c.rawPassCount || 0;
+    const passPct = totalRegistered > 0 ? ((totalPassed / totalRegistered) * 100).toFixed(2) : '0.00';
+
+    const modCounts = [];
+    for (let m = 1; m <= 10; m++) {
+      modCounts.push(c.passCountAtMod?.[m] ?? totalPassed);
+    }
+
+    let remarks = '';
+    if (includeHeldRemarks) {
+      const heldback = c.heldbackCount || 0;
+      const heldMissing = c.heldMissingCount ?? Math.max(0, (c.heldCount || 0) - heldback);
+      const parts = [];
+      if (heldback > 0) parts.push(`Heldback: ${heldback}`);
+      if (heldMissing > 0) parts.push(`Held: ${heldMissing}`);
+      remarks = parts.join(', ');
+    }
+
+    return {
+      courseCode: c.courseCode || '',
+      courseName: c.courseName || '',
+      courseNameCell,
+      totalRegistered,
+      totalPassed,
+      passPercentage: passPct,
+      modCounts,
+      absentCount: c.absentCount || 0,
+      malpracticeCount: c.malpracticeCount || 0,
+      remarks,
+      cells: [
+        courseNameCell,
+        String(totalRegistered),
+        String(totalPassed),
+        passPct,
+        ...modCounts.map(String),
+        String(c.absentCount || 0),
+        String(c.malpracticeCount || 0),
+        remarks
+      ]
+    };
+  });
+};
+
+/**
+ * Infers a clean default Statistics banner heading from detected course codes/programs.
+ */
+export const inferOfficialExamTitle = (courseSimulationData = [], programFilter = 'ALL') => {
+  if (programFilter && programFilter !== 'ALL') {
+    return `${programFilter} Examination`;
+  }
+  const codes = (courseSimulationData || []).map((c) => String(c.courseCode || '').trim()).filter(Boolean);
+  const semMatch = codes.find((code) => /^KU(\d+)/i.test(code));
+  if (semMatch) {
+    const semNum = Number(semMatch.match(/^KU(\d+)/i)?.[1]);
+    const romanMap = { 1: 'I', 2: 'II', 3: 'III', 4: 'IV', 5: 'V', 6: 'VI', 7: 'VII', 8: 'VIII' };
+    const roman = romanMap[semNum];
+    if (roman) {
+      return `SEMESTER ${roman} FYUGP Examination - ${roman} Sem(R)`;
+    }
+  }
+  return 'FYUGP Examination Statistics';
+};
+

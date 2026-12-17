@@ -12,6 +12,7 @@ import {
   X,
   Sparkles,
   FileSpreadsheet,
+  FileText,
   Sliders,
   Calculator,
   Trash2,
@@ -35,8 +36,10 @@ import {
   createMalpracticeTemplateWorkbook,
   createHeldbackTemplateWorkbook,
   parseExceptionFiles,
-  normalizeKey
+  normalizeKey,
+  inferOfficialExamTitle
 } from '../utils/adesSimulationHelpers';
+import { generateOfficialCourseStatisticsPdf } from '../utils/adesCourseReportPdf';
 import StudentWiseSimulationPanel from '../components/StudentWiseSimulationPanel';
 
 const AdesPassSimulationPage = () => {
@@ -65,6 +68,8 @@ const AdesPassSimulationPage = () => {
   const [compareLevelB, setCompareLevelB] = useState(5);
   const [simSearchQuery, setSimSearchQuery] = useState('');
   const [programFilter, setProgramFilter] = useState('ALL');
+  const [reportExamTitle, setReportExamTitle] = useState('');
+  const [reportLayout, setReportLayout] = useState('per-course');
   const [allowPrOnlyModeration, setAllowPrOnlyModeration] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
 
@@ -384,6 +389,32 @@ const AdesPassSimulationPage = () => {
     [filteredSimulationCourses]
   );
 
+  const exportCourseSource = useMemo(
+    () => (filteredSimulationCourses.length > 0 ? filteredSimulationCourses : courseSimulationData),
+    [filteredSimulationCourses, courseSimulationData]
+  );
+
+  const inferredExamTitle = useMemo(
+    () => inferOfficialExamTitle(exportCourseSource, programFilter),
+    [exportCourseSource, programFilter]
+  );
+
+  const handleExportOfficialCoursePdf = () => {
+    if (!exportCourseSource || exportCourseSource.length === 0) {
+      setStatusMsg({ text: 'No course simulation data available for PDF report. Please upload a source file first.', type: 'error' });
+      return;
+    }
+    const result = generateOfficialCourseStatisticsPdf(exportCourseSource, {
+      examTitle: reportExamTitle.trim() || inferredExamTitle,
+      programFilter,
+      layout: reportLayout
+    });
+    setStatusMsg({
+      text: `Downloaded ${result.fileName} (${result.rowCount} course${result.rowCount === 1 ? '' : 's'}, ${result.pageCount} page${result.pageCount === 1 ? '' : 's'}).`,
+      type: 'success'
+    });
+  };
+
   const handleExportSimulationExcel = () => {
     const exportSource = filteredSimulationCourses.length > 0 ? filteredSimulationCourses : courseSimulationData;
     if (!exportSource || exportSource.length === 0) {
@@ -477,6 +508,25 @@ const AdesPassSimulationPage = () => {
           </Link>
           {courseSimulationData.length > 0 && (
             <>
+              <button
+                type="button"
+                onClick={handleExportOfficialCoursePdf}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  fontSize: '12.5px',
+                  padding: '8px 14px',
+                  background: '#6366f1',
+                  color: 'white',
+                  border: 'none',
+                  borderRadius: '6px',
+                  fontWeight: 700,
+                  cursor: 'pointer'
+                }}
+              >
+                <FileText size={14} /> Official Report (.pdf)
+              </button>
               <button
                 type="button"
                 onClick={handleExportSimulationExcel}
@@ -883,6 +933,60 @@ const AdesPassSimulationPage = () => {
 
             <div style={{ fontSize: '11.5px', color: 'var(--muted)', fontWeight: 600 }}>
               Showing {filteredSimulationCourses.length} of {courseSimulationData.length} courses
+            </div>
+          </div>
+
+          {/* Official University Statistics PDF Report Controls */}
+          <div style={{ background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: '8px', padding: '12px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <FileText size={16} color="#6366f1" />
+              <div>
+                <div style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--ink)' }}>
+                  Kannur University Official Course Statistics Report (.pdf)
+                </div>
+                <div style={{ fontSize: '11px', color: 'var(--muted)' }}>
+                  Generates bordered Examination Branch report with +1 to +10 pass counts, ESE/Total Min marks, Absent &amp; Malpractice ({exportCourseSource.length} course{exportCourseSource.length === 1 ? '' : 's'}).
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <input
+                type="text"
+                aria-label="Statistics report exam heading"
+                placeholder={inferredExamTitle}
+                value={reportExamTitle}
+                onChange={(e) => setReportExamTitle(e.target.value)}
+                style={{ width: '260px', padding: '6px 10px', fontSize: '12px', borderRadius: '6px', border: '1px solid var(--line)', background: 'var(--bg)' }}
+              />
+              <select
+                aria-label="PDF report layout"
+                value={reportLayout}
+                onChange={(e) => setReportLayout(e.target.value)}
+                style={{ padding: '6px 10px', fontSize: '12px', borderRadius: '6px', border: '1px solid var(--line)', background: 'var(--bg)' }}
+              >
+                <option value="per-course">1 Course per Page (Official)</option>
+                <option value="compact">Compact Multi-Course Table</option>
+              </select>
+              <button
+                type="button"
+                onClick={handleExportOfficialCoursePdf}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  fontSize: '12px',
+                  padding: '7px 13px',
+                  background: '#6366f1',
+                  color: 'white',
+                  border: 'none',
+                  borderRadius: '6px',
+                  fontWeight: 700,
+                  cursor: 'pointer'
+                }}
+              >
+                <FileText size={13} /> Download Course PDF
+              </button>
             </div>
           </div>
 
