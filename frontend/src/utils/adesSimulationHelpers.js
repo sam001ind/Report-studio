@@ -870,12 +870,15 @@ export const computeCourseSimulationData = (records, allowPrOnlyModeration = fal
     if (!norm) return;
 
     if (!map.has(norm)) {
+      const subjectInfo = extractSubjectFromCourseCode(code, program);
       map.set(norm, {
         normCode: norm,
         courseCode: code,
         courseName: name,
         faculty: faculty || '',
         program: program || '',
+        subjectCode: subjectInfo.subjectCode,
+        subjectName: subjectInfo.subjectName,
         hasEseTh: rec.has_ese_th ?? !rec.has_ese_pr,
         hasEsePr: rec.has_ese_pr ?? false,
         isPrOnly: rec.is_pr_only ?? false,
@@ -1819,4 +1822,144 @@ export const inferOfficialExamTitle = (courseSimulationData = [], programFilter 
   }
   return 'Statistics Report';
 };
+
+export const KANNUR_SUBJECT_NAMES = {
+  AAM: 'Aviation and Airport Management',
+  AFU: 'Afzal-Ul-Ulama',
+  AFZ: 'Afzal-Ul-Ulama',
+  AIM: 'Artificial Intelligence and Machine Learning',
+  ANT: 'Anthropology',
+  ARB: 'Arabic',
+  ARS: 'Arabic (Islamic History)',
+  BAH: 'BBA Aviation & Hospitality',
+  BBA: 'Business Administration',
+  BBH: 'BBA Hospital Administration',
+  BBL: 'BBA Logistics',
+  BCH: 'Biochemistry',
+  BDS: 'BCA Data Science',
+  BHA: 'Bharatanatyam',
+  BIT: 'Biotechnology',
+  BND: 'Nutrition and Dietetics',
+  BOT: 'Botany',
+  BSW: 'Social Work',
+  BTC: 'Biotechnology',
+  BTM: 'BBA Travel and Tourism Management',
+  CAI: 'BCA Artificial Intelligence',
+  CAP: 'Computer Application (BCA)',
+  CFD: 'Costume and Fashion Designing',
+  CHE: 'Chemistry',
+  CLS: 'Computational Science',
+  CMT: 'Computational Mathematics',
+  COM: 'Commerce',
+  CSC: 'Computer Science',
+  CSY: 'Cyber Security',
+  DAS: 'Data Science',
+  DEC: 'Development Economics',
+  DSL: 'Data Science and Logistics',
+  ECO: 'Economics',
+  ELE: 'Electronics',
+  ENG: 'English',
+  EVS: 'Environmental Sciences',
+  FHI: 'Functional Hindi',
+  FNG: 'Functional English',
+  FOR: 'Forestry',
+  FTY: 'Food Technology',
+  GEL: 'Geology',
+  GEO: 'Geography',
+  HIN: 'Hindi',
+  HIS: 'History',
+  HMC: 'Hotel Management and Catering Science',
+  HSC: 'Home Science',
+  IDF: 'Interior Designing and Furnishing',
+  INTERN: 'Internship',
+  ISH: 'Arabic and Islamic History',
+  JMC: 'Journalism and Multimedia Communication',
+  KAN: 'Kannada',
+  MAL: 'Malayalam',
+  MAT: 'Mathematics',
+  MBA: 'Business Administration (Integrated)',
+  MBG: 'Microbiology',
+  MCA: 'Master of Computer Applications',
+  MMD: 'Mathematics for Machine Learning & Data Science',
+  MUS: 'Music',
+  PCH: 'Polymer Chemistry',
+  PED: 'Physical Education',
+  PES: 'Physical Education and Sports',
+  PHL: 'Philosophy',
+  PHY: 'Physics',
+  PLS: 'Plant Science',
+  POL: 'Political Science',
+  PSY: 'Psychology',
+  SAN: 'Sanskrit',
+  SSE: 'Social Science - Economics',
+  SSH: 'Social Science - History',
+  STA: 'Statistics',
+  TTM: 'Travel and Tourism Management',
+  URD: 'Urdu',
+  ZCB: 'Life Sciences (Zoology) & Computational Biology',
+  ZOO: 'Zoology'
+};
+
+/**
+ * Extracts the FYUGP/University Subject stem from a course code (e.g. KU5DSCAAM301 -> AAM).
+ */
+export const extractSubjectFromCourseCode = (courseCode = '', fallbackProgram = '') => {
+  const cleaned = String(courseCode || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[\u200B\uFEFF]/g, '')
+    .replace(/\([^)]*\)/g, '')
+    .replace(/[^A-Z0-9]/g, '');
+
+  let subjectCode = '';
+  const stemMatch = cleaned.match(/^(?:KU0*\d*|FY0*\d*)?(?:DSC|DSE|SEC|MDC|VAC|AEC)([A-Z]{2,6})(?:\d|$)/);
+  if (stemMatch && stemMatch[1]) {
+    subjectCode = stemMatch[1];
+  } else {
+    const specialMatch = cleaned.match(/^(?:KU0*\d*)?(INTERN|PROJECT|PRJ|DISS)(?:\d|$)/);
+    if (specialMatch && specialMatch[1]) {
+      subjectCode = specialMatch[1];
+    } else {
+      const genericMatch = cleaned.match(/^(?:KU0*\d+|[A-Z]{2,4}\d+)([A-Z]{2,6})\d/) || cleaned.match(/(?:^|\d)([A-Z]{2,6})\d+$/);
+      if (genericMatch && genericMatch[1]) {
+        subjectCode = genericMatch[1];
+      }
+    }
+  }
+
+  if (!subjectCode) subjectCode = 'OTHER';
+  const mappedName = KANNUR_SUBJECT_NAMES[subjectCode] || '';
+  const cleanProgram = String(fallbackProgram || '').trim();
+  const subjectName = mappedName || cleanProgram || subjectCode;
+  const displayLabel = subjectName && subjectName !== subjectCode
+    ? `${subjectCode} - ${subjectName}`
+    : subjectCode;
+
+  return { subjectCode, subjectName, displayLabel };
+};
+
+/**
+ * Groups course simulation rows by extracted subject code (e.g. AAM, ENG, CSC).
+ */
+export const groupCoursesBySubject = (courseSimulationData = []) => {
+  const map = new Map();
+  (courseSimulationData || []).forEach((course) => {
+    const info = extractSubjectFromCourseCode(course.courseCode, course.program);
+    const code = course.subjectCode || info.subjectCode;
+    const name = (course.subjectName && course.subjectName !== code ? course.subjectName : info.subjectName) || code;
+    if (!map.has(code)) {
+      map.set(code, {
+        subjectCode: code,
+        subjectName: name,
+        displayLabel: name && name !== code ? `${code} - ${name}` : code,
+        courses: []
+      });
+    }
+    const entry = map.get(code);
+    entry.courses.push(course);
+  });
+
+  return Array.from(map.values()).sort((a, b) => a.subjectCode.localeCompare(b.subjectCode));
+};
+
 

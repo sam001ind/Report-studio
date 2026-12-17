@@ -13,6 +13,7 @@ import {
   Sparkles,
   FileSpreadsheet,
   FileText,
+  Layers,
   Sliders,
   Calculator,
   Trash2,
@@ -37,9 +38,13 @@ import {
   createHeldbackTemplateWorkbook,
   parseExceptionFiles,
   normalizeKey,
-  inferOfficialExamTitle
+  inferOfficialExamTitle,
+  groupCoursesBySubject
 } from '../utils/adesSimulationHelpers';
-import { generateOfficialCourseStatisticsPdf } from '../utils/adesCourseReportPdf';
+import {
+  generateOfficialCourseStatisticsPdf,
+  generateSubjectCourseStatisticsPdf
+} from '../utils/adesCourseReportPdf';
 import StudentWiseSimulationPanel from '../components/StudentWiseSimulationPanel';
 
 const AdesPassSimulationPage = () => {
@@ -70,6 +75,8 @@ const AdesPassSimulationPage = () => {
   const [programFilter, setProgramFilter] = useState('ALL');
   const [reportExamTitle, setReportExamTitle] = useState('');
   const [reportLayout, setReportLayout] = useState('per-course');
+  const [selectedSubject, setSelectedSubject] = useState('ALL');
+  const [subjectPdfLayout, setSubjectPdfLayout] = useState('compact');
   const [allowPrOnlyModeration, setAllowPrOnlyModeration] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
 
@@ -399,6 +406,15 @@ const AdesPassSimulationPage = () => {
     [exportCourseSource, programFilter]
   );
 
+  const subjectGroups = useMemo(
+    () => groupCoursesBySubject(exportCourseSource),
+    [exportCourseSource]
+  );
+
+  const activeSubjectCode = subjectGroups.some((g) => g.subjectCode === selectedSubject)
+    ? selectedSubject
+    : 'ALL';
+
   const handleExportOfficialCoursePdf = () => {
     if (!exportCourseSource || exportCourseSource.length === 0) {
       setStatusMsg({ text: 'No course simulation data available for PDF report. Please upload a source file first.', type: 'error' });
@@ -411,6 +427,54 @@ const AdesPassSimulationPage = () => {
     });
     setStatusMsg({
       text: `Downloaded ${result.fileName} (${result.rowCount} course${result.rowCount === 1 ? '' : 's'}, ${result.pageCount} page${result.pageCount === 1 ? '' : 's'}).`,
+      type: 'success'
+    });
+  };
+
+  const handleExportSubjectPdf = () => {
+    if (!exportCourseSource || exportCourseSource.length === 0) {
+      setStatusMsg({ text: 'No course simulation data available for Subject PDF report. Please upload a source file first.', type: 'error' });
+      return;
+    }
+    const result = generateSubjectCourseStatisticsPdf(exportCourseSource, {
+      subjectCode: activeSubjectCode,
+      examTitle: reportExamTitle.trim(),
+      programFilter,
+      layout: subjectPdfLayout
+    });
+    setStatusMsg({
+      text: `Downloaded ${result.fileName} (${result.subjectCount} subject${result.subjectCount === 1 ? '' : 's'}, ${result.rowCount} course${result.rowCount === 1 ? '' : 's'}, ${result.pageCount} page${result.pageCount === 1 ? '' : 's'}).`,
+      type: 'success'
+    });
+  };
+
+  const handleExportAllSubjectsZip = async () => {
+    if (!subjectGroups || subjectGroups.length === 0) {
+      setStatusMsg({ text: 'No subjects available to bundle into ZIP. Please upload a source file first.', type: 'error' });
+      return;
+    }
+    const zip = new JSZip();
+    subjectGroups.forEach((group) => {
+      const res = generateSubjectCourseStatisticsPdf(group.courses, {
+        subjectCode: group.subjectCode,
+        examTitle: reportExamTitle.trim(),
+        programFilter,
+        layout: subjectPdfLayout,
+        autoSave: false
+      });
+      zip.file(res.fileName, res.doc.output('arraybuffer'));
+    });
+    const blob = await zip.generateAsync({ type: 'blob' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'ADES_Subject_Statistics_PDFs.zip';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setStatusMsg({
+      text: `Downloaded ADES_Subject_Statistics_PDFs.zip (${subjectGroups.length} individual subject PDFs).`,
       type: 'success'
     });
   };
@@ -937,56 +1001,137 @@ const AdesPassSimulationPage = () => {
           </div>
 
           {/* Official University Statistics PDF Report Controls */}
-          <div style={{ background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: '8px', padding: '12px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <FileText size={16} color="#6366f1" />
-              <div>
-                <div style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--ink)' }}>
-                  Kannur University Official Course Statistics Report (.pdf)
+          <div style={{ background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: '8px', padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <FileText size={16} color="#6366f1" />
+                <div>
+                  <div style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--ink)' }}>
+                    Kannur University Official Course Statistics Report (.pdf)
+                  </div>
+                  <div style={{ fontSize: '11px', color: 'var(--muted)' }}>
+                    Generates bordered Examination Branch report with +1 to +10 pass counts, ESE/Total Min marks, Absent &amp; Malpractice ({exportCourseSource.length} course{exportCourseSource.length === 1 ? '' : 's'}).
+                  </div>
                 </div>
-                <div style={{ fontSize: '11px', color: 'var(--muted)' }}>
-                  Generates bordered Examination Branch report with +1 to +10 pass counts, ESE/Total Min marks, Absent &amp; Malpractice ({exportCourseSource.length} course{exportCourseSource.length === 1 ? '' : 's'}).
-                </div>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <input
+                  type="text"
+                  aria-label="Statistics report exam heading"
+                  placeholder={inferredExamTitle}
+                  value={reportExamTitle}
+                  onChange={(e) => setReportExamTitle(e.target.value)}
+                  style={{ width: '260px', padding: '6px 10px', fontSize: '12px', borderRadius: '6px', border: '1px solid var(--line)', background: 'var(--bg)' }}
+                />
+                <select
+                  aria-label="PDF report layout"
+                  value={reportLayout}
+                  onChange={(e) => setReportLayout(e.target.value)}
+                  style={{ padding: '6px 10px', fontSize: '12px', borderRadius: '6px', border: '1px solid var(--line)', background: 'var(--bg)' }}
+                >
+                  <option value="per-course">1 Course per Page (Official)</option>
+                  <option value="compact">Compact Multi-Course Table</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={handleExportOfficialCoursePdf}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    fontSize: '12px',
+                    padding: '7px 13px',
+                    background: '#6366f1',
+                    color: 'white',
+                    border: 'none',
+                    borderRadius: '6px',
+                    fontWeight: 700,
+                    cursor: 'pointer'
+                  }}
+                >
+                  <FileText size={13} /> Download Course PDF
+                </button>
               </div>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-              <input
-                type="text"
-                aria-label="Statistics report exam heading"
-                placeholder={inferredExamTitle}
-                value={reportExamTitle}
-                onChange={(e) => setReportExamTitle(e.target.value)}
-                style={{ width: '260px', padding: '6px 10px', fontSize: '12px', borderRadius: '6px', border: '1px solid var(--line)', background: 'var(--bg)' }}
-              />
-              <select
-                aria-label="PDF report layout"
-                value={reportLayout}
-                onChange={(e) => setReportLayout(e.target.value)}
-                style={{ padding: '6px 10px', fontSize: '12px', borderRadius: '6px', border: '1px solid var(--line)', background: 'var(--bg)' }}
-              >
-                <option value="per-course">1 Course per Page (Official)</option>
-                <option value="compact">Compact Multi-Course Table</option>
-              </select>
-              <button
-                type="button"
-                onClick={handleExportOfficialCoursePdf}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  fontSize: '12px',
-                  padding: '7px 13px',
-                  background: '#6366f1',
-                  color: 'white',
-                  border: 'none',
-                  borderRadius: '6px',
-                  fontWeight: 700,
-                  cursor: 'pointer'
-                }}
-              >
-                <FileText size={13} /> Download Course PDF
-              </button>
+            <div style={{ borderTop: '1px dashed var(--line)', paddingTop: '10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <Layers size={16} color="#0d9488" />
+                <div>
+                  <div style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--ink)' }}>
+                    Subject-Wise Statistics Report (.pdf)
+                  </div>
+                  <div style={{ fontSize: '11px', color: 'var(--muted)' }}>
+                    Filter &amp; export PDFs grouped by course code subject stem (e.g. KU5DSC<strong>AAM</strong>301 → AAM - Aviation and Airport Management). {subjectGroups.length} subject{subjectGroups.length === 1 ? '' : 's'} detected.
+                  </div>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <select
+                  aria-label="Select subject for PDF report"
+                  value={activeSubjectCode}
+                  onChange={(e) => setSelectedSubject(e.target.value)}
+                  style={{ padding: '6px 10px', fontSize: '12px', borderRadius: '6px', border: '1px solid var(--line)', background: 'var(--bg)', maxWidth: '300px' }}
+                >
+                  <option value="ALL">All Subjects — Grouped ({subjectGroups.length} subjects)</option>
+                  {subjectGroups.map((g) => (
+                    <option key={g.subjectCode} value={g.subjectCode}>
+                      {g.displayLabel} ({g.courses.length})
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Subject PDF report layout"
+                  value={subjectPdfLayout}
+                  onChange={(e) => setSubjectPdfLayout(e.target.value)}
+                  style={{ padding: '6px 10px', fontSize: '12px', borderRadius: '6px', border: '1px solid var(--line)', background: 'var(--bg)' }}
+                >
+                  <option value="compact">Grouped Subject Table</option>
+                  <option value="per-course">1 Course per Page</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={handleExportSubjectPdf}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    fontSize: '12px',
+                    padding: '7px 13px',
+                    background: '#0d9488',
+                    color: 'white',
+                    border: 'none',
+                    borderRadius: '6px',
+                    fontWeight: 700,
+                    cursor: 'pointer'
+                  }}
+                >
+                  <Download size={13} /> Download Subject PDF
+                </button>
+                {subjectGroups.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={handleExportAllSubjectsZip}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      fontSize: '12px',
+                      padding: '7px 12px',
+                      background: 'transparent',
+                      color: '#0f766e',
+                      border: '1px solid #0d9488',
+                      borderRadius: '6px',
+                      fontWeight: 700,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <Download size={13} /> All Subjects (.zip)
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
