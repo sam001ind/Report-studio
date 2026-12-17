@@ -69,7 +69,9 @@ import {
   computeStudentComparisonStats,
   buildStudentSimulationExportWorkbook,
   computeMarkChangeStepCounts,
-  filterStudentSimulationByMarkChange
+  filterStudentSimulationByMarkChange,
+  buildOfficialCourseReportRows,
+  inferOfficialExamTitle
 } from '../src/utils/adesSimulationHelpers.js';
 
 console.log('=== STARTING AUTOMATED TEST SUITE FOR REPORT STUDIO ENGINES ===\n');
@@ -3636,6 +3638,61 @@ test('ADES Student-Wise Simulation - computes per-paper marks/deficits, grouped 
   assert.equal(rangeAt6.filteredCourses[0].requiredMod, 3);
   assert.equal(rangeAt6.filteredSummaries.length, 1);
   assert.equal(rangeAt6.filteredSummaries[0].prn, 'PRN1');
+});
+
+test('Official Course Statistics Report formatting & max/min marks extraction', () => {
+  const aoa = [
+    ['Faculty', 'Program Term Name', 'PRN', 'Seat Number', 'Student Name', 'Course Code', 'Course Name', 'Assessment Method', 'Assessment Type', 'AT Max Marks', 'Marks'],
+    // Course 1: 70 ESE / 100 Total (S1 passes, S2 needs +2, S3 absent, S4 malpractice)
+    ['Arts', 'BA English', 'S1', '1', 'Student 1', 'KU5DSCFNG301', 'Indian Writings in English', 'ESE', 'TH', 70, 40],
+    ['Arts', 'BA English', 'S1', '1', 'Student 1', 'KU5DSCFNG301', 'Indian Writings in English', 'CE', 'TH', 30, 20],
+    ['Arts', 'BA English', 'S2', '2', 'Student 2', 'KU5DSCFNG301', 'Indian Writings in English', 'ESE', 'TH', 70, 19],
+    ['Arts', 'BA English', 'S2', '2', 'Student 2', 'KU5DSCFNG301', 'Indian Writings in English', 'CE', 'TH', 30, 20],
+    ['Arts', 'BA English', 'S3', '3', 'Student 3', 'KU5DSCFNG301', 'Indian Writings in English', 'ESE', 'TH', 70, 'AB'],
+    ['Arts', 'BA English', 'S3', '3', 'Student 3', 'KU5DSCFNG301', 'Indian Writings in English', 'CE', 'TH', 30, 20],
+    ['Arts', 'BA English', 'S4', '4', 'Student 4', 'KU5DSCFNG301', 'Indian Writings in English', 'ESE', 'TH', 70, 'MP'],
+    ['Arts', 'BA English', 'S4', '4', 'Student 4', 'KU5DSCFNG301', 'Indian Writings in English', 'CE', 'TH', 30, 20],
+    // Course 2: 50 ESE / 75 Total
+    ['Arts', 'BA English', 'S1', '1', 'Student 1', 'KU5SECFNG301', 'English for Communication', 'ESE', 'TH', 50, 30],
+    ['Arts', 'BA English', 'S1', '1', 'Student 1', 'KU5SECFNG301', 'English for Communication', 'CE', 'TH', 25, 20]
+  ];
+  const parsed = parseSheetWithHeaderScan(XLSX.utils.aoa_to_sheet(aoa));
+  const sampleRecords = buildSimulationRecordsFromRows(parsed.rows, parsed.headerMap);
+
+  const courses = computeCourseSimulationData(sampleRecords);
+  assert.equal(courses.length, 2);
+
+  const eng = courses.find((c) => c.courseCode === 'KU5DSCFNG301');
+  assert.equal(eng.eseMax, 70);
+  assert.equal(eng.eseMin, 21);
+  assert.equal(eng.overallMax, 100);
+  assert.equal(eng.overallMin, 35);
+
+  const sec = courses.find((c) => c.courseCode === 'KU5SECFNG301');
+  assert.equal(sec.eseMax, 50);
+  assert.equal(sec.eseMin, 15);
+  assert.equal(sec.overallMax, 75);
+  assert.equal(sec.overallMin, 27);
+
+  const reportRows = buildOfficialCourseReportRows(courses);
+  assert.equal(reportRows.length, 2);
+
+  const engReport = reportRows.find((r) => r.courseCode === 'KU5DSCFNG301');
+  assert.equal(engReport.cells.length, 17);
+  assert.equal(
+    engReport.courseNameCell,
+    'KU5DSCFNG301 Indian Writings in English\nESE Max Mark - 70: Min Mark - 21.00\nTot. Mark 100: Min Mark - 35.00'
+  );
+  assert.equal(engReport.totalRegistered, 4);
+  assert.equal(engReport.totalPassed, 1);
+  assert.equal(engReport.passPercentage, '25.00');
+  assert.deepEqual(engReport.modCounts, [1, 2, 2, 2, 2, 2, 2, 2, 2, 2]);
+  assert.equal(engReport.absentCount, 1);
+  assert.equal(engReport.malpracticeCount, 1);
+  assert.equal(engReport.remarks, '');
+
+  assert.equal(inferOfficialExamTitle(courses, 'ALL'), 'SEMESTER V FYUGP Examination - V Sem(R)');
+  assert.equal(inferOfficialExamTitle(courses, 'BA English'), 'BA English Examination');
 });
 
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);
