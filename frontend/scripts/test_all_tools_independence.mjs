@@ -3621,6 +3621,21 @@ test('ADES Student-Wise Simulation - computes per-paper marks/deficits, grouped 
   });
   assert.equal(cumAt3.filteredCourses.length, 3);
   assert.equal(cumAt3.filteredSummaries.length, 1);
+
+  assert.equal(stepCounts.rescuedRangePaperCounts[0], 0, '0 rescued at +0 (no extra marks)');
+  assert.equal(stepCounts.rescuedRangePaperCounts[3], 1, 'PRN1 C2 rescued within +1..+3 (excludes +0 Normal)');
+  assert.equal(stepCounts.rescuedRangeStudentFullPassCounts[3], 1);
+
+  const rangeAt6 = filterStudentSimulationByMarkChange({
+    studentCourseRows: stuCourses,
+    studentSummaries: stuSummaries,
+    markChangeStep: 6,
+    markChangeMode: 'rescued_range'
+  });
+  assert.equal(rangeAt6.filteredCourses.length, 1);
+  assert.equal(rangeAt6.filteredCourses[0].requiredMod, 3);
+  assert.equal(rangeAt6.filteredSummaries.length, 1);
+  assert.equal(rangeAt6.filteredSummaries[0].prn, 'PRN1');
 });
 
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);
