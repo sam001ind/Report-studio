@@ -57,7 +57,13 @@ import {
   buildSimulationRecordsFromRows,
   computeCourseSimulationData,
   computeSimulationTotals,
-  buildSimulationExportWorkbook
+  buildSimulationExportWorkbook,
+  buildAbsentLookup,
+  buildMalpracticeLookup,
+  buildHeldbackLookup,
+  createAbsentTemplateWorkbook,
+  createMalpracticeTemplateWorkbook,
+  createHeldbackTemplateWorkbook
 } from '../src/utils/adesSimulationHelpers.js';
 
 console.log('=== STARTING AUTOMATED TEST SUITE FOR REPORT STUDIO ENGINES ===\n');
@@ -3402,6 +3408,117 @@ test('ADES Pass Simulation - evaluates raw assessment rows, enforces 30% ESE & 3
   const outRows = XLSX.utils.sheet_to_json(wbOut.Sheets['Course_Pass_Simulation'], { header: 1 });
   assert.equal(outRows[0].length, 28);
   assert.equal(outRows[outRows.length - 1][0], 'TOTAL / ALL COURSES');
+});
+
+test('ADES Pass Simulation - applies external Absent, Malpractice, and Heldback sheets with precedence and includes them in Excel export', () => {
+  // Course KU1DSCENG101 (ESE Max=60, min=18; CE Max=15; Overall Max=75, min=27)
+  // PRN1 (S1): numeric marks present (ESE=25, CE=10) -> overlaid by Absent entry -> excluded from pass
+  // PRN2 (S2): numeric marks present (ESE=25, CE=10) -> in BOTH Absent & Malpractice -> Malpractice wins -> excluded from pass
+  // PRN3 (S3): numeric marks present (ESE=17, CE=10) -> Term-level Heldback (heldback + marks present) -> heldbackCount+1, participates & rescues at +1!
+  // PRN4 (S4): ESE missing (blank), CE=10 -> Paper-level Heldback -> heldbackCount+1, heldCount+1 (excluded), heldMissingCount+0
+  // PRN5 (S5): ESE missing (blank), CE=10 -> no heldback -> Missing Component -> heldMissingCount+1, heldCount+1
+  // PRN6 (S6): ESE=22, CE=10 -> normal pass
+  const sourceAoa = [
+    ['Faculty', 'Program Term Name', 'PRN', 'Seat Number', 'Course Code', 'Course Name', 'Assessment Method', 'Assessment Type', 'AT Max Marks', 'Marks'],
+    ['Arts', 'BA English', 'PRN1', 'S1', 'KU1DSCENG101', 'English Core', 'ESE', 'TH', 60, 25],
+    ['Arts', 'BA English', 'PRN1', 'S1', 'KU1DSCENG101', 'English Core', 'CE', 'TH', 15, 10],
+    ['Arts', 'BA English', 'PRN2', 'S2', 'KU1DSCENG101', 'English Core', 'ESE', 'TH', 60, 25],
+    ['Arts', 'BA English', 'PRN2', 'S2', 'KU1DSCENG101', 'English Core', 'CE', 'TH', 15, 10],
+    ['Arts', 'BA English', 'PRN3', 'S3', 'KU1DSCENG101', 'English Core', 'ESE', 'TH', 60, 17],
+    ['Arts', 'BA English', 'PRN3', 'S3', 'KU1DSCENG101', 'English Core', 'CE', 'TH', 15, 10],
+    ['Arts', 'BA English', 'PRN4', 'S4', 'KU1DSCENG101', 'English Core', 'CE', 'TH', 15, 10],
+    ['Arts', 'BA English', 'PRN5', 'S5', 'KU1DSCENG101', 'English Core', 'CE', 'TH', 15, 10],
+    ['Arts', 'BA English', 'PRN6', 'S6', 'KU1DSCENG101', 'English Core', 'ESE', 'TH', 60, 22],
+    ['Arts', 'BA English', 'PRN6', 'S6', 'KU1DSCENG101', 'English Core', 'CE', 'TH', 15, 10]
+  ];
+
+  const absentAoa = [
+    ['ABSENT REPORT EXPORT'],
+    ['Student Name', 'PRN', 'Seat Number', 'Course Code', 'AM', 'AT', 'Absent Status (categorized as)'],
+    ['Stu One', 'PRN1', 'S1', 'KU1DSCENG101', 'ESE', 'TH', 'Marked Absent'],
+    ['Stu Two', 'PRN2', 'S2', 'KU1DSCENG101', 'ESE', 'TH', 'Marked Absent'],
+    ['Stu Three', 'PRN3', 'S3', 'KU1DSCENG101', 'ESE', 'TH', 'Marked Absent']
+  ];
+
+  const mpAoa = [
+    ['Student Name', 'PRN', 'Seat Number', 'Course Code', 'AM', 'AT', 'Status'],
+    ['Stu Two', 'PRN2', 'S2', 'KU1DSCENG101', 'ESE', 'TH', 'EHB'],
+    ['Stu Three', 'PRN3', 'S3', 'KU1DSCENG101', 'ESE', 'TH', 'CPC']
+  ];
+
+  const heldbackAoa = [
+    ['Seat Number', 'PRN', 'Reason', 'Assessment Type', 'Student Name', 'Paper', 'Assessment Method'],
+    ['S3', 'PRN3', 'APC WCL', 'Heldback at term-level', 'Stu Three', 'Heldback at term-level', 'Heldback at term-level'],
+    ['S4', 'PRN4', 'Paper Hold', 'TH', 'Stu Four', 'KU1DSCENG101', 'ESE']
+  ];
+
+  const parsedSource = parseSheetWithHeaderScan(XLSX.utils.aoa_to_sheet(sourceAoa));
+  const parsedAbsent = parseSheetWithHeaderScan(XLSX.utils.aoa_to_sheet(absentAoa));
+  const parsedMp = parseSheetWithHeaderScan(XLSX.utils.aoa_to_sheet(mpAoa));
+  const parsedHeldback = parseSheetWithHeaderScan(XLSX.utils.aoa_to_sheet(heldbackAoa));
+
+  const absentLookup = buildAbsentLookup(parsedAbsent.rows, parsedAbsent.headerMap);
+  const mpLookup = buildMalpracticeLookup(parsedMp.rows, parsedMp.headerMap);
+  const heldbackLookup = buildHeldbackLookup(parsedHeldback.rows, parsedHeldback.headerMap);
+
+  const records = buildSimulationRecordsFromRows(parsedSource.rows, parsedSource.headerMap, {
+    absentMap: absentLookup.map,
+    malpracticeMap: mpLookup.map,
+    heldbackMap: heldbackLookup.map
+  });
+  assert.equal(records.length, 6);
+
+  const sim = computeCourseSimulationData(records, false);
+  assert.equal(sim.length, 1);
+  const c = sim[0];
+  assert.equal(c.totalStudents, 6);
+  assert.equal(c.absentCount, 1, 'PRN1 absent');
+  assert.equal(c.malpracticeCount, 1, 'PRN2 malpractice overrides absent');
+  assert.equal(c.heldbackCount, 2, 'PRN3 term-level + PRN4 paper-level heldback');
+  assert.equal(c.heldMissingCount, 1, 'PRN5 missing ESE without heldback');
+  assert.equal(c.rawPassCount, 1, 'Only PRN6 passes raw');
+  assert.equal(c.passCountAtMod[1], 2, 'PRN3 (heldback with marks intact) + PRN6 pass at +1 moderation');
+
+  const totals = computeSimulationTotals(sim);
+  assert.equal(totals.totalAbsent, 1);
+  assert.equal(totals.totalMalpractice, 1);
+  assert.equal(totals.totalHeldback, 2);
+  assert.equal(totals.totalHeldMissing, 1);
+
+  // Also test pre-aggregated sheet path with external lookups
+  const aggAoa = [
+    ['Faculty', 'Program Term Name', 'PRN', 'Seat Number', 'Course Code', 'Course Name', 'ESE - TH Max', 'ESE - TH Obtained', 'ESE - Max', 'ESE - Min', 'ESE Overall', 'CE Overall Marks', 'Overall Maximum', 'Overall Minimum', 'Course Overall Marks', 'Course Pass/Fail'],
+    ['Arts', 'BA English', 'PRN1', 'S1', 'KU1DSCENG101', 'English Core', 60, 25, 60, 18, 25, 10, 75, 27, 35, 'Pass'],
+    ['Arts', 'BA English', 'PRN2', 'S2', 'KU1DSCENG101', 'English Core', 60, 25, 60, 18, 25, 10, 75, 27, 35, 'Pass'],
+    ['Arts', 'BA English', 'PRN3', 'S3', 'KU1DSCENG101', 'English Core', 60, 17, 60, 18, 17, 10, 75, 27, 27, 'Heldback']
+  ];
+  const parsedAgg = parseSheetWithHeaderScan(XLSX.utils.aoa_to_sheet(aggAoa));
+  const aggRecords = buildSimulationRecordsFromRows(parsedAgg.rows, parsedAgg.headerMap, {
+    absentMap: absentLookup.map,
+    malpracticeMap: mpLookup.map,
+    heldbackMap: heldbackLookup.map
+  });
+  const aggSim = computeCourseSimulationData(aggRecords, false);
+  assert.equal(aggSim[0].absentCount, 1);
+  assert.equal(aggSim[0].malpracticeCount, 1);
+  assert.equal(aggSim[0].heldbackCount, 1);
+  assert.equal(aggSim[0].rawPassCount, 0);
+  assert.equal(aggSim[0].passCountAtMod[1], 1, 'PRN3 Heldback with marks intact passes at +1');
+
+  const wbOut = buildSimulationExportWorkbook(sim);
+  const outRows = XLSX.utils.sheet_to_json(wbOut.Sheets['Course_Pass_Simulation'], { header: 1 });
+  assert.equal(outRows[0][6], 'Absent (Ab)');
+  assert.equal(outRows[0][7], 'Malpractice (MP)');
+  assert.equal(outRows[0][8], 'Held (Heldback)');
+  assert.equal(outRows[0][9], 'Held (Missing Component)');
+  assert.equal(outRows[1][6], 1);
+  assert.equal(outRows[1][7], 1);
+  assert.equal(outRows[1][8], 2);
+  assert.equal(outRows[1][9], 1);
+
+  assert.equal(createAbsentTemplateWorkbook().SheetNames[0], 'Absent_Template');
+  assert.equal(createMalpracticeTemplateWorkbook().SheetNames[0], 'Malpractice_Template');
+  assert.equal(createHeldbackTemplateWorkbook().SheetNames[0], 'Heldback_Template');
 });
 
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);
