@@ -109,6 +109,10 @@ export const scoreHeaderRow = (rowArray) => {
     score += 4;
     matchedHeaders.push('Faculty');
   }
+  if (normCols.some(c => c === 'paper' || c === 'reason' || c.includes('studentname') || c.includes('absentstatus') || c.includes('umstatus'))) {
+    score += 4;
+    matchedHeaders.push('Student / Exception Field');
+  }
 
   return { score, matchedHeaders };
 };
@@ -180,12 +184,247 @@ export const isAlreadyAggregatedSheet = (hMap) => {
   return (hasEseOverall || hasCourseOverall) && !hasRawAssessment;
 };
 
+export const getAbsentEntry = (prn, seat, code, absentMap) => {
+  if (!absentMap || absentMap.size === 0) return null;
+  const normCode = normalizeKey(code);
+  if (!normCode) return null;
+
+  const normPrn = normalizeKey(prn);
+  if (normPrn) {
+    const entry = absentMap.get(`${normPrn}___${normCode}`);
+    if (entry) return entry;
+  }
+
+  const normSeat = normalizeKey(seat);
+  if (normSeat) {
+    const entry = absentMap.get(`${normSeat}___${normCode}`);
+    if (entry) return entry;
+  }
+
+  return null;
+};
+
+export const buildAbsentLookup = (rows, headerMap = {}, existing = null) => {
+  const map = existing?.map instanceof Map ? existing.map : new Map();
+  const list = Array.isArray(existing?.list) ? existing.list : [];
+
+  (rows || []).forEach((r) => {
+    const prn = String(getCell(r, headerMap, 'PRN', 'PRN Number', 'PRNNo', 'RegisterNo', 'RegNo', 'StudentID') || r['PRN'] || '').trim();
+    const seat = String(getCell(r, headerMap, 'Seat Number', 'SeatNumber', 'SeatNo', 'Seat_Number', 'RollNo', 'Roll Number') || r['Seat Number'] || '').trim();
+    const rawCode = String(getCell(r, headerMap, 'Course Code', 'CourseCode', 'PaperCode', 'SubjectCode', 'Course') || r['Course Code'] || '').trim();
+    const code = cleanCourseCode(rawCode);
+    const courseName = String(getCell(r, headerMap, 'Course Name', 'CourseName', 'PaperName', 'SubjectName') || r['Course Name'] || '').trim();
+    const studentName = String(getCell(r, headerMap, 'Student Name', 'StudentName', 'Name', 'CandidateName') || r['Student Name'] || '').trim();
+    const am = String(getCell(r, headerMap, 'AM', 'Assessment Method', 'AssessmentMethod') || r['AM'] || '').trim().toUpperCase();
+    const at = String(getCell(r, headerMap, 'AT', 'Assessment Type', 'AssessmentType') || r['AT'] || '').trim().toUpperCase();
+    const status = String(getCell(r, headerMap, 'Absent Status (categorized as)', 'Absent Status', 'AbsentStatus', 'Status', 'Remarks') || r['Absent Status (categorized as)'] || '').trim() || 'Marked Absent During Mark Entry';
+
+    const normCode = normalizeKey(code);
+    const normPrn = normalizeKey(prn);
+    const normSeat = normalizeKey(seat);
+
+    const isEseTh = (am.includes('ESE') || !am) && (at.includes('TH') || !at);
+    const isEsePr = am.includes('ESE') && at.includes('PR');
+    const isCeTh = am.includes('CE') && at.includes('TH');
+    const isCePr = am.includes('CE') && at.includes('PR');
+    const isWholeEse = am.includes('ESE') && !at;
+    const isWholeCourse = !am && !at;
+
+    const details = {
+      studentName,
+      prn,
+      seat,
+      code,
+      courseName,
+      am: am || 'ESE',
+      at: at || 'TH',
+      status,
+      isEseTh: isEseTh || isWholeEse || isWholeCourse,
+      isEsePr: isEsePr || isWholeEse || isWholeCourse,
+      isCeTh: isCeTh || isWholeCourse,
+      isCePr: isCePr || isWholeCourse,
+      isAbsentOverall: isEseTh || isEsePr || isWholeEse || isWholeCourse
+    };
+
+    if (normPrn && normCode) map.set(`${normPrn}___${normCode}`, details);
+    if (normSeat && normCode) map.set(`${normSeat}___${normCode}`, details);
+    if (normCode && (normPrn || normSeat)) list.push(details);
+  });
+
+  return { map, list };
+};
+
+export const getMalpracticeEntry = (prn, seat, code, malpracticeMap) => {
+  if (!malpracticeMap || malpracticeMap.size === 0) return null;
+  const normCode = normalizeKey(code);
+  if (!normCode) return null;
+
+  const normPrn = normalizeKey(prn);
+  if (normPrn) {
+    const entry = malpracticeMap.get(`${normPrn}___${normCode}`);
+    if (entry) return entry;
+  }
+
+  const normSeat = normalizeKey(seat);
+  if (normSeat) {
+    const entry = malpracticeMap.get(`${normSeat}___${normCode}`);
+    if (entry) return entry;
+  }
+
+  return null;
+};
+
+export const buildMalpracticeLookup = (rows, headerMap = {}, existing = null) => {
+  const map = existing?.map instanceof Map ? existing.map : new Map();
+  const list = Array.isArray(existing?.list) ? existing.list : [];
+
+  (rows || []).forEach((r) => {
+    const prn = String(getCell(r, headerMap, 'PRN', 'PRN Number', 'PRNNo', 'RegisterNo', 'RegNo', 'StudentID') || r['PRN'] || '').trim();
+    const seat = String(getCell(r, headerMap, 'Seat Number', 'SeatNumber', 'SeatNo', 'Seat_Number', 'RollNo', 'Roll Number') || r['Seat Number'] || '').trim();
+    const rawCode = String(getCell(r, headerMap, 'Course Code', 'CourseCode', 'PaperCode', 'SubjectCode', 'Course') || r['Course Code'] || '').trim();
+    const code = cleanCourseCode(rawCode);
+    const courseName = String(getCell(r, headerMap, 'Course Name', 'CourseName', 'PaperName', 'SubjectName') || r['Course Name'] || '').trim();
+    const studentName = String(getCell(r, headerMap, 'Student Name', 'StudentName', 'Name', 'CandidateName') || r['Student Name'] || '').trim();
+    const am = String(getCell(r, headerMap, 'AM', 'Assessment Method', 'AssessmentMethod') || r['AM'] || '').trim().toUpperCase();
+    const at = String(getCell(r, headerMap, 'AT', 'Assessment Type', 'AssessmentType') || r['AT'] || '').trim().toUpperCase();
+    const status = String(getCell(r, headerMap, 'Status (e.g., Unresolved, Resolved, SPC, CPC,NP)', 'Status', 'UM Status', 'Malpractice Status') || r['Status (e.g., Unresolved, Resolved, SPC, CPC,NP)'] || r['Status'] || '').trim() || 'EHB';
+    const remarks = String(getCell(r, headerMap, 'Description / Remarks', 'Description', 'Remarks', 'Description/Remarks') || r['Description / Remarks'] || r['Remarks'] || '').trim();
+    const umMarkedDate = String(getCell(r, headerMap, 'UM Marked Date', 'UMMarkedDate', 'Marked Date', 'Date') || r['UM Marked Date'] || '').trim();
+
+    const normCode = normalizeKey(code);
+    const normPrn = normalizeKey(prn);
+    const normSeat = normalizeKey(seat);
+
+    const isEseTh = (am.includes('ESE') || !am) && (at.includes('TH') || !at);
+    const isEsePr = am.includes('ESE') && at.includes('PR');
+    const isCeTh = am.includes('CE') && at.includes('TH');
+    const isCePr = am.includes('CE') && at.includes('PR');
+    const isWholeEse = am.includes('ESE') && !at;
+    const isWholeCourse = !am && !at;
+
+    const details = {
+      studentName,
+      prn,
+      seat,
+      code,
+      courseName,
+      am: am || 'ESE',
+      at: at || 'TH',
+      status,
+      remarks,
+      umMarkedDate,
+      isEseTh: isEseTh || isWholeEse || isWholeCourse,
+      isEsePr: isEsePr || isWholeEse || isWholeCourse,
+      isCeTh: isCeTh || isWholeCourse,
+      isCePr: isCePr || isWholeCourse,
+      isMalpracticeOverall: isEseTh || isEsePr || isWholeEse || isWholeCourse
+    };
+
+    if (normPrn && normCode) map.set(`${normPrn}___${normCode}`, details);
+    if (normSeat && normCode) map.set(`${normSeat}___${normCode}`, details);
+    if (normCode && (normPrn || normSeat)) list.push(details);
+  });
+
+  return { map, list };
+};
+
+export const getHeldbackEntry = (prn, seat, code, heldbackMap) => {
+  if (!heldbackMap || heldbackMap.size === 0) return null;
+  const normPrn = normalizeKey(prn);
+  const normSeat = normalizeKey(seat);
+  const normCode = normalizeKey(code);
+
+  // 1. Check term-level heldback (applies to ALL papers for student)
+  if (normPrn) {
+    const termEntry = heldbackMap.get(`${normPrn}___ALL`);
+    if (termEntry) return termEntry;
+  }
+  if (normSeat) {
+    const termEntry = heldbackMap.get(`${normSeat}___ALL`);
+    if (termEntry) return termEntry;
+  }
+
+  // 2. Check specific paper heldback
+  if (normCode) {
+    if (normPrn) {
+      const paperEntry = heldbackMap.get(`${normPrn}___${normCode}`);
+      if (paperEntry) return paperEntry;
+    }
+    if (normSeat) {
+      const paperEntry = heldbackMap.get(`${normSeat}___${normCode}`);
+      if (paperEntry) return paperEntry;
+    }
+  }
+
+  return null;
+};
+
+export const buildHeldbackLookup = (rows, headerMap = {}, existing = null) => {
+  const map = existing?.map instanceof Map ? existing.map : new Map();
+  const list = Array.isArray(existing?.list) ? existing.list : [];
+
+  (rows || []).forEach((r) => {
+    const prn = String(getCell(r, headerMap, 'PRN', 'PRN Number', 'PRNNo', 'RegisterNo', 'RegNo', 'StudentID') || r['PRN'] || '').trim();
+    const seat = String(getCell(r, headerMap, 'Seat Number', 'SeatNumber', 'SeatNo', 'Seat_Number', 'RollNo', 'Roll Number') || r['Seat Number'] || '').trim();
+    const reason = String(getCell(r, headerMap, 'Reason', 'Heldback Reason', 'HeldbackReason', 'Remarks', 'Description') || r['Reason'] || '').trim() || 'APC Heldback';
+    const studentName = String(getCell(r, headerMap, 'Student Name', 'StudentName', 'Name', 'CandidateName') || r['Student Name'] || '').trim();
+    const rawPaper = String(getCell(r, headerMap, 'Paper', 'Course Code', 'CourseCode', 'PaperCode', 'SubjectCode', 'Course') || r['Paper'] || '').trim();
+    const assessmentType = String(getCell(r, headerMap, 'Assessment Type', 'AssessmentType', 'AT') || r['Assessment Type'] || '').trim();
+    const tlm = String(getCell(r, headerMap, 'Teaching Learning Method', 'TeachingLearningMethod', 'TLM') || r['Teaching Learning Method'] || '').trim();
+    const am = String(getCell(r, headerMap, 'Assessment Method', 'AssessmentMethod', 'AM') || r['Assessment Method'] || '').trim();
+
+    const paperLower = rawPaper.toLowerCase();
+    const atLower = assessmentType.toLowerCase();
+    const isTermLevel =
+      !rawPaper ||
+      paperLower.includes('term-level') ||
+      paperLower.includes('term level') ||
+      atLower.includes('term-level') ||
+      atLower.includes('term level') ||
+      paperLower === 'heldback' ||
+      paperLower === 'all';
+
+    const paper = isTermLevel ? rawPaper : cleanCourseCode(rawPaper);
+    const normPrn = normalizeKey(prn);
+    const normSeat = normalizeKey(seat);
+    const normPaper = normalizeKey(paper);
+
+    const details = {
+      studentName,
+      prn,
+      seat,
+      reason,
+      assessmentType,
+      paper,
+      tlm,
+      am,
+      isTermLevel
+    };
+
+    if (isTermLevel) {
+      if (normPrn) map.set(`${normPrn}___ALL`, details);
+      if (normSeat) map.set(`${normSeat}___ALL`, details);
+    } else {
+      if (normPrn && normPaper) map.set(`${normPrn}___${normPaper}`, details);
+      if (normSeat && normPaper) map.set(`${normSeat}___${normPaper}`, details);
+    }
+
+    if (normPrn || normSeat) {
+      list.push(details);
+    }
+  });
+
+  return { map, list };
+};
+
 /**
  * Evaluates raw assessment rows OR pre-aggregated ADES result rows into normalized student-course records
  * containing dual pass deficits (30% ESE & 35% Aggregate) ready for +0..+10 moderation simulation.
+ * Precedence matches ADES Result Calculator: Heldback -> Malpractice -> Absent -> Missing Component.
  */
-export const buildSimulationRecordsFromRows = (rows, currentHeaderMap) => {
+export const buildSimulationRecordsFromRows = (rows, currentHeaderMap, options = {}) => {
   if (!rows || rows.length === 0) return [];
+  const { absentMap = null, malpracticeMap = null, heldbackMap = null } = options || {};
   const isAgg = isAlreadyAggregatedSheet(currentHeaderMap);
   const courseProfiles = new Map();
 
@@ -405,13 +644,28 @@ export const buildSimulationRecordsFromRows = (rows, currentHeaderMap) => {
       const has_ese_th = eseThMax > 0 || (prof?.requiresEseTh ?? false) || !has_ese_pr;
       const is_pr_only = has_ese_pr && !has_ese_th;
 
-      const is_malpractice = isMalpracticeValue(rawStatus) || isMalpracticeValue(rawEseOverall) || isMalpracticeValue(rawEseTh) || isMalpracticeValue(rawEsePr);
-      const is_absent = !is_malpractice && (isAbsentValue(rawStatus) || isAbsentValue(rawEseOverall) || isAbsentValue(rawEseTh) || isAbsentValue(rawEsePr));
+      const heldbackEntry = getHeldbackEntry(prn, seat, code, heldbackMap);
+      const malpracticeEntry = !heldbackEntry && getMalpracticeEntry(prn, seat, code, malpracticeMap);
+      const absentEntry = !heldbackEntry && !malpracticeEntry && getAbsentEntry(prn, seat, code, absentMap);
+
+      const is_heldback = Boolean(heldbackEntry) || rawStatus.includes('heldback');
+      const is_malpractice = (!heldbackEntry && Boolean(malpracticeEntry)) || (!heldbackEntry && (isMalpracticeValue(rawStatus) || isMalpracticeValue(rawEseOverall) || isMalpracticeValue(rawEseTh) || isMalpracticeValue(rawEsePr)));
+      const is_absent = (!heldbackEntry && !malpracticeEntry && Boolean(absentEntry)) || (!heldbackEntry && !is_malpractice && (isAbsentValue(rawStatus) || isAbsentValue(rawEseOverall) || isAbsentValue(rawEseTh) || isAbsentValue(rawEsePr)));
 
       const isBlank = (v) => v === undefined || v === null || String(v).trim() === '';
-      let is_held = rawStatus.includes('held') || String(rawEseOverall || '').trim().toLowerCase() === 'held' || String(rawCourseOverall || '').trim().toLowerCase() === 'held';
+      const hasCol = (...aliases) => aliases.some((a) => Boolean(currentHeaderMap?.[normalizeKey(a)]));
+      const hasEsePrCol = hasCol('ESE - PR Obtained', 'ESEPRObtained');
+      const hasEseThCol = hasCol('ESE - TH Obtained', 'ESETHObtained');
+      const hasCePrCol = hasCol('CE - PR Obtained', 'CEPRObtained');
+      const hasCeThCol = hasCol('CE - TH Obtained', 'CETHObtained');
+      let is_held = (rawStatus.includes('held') && !rawStatus.includes('heldback')) || String(rawEseOverall || '').trim().toLowerCase() === 'held' || String(rawCourseOverall || '').trim().toLowerCase() === 'held';
       if (!is_held && !is_malpractice && !is_absent && prof) {
-        if ((prof.requiresEsePr && isBlank(rawEsePr)) || (prof.requiresEseTh && isBlank(rawEseTh)) || (prof.requiresCePr && isBlank(rawCePr)) || (prof.requiresCeTh && isBlank(rawCeTh))) {
+        if (
+          (prof.requiresEsePr && (hasEsePrCol ? isBlank(rawEsePr) : isBlank(rawEseOverall))) ||
+          (prof.requiresEseTh && (hasEseThCol ? isBlank(rawEseTh) : isBlank(rawEseOverall))) ||
+          (prof.requiresCePr && (hasCePrCol ? isBlank(rawCePr) : isBlank(rawCeOverall))) ||
+          (prof.requiresCeTh && (hasCeThCol ? isBlank(rawCeTh) : isBlank(rawCeOverall)))
+        ) {
           is_held = true;
         }
       }
@@ -449,7 +703,7 @@ export const buildSimulationRecordsFromRows = (rows, currentHeaderMap) => {
         is_absent,
         is_malpractice,
         is_held,
-        is_heldback: rawStatus.includes('heldback'),
+        is_heldback,
         ...status
       };
     }).filter(r => r.identifiers.code);
@@ -499,13 +753,20 @@ export const buildSimulationRecordsFromRows = (rows, currentHeaderMap) => {
     const prof = courseProfiles.get(normalizeKey(identifiers.code));
     const isBlank = (v) => v === undefined || v === null || String(v).trim() === '';
 
-    let is_malpractice = false;
-    let is_absent = false;
-    Object.values(components).forEach((comp) => {
-      if (isMalpracticeValue(comp.rawMarksVal)) is_malpractice = true;
-      else if (isAbsentValue(comp.rawMarksVal)) is_absent = true;
-    });
-    if (is_malpractice) is_absent = false;
+    const heldbackEntry = getHeldbackEntry(identifiers.prn, identifiers.seat, identifiers.code, heldbackMap);
+    const malpracticeEntry = !heldbackEntry && getMalpracticeEntry(identifiers.prn, identifiers.seat, identifiers.code, malpracticeMap);
+    const absentEntry = !heldbackEntry && !malpracticeEntry && getAbsentEntry(identifiers.prn, identifiers.seat, identifiers.code, absentMap);
+
+    const is_heldback = Boolean(heldbackEntry);
+    let is_malpractice = !heldbackEntry && Boolean(malpracticeEntry);
+    let is_absent = !heldbackEntry && !malpracticeEntry && Boolean(absentEntry);
+    if (!heldbackEntry) {
+      Object.values(components).forEach((comp) => {
+        if (isMalpracticeValue(comp.rawMarksVal)) is_malpractice = true;
+        else if (isAbsentValue(comp.rawMarksVal)) is_absent = true;
+      });
+      if (is_malpractice) is_absent = false;
+    }
 
     let is_held = false;
     if (!is_malpractice && !is_absent && prof) {
@@ -558,7 +819,7 @@ export const buildSimulationRecordsFromRows = (rows, currentHeaderMap) => {
       is_absent,
       is_malpractice,
       is_held,
-      is_heldback: false,
+      is_heldback,
       ...status
     });
   });
@@ -593,6 +854,7 @@ export const computeCourseSimulationData = (records, allowPrOnlyModeration = fal
         isEligible: (rec.has_ese_th ?? !rec.has_ese_pr) || (rec.is_pr_only && allowPrOnlyModeration),
         totalStudents: 0,
         heldCount: 0,
+        heldMissingCount: 0,
         heldbackCount: 0,
         absentCount: 0,
         malpracticeCount: 0,
@@ -623,6 +885,7 @@ export const computeCourseSimulationData = (records, allowPrOnlyModeration = fal
     if (rec.is_heldback) item.heldbackCount++;
     if (rec.is_held) {
       item.heldCount++;
+      item.heldMissingCount++;
       return;
     }
     if (rec.is_malpractice) {
@@ -658,17 +921,21 @@ export const computeSimulationTotals = (filteredCourses) => {
   let totalMalpractice = 0;
   let totalHeldback = 0;
   let totalHeld = 0;
+  let totalHeldMissing = 0;
   let rawEsePass = 0;
   let rawOverallPass = 0;
   let rawPass = 0;
   const modPass = Array(11).fill(0);
 
   filteredCourses.forEach((c) => {
+    const heldback = c.heldbackCount || 0;
+    const heldMissing = c.heldMissingCount ?? Math.max(0, (c.heldCount || 0) - heldback);
     totalStudents += c.totalStudents;
     totalAbsent += c.absentCount || 0;
     totalMalpractice += c.malpracticeCount || 0;
-    totalHeldback += c.heldbackCount || 0;
+    totalHeldback += heldback;
     totalHeld += c.heldCount || 0;
+    totalHeldMissing += heldMissing;
     rawEsePass += c.rawEsePassCount;
     rawOverallPass += c.rawOverallPassCount;
     rawPass += c.rawPassCount;
@@ -684,6 +951,7 @@ export const computeSimulationTotals = (filteredCourses) => {
     totalMalpractice,
     totalHeldback,
     totalHeld,
+    totalHeldMissing,
     rawEsePass,
     rawEsePassPct: totalStudents > 0 ? ((rawEsePass / totalStudents) * 100).toFixed(1) : '0.0',
     rawOverallPass,
@@ -733,7 +1001,7 @@ export const buildSimulationExportWorkbook = (courseSimulationData) => {
     const absent = c.absentCount || 0;
     const malpractice = c.malpracticeCount || 0;
     const heldback = c.heldbackCount || 0;
-    const heldMissing = Math.max(0, (c.heldCount || 0) - heldback);
+    const heldMissing = c.heldMissingCount ?? Math.max(0, (c.heldCount || 0) - heldback);
     const pct = (val) => (c.totalStudents > 0 ? `${((val / c.totalStudents) * 100).toFixed(2)}%` : '0.00%');
     const compType = (c.hasEseTh && c.hasEsePr)
       ? 'Theory & Practical (TH + PR)'
@@ -782,7 +1050,7 @@ export const buildSimulationExportWorkbook = (courseSimulationData) => {
     totals.totalAbsent,
     totals.totalMalpractice,
     totals.totalHeldback,
-    Math.max(0, totals.totalHeld - totals.totalHeldback),
+    totals.totalHeldMissing,
     totals.rawEsePass,
     overallPct(totals.rawEsePass),
     totals.rawOverallPass,
@@ -815,5 +1083,51 @@ export const buildSimulationExportWorkbook = (courseSimulationData) => {
     { wch: 16 }, { wch: 16 }
   ];
   XLSX.utils.book_append_sheet(wb, ws, 'Course_Pass_Simulation');
+  return wb;
+};
+
+export const createAbsentTemplateWorkbook = () => {
+  const headers = [
+    'Student Name', 'PRN', 'Seat Number', 'Program Name', 'Program Branch', 'Program Pattern',
+    'Program Part Name', 'Program Term Name', 'Specialization', 'College Code', 'College Name',
+    'Course Code', 'Course Name', 'TLM', 'AM', 'AT', 'Absent Status (categorized as)'
+  ];
+  const sampleRows = [
+    ['STUDENT ALPHA', '2099010000000001', 'AA99ARTS001', 'Bachelor of Arts in Sample Studies', 'Humanities', 'FYUGP-2099', 'BA Year II', 'SEMESTER IV', '', 'AA', 'Alpha Arts College', 'XT9DSCSAM101', 'Introduction to Sample', 'Lec-Lab', 'ESE', 'TH', 'Marked Absent During Mark Entry']
+  ];
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet([headers, ...sampleRows]);
+  XLSX.utils.book_append_sheet(wb, ws, 'Absent_Template');
+  return wb;
+};
+
+export const createMalpracticeTemplateWorkbook = () => {
+  const headers = [
+    'Student Name', 'PRN', 'Seat Number', 'Program Name', 'Program Branch', 'Program Pattern',
+    'Program Part Name', 'Program Term Name', 'Specialization', 'College Code', 'College Name',
+    'Course Code', 'Center Name', 'Venue Name', 'Course Name', 'TLM', 'AM', 'AT',
+    'Status (e.g., Unresolved, Resolved, SPC, CPC,NP)', 'Description / Remarks', 'UM Marked Date'
+  ];
+  const sampleRows = [
+    ['STUDENT ALPHA', '2099010000000001', 'BB99COMM001', 'Bachelor of Commerce (Sample)', 'Commerce', 'FYUGP-2099', 'BCom Year II', 'SEMESTER IV', '', 'BB', 'Beta Commerce College', 'XT9DSCSAM201', '1', 'Beta Commerce College', 'Sample Studies', 'Lec-Lab', 'ESE', 'TH', 'EHB', 'malpractice sample entry', '01/01/2099']
+  ];
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet([headers, ...sampleRows]);
+  XLSX.utils.book_append_sheet(wb, ws, 'Malpractice_Template');
+  return wb;
+};
+
+export const createHeldbackTemplateWorkbook = () => {
+  const headers = [
+    'Seat Number', 'PRN', 'Reason', 'Assessment Type', 'College Code', 'Student Name',
+    'Paper', 'College Name', 'Teaching Learning Method', 'Assessment Method'
+  ];
+  const sampleRows = [
+    ['AA99ARTS001', '2099010000000001', 'APC WITHIN CONDONABLE LIMIT', 'Heldback at term-level', 'AA', 'STUDENT ALPHA', 'Heldback at term-level', 'Alpha Arts College', 'Heldback at term-level', 'Heldback at term-level'],
+    ['BB99COMM001', '2099010000000002', 'Paper Heldback', 'TH', 'BB', 'STUDENT BETA', 'XT9DSCSAM201', 'Beta Commerce College', 'Lec', 'ESE']
+  ];
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet([headers, ...sampleRows]);
+  XLSX.utils.book_append_sheet(wb, ws, 'Heldback_Template');
   return wb;
 };
