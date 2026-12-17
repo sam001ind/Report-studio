@@ -26,6 +26,7 @@ const AffiliatedProgrammePage = lazy(() => import('./pages/AffiliatedProgrammePa
 const AdesResultCalculatorPage = lazy(() => import('./pages/AdesResultCalculatorPage'));
 const AdesSupplementaryCalculatorPage = lazy(() => import('./pages/AdesSupplementaryCalculatorPage'));
 const AdesPassSimulationPage = lazy(() => import('./pages/AdesPassSimulationPage'));
+const AdesStudentSimulationPage = lazy(() => import('./pages/AdesStudentSimulationPage'));
 const PaymentReconciliationPage = lazy(() => import('./pages/PaymentReconciliationPage'));
 const CourseWiseVenueDatePage = lazy(() => import('./pages/CourseWiseVenueDatePage'));
 const VenueDateCourseEmailPage = lazy(() => import('./pages/VenueDateCourseEmailPage'));
@@ -272,6 +273,16 @@ function App() {
               <Route path="/pass-simulation" element={
                 <ProtectedRoute requiredPermission="can_access_studio">
                   <AdesPassSimulationPage />
+                </ProtectedRoute>
+              } />
+              <Route path="/ades-student-simulation" element={
+                <ProtectedRoute requiredPermission="can_access_studio">
+                  <AdesStudentSimulationPage />
+                </ProtectedRoute>
+              } />
+              <Route path="/student-pass-simulation" element={
+                <ProtectedRoute requiredPermission="can_access_studio">
+                  <AdesStudentSimulationPage />
                 </ProtectedRoute>
               } />
               <Route path="/payment-reconciler" element={
