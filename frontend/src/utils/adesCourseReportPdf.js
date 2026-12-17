@@ -63,10 +63,10 @@ const drawPassRuleFootnote = (doc, y) => {
   doc.text(OFFICIAL_FOOTNOTE_LINE2, centerX, y + 14, { align: 'center' });
 };
 
-const buildTableHead = (examTitle) => [
+const buildTableHead = (bannerTitle) => [
   [
     {
-      content: `Statistics - ${examTitle}`,
+      content: bannerTitle,
       colSpan: 17,
       styles: {
         halign: 'center',
@@ -80,8 +80,8 @@ const buildTableHead = (examTitle) => [
   COLUMN_HEADERS
 ];
 
-const getSharedTableOptions = (examTitle) => ({
-  head: buildTableHead(examTitle),
+const getSharedTableOptions = (bannerTitle) => ({
+  head: buildTableHead(bannerTitle),
   theme: 'grid',
   margin: { left: PAGE_MARGIN_X, right: PAGE_MARGIN_X },
   styles: {
@@ -124,7 +124,8 @@ export const generateOfficialCourseStatisticsPdf = (
   } = {}
 ) => {
   const rows = buildOfficialCourseReportRows(courseSimulationData, { includeHeldRemarks });
-  const resolvedTitle = (examTitle || '').trim() || inferOfficialExamTitle(courseSimulationData, programFilter);
+  const customTitle = (examTitle || '').trim();
+  const resolvedTitle = customTitle || inferOfficialExamTitle(courseSimulationData, programFilter);
 
   const doc = new jsPDF({
     orientation: 'landscape',
@@ -160,8 +161,9 @@ export const generateOfficialCourseStatisticsPdf = (
     rows.forEach((row, idx) => {
       if (idx > 0) doc.addPage();
       drawUniversityHeader(doc);
+      const pageBanner = customTitle || inferOfficialExamTitle([row], programFilter);
       autoTable(doc, {
-        ...getSharedTableOptions(resolvedTitle),
+        ...getSharedTableOptions(pageBanner),
         startY: 152,
         body: [row.cells]
       });

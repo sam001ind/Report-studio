@@ -1775,23 +1775,48 @@ export const buildOfficialCourseReportRows = (courseSimulationData = [], { inclu
   });
 };
 
+const SEM_ROMAN_MAP = {
+  1: 'I',
+  2: 'II',
+  3: 'III',
+  4: 'IV',
+  5: 'V',
+  6: 'VI',
+  7: 'VII',
+  8: 'VIII',
+  9: 'IX',
+  10: 'X'
+};
+
+export const extractSemesterRomanFromCourseCode = (courseCode = '') => {
+  const cleaned = String(courseCode || '').trim();
+  const match = cleaned.match(/^KU0*([1-9]\d?)(?=[A-Za-z])/i) || cleaned.match(/^KU0*([1-9])/i);
+  if (!match) return null;
+  const semNum = Number(match[1]);
+  return SEM_ROMAN_MAP[semNum] ? { semNum, roman: SEM_ROMAN_MAP[semNum] } : null;
+};
+
 /**
- * Infers a clean default Statistics banner heading from detected course codes/programs.
+ * Infers the Statistics Report Semester heading in Roman numerals from uploaded course codes.
+ * E.g. KU5DSCBHA301 -> "Statistics Report Semester - V".
  */
 export const inferOfficialExamTitle = (courseSimulationData = [], programFilter = 'ALL') => {
+  const foundByNum = new Map();
+  (courseSimulationData || []).forEach((c) => {
+    const parsed = extractSemesterRomanFromCourseCode(c.courseCode);
+    if (parsed) foundByNum.set(parsed.semNum, parsed.roman);
+  });
+
+  if (foundByNum.size > 0) {
+    const sortedRomans = Array.from(foundByNum.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([, roman]) => roman);
+    return `Statistics Report Semester - ${sortedRomans.join(', ')}`;
+  }
+
   if (programFilter && programFilter !== 'ALL') {
-    return `${programFilter} Examination`;
+    return `Statistics Report - ${programFilter}`;
   }
-  const codes = (courseSimulationData || []).map((c) => String(c.courseCode || '').trim()).filter(Boolean);
-  const semMatch = codes.find((code) => /^KU(\d+)/i.test(code));
-  if (semMatch) {
-    const semNum = Number(semMatch.match(/^KU(\d+)/i)?.[1]);
-    const romanMap = { 1: 'I', 2: 'II', 3: 'III', 4: 'IV', 5: 'V', 6: 'VI', 7: 'VII', 8: 'VIII' };
-    const roman = romanMap[semNum];
-    if (roman) {
-      return `SEMESTER ${roman} FYUGP Examination - ${roman} Sem(R)`;
-    }
-  }
-  return 'FYUGP Examination Statistics';
+  return 'Statistics Report';
 };
 

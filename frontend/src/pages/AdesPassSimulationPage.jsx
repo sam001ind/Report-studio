@@ -405,7 +405,7 @@ const AdesPassSimulationPage = () => {
       return;
     }
     const result = generateOfficialCourseStatisticsPdf(exportCourseSource, {
-      examTitle: reportExamTitle.trim() || inferredExamTitle,
+      examTitle: reportExamTitle.trim(),
       programFilter,
       layout: reportLayout
     });
