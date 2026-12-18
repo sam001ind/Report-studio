@@ -3,6 +3,8 @@ import * as XLSX from 'xlsx';
 import { supabase } from '../supabaseClient';
 import { readSpreadsheetFile } from '../utils/excelParser';
 import { autoDetectDatasetColumns, suggestArchetype, TEMPLATE_ARCHETYPES } from '../utils/templateEngine';
+import { getEncryptedStorageItem, setEncryptedStorageItem } from '../utils/securityCrypto';
+import { neutralizeFormulaCell } from '../utils/securityGuard';
 import { 
   Sparkles, 
   FileText, 
@@ -362,14 +364,15 @@ const ConfigPage = ({ _onDataLoaded, dataset = { columns: [], rows: [] }, setDat
       }
     }
 
-    // Always persist to local workspace / storage
+    // Persist strictly to AES-256-GCM encrypted workspace storage
     try {
-      const localConfigs = JSON.parse(localStorage.getItem('saved_configs') || '[]');
+      const existing = await getEncryptedStorageItem('saved_configs');
+      const localConfigs = Array.isArray(existing) ? existing : [];
       const newConfig = { id: `cfg_${Date.now()}`, name: configName, config_data: configData, created_at: new Date().toISOString() };
       const updated = [newConfig, ...localConfigs.filter(c => c.name !== configName)];
-      localStorage.setItem('saved_configs', JSON.stringify(updated));
+      await setEncryptedStorageItem('saved_configs', updated);
     } catch (e) {
-      console.warn('LocalStorage error:', e);
+      console.warn('Encrypted storage error:', e);
     }
 
     if (savedToCloud) {
@@ -382,8 +385,8 @@ const ConfigPage = ({ _onDataLoaded, dataset = { columns: [], rows: [] }, setDat
   const handleExportCsv = () => {
     if (filteredRows.length === 0) return alert('No data to export.');
     const header = currentPipelineCols.join(',');
-    const csvContent = filteredRows.map(row => 
-      currentPipelineCols.map(col => `"${String(row[col] || '').replace(/"/g, '""')}"`).join(',')
+    const csvContent = filteredRows.map(row =>
+      currentPipelineCols.map(col => `"${String(neutralizeFormulaCell(row[col] ?? '')).replace(/"/g, '""')}"`).join(',')
     ).join('\n');
     const fullCsv = header + '\n' + csvContent;
     

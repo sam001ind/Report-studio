@@ -168,6 +168,30 @@ export const neutralizeFormulaCell = (val) => {
 };
 
 /**
+ * Applies neutralizeFormulaCell across an array of row objects prior to CSV serialization.
+ */
+export const sanitizeRowsForCsv = (rows = []) => {
+  if (!Array.isArray(rows)) return [];
+  return rows.map((row) => {
+    if (!row || typeof row !== 'object') return row;
+    const clean = {};
+    for (const k of Object.keys(row)) {
+      if (UNSAFE_KEYS.has(k)) continue;
+      clean[k] = neutralizeFormulaCell(row[k]);
+    }
+    return clean;
+  });
+};
+
+/**
+ * Applies neutralizeFormulaCell across a 2D AOA grid prior to CSV serialization.
+ */
+export const sanitizeAoaForCsv = (aoa = []) => {
+  if (!Array.isArray(aoa)) return [];
+  return aoa.map((row) => (Array.isArray(row) ? row.map(neutralizeFormulaCell) : row));
+};
+
+/**
  * Strictly validates external redirect URLs, blocking javascript:, data:, vbscript:, file:, etc.
  */
 export const sanitizeSafeHttpUrl = (rawUrl) => {

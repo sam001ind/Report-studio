@@ -8,17 +8,9 @@ let heartbeatInterval = null;
 
 export const pingSupabase = async () => {
   try {
-    const { error } = await supabase
-      .from('configs')
-      .select('id')
-      .limit(1);
+    // Ping Auth session cleanly without issuing unauthenticated table queries
+    await supabase.auth.getSession();
 
-    if (error) {
-      // Fallback: ping auth session
-      await supabase.auth.getSession();
-    }
-    
-    // Store timestamp of last successful heartbeat
     try {
       localStorage.setItem('rs_supabase_last_ping', new Date().toISOString());
     } catch {

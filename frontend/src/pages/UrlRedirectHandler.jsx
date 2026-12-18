@@ -2,12 +2,15 @@ import { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { ExternalLink, RefreshCw, AlertCircle } from 'lucide-react';
 import { supabase } from '../supabaseClient';
-import { sanitizeSafeHttpUrl, safeJsonParse } from '../utils/securityGuard';
+import { sanitizeSafeHttpUrl } from '../utils/securityGuard';
+import { getEncryptedStorageItem } from '../utils/securityCrypto';
+import { useAuth } from '../context/AuthContext';
 
 const STORAGE_KEY = 'rs_short_urls_history';
 
 const UrlRedirectHandler = () => {
   const { code } = useParams();
+  const { vaultReady } = useAuth() || {};
   const [status, setStatus] = useState('Resolving short link...');
   const [error, setError] = useState('');
   const [targetUrl, setTargetUrl] = useState('');
@@ -19,11 +22,10 @@ const UrlRedirectHandler = () => {
         return;
       }
 
-      // 1. Check localStorage history
-      try {
-        const saved = localStorage.getItem(STORAGE_KEY);
-        if (saved) {
-          const list = safeJsonParse(saved, []);
+      // 1. Check encrypted browser storage history
+      if (vaultReady) {
+        try {
+          const list = await getEncryptedStorageItem(STORAGE_KEY);
           const found = Array.isArray(list) ? list.find(i => i.slug === code || i.id === code) : null;
           const safeUrl = found?.longUrl ? sanitizeSafeHttpUrl(found.longUrl) : null;
           if (safeUrl) {
@@ -32,20 +34,20 @@ const UrlRedirectHandler = () => {
             window.location.href = safeUrl;
             return;
           }
+        } catch {
+          // continue
         }
-      } catch {
-        // continue
       }
 
-      // 2. Check Supabase configs table
+      // 2. Check authenticated Supabase configs table
       try {
         const { data, error: sbErr } = await supabase
           .from('configs')
-          .select('config')
+          .select('config_data')
           .eq('name', `shortlink_${code}`)
-          .single();
+          .maybeSingle();
 
-        const safeUrl = !sbErr && data?.config?.longUrl ? sanitizeSafeHttpUrl(data.config.longUrl) : null;
+        const safeUrl = !sbErr && data?.config_data?.longUrl ? sanitizeSafeHttpUrl(data.config_data.longUrl) : null;
         if (safeUrl) {
           setTargetUrl(safeUrl);
           setStatus(`Redirecting to ${safeUrl}...`);
@@ -60,7 +62,7 @@ const UrlRedirectHandler = () => {
     };
 
     resolveLink();
-  }, [code]);
+  }, [code, vaultReady]);
 
   return (
     <div style={{ minHeight: '80vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px', fontFamily: 'var(--font-family)' }}>

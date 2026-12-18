@@ -23,6 +23,7 @@ import {
   Users
 } from 'lucide-react';
 import { parseAdmissionWideWorkbookBuffer } from '../utils/excelParser';
+import { sanitizeRowsForCsv } from '../utils/securityGuard';
 
 export const SAMPLE_FYIMP_WIDE_DATA = [
   {
@@ -1020,7 +1021,7 @@ export default function AdmissionRowWisePage() {
     if (!transformResult || transformResult.transformedRows.length === 0) return;
 
     try {
-      const ws = XLSX.utils.json_to_sheet(transformResult.transformedRows, {
+      const ws = XLSX.utils.json_to_sheet(sanitizeRowsForCsv(transformResult.transformedRows), {
         header: transformResult.outputHeaders
       });
 
@@ -1053,7 +1054,7 @@ export default function AdmissionRowWisePage() {
     if (!transformResult || transformResult.transformedRows.length === 0) return;
 
     try {
-      const ws = XLSX.utils.json_to_sheet(transformResult.transformedRows, {
+      const ws = XLSX.utils.json_to_sheet(sanitizeRowsForCsv(transformResult.transformedRows), {
         header: transformResult.outputHeaders
       });
       const csv = XLSX.utils.sheet_to_csv(ws);
@@ -1132,7 +1133,7 @@ export default function AdmissionRowWisePage() {
         'Count of Takers'
       ];
 
-      const ws = XLSX.utils.json_to_sheet(uniqueCoursesList, { header: headers });
+      const ws = XLSX.utils.json_to_sheet(sanitizeRowsForCsv(uniqueCoursesList), { header: headers });
 
       const colWidths = headers.map(h => {
         const headerLen = String(h).length;
@@ -1176,7 +1177,7 @@ export default function AdmissionRowWisePage() {
         'Count of Takers'
       ];
 
-      const ws = XLSX.utils.json_to_sheet(uniqueCoursesList, { header: headers });
+      const ws = XLSX.utils.json_to_sheet(sanitizeRowsForCsv(uniqueCoursesList), { header: headers });
       const csv = XLSX.utils.sheet_to_csv(ws);
 
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -1250,7 +1251,7 @@ export default function AdmissionRowWisePage() {
         'Count of Takers'
       ];
 
-      const ws = XLSX.utils.json_to_sheet(uniqueInstituteCoursesList, { header: headers });
+      const ws = XLSX.utils.json_to_sheet(sanitizeRowsForCsv(uniqueInstituteCoursesList), { header: headers });
 
       const colWidths = headers.map(h => {
         const headerLen = String(h).length;
@@ -1293,7 +1294,7 @@ export default function AdmissionRowWisePage() {
         'Count of Takers'
       ];
 
-      const ws = XLSX.utils.json_to_sheet(uniqueInstituteCoursesList, { header: headers });
+      const ws = XLSX.utils.json_to_sheet(sanitizeRowsForCsv(uniqueInstituteCoursesList), { header: headers });
       const csv = XLSX.utils.sheet_to_csv(ws);
 
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -1355,7 +1356,7 @@ export default function AdmissionRowWisePage() {
         'CourseName'
       ];
 
-      const ws = XLSX.utils.json_to_sheet(uniquePureCoursesList, { header: headers });
+      const ws = XLSX.utils.json_to_sheet(sanitizeRowsForCsv(uniquePureCoursesList), { header: headers });
 
       const colWidths = headers.map(h => {
         const headerLen = String(h).length;
@@ -1395,7 +1396,7 @@ export default function AdmissionRowWisePage() {
         'CourseName'
       ];
 
-      const ws = XLSX.utils.json_to_sheet(uniquePureCoursesList, { header: headers });
+      const ws = XLSX.utils.json_to_sheet(sanitizeRowsForCsv(uniquePureCoursesList), { header: headers });
       const csv = XLSX.utils.sheet_to_csv(ws);
 
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -1456,7 +1457,7 @@ export default function AdmissionRowWisePage() {
         'CourseName'
       ];
 
-      const ws = XLSX.utils.json_to_sheet(uniqueThreeColCoursesList, { header: headers });
+      const ws = XLSX.utils.json_to_sheet(sanitizeRowsForCsv(uniqueThreeColCoursesList), { header: headers });
 
       const colWidths = headers.map(h => {
         const headerLen = String(h).length;
@@ -1495,7 +1496,7 @@ export default function AdmissionRowWisePage() {
         'CourseName'
       ];
 
-      const ws = XLSX.utils.json_to_sheet(uniqueThreeColCoursesList, { header: headers });
+      const ws = XLSX.utils.json_to_sheet(sanitizeRowsForCsv(uniqueThreeColCoursesList), { header: headers });
       const csv = XLSX.utils.sheet_to_csv(ws);
 
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });

@@ -109,6 +109,8 @@ import {
   sanitizeSpreadsheetRows,
   safeJsonParse,
   neutralizeFormulaCell,
+  sanitizeRowsForCsv,
+  sanitizeAoaForCsv,
   sanitizeSafeHttpUrl,
   validateUploadedFile
 } from '../src/utils/securityGuard.js';
@@ -4264,6 +4266,26 @@ test('Intrusion Prevention enforces brute-force lockout, prototype pollution def
   assert.equal(sanitizeSafeHttpUrl('data:text/html,<script>alert(1)</script>'), null);
   assert.equal(validateUploadedFile({ name: 'report.xlsx', size: 1024 }).valid, true);
   assert.equal(validateUploadedFile({ name: 'payload.exe', size: 1024 }).valid, false);
+
+  // 5. CSV Batch Neutralizers (rows & AOA)
+  const sanitizedRows = sanitizeRowsForCsv([{ Name: '=HYPERLINK("http://x","click")', Marks: 42 }]);
+  assert.equal(sanitizedRows[0].Name, '\'=HYPERLINK("http://x","click")');
+  assert.equal(sanitizedRows[0].Marks, 42);
+
+  const sanitizedAoa = sanitizeAoaForCsv([['Header', 'Val'], ['+1+1', '-5']]);
+  assert.equal(sanitizedAoa[1][0], '\'+1+1');
+  assert.equal(sanitizedAoa[1][1], '-5');
+});
+
+test('Upload Pipeline enforces extension allowlist & 100 MB ceiling inside readSpreadsheetFile', async () => {
+  await assert.rejects(
+    () => readSpreadsheetFile({ name: 'malicious.exe', size: 1024, arrayBuffer: async () => new ArrayBuffer(8) }),
+    /Blocked unsupported file type/
+  );
+  await assert.rejects(
+    () => readSpreadsheetFile({ name: 'huge.xlsx', size: 150 * 1024 * 1024, arrayBuffer: async () => new ArrayBuffer(8) }),
+    /100 MB/
+  );
 });
 
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);
