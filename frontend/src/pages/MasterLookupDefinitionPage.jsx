@@ -2418,7 +2418,7 @@ export default function MasterLookupDefinitionPage() {
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <div style={{ color: '#059669', display: 'flex' }}><BookOpen size={16} /></div>
                   <h2 style={{ fontSize: '13.5px', fontWeight: 700, margin: 0 }}>
-                    Programme Master Directory
+                    Department Master Directory
                     <span style={{ marginLeft: '8px', fontSize: '11px', background: 'rgba(5, 150, 105, 0.1)', color: '#059669', padding: '1px 6px', borderRadius: '10px' }}>
                       {(lookups.program || []).length}
                     </span>
