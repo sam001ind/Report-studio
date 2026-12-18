@@ -40,6 +40,8 @@ import {
   DEFAULT_LOOKUP_DATA,
   MAX_PROGRAM_TERMS,
   extractPortalProgramName,
+  extractAdmissionYear,
+  getProgramIdentityKey,
   parseProgramTermMetadata,
   suggestNextProgramTerm,
   normalizeProgramEntry,
@@ -195,16 +197,18 @@ export default function MasterLookupDefinitionPage() {
   const [newName, setNewName] = useState('');
   const [newId, setNewId] = useState('');
 
-  // Programme Add/Edit Modal State (supports Portal Name + 1..10 Terms with Year, Term & Term Name)
+  // Programme Add/Edit Modal State (supports Admission Year + Portal Name + 1..10 Terms)
   const [progModalState, setProgModalState] = useState(null); // null | { mode: 'add' | 'edit', editIndex: number | null }
   const [progForm, setProgForm] = useState({
     pgmName: '',
+    admissionYear: '2025',
     code: '',
     workflowId: '',
     portalProgramName: '',
     termDetails: [{ year: 'Year I', term: 'SEMESTER I', name: '' }]
   });
   const [expandedProgKey, setExpandedProgKey] = useState(null);
+  const [progYearFilter, setProgYearFilter] = useState('all');
 
   // College add state
   const [newClgId, setNewClgId] = useState('');
@@ -308,10 +312,10 @@ export default function MasterLookupDefinitionPage() {
         entity: 'Programme',
         tabKey: 'program',
         matchType: 'Official Reference Match',
-        title: p.pgmName || p.portalProgramName || p.name,
+        title: `${p.pgmName || p.portalProgramName || p.name}${p.admissionYear ? ` (${p.admissionYear})` : ''}`,
         code: p.code,
         id: p.workflowId,
-        detail: `Our Portal: ${p.portalProgramName || extractPortalProgramName(p.name)}${td?.year || td?.term ? ` | ${[td.year, td.term].filter(Boolean).join(' • ')}` : ''} | Term Name: ${p.name} (${(p.termDetails || p.terms || []).length || 1} total)`,
+        detail: `${p.admissionYear ? `Admission Year: ${p.admissionYear} | ` : ''}Our Portal: ${p.portalProgramName || extractPortalProgramName(p.name)}${td?.year || td?.term ? ` | ${[td.year, td.term].filter(Boolean).join(' • ')}` : ''} | Term Name: ${p.name} (${(p.termDetails || p.terms || []).length || 1} total)`,
         confidence: 'High (Exact)',
         color: '#059669',
         bgColor: 'rgba(5, 150, 105, 0.1)'
@@ -324,10 +328,10 @@ export default function MasterLookupDefinitionPage() {
         entity: 'Programme',
         tabKey: 'program',
         matchType: 'Program Code Match',
-        title: p.pgmName,
+        title: `${p.pgmName}${p.admissionYear ? ` (${p.admissionYear})` : ''}`,
         code: p.code,
         id: p.workflowId,
-        detail: `Our Portal: ${p.portalProgramName || extractPortalProgramName(p.name)}${td?.year || td?.term ? ` | ${[td.year, td.term].filter(Boolean).join(' • ')}` : ''} | Term Name: ${p.name} (${(p.termDetails || p.terms || []).length || 1} total)`,
+        detail: `${p.admissionYear ? `Admission Year: ${p.admissionYear} | ` : ''}Our Portal: ${p.portalProgramName || extractPortalProgramName(p.name)}${td?.year || td?.term ? ` | ${[td.year, td.term].filter(Boolean).join(' • ')}` : ''} | Term Name: ${p.name} (${(p.termDetails || p.terms || []).length || 1} total)`,
         confidence: 'High (Code)',
         color: '#059669',
         bgColor: 'rgba(5, 150, 105, 0.1)'
@@ -561,12 +565,15 @@ export default function MasterLookupDefinitionPage() {
     let list = currentList;
     const q = searchQuery.trim().toLowerCase();
 
-    // 1. Quick Chip Filtering
+    // 1. Quick Chip & Admission Year Filtering
     if (activeTab === 'program') {
       if (filterChip === 'fyimp') {
         list = list.filter(p => (p.name || '').includes('FYIMP') || (p.code || '').startsWith('PF'));
       } else if (filterChip === 'regular') {
         list = list.filter(p => !(p.name || '').includes('FYIMP'));
+      }
+      if (progYearFilter !== 'all') {
+        list = list.filter(p => normalizeProgramEntry(p).admissionYear === progYearFilter);
       }
     } else if (activeTab === 'college') {
       if (filterChip === 'dept') {
@@ -586,13 +593,15 @@ export default function MasterLookupDefinitionPage() {
     if (q) {
       if (activeTab === 'program') {
         list = list.filter(item => {
-          const ref = String(item.pgmName || '').toLowerCase();
-          const portal = String(item.portalProgramName || extractPortalProgramName(item.name) || '').toLowerCase();
-          const code = String(item.code || '').toLowerCase();
-          const wf = String(item.workflowId || '').toLowerCase();
-          const name = String(item.name || '').toLowerCase();
-          const termsMatch = Array.isArray(item.terms) && item.terms.some(t => String(t || '').toLowerCase().includes(q));
-          return ref.includes(q) || portal.includes(q) || code.includes(q) || wf.includes(q) || name.includes(q) || termsMatch;
+          const norm = normalizeProgramEntry(item);
+          const ref = String(norm.pgmName || '').toLowerCase();
+          const admYr = String(norm.admissionYear || '').toLowerCase();
+          const portal = String(norm.portalProgramName || '').toLowerCase();
+          const code = String(norm.code || '').toLowerCase();
+          const wf = String(norm.workflowId || '').toLowerCase();
+          const name = String(norm.name || '').toLowerCase();
+          const termsMatch = norm.terms.some(t => String(t || '').toLowerCase().includes(q));
+          return ref.includes(q) || admYr.includes(q) || portal.includes(q) || code.includes(q) || wf.includes(q) || name.includes(q) || termsMatch;
         });
       } else if (activeTab === 'college') {
         list = list.filter(item => {
@@ -626,7 +635,7 @@ export default function MasterLookupDefinitionPage() {
     }
 
     return list;
-  }, [currentList, searchQuery, activeTab, filterChip, sortConfig]);
+  }, [currentList, searchQuery, activeTab, filterChip, progYearFilter, sortConfig]);
 
   const paginatedList = useMemo(() => {
     if (pageSize === 0) return filteredList;
@@ -636,20 +645,36 @@ export default function MasterLookupDefinitionPage() {
 
   const totalPages = pageSize === 0 ? 1 : Math.ceil(filteredList.length / pageSize) || 1;
 
+  const admissionYearsList = useMemo(() => {
+    const years = new Set();
+    for (const p of (lookups.program || [])) {
+      const y = normalizeProgramEntry(p).admissionYear;
+      if (y) years.add(y);
+    }
+    return Array.from(years).sort((a, b) => Number(b) - Number(a));
+  }, [lookups.program]);
+
   // Dual View Filtered Lists
   const dualProgList = useMemo(() => {
     const q = progSearch.trim().toLowerCase();
-    const list = lookups.program || [];
+    let list = lookups.program || [];
+    if (progYearFilter !== 'all') {
+      list = list.filter(p => normalizeProgramEntry(p).admissionYear === progYearFilter);
+    }
     if (!q) return list;
-    return list.filter(p =>
-      (p.pgmName || '').toLowerCase().includes(q) ||
-      (p.portalProgramName || extractPortalProgramName(p.name) || '').toLowerCase().includes(q) ||
-      (p.code || '').toLowerCase().includes(q) ||
-      (p.workflowId || '').toLowerCase().includes(q) ||
-      (p.name || '').toLowerCase().includes(q) ||
-      (Array.isArray(p.terms) && p.terms.some(t => String(t || '').toLowerCase().includes(q)))
-    );
-  }, [lookups.program, progSearch]);
+    return list.filter(p => {
+      const norm = normalizeProgramEntry(p);
+      return (
+        norm.pgmName.toLowerCase().includes(q) ||
+        norm.admissionYear.toLowerCase().includes(q) ||
+        norm.portalProgramName.toLowerCase().includes(q) ||
+        norm.code.toLowerCase().includes(q) ||
+        norm.workflowId.toLowerCase().includes(q) ||
+        norm.name.toLowerCase().includes(q) ||
+        norm.terms.some(t => String(t || '').toLowerCase().includes(q))
+      );
+    });
+  }, [lookups.program, progSearch, progYearFilter]);
 
   const dualClgList = useMemo(() => {
     const q = clgSearch.trim().toLowerCase();
@@ -1086,10 +1111,11 @@ export default function MasterLookupDefinitionPage() {
     });
   };
 
-  // Programme Modal Handlers (1 to 10 Terms with Year, Term & Term Name)
+  // Programme Modal Handlers (Admission Year + 1 to 10 Terms with Year, Term & Term Name)
   const handleOpenAddProgram = () => {
     setProgForm({
       pgmName: '',
+      admissionYear: progYearFilter !== 'all' ? progYearFilter : '2025',
       code: '',
       workflowId: '',
       portalProgramName: '',
@@ -1104,6 +1130,7 @@ export default function MasterLookupDefinitionPage() {
     const realIdx = list.indexOf(item);
     setProgForm({
       pgmName: norm.pgmName,
+      admissionYear: norm.admissionYear || '2025',
       code: norm.code,
       workflowId: norm.workflowId,
       portalProgramName: norm.portalProgramName,
@@ -1112,9 +1139,46 @@ export default function MasterLookupDefinitionPage() {
     setProgModalState({ mode: 'edit', editIndex: realIdx >= 0 ? realIdx : null });
   };
 
+  const handleOpenCloneYearProgram = (item) => {
+    const norm = normalizeProgramEntry(item);
+    const baseYearNum = Number(norm.admissionYear);
+    const existingYearsForProg = new Set(
+      (lookups.program || [])
+        .map(normalizeProgramEntry)
+        .filter(p => normalizeLookupKey(p.pgmName) === normalizeLookupKey(norm.pgmName))
+        .map(p => p.admissionYear)
+    );
+    let suggestedYear = '2024';
+    if (!Number.isNaN(baseYearNum) && baseYearNum > 2000) {
+      if (!existingYearsForProg.has(String(baseYearNum - 1))) {
+        suggestedYear = String(baseYearNum - 1);
+      } else if (!existingYearsForProg.has(String(baseYearNum + 1))) {
+        suggestedYear = String(baseYearNum + 1);
+      } else {
+        suggestedYear = '';
+      }
+    }
+    const replaceYearText = (str) => {
+      if (!str || !norm.admissionYear || !suggestedYear) return str;
+      return str.replace(new RegExp(norm.admissionYear, 'g'), suggestedYear);
+    };
+    setProgForm({
+      pgmName: norm.pgmName,
+      admissionYear: suggestedYear,
+      code: norm.code,
+      workflowId: norm.workflowId,
+      portalProgramName: replaceYearText(norm.portalProgramName),
+      termDetails: norm.termDetails.length > 0
+        ? norm.termDetails.map(d => ({ ...d, name: replaceYearText(d.name) }))
+        : [{ year: 'Year I', term: 'SEMESTER I', name: '' }]
+    });
+    setProgModalState({ mode: 'add', editIndex: null });
+  };
+
   const handleSaveProgramModal = (e) => {
     e?.preventDefault();
     const pgmName = progForm.pgmName.trim();
+    const admissionYear = progForm.admissionYear.trim() || extractAdmissionYear(progForm.portalProgramName);
     const code = progForm.code.trim();
     const workflowId = progForm.workflowId.trim();
     const portalProgramName = progForm.portalProgramName.trim();
@@ -1138,10 +1202,10 @@ export default function MasterLookupDefinitionPage() {
       cleanedTermDetails.push(parsedMeta);
     }
 
-    if (!pgmName || !code || !workflowId || !portalProgramName || cleanedTermDetails.length === 0) {
+    if (!pgmName || !admissionYear || !code || !workflowId || !portalProgramName || cleanedTermDetails.length === 0) {
       setStatusAlert({
         type: 'warning',
-        message: 'Please fill Admission Portal Programme Name, ProgramCode, workFlowId, Our Portal Programme Name, and at least 1 Programme Term Name.'
+        message: 'Please fill Admission Portal Programme Name, Admission Year, ProgramCode, workFlowId, Our Portal Programme Name, and at least 1 Programme Term Name.'
       });
       return;
     }
@@ -1153,15 +1217,20 @@ export default function MasterLookupDefinitionPage() {
 
     const list = lookups.program || [];
     const editIdx = progModalState?.mode === 'edit' ? progModalState.editIndex : null;
-    const dupProg = list.some((item, i) => i !== editIdx && (item.pgmName || '').trim().toLowerCase() === pgmName.toLowerCase());
+    const candidateKey = getProgramIdentityKey({ pgmName, admissionYear, portalProgramName });
+    const dupProg = list.some((item, i) => i !== editIdx && getProgramIdentityKey(item) === candidateKey);
     if (dupProg) {
-      setStatusAlert({ type: 'warning', message: `Duplicate blocked: Programme "${pgmName}" already exists.` });
+      setStatusAlert({
+        type: 'warning',
+        message: `Duplicate blocked: Programme "${pgmName}" for Admission Year "${admissionYear}" already exists. Choose a different Admission Year or edit the existing entry.`
+      });
       return;
     }
 
     const savedEntry = {
       ...normalizeProgramEntry({
         pgmName,
+        admissionYear,
         code,
         workflowId,
         portalProgramName,
@@ -1183,7 +1252,7 @@ export default function MasterLookupDefinitionPage() {
     setProgModalState(null);
     setStatusAlert({
       type: 'success',
-      message: `${progModalState?.mode === 'edit' ? 'Updated' : 'Added'} Programme "${pgmName}" with ${savedEntry.termDetails.length} term(s).`
+      message: `${progModalState?.mode === 'edit' ? 'Updated' : 'Added'} Programme "${pgmName}" (Admission ${admissionYear}) with ${savedEntry.termDetails.length} term(s).`
     });
   };
 
@@ -1483,24 +1552,25 @@ export default function MasterLookupDefinitionPage() {
 
         const merged = { ...lookups };
 
-        // Merge Programmes (supports Portal Programme Name & adding new Programme Terms up to MAX_PROGRAM_TERMS)
+        // Merge Programmes (keyed by pgmName + admissionYear, supporting multi-year variants & 1..10 terms)
         if (imported.program && imported.program.length > 0) {
           const nextPrograms = [...(merged.program || [])];
-          const indexByRef = new Map(nextPrograms.map((x, idx) => [(x.pgmName || '').toLowerCase(), idx]));
+          const indexByIdentity = new Map(nextPrograms.map((x, idx) => [getProgramIdentityKey(x), idx]));
           for (const rawImp of imported.program) {
             const imp = normalizeProgramEntry(rawImp);
-            const key = imp.pgmName.toLowerCase();
-            if (!key) continue;
-            if (!indexByRef.has(key)) {
-              indexByRef.set(key, nextPrograms.length);
+            const idKey = getProgramIdentityKey(imp);
+            if (!idKey) continue;
+            if (!indexByIdentity.has(idKey)) {
+              indexByIdentity.set(idKey, nextPrograms.length);
               nextPrograms.unshift(imp);
             } else {
-              const existingIdx = indexByRef.get(key);
+              const existingIdx = indexByIdentity.get(idKey);
               const existing = normalizeProgramEntry(nextPrograms[existingIdx]);
               const combinedTermDetails = [...existing.termDetails, ...imp.termDetails];
               const updated = {
                 ...normalizeProgramEntry({
                   ...existing,
+                  admissionYear: imp.admissionYear || existing.admissionYear,
                   portalProgramName: imp.portalProgramName || existing.portalProgramName,
                   termDetails: combinedTermDetails
                 }),
@@ -1581,6 +1651,7 @@ export default function MasterLookupDefinitionPage() {
   const extraTermHeaders = Array.from({ length: MAX_PROGRAM_TERMS - 1 }, (_, i) => `Programme Term ${i + 2}`);
   const programExportHeaders = [
     'Programme Name (Reference)',
+    'Admission Year',
     'ProgramCode',
     'workFlowId',
     'Portal Program Name',
@@ -1590,11 +1661,11 @@ export default function MasterLookupDefinitionPage() {
 
   const serializeProgramExportCells = (rawProg) => {
     if (!rawProg || (!rawProg.pgmName && !rawProg.name)) {
-      return new Array(5 + extraTermHeaders.length).fill('');
+      return new Array(6 + extraTermHeaders.length).fill('');
     }
     const p = normalizeProgramEntry(rawProg);
     const termCells = Array.from({ length: MAX_PROGRAM_TERMS }, (_, i) => p.terms[i] || '');
-    return [p.pgmName, p.code, p.workflowId, p.portalProgramName, ...termCells];
+    return [p.pgmName, p.admissionYear, p.code, p.workflowId, p.portalProgramName, ...termCells];
   };
 
   // Download Side-by-Side Template
@@ -1611,6 +1682,7 @@ export default function MasterLookupDefinitionPage() {
     const sampleRows = [
       [
         'FYUGP BA Kannada',
+        '2025',
         'UCAKANGS25',
         '82',
         'Bachelor of Arts in Kannada(with Credits)-Regular-FYUGP-2025-Kannada',
@@ -1625,6 +1697,7 @@ export default function MasterLookupDefinitionPage() {
       ],
       [
         'Five Year Integrated Masters Programme in  Clinical Psychology',
+        '2025',
         'PFPSYGS25',
         '151',
         'Five Year Integrated Masters Programme in Clinical Psychology(with Credits)-Regular-FYIMP-2025-Clinical Psychology',
@@ -1638,6 +1711,7 @@ export default function MasterLookupDefinitionPage() {
       ],
       [
         'Five Year Integrated Masters Programme in Music',
+        '2025',
         'PFMUSGA25',
         '153',
         'Five Year Integrated Masters Programme in Music(with Credits)-Regular-FYIMP-2025-Music',
@@ -1653,7 +1727,7 @@ export default function MasterLookupDefinitionPage() {
 
     const ws = XLSX.utils.aoa_to_sheet([headers, ...sampleRows]);
     ws['!cols'] = [
-      { wch: 45 }, { wch: 15 }, { wch: 12 }, { wch: 62 }, ...Array.from({ length: MAX_PROGRAM_TERMS }, () => ({ wch: 68 })), { wch: 4 },
+      { wch: 45 }, { wch: 14 }, { wch: 15 }, { wch: 12 }, { wch: 62 }, ...Array.from({ length: MAX_PROGRAM_TERMS }, () => ({ wch: 68 })), { wch: 4 },
       { wch: 12 }, { wch: 14 }, { wch: 38 }, { wch: 65 }
     ];
 
@@ -1712,7 +1786,7 @@ export default function MasterLookupDefinitionPage() {
 
       const wsCombined = XLSX.utils.aoa_to_sheet(combinedRows);
       wsCombined['!cols'] = [
-        { wch: 45 }, { wch: 15 }, { wch: 12 }, { wch: 62 }, ...Array.from({ length: MAX_PROGRAM_TERMS }, () => ({ wch: 68 })), { wch: 4 },
+        { wch: 45 }, { wch: 14 }, { wch: 15 }, { wch: 12 }, { wch: 62 }, ...Array.from({ length: MAX_PROGRAM_TERMS }, () => ({ wch: 68 })), { wch: 4 },
         { wch: 12 }, { wch: 14 }, { wch: 38 }, { wch: 65 }
       ];
       XLSX.utils.book_append_sheet(wb, wsCombined, 'Master_Programme_College');
@@ -1780,15 +1854,16 @@ export default function MasterLookupDefinitionPage() {
         XLSX.utils.book_append_sheet(wb, ws, config.label.slice(0, 31));
       }
 
-      // Dedicated Structured Programme Terms Sheet (Year + Term + Term Name, 1 to 10 terms per programme)
+      // Dedicated Structured Programme Terms Sheet (Admission Year + Year + Term + Term Name, 1 to 10 terms per programme)
       const termDetailRows = [
-        ['Programme Name (Reference)', 'ProgramCode', 'workFlowId', 'Portal Program Name', 'Term #', 'Programme Year', 'Programme Term', 'Programme Term Name']
+        ['Programme Name (Reference)', 'Admission Year', 'ProgramCode', 'workFlowId', 'Portal Program Name', 'Term #', 'Programme Year', 'Programme Term', 'Programme Term Name']
       ];
       for (const rawP of (lookups.program || [])) {
         const p = normalizeProgramEntry(rawP);
         p.termDetails.forEach((td, tIdx) => {
           termDetailRows.push([
             p.pgmName,
+            p.admissionYear,
             p.code,
             p.workflowId,
             p.portalProgramName,
@@ -1801,7 +1876,7 @@ export default function MasterLookupDefinitionPage() {
       }
       const wsTerms = XLSX.utils.aoa_to_sheet(termDetailRows);
       wsTerms['!cols'] = [
-        { wch: 42 }, { wch: 14 }, { wch: 10 }, { wch: 58 }, { wch: 8 }, { wch: 12 }, { wch: 14 }, { wch: 74 }
+        { wch: 42 }, { wch: 14 }, { wch: 14 }, { wch: 10 }, { wch: 58 }, { wch: 8 }, { wch: 12 }, { wch: 14 }, { wch: 74 }
       ];
       XLSX.utils.book_append_sheet(wb, wsTerms, 'Programme_Terms');
 
@@ -1827,51 +1902,68 @@ export default function MasterLookupDefinitionPage() {
     const isExpanded = expandedProgKey === expandKey;
 
     const renderTermBadges = (td) => (
-      <>
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', marginRight: '6px' }}>
         {td.year && (
           <span style={{
-            padding: '1px 5px',
+            padding: '1px 6px',
             borderRadius: '4px',
             background: 'rgba(79, 70, 229, 0.1)',
             color: '#4f46e5',
             fontWeight: 700,
-            fontSize: '10px',
-            marginRight: '4px'
+            fontSize: '10px'
           }}>
             {td.year}
           </span>
         )}
+        {td.year && td.term && <span style={{ color: 'var(--muted)' }}> · </span>}
         {td.term && (
           <span style={{
-            padding: '1px 5px',
+            padding: '1px 6px',
             borderRadius: '4px',
             background: 'rgba(5, 150, 105, 0.12)',
             color: '#047857',
             fontWeight: 700,
-            fontSize: '10px',
-            marginRight: '5px'
+            fontSize: '10px'
           }}>
             {td.term}
           </span>
         )}
-      </>
+        {(td.year || td.term) && <span style={{ color: 'var(--muted)' }}> · </span>}
+      </span>
     );
 
     return (
       <div>
         {showAdmissionName && (
-          <div style={{ fontWeight: 700, color: 'var(--ink)' }}>{norm.pgmName}</div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+            {norm.admissionYear && (
+              <span style={{
+                padding: '1px 6px',
+                borderRadius: '4px',
+                background: 'rgba(217, 119, 6, 0.12)',
+                color: '#b45309',
+                border: '1px solid rgba(217, 119, 6, 0.3)',
+                fontWeight: 700,
+                fontSize: '10px',
+                fontFamily: 'monospace'
+              }}>
+                Adm {norm.admissionYear}
+              </span>
+            )}
+            <span style={{ fontWeight: 700, color: 'var(--ink)' }}>{norm.pgmName}</span>
+          </div>
         )}
         {norm.portalProgramName && (
-          <div style={{ fontSize: '10.5px', color: '#047857', fontWeight: 600, marginTop: showAdmissionName ? '3px' : 0 }}>
+          <div style={{ fontSize: '10.5px', color: '#047857', fontWeight: 600, marginTop: showAdmissionName ? '4px' : 0 }}>
             Our Portal: <span style={{ fontWeight: 500 }}>{norm.portalProgramName}</span>
           </div>
         )}
         {termDetails.length > 0 && (
-          <div style={{ fontSize: '10.5px', color: 'var(--muted)', fontWeight: 400, marginTop: '4px' }}>
+          <div style={{ fontSize: '10.5px', color: 'var(--muted)', fontWeight: 400, marginTop: '4px', lineHeight: 1.55 }}>
             <div>
               {renderTermBadges(termDetails[0])}
-              <span style={{ fontWeight: 600, color: 'var(--ink)' }}>Term Name:</span> {termDetails[0].name}
+              <span style={{ fontWeight: 600, color: 'var(--ink)' }}>Term Name: </span>
+              <span>{termDetails[0].name}</span>
               {termDetails.length > 1 && (
                 <button
                   type="button"
@@ -1896,7 +1988,7 @@ export default function MasterLookupDefinitionPage() {
               <div style={{ marginTop: '5px', paddingLeft: '8px', borderLeft: '2px solid rgba(5, 150, 105, 0.3)', display: 'flex', flexDirection: 'column', gap: '4px' }}>
                 {termDetails.slice(1).map((td, tIdx) => (
                   <div key={tIdx} style={{ fontSize: '10.5px', color: 'var(--muted)' }}>
-                    <span style={{ fontWeight: 600, color: 'var(--ink)', marginRight: '4px' }}>#{tIdx + 2}</span>
+                    <span style={{ fontWeight: 600, color: 'var(--ink)', marginRight: '5px' }}>#{tIdx + 2} </span>
                     {renderTermBadges(td)}
                     <span>{td.name}</span>
                   </div>
@@ -2660,16 +2752,16 @@ export default function MasterLookupDefinitionPage() {
                 </button>
               </div>
 
-              {/* Search */}
-              <div style={{ padding: '8px 12px', borderBottom: '1px solid var(--line)', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <div style={{ position: 'relative', flex: 1 }}>
+              {/* Search & Admission Year Filter */}
+              <div style={{ padding: '8px 12px', borderBottom: '1px solid var(--line)', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <div style={{ position: 'relative', flex: 1, minWidth: '180px' }}>
                   <Search size={13} style={{ position: 'absolute', left: '8px', top: '50%', transform: 'translateY(-50%)', color: 'var(--muted)' }} />
                   <input
                     type="text"
                     value={progSearch}
                     onChange={(e) => { setProgSearch(e.target.value); setProgPage(0); }}
-                    placeholder="Search programmes by name, code (PF...), or workflow ID..."
-                    style={{ width: '100%', padding: '6px 8px 6px 26px', fontSize: '12px', border: '1px solid var(--line)', borderRadius: '4px', background: 'var(--bg)', color: 'var(--ink)' }}
+                    placeholder="Search programmes by name, year, code (PF...), or workflow ID..."
+                    style={{ width: '100%', padding: '6px 8px 6px 26px', fontSize: '12px', border: '1px solid var(--line)', borderRadius: '4px', background: 'var(--bg)', color: 'var(--ink)', boxSizing: 'border-box' }}
                   />
                   {progSearch && (
                     <button onClick={() => setProgSearch('')} style={{ position: 'absolute', right: '6px', top: '50%', transform: 'translateY(-50%)', background: 'transparent', border: 'none', cursor: 'pointer' }}>
@@ -2677,6 +2769,17 @@ export default function MasterLookupDefinitionPage() {
                     </button>
                   )}
                 </div>
+                <select
+                  value={progYearFilter}
+                  onChange={(e) => { setProgYearFilter(e.target.value); setProgPage(0); }}
+                  title="Filter by Admission Year"
+                  style={{ padding: '6px 8px', fontSize: '11.5px', fontWeight: 600, border: '1px solid var(--line)', borderRadius: '4px', background: 'var(--bg)', color: 'var(--ink)' }}
+                >
+                  <option value="all">All Adm. Years</option>
+                  {admissionYearsList.map(y => (
+                    <option key={y} value={y}>Adm {y}</option>
+                  ))}
+                </select>
                 <span style={{ fontSize: '11px', color: 'var(--muted)' }}>{dualProgList.length} items</span>
               </div>
 
@@ -2748,7 +2851,24 @@ export default function MasterLookupDefinitionPage() {
                             </button>
                           </td>
                           <td style={{ padding: '8px 10px', textAlign: 'right' }}>
-                            <div style={{ display: 'flex', gap: '4px', justifyContent: 'flex-end' }}>
+                            <div style={{ display: 'flex', gap: '4px', justifyContent: 'flex-end', alignItems: 'center' }}>
+                              <button
+                                onClick={() => handleOpenCloneYearProgram(item)}
+                                title="Add another Admission Year for this programme"
+                                style={{
+                                  padding: '2px 5px',
+                                  fontSize: '10px',
+                                  fontWeight: 700,
+                                  background: 'rgba(217, 119, 6, 0.1)',
+                                  color: '#b45309',
+                                  border: '1px solid rgba(217, 119, 6, 0.3)',
+                                  borderRadius: '4px',
+                                  cursor: 'pointer',
+                                  whiteSpace: 'nowrap'
+                                }}
+                              >
+                                +Yr
+                              </button>
                               <button onClick={() => handleStartEdit(item, 'program')} title="Edit programme & terms" style={{ padding: '4px', background: 'transparent', border: 'none', color: 'var(--muted)', cursor: 'pointer' }}><Edit2 size={12} /></button>
                               <button onClick={() => handleDelete(item, 'program')} title="Delete programme" style={{ padding: '4px', background: 'transparent', border: 'none', color: '#dc2626', cursor: 'pointer' }}><Trash2 size={12} /></button>
                             </div>
@@ -3970,6 +4090,18 @@ export default function MasterLookupDefinitionPage() {
                     {chip.label}
                   </button>
                 ))}
+                {activeTab === 'program' && admissionYearsList.length > 0 && (
+                  <select
+                    value={progYearFilter}
+                    onChange={(e) => { setProgYearFilter(e.target.value); setPage(0); }}
+                    style={{ marginLeft: 'auto', padding: '3px 8px', borderRadius: '12px', fontSize: '11px', fontWeight: 600, border: '1px solid var(--line)', background: 'var(--panel)', color: 'var(--ink)' }}
+                  >
+                    <option value="all">All Admission Years</option>
+                    {admissionYearsList.map(y => (
+                      <option key={y} value={y}>Admission {y}</option>
+                    ))}
+                  </select>
+                )}
                 {activeTab === 'college' && [
                   { id: 'all', label: 'All Colleges' },
                   { id: 'dept', label: 'University Departments' },
@@ -3992,6 +4124,18 @@ export default function MasterLookupDefinitionPage() {
                     {chip.label}
                   </button>
                 ))}
+                {activeTab === 'program' && admissionYearsList.length > 0 && (
+                  <select
+                    value={progYearFilter}
+                    onChange={(e) => { setProgYearFilter(e.target.value); setPage(0); }}
+                    style={{ marginLeft: 'auto', padding: '3px 8px', borderRadius: '12px', fontSize: '11px', fontWeight: 600, border: '1px solid var(--line)', background: 'var(--panel)', color: 'var(--ink)' }}
+                  >
+                    <option value="all">All Admission Years</option>
+                    {admissionYearsList.map(y => (
+                      <option key={y} value={y}>Admission {y}</option>
+                    ))}
+                  </select>
+                )}
               </div>
             )}
 
@@ -4078,6 +4222,9 @@ export default function MasterLookupDefinitionPage() {
                         <th onClick={() => handleSort('pgmName')} style={{ padding: '8px 10px', cursor: 'pointer' }}>
                           Admission Portal Name {sortConfig.column === 'pgmName' ? (sortConfig.direction === 'asc' ? '↑' : '↓') : '↕'}
                         </th>
+                        <th onClick={() => handleSort('admissionYear')} style={{ padding: '8px 10px', width: '95px', cursor: 'pointer' }}>
+                          Adm. Year {sortConfig.column === 'admissionYear' ? (sortConfig.direction === 'asc' ? '↑' : '↓') : '↕'}
+                        </th>
                         <th onClick={() => handleSort('code')} style={{ padding: '8px 10px', width: '130px', cursor: 'pointer' }}>
                           ProgramCode {sortConfig.column === 'code' ? (sortConfig.direction === 'asc' ? '↑' : '↓') : '↕'}
                         </th>
@@ -4147,6 +4294,19 @@ export default function MasterLookupDefinitionPage() {
                             <td style={{ padding: '8px 10px', fontWeight: 600 }}>
                               {item.pgmName}
                             </td>
+                            <td style={{ padding: '8px 10px', fontFamily: 'monospace' }}>
+                              <span style={{
+                                padding: '2px 6px',
+                                borderRadius: '4px',
+                                background: 'rgba(217, 119, 6, 0.12)',
+                                color: '#b45309',
+                                border: '1px solid rgba(217, 119, 6, 0.3)',
+                                fontSize: '11px',
+                                fontWeight: 700
+                              }}>
+                                {normalizeProgramEntry(item).admissionYear || '-'}
+                              </span>
+                            </td>
                             <td style={{ padding: '8px 10px' }}>
                               <button onClick={() => handleCopy(item.code, `tab_c_${idx}`)} style={{ padding: '2px 6px', borderRadius: '4px', background: 'rgba(5, 150, 105, 0.1)', color: '#059669', border: '1px solid rgba(5, 150, 105, 0.25)', fontFamily: 'monospace', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}>
                                 {copiedKey === `tab_c_${idx}` ? 'Copied!' : item.code}
@@ -4204,6 +4364,24 @@ export default function MasterLookupDefinitionPage() {
                               </>
                             ) : (
                               <>
+                                {activeTab === 'program' && (
+                                  <button
+                                    onClick={() => handleOpenCloneYearProgram(item)}
+                                    title="Add another Admission Year for this programme"
+                                    style={{
+                                      padding: '2px 5px',
+                                      fontSize: '10px',
+                                      fontWeight: 700,
+                                      background: 'rgba(217, 119, 6, 0.1)',
+                                      color: '#b45309',
+                                      border: '1px solid rgba(217, 119, 6, 0.3)',
+                                      borderRadius: '4px',
+                                      cursor: 'pointer'
+                                    }}
+                                  >
+                                    +Yr
+                                  </button>
+                                )}
                                 <button onClick={() => handleStartEdit(item, activeTab)} style={{ padding: '4px', background: 'transparent', border: 'none', color: 'var(--muted)', cursor: 'pointer' }}><Edit2 size={12} /></button>
                                 <button onClick={() => handleDelete(item, activeTab)} style={{ padding: '4px', background: 'transparent', border: 'none', color: '#dc2626', cursor: 'pointer' }}><Trash2 size={12} /></button>
                               </>
@@ -4757,7 +4935,20 @@ export default function MasterLookupDefinitionPage() {
                 />
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: 'var(--muted)', marginBottom: '4px' }}>
+                    Admission Year *
+                  </label>
+                  <input
+                    type="text"
+                    value={progForm.admissionYear}
+                    onChange={(e) => setProgForm({ ...progForm, admissionYear: e.target.value })}
+                    placeholder="e.g. 2024, 2025"
+                    required
+                    style={{ width: '100%', padding: '7px 10px', borderRadius: '6px', border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--ink)', fontSize: '12.5px', fontFamily: 'monospace', boxSizing: 'border-box' }}
+                  />
+                </div>
                 <div>
                   <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: 'var(--muted)', marginBottom: '4px' }}>
                     ProgramCode *
@@ -4788,7 +4979,7 @@ export default function MasterLookupDefinitionPage() {
 
               <div>
                 <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: 'var(--muted)', marginBottom: '4px' }}>
-                  Programme Name in Our Portal *
+                  Programme Name in Our Portal * <span style={{ fontWeight: 400, fontSize: '10.5px' }}>(can vary per Admission Year)</span>
                 </label>
                 <input
                   type="text"
