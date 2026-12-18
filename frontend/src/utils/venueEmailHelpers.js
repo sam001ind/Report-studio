@@ -21,6 +21,44 @@ export const normalizeCollegeEmailRecord = (item = {}) => ({
   email: String(item.email ?? '').trim().toLowerCase()
 });
 
+export const findDuplicateCollegeEmail = (candidate = {}, list = [], ignoreIdx = -1) => {
+  const c = normalizeCollegeEmailRecord(candidate);
+  const cName = c.name.replace(/\s+/g, ' ').trim().toLowerCase();
+  for (let i = 0; i < (list || []).length; i++) {
+    if (i === ignoreIdx) continue;
+    const e = normalizeCollegeEmailRecord(list[i]);
+    if (c.code && e.code && c.code === e.code) {
+      return { record: e, index: i, reason: `College Code "${c.code}"` };
+    }
+    const eName = e.name.replace(/\s+/g, ' ').trim().toLowerCase();
+    if (cName && eName && cName === eName) {
+      return { record: e, index: i, reason: `College Name "${c.name}"` };
+    }
+  }
+  return null;
+};
+
+export const dedupeCollegeEmails = (records = []) => {
+  const unique = [];
+  const seenCodes = new Set();
+  const seenNames = new Set();
+  let removedCount = 0;
+
+  for (const raw of records || []) {
+    const clean = normalizeCollegeEmailRecord(raw);
+    if (!clean.email) continue;
+    const nameKey = clean.name.replace(/\s+/g, ' ').trim().toLowerCase();
+    if ((clean.code && seenCodes.has(clean.code)) || (nameKey && seenNames.has(nameKey))) {
+      removedCount++;
+      continue;
+    }
+    if (clean.code) seenCodes.add(clean.code);
+    if (nameKey) seenNames.add(nameKey);
+    unique.push(clean);
+  }
+  return { records: unique, removedCount };
+};
+
 export const collegeEmailsToLookupMap = (list = []) => {
   const mapObj = {};
   (list || []).forEach((item) => {
@@ -63,7 +101,7 @@ export const loadEncryptedCollegeEmails = async () => {
 export const saveCollegeEmailsToStorage = async (records = []) => {
   if (typeof window === 'undefined' || !isSessionVaultUnlocked()) return false;
   try {
-    const normalized = (records || []).map(normalizeCollegeEmailRecord).filter((r) => r.email);
+    const normalized = dedupeCollegeEmails(records).records;
     await setEncryptedStorageItem(COLLEGE_EMAILS_STORAGE_KEY, normalized);
     await setEncryptedStorageItem(COLLEGE_EMAIL_MAP_STORAGE_KEY, collegeEmailsToLookupMap(normalized));
     return true;
@@ -129,7 +167,7 @@ export const syncCollegeEmailsToSupabase = async (supabaseClient, records = [], 
       return { ok: false, source: 'unauthenticated', error: 'Active login required to sync College Emails' };
     }
 
-    const normalized = (records || []).map(normalizeCollegeEmailRecord).filter((r) => r.email);
+    const normalized = dedupeCollegeEmails(records).records;
 
     const { data: rpcCount, error: rpcErr } = await supabaseClient.rpc('replace_master_college_emails', {
       p_rows: normalized

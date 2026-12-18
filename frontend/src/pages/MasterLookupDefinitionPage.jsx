@@ -50,14 +50,18 @@ import {
   saveUserDetailsToStorage,
   parseUserDetailsFromAoA,
   fetchUserDetailsFromSupabase,
-  syncUserDetailsToSupabase
+  syncUserDetailsToSupabase,
+  dedupeUserDetails,
+  findDuplicateUserDetail
 } from '../data/userDetailsData';
 import { supabase } from '../supabaseClient';
 import { useAuth } from '../context/AuthContext';
 import {
   fetchCollegeEmailsFromSupabase,
   saveCollegeEmailsToStorage,
-  syncCollegeEmailsToSupabase
+  syncCollegeEmailsToSupabase,
+  dedupeCollegeEmails,
+  findDuplicateCollegeEmail
 } from '../utils/venueEmailHelpers';
 import { resolveCollegeEmail } from '../utils/confisectionHelpers';
 
@@ -811,15 +815,20 @@ export default function MasterLookupDefinitionPage() {
       return;
     }
 
+    const dup = findDuplicateCollegeEmail(
+      { code, name, email },
+      emailDirectory,
+      showEmailModal === 'edit' && editingEmailIdx !== null ? editingEmailIdx : -1
+    );
+    if (dup) {
+      setStatusAlert({
+        type: 'warning',
+        message: `Duplicate blocked: ${dup.reason} already exists in the College Email Directory.`
+      });
+      return;
+    }
+
     if (showEmailModal === 'add') {
-      const exists = emailDirectory.some(item => (item.code || '').toUpperCase() === code);
-      if (exists) {
-        setStatusAlert({
-          type: 'warning',
-          message: `College with code "${code}" already exists in the email directory.`
-        });
-        return;
-      }
       const updated = [{ code, name, email }, ...emailDirectory];
       saveCollegeEmailDirectory(updated);
       setStatusAlert({
@@ -1007,6 +1016,19 @@ export default function MasterLookupDefinitionPage() {
       return;
     }
 
+    const dup = findDuplicateUserDetail(
+      record,
+      userDetails,
+      showUserModal === 'edit' && editingUserIdx !== null ? editingUserIdx : -1
+    );
+    if (dup) {
+      setStatusAlert({
+        type: 'warning',
+        message: `Duplicate blocked: a record for ${dup.reason} already exists in User Details.`
+      });
+      return;
+    }
+
     if (showUserModal === 'add') {
       saveUserDetailsDirectory([record, ...userDetails]);
       setStatusAlert({ type: 'success', message: `Added user "${record.name || record.email}" to User Details.` });
@@ -1017,6 +1039,23 @@ export default function MasterLookupDefinitionPage() {
       setStatusAlert({ type: 'success', message: `Updated user record for "${record.name || record.email}".` });
     }
     setShowUserModal(false);
+  };
+
+  const handleDeduplicateUserDetails = () => {
+    const { records: unique, removedCount } = dedupeUserDetails(userDetails);
+    if (removedCount === 0) {
+      setStatusAlert({
+        type: 'info',
+        message: `Checked ${userDetails.length} records: zero duplicates found (all unique).`
+      });
+      return;
+    }
+    saveUserDetailsDirectory(unique);
+    setUserPage(0);
+    setStatusAlert({
+      type: 'success',
+      message: `Removed ${removedCount} duplicate entries. ${unique.length} unique User Details records saved & synced.`
+    });
   };
 
   const handleDeleteUser = (idx) => {
@@ -1187,6 +1226,11 @@ export default function MasterLookupDefinitionPage() {
         setStatusAlert({ type: 'warning', message: 'All 4 fields are required.' });
         return;
       }
+      const dupProg = list.some((item, i) => i !== editingIdx && (item.pgmName || '').trim().toLowerCase() === pgmName.toLowerCase());
+      if (dupProg) {
+        setStatusAlert({ type: 'warning', message: `Duplicate blocked: Programme reference "${pgmName}" already exists.` });
+        return;
+      }
       updatedTabList[editingIdx] = { pgmName, code, workflowId, name };
     } else if (targetTab === 'college') {
       const id = editClgId.trim();
@@ -1197,12 +1241,24 @@ export default function MasterLookupDefinitionPage() {
         setStatusAlert({ type: 'warning', message: 'CollegeId and College Name are required.' });
         return;
       }
+      const dupClg = list.some(
+        (item, i) => i !== editingIdx && ((item.id || '').trim() === id || (item.name || '').trim().toLowerCase() === name.toLowerCase())
+      );
+      if (dupClg) {
+        setStatusAlert({ type: 'warning', message: `Duplicate blocked: College ID ${id} or Name "${name}" already exists.` });
+        return;
+      }
       updatedTabList[editingIdx] = { id, code, name, clgRef };
     } else {
       const name = editName.trim();
       const id = editId.trim();
       if (!name || !id) {
         setStatusAlert({ type: 'warning', message: 'Name and ID are required.' });
+        return;
+      }
+      const dupItem = list.some((item, i) => i !== editingIdx && (item.name || '').trim().toLowerCase() === name.toLowerCase());
+      if (dupItem) {
+        setStatusAlert({ type: 'warning', message: `Duplicate blocked: "${name}" already exists in ${targetTab.toUpperCase()}.` });
         return;
       }
       updatedTabList[editingIdx] = { name, id };
@@ -1294,22 +1350,14 @@ export default function MasterLookupDefinitionPage() {
             for (let i = 0; i < parsedUsers.length; i++) importedUserRows.push(parsedUsers[i]);
           }
         }
+        let userSkippedCount = 0;
         if (importedUserRows.length > 0) {
-          const existingKeys = new Set(
-            userDetails.map(u => `${(u.email || '').toLowerCase()}_${(u.facultyIndex || '').toLowerCase()}_${(u.name || '').toLowerCase()}_${(u.collegeCode || '').toLowerCase()}`)
-          );
-          const toAdd = [];
-          for (let i = 0; i < importedUserRows.length; i++) {
-            const u = importedUserRows[i];
-            const k = `${(u.email || '').toLowerCase()}_${(u.facultyIndex || '').toLowerCase()}_${(u.name || '').toLowerCase()}_${(u.collegeCode || '').toLowerCase()}`;
-            if (!existingKeys.has(k)) {
-              existingKeys.add(k);
-              toAdd.push(u);
-            }
-          }
-          if (toAdd.length > 0) {
-            saveUserDetailsDirectory([...toAdd, ...userDetails]);
-            userImportCount = toAdd.length;
+          const prevUnique = dedupeUserDetails(userDetails).records;
+          const combined = dedupeUserDetails([...prevUnique, ...importedUserRows]);
+          userImportCount = Math.max(0, combined.records.length - prevUnique.length);
+          userSkippedCount = Math.max(0, importedUserRows.length - userImportCount);
+          if (combined.records.length !== userDetails.length || userImportCount > 0) {
+            saveUserDetailsDirectory(combined.records);
           }
         }
 
@@ -1359,7 +1407,7 @@ export default function MasterLookupDefinitionPage() {
         }
 
         if (emailImportCount > 0) {
-          saveCollegeEmailDirectory(newEmails);
+          saveCollegeEmailDirectory(dedupeCollegeEmails(newEmails).records);
         }
 
         if (total === 0 && emailImportCount === 0 && importedUserRows.length === 0) {
@@ -1380,10 +1428,18 @@ export default function MasterLookupDefinitionPage() {
           merged.program = [...toAdd, ...(merged.program || [])];
         }
 
-        // Merge Colleges
+        // Merge Colleges (check both ID and Name to prevent duplicate colleges)
         if (imported.college && imported.college.length > 0) {
-          const existingColls = new Set((merged.college || []).map(x => (x.name + '_' + x.id).toLowerCase()));
-          const toAdd = imported.college.filter(x => !existingColls.has((x.name + '_' + x.id).toLowerCase()));
+          const existingIds = new Set((merged.college || []).map(x => String(x.id || '').trim()));
+          const existingNames = new Set((merged.college || []).map(x => String(x.name || '').trim().toLowerCase()));
+          const toAdd = imported.college.filter((x) => {
+            const cid = String(x.id || '').trim();
+            const cname = String(x.name || '').trim().toLowerCase();
+            if ((cid && existingIds.has(cid)) || (cname && existingNames.has(cname))) return false;
+            if (cid) existingIds.add(cid);
+            if (cname) existingNames.add(cname);
+            return true;
+          });
           merged.college = [...toAdd, ...(merged.college || [])];
         }
 
@@ -1407,7 +1463,9 @@ export default function MasterLookupDefinitionPage() {
           .join(', ');
 
         const emailText = emailImportCount > 0 ? ` + ${emailImportCount} College Emails` : '';
-        const userText = importedUserRows.length > 0 ? ` + ${userImportCount} new User Details (${importedUserRows.length} parsed)` : '';
+        const userText = importedUserRows.length > 0
+          ? ` + ${userImportCount} new unique User Details (${userSkippedCount} duplicate rows skipped)`
+          : '';
 
         setStatusAlert({
           type: 'success',
@@ -3250,6 +3308,26 @@ export default function MasterLookupDefinitionPage() {
                   }}
                 >
                   <Download size={13} /> Export User Details (.xlsx)
+                </button>
+
+                <button
+                  onClick={handleDeduplicateUserDetails}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    padding: '6px 12px',
+                    borderRadius: '6px',
+                    background: 'var(--bg)',
+                    color: '#d97706',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    border: '1px solid rgba(217, 119, 6, 0.35)',
+                    cursor: 'pointer'
+                  }}
+                  title="Detect and remove duplicate records, keeping Faculty Index populated rows"
+                >
+                  <Zap size={13} /> Remove Duplicates
                 </button>
 
                 <button
