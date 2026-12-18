@@ -19,21 +19,19 @@ import {
   ShieldCheck,
   TrendingUp
 } from 'lucide-react';
+import { DEFAULT_CATEGORY_LIST, hexToTintRgba } from '../utils/categoryConfig.js';
 
 export const CATEGORIES = [
   { id: 'all', label: 'All Modules' },
-  { id: 'exams', label: 'Exams & Results' },
-  { id: 'admissions', label: 'Admissions & Masters' },
-  { id: 'finance', label: 'Finance & Data Ops' },
-  { id: 'utilities', label: 'Document & Link Utilities' }
+  ...DEFAULT_CATEGORY_LIST.map(({ id, label }) => ({ id, label }))
 ];
 
-export const CATEGORY_META = {
-  exams: { label: 'Exams & Results', accent: '#6366f1', tint: 'rgba(99, 102, 241, 0.12)' },
-  admissions: { label: 'Admissions & Masters', accent: '#0284c7', tint: 'rgba(2, 132, 199, 0.12)' },
-  finance: { label: 'Finance & Data Ops', accent: '#059669', tint: 'rgba(5, 150, 105, 0.12)' },
-  utilities: { label: 'Utilities & Docs', accent: '#d97706', tint: 'rgba(217, 119, 6, 0.12)' }
-};
+export const CATEGORY_META = Object.fromEntries(
+  DEFAULT_CATEGORY_LIST.map(({ id, label, accent }) => [
+    id,
+    { label, accent, tint: hexToTintRgba(accent, 0.12) }
+  ])
+);
 
 export const TOOL_CATALOG = [
   {

@@ -83,6 +83,17 @@ import {
   EXCEL_IMPORT_TEMPLATES
 } from '../src/utils/excelTemplateBuilder.js';
 import {
+  createDefaultCategoryConfig,
+  sanitizeCategoryConfig,
+  resolveCatalogWithConfig,
+  addCategoryToConfig,
+  updateCategoryInConfig,
+  reorderCategoryInConfig,
+  removeCategoryFromConfig,
+  setToolCategoryInConfig,
+  bulkSetToolsCategoryInConfig
+} from '../src/utils/categoryConfig.js';
+import {
   buildSchedulerExportData,
   checkGroupDayFeasibility,
   consolidateSchedulerRows,
@@ -4536,6 +4547,89 @@ test('Every Excel import template includes Instructions_Guide explanations and a
   assert.equal(parsedMaster.imported.category.length, 3);
   assert.equal(parsedMaster.imported.caste.length, 3);
   assert.ok(parsedMaster.imported.program.some(p => p.pgmName === 'FYUGP BA Functional English' && p.admissionYear === '2024'));
+});
+
+console.log('\n[Test Suite 32: Dynamic Tool Category Management]');
+
+test('Add, rename, reorder, reassign tools, remove category with fallback, and sanitize invalid config', () => {
+  const sampleTools = [
+    { key: 'revaluation', category: 'exams', title: 'Revaluation' },
+    { key: 'scheduler', category: 'exams', title: 'Timetable Scheduler' },
+    { key: 'admission-import', category: 'admissions', title: 'Admission Import' },
+    { key: 'merger', category: 'finance', title: 'Excel Sheet Merger' },
+    { key: 'pdf-tools', category: 'utilities', title: 'PDF Tool Studio' }
+  ];
+
+  let cfg = createDefaultCategoryConfig();
+  assert.equal(cfg.categories.length, 4);
+
+  // 1. Add custom category & block duplicates/empty
+  const emptyRes = addCategoryToConfig(cfg, { label: '   ', accent: '#7c3aed' }, sampleTools);
+  assert.equal(emptyRes.ok, false);
+
+  const addRes = addCategoryToConfig(cfg, { label: 'Confidential & QP', accent: '#e11d48' }, sampleTools);
+  assert.equal(addRes.ok, true);
+  assert.equal(addRes.addedCategory.id, 'confidential-qp');
+  cfg = addRes.config;
+  assert.equal(cfg.categories.length, 5);
+
+  const dupRes = addCategoryToConfig(cfg, { label: 'confidential & qp', accent: '#000000' }, sampleTools);
+  assert.equal(dupRes.ok, false);
+
+  // 2. Rename & recolor category cleanly without changing slug ID
+  const updRes = updateCategoryInConfig(cfg, 'confidential-qp', { label: 'Confidential Dispatch', accent: '#be123c' }, sampleTools);
+  assert.equal(updRes.ok, true);
+  cfg = updRes.config;
+  assert.equal(cfg.categories.find(c => c.id === 'confidential-qp')?.label, 'Confidential Dispatch');
+
+  // 3. Reorder category upward
+  const ordRes = reorderCategoryInConfig(cfg, 'confidential-qp', 'up', sampleTools);
+  assert.equal(ordRes.ok, true);
+  cfg = ordRes.config;
+  assert.equal(cfg.categories[3].id, 'confidential-qp');
+
+  // 4. Reassign single tool & bulk tools, plus return to default drops redundant override
+  const moveSingle = setToolCategoryInConfig(cfg, 'revaluation', 'confidential-qp', sampleTools);
+  assert.equal(moveSingle.ok, true);
+  cfg = moveSingle.config;
+  assert.equal(cfg.toolCategoryOverrides.revaluation, 'confidential-qp');
+
+  const moveBulk = bulkSetToolsCategoryInConfig(cfg, ['scheduler', 'merger'], 'confidential-qp', sampleTools);
+  assert.equal(moveBulk.ok, true);
+  cfg = moveBulk.config;
+
+  let resolved = resolveCatalogWithConfig(sampleTools, cfg);
+  assert.equal(resolved.tools.find(t => t.key === 'revaluation')?.category, 'confidential-qp');
+  assert.equal(resolved.tools.find(t => t.key === 'scheduler')?.category, 'confidential-qp');
+  assert.equal(resolved.tools.find(t => t.key === 'merger')?.category, 'confidential-qp');
+
+  const resetMerger = setToolCategoryInConfig(cfg, 'merger', 'finance', sampleTools);
+  cfg = resetMerger.config;
+  assert.equal(cfg.toolCategoryOverrides.merger, undefined);
+
+  // 5. Remove custom category & reassign its tools automatically
+  const remRes = removeCategoryFromConfig(cfg, 'confidential-qp', 'utilities', sampleTools);
+  assert.equal(remRes.ok, true);
+  cfg = remRes.config;
+  assert.equal(cfg.categories.some(c => c.id === 'confidential-qp'), false);
+
+  resolved = resolveCatalogWithConfig(sampleTools, cfg);
+  assert.equal(resolved.tools.find(t => t.key === 'revaluation')?.category, 'utilities');
+  assert.equal(resolved.tools.find(t => t.key === 'scheduler')?.category, 'utilities');
+
+  // 6. Prevent removing the last remaining category
+  let singleCatCfg = { categories: [{ id: 'exams', label: 'Exams', accent: '#6366f1' }], toolCategoryOverrides: {} };
+  const lastRem = removeCategoryFromConfig(singleCatCfg, 'exams', 'exams', sampleTools);
+  assert.equal(lastRem.ok, false);
+
+  // 7. Sanitization guards invalid overrides & colors
+  const dirty = sanitizeCategoryConfig({
+    categories: [{ id: 'all', label: 'Alpha', accent: 'not-a-color' }],
+    toolCategoryOverrides: { revaluation: 'non-existent', merger: 'alpha' }
+  }, sampleTools);
+  assert.notEqual(dirty.categories[0].id, 'all');
+  assert.equal(dirty.toolCategoryOverrides.revaluation, undefined);
+  assert.equal(dirty.toolCategoryOverrides.merger, 'alpha');
 });
 
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);

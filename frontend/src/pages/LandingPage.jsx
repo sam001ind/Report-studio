@@ -7,24 +7,26 @@ import {
   LogOut,
   Shield,
   Search,
-  Lock
+  Lock,
+  Tags
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useToolCatalog } from '../context/ToolCatalogContext';
+import CategoryManagerModal from '../components/CategoryManagerModal';
 import ThemeToggle from '../components/ThemeToggle';
 import { TOOL_GUIDES } from '../data/toolGuides';
 import {
-  CATEGORIES,
-  CATEGORY_META,
-  TOOL_CATALOG,
   isToolAllowedForUser
 } from '../data/toolCatalog';
 
 const LandingPage = () => {
   const navigate = useNavigate();
   const { user, profile, permissions, vaultReady, signOut } = useAuth();
+  const { categories, categoryMeta, tools: catalogTools } = useToolCatalog();
   const [activeGuideKey, setActiveGuideKey] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState('all');
+  const [categoryModalOpen, setCategoryModalOpen] = useState(false);
   const searchInputRef = useRef(null);
 
   const selectedGuide = activeGuideKey ? TOOL_GUIDES[activeGuideKey] : null;
@@ -43,31 +45,37 @@ const LandingPage = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  const effectiveActiveCategory =
+    activeCategory !== 'all' && !categoryMeta[activeCategory] ? 'all' : activeCategory;
+
   const visibleTools = useMemo(() => {
-    return TOOL_CATALOG.filter((tool) => isToolAllowedForUser(tool.key, profile, permissions));
-  }, [profile, permissions]);
+    return catalogTools.filter((tool) => isToolAllowedForUser(tool.key, profile, permissions));
+  }, [catalogTools, profile, permissions]);
 
   const categoryCounts = useMemo(() => {
-    const counts = { all: visibleTools.length, exams: 0, admissions: 0, finance: 0, utilities: 0 };
+    const counts = { all: visibleTools.length };
+    for (const cat of categories) {
+      if (cat.id !== 'all') counts[cat.id] = 0;
+    }
     for (const tool of visibleTools) {
       counts[tool.category] = (counts[tool.category] || 0) + 1;
     }
     return counts;
-  }, [visibleTools]);
+  }, [visibleTools, categories]);
 
   const filteredTools = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return visibleTools.filter((tool) => {
-      if (activeCategory !== 'all' && tool.category !== activeCategory) return false;
+      if (effectiveActiveCategory !== 'all' && tool.category !== effectiveActiveCategory) return false;
       if (!q) return true;
       return (
         tool.title.toLowerCase().includes(q) ||
         tool.description.toLowerCase().includes(q) ||
         tool.keywords.toLowerCase().includes(q) ||
-        (CATEGORY_META[tool.category]?.label || '').toLowerCase().includes(q)
+        (categoryMeta[tool.category]?.label || '').toLowerCase().includes(q)
       );
     });
-  }, [searchQuery, activeCategory, visibleTools]);
+  }, [searchQuery, effectiveActiveCategory, visibleTools, categoryMeta]);
 
   return (
     <div style={styles.container}>
@@ -177,8 +185,8 @@ const LandingPage = () => {
           </div>
 
           <div style={styles.categoryRow}>
-            {CATEGORIES.map((cat) => {
-              const active = activeCategory === cat.id;
+            {categories.map((cat) => {
+              const active = effectiveActiveCategory === cat.id;
               return (
                 <button
                   key={cat.id}
@@ -198,11 +206,28 @@ const LandingPage = () => {
                     background: active ? 'rgba(255,255,255,0.2)' : 'var(--panel)',
                     color: active ? '#ffffff' : 'var(--muted)'
                   }}>
-                    {categoryCounts[cat.id]}
+                    {categoryCounts[cat.id] ?? 0}
                   </span>
                 </button>
               );
             })}
+            {profile?.is_admin && (
+              <button
+                type="button"
+                onClick={() => setCategoryModalOpen(true)}
+                style={{
+                  ...styles.catChip,
+                  marginLeft: 'auto',
+                  background: 'var(--panel)',
+                  color: 'var(--accent-glow, var(--accent))',
+                  borderColor: 'var(--line)'
+                }}
+                title="Add, rename, remove categories or reassign tools"
+              >
+                <Tags size={13} />
+                <span>Manage Categories</span>
+              </button>
+            )}
           </div>
         </section>
 
@@ -230,9 +255,9 @@ const LandingPage = () => {
         ) : (
           <section style={styles.features}>
             {filteredTools.map((tool) => {
-              const cat = CATEGORY_META[tool.category];
-              const accentColor = tool.accentOverride || cat.accent;
-              const tintBg = tool.accentOverride ? `${tool.accentOverride}1a` : cat.tint;
+              const cat = categoryMeta[tool.category];
+              const accentColor = tool.accentOverride || cat?.accent || '#0d6e8a';
+              const tintBg = tool.accentOverride ? `${tool.accentOverride}1a` : (cat?.tint || 'rgba(13, 110, 138, 0.12)');
               const IconComp = tool.icon;
               const SecondIconComp = tool.secondIcon;
 
@@ -275,7 +300,7 @@ const LandingPage = () => {
                         color: accentColor,
                         letterSpacing: '0.2px'
                       }}>
-                        {cat.label}
+                        {cat?.label || 'Uncategorized'}
                       </span>
                     </div>
 
@@ -392,6 +417,13 @@ const LandingPage = () => {
             </div>
           </div>
         </div>
+      )}
+      {/* Category & Tool Assignment Manager Modal */}
+      {profile?.is_admin && (
+        <CategoryManagerModal
+          isOpen={categoryModalOpen}
+          onClose={() => setCategoryModalOpen(false)}
+        />
       )}
     </div>
   );
