@@ -227,7 +227,7 @@ const AuthPage = () => {
             <ShieldCheck size={12} /> Authorized Staff Portal
           </span>
         </div>
-        <h2 style={styles.title}>Report Studio Login</h2>
+        <h2 style={styles.title}>OpsGrid Workbench Login</h2>
         <p style={styles.subtitle}>
           Sign in with your authorized credentials to unlock encrypted directories and report modules.
         </p>
