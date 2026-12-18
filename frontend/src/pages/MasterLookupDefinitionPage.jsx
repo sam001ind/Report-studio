@@ -46,7 +46,6 @@ import {
 } from '../data/admissionLookups';
 import {
   USER_DETAILS_HEADERS,
-  loadSavedUserDetails,
   saveUserDetailsToStorage,
   parseUserDetailsFromAoA,
   fetchUserDetailsFromSupabase,
@@ -70,7 +69,7 @@ const TAB_ICONS = {
 };
 
 export default function MasterLookupDefinitionPage() {
-  const { user } = useAuth() || {};
+  const { user, vaultReady } = useAuth() || {};
   const [lookups, setLookups] = useState(() => loadSavedLookups());
   const [activeTab, setActiveTab] = useState('program');
   const [viewMode, setViewMode] = useState('split'); // 'split' (Programme + College) | 'email_directory' (Kannur College Emails) | 'tabbed' (All 9 categories)
@@ -122,13 +121,13 @@ export default function MasterLookupDefinitionPage() {
   const [emailForm, setEmailForm] = useState({ code: '', name: '', email: '' });
   const [editingEmailIdx, setEditingEmailIdx] = useState(null);
 
-  // User Details Directory (fetched on demand after login from Supabase; never bundled in public JS)
-  const [userDetails, setUserDetails] = useState(() => loadSavedUserDetails());
+  // User Details Directory (fetched on demand after login from Supabase; cached strictly with AES-256-GCM)
+  const [userDetails, setUserDetails] = useState([]);
   const [userDetailsLoading, setUserDetailsLoading] = useState(false);
 
   useEffect(() => {
     let active = true;
-    if (!user?.id) return () => { active = false; };
+    if (!user?.id || !vaultReady) return () => { active = false; };
     setUserDetailsLoading(true);
     fetchUserDetailsFromSupabase(supabase, user.id)
       .then(({ records }) => {
@@ -140,7 +139,7 @@ export default function MasterLookupDefinitionPage() {
         if (active) setUserDetailsLoading(false);
       });
     return () => { active = false; };
-  }, [user?.id]);
+  }, [user?.id, vaultReady]);
 
   const saveUserDetailsDirectory = useCallback((updatedList) => {
     setUserDetails(updatedList);

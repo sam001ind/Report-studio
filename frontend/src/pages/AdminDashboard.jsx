@@ -1,47 +1,56 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { Shield, RefreshCw, ArrowLeft } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../supabaseClient';
+import { getLocalSecurityAuditLog } from '../utils/securityGuard';
 
 const styles = {
   container: {
-    padding: '40px',
-    backgroundColor: 'var(--bg-primary)',
+    padding: '32px',
+    backgroundColor: 'var(--bg)',
     minHeight: '100vh',
-    fontFamily: 'Inter, sans-serif',
-    color: 'white'
+    fontFamily: 'var(--font-family, Inter, sans-serif)',
+    color: 'var(--ink)'
   },
   header: {
     display: 'flex',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: '30px'
+    marginBottom: '24px',
+    flexWrap: 'wrap',
+    gap: '12px'
   },
   title: {
     margin: 0,
-    fontSize: '28px',
-    fontWeight: 'bold',
-    color: 'var(--accent-color)'
-  },
-  subtitle: {
-    margin: '5px 0 0 0',
-    color: 'var(--text-secondary)'
+    fontSize: '24px',
+    fontWeight: 800,
+    color: 'var(--ink)',
+    display: 'flex',
+    alignItems: 'center',
+    gap: '10px'
   },
   card: {
-    backgroundColor: 'var(--bg-secondary)',
+    backgroundColor: 'var(--panel)',
     borderRadius: '12px',
-    border: '1px solid var(--border-color)',
-    padding: '24px',
-    boxShadow: '0 8px 30px rgba(0,0,0,0.3)'
+    border: '1px solid var(--line)',
+    padding: '20px',
+    boxShadow: '0 4px 16px rgba(0,0,0,0.06)',
+    marginBottom: '24px',
+    overflowX: 'auto'
   },
   btn: {
-    backgroundColor: 'var(--bg-secondary)',
-    color: 'white',
-    border: '1px solid var(--border)',
-    padding: '8px 16px',
-    borderRadius: '6px',
+    backgroundColor: 'var(--panel)',
+    color: 'var(--ink)',
+    border: '1px solid var(--line)',
+    padding: '8px 14px',
+    borderRadius: '8px',
     cursor: 'pointer',
-    transition: 'background 0.2s'
+    fontSize: '13px',
+    fontWeight: 600,
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '6px'
   },
   table: {
     width: '100%',
@@ -49,72 +58,83 @@ const styles = {
     textAlign: 'left'
   },
   th: {
-    padding: '12px 16px',
-    borderBottom: '1px solid var(--border-color)',
-    color: 'var(--text-secondary)',
-    fontSize: '14px',
-    textTransform: 'uppercase'
+    padding: '10px 14px',
+    borderBottom: '1px solid var(--line)',
+    color: 'var(--muted)',
+    fontSize: '12px',
+    textTransform: 'uppercase',
+    fontWeight: 700
   },
   td: {
-    padding: '16px',
-    borderBottom: '1px solid var(--border-color)',
-    fontSize: '15px'
+    padding: '12px 14px',
+    borderBottom: '1px solid var(--line)',
+    fontSize: '13.5px'
   },
   toggleBtn: (active) => ({
-    padding: '6px 12px',
+    padding: '5px 12px',
     borderRadius: '20px',
-    border: 'none',
+    border: '1px solid var(--line)',
     cursor: 'pointer',
-    fontWeight: '600',
+    fontWeight: 600,
     fontSize: '12px',
-    backgroundColor: active ? 'var(--accent-color)' : 'var(--bg-primary)',
-    color: active ? 'white' : 'var(--muted)',
-    transition: 'all 0.2s'
+    backgroundColor: active ? 'var(--accent)' : 'var(--bg)',
+    color: active ? 'white' : 'var(--muted)'
   })
 };
 
 const AdminDashboard = () => {
-  const { profile } = useAuth();
+  const { profile, loading: authLoading } = useAuth();
   const navigate = useNavigate();
   const [users, setUsers] = useState([]);
+  const [auditLogs, setAuditLogs] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  const fetchUsers = useCallback(async () => {
+  const fetchDashboardData = useCallback(async () => {
     setLoading(true);
-    // Fetch profiles and permissions
-    const { data: profiles, error: profErr } = await supabase.from('user_profiles').select('*');
-    const { data: perms, error: permErr } = await supabase.from('user_permissions').select('*');
+    try {
+      const { data: profiles, error: profErr } = await supabase.from('user_profiles').select('*');
+      const { data: perms, error: permErr } = await supabase.from('user_permissions').select('*');
 
-    if (!profErr && !permErr) {
-      // Merge them
-      const merged = (profiles || []).map(p => {
-        const userPerms = (perms || []).find(pm => pm.user_id === p.id) || {};
-        return { ...p, ...userPerms };
-      });
-      setUsers(merged);
+      if (!profErr && !permErr) {
+        const merged = (profiles || []).map((p) => {
+          const userPerms = (perms || []).find((pm) => pm.user_id === p.id) || {};
+          return { ...p, ...userPerms };
+        });
+        setUsers(merged);
+      }
+    } catch {
+      // Ignore quietly
     }
+
+    let logs = getLocalSecurityAuditLog();
+    try {
+      const { data: dbLogs, error: logErr } = await supabase
+        .from('security_audit_logs')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(40);
+      if (!logErr && Array.isArray(dbLogs) && dbLogs.length > 0) {
+        logs = dbLogs;
+      }
+    } catch {
+      // Fall back to session audit buffer
+    }
+    setAuditLogs(logs);
     setLoading(false);
   }, []);
 
   useEffect(() => {
-    // If not loaded yet, just wait.
-    if (!profile && loading) return;
-    
-    // If loaded and not admin, kick them out.
+    if (authLoading) return;
     if (!profile?.is_admin) {
-      alert("Unauthorized Access");
-      navigate('/');
+      navigate('/', { replace: true });
       return;
     }
-
-    fetchUsers();
-  }, [profile, loading, navigate, fetchUsers]);
+    fetchDashboardData();
+  }, [authLoading, profile, navigate, fetchDashboardData]);
 
   const togglePermission = async (userId, field, currentValue) => {
     const newValue = !currentValue;
-    
-    // Optimistic UI update
-    setUsers(users.map(u => u.id === userId ? { ...u, [field]: newValue } : u));
+    setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, [field]: newValue } : u)));
 
     const { error } = await supabase
       .from('user_permissions')
@@ -122,59 +142,129 @@ const AdminDashboard = () => {
       .eq('user_id', userId);
 
     if (error) {
-      alert("Failed to update permission: " + error.message);
-      // Revert on error
-      fetchUsers();
+      alert('Failed to update permission: ' + error.message);
+      fetchDashboardData();
     }
   };
 
-  if (loading || !profile?.is_admin) return <div style={styles.container}>Loading Dashboard...</div>;
+  if (authLoading || loading || !profile?.is_admin) {
+    return <div style={styles.container}>Loading Admin Security Console...</div>;
+  }
 
   return (
     <div style={styles.container}>
       <div style={styles.header}>
-        <h1 style={styles.title}>Admin Access Dashboard</h1>
-        <button style={styles.btn} onClick={() => navigate('/')}>Back to Portal</button>
+        <h1 style={styles.title}>
+          <Shield size={22} color="var(--accent)" /> Admin Access &amp; Security Dashboard
+        </h1>
+        <div style={{ display: 'flex', gap: '8px' }}>
+          <button type="button" style={styles.btn} onClick={fetchDashboardData}>
+            <RefreshCw size={14} /> Refresh
+          </button>
+          <button type="button" style={styles.btn} onClick={() => navigate('/')}>
+            <ArrowLeft size={14} /> Back to Portal
+          </button>
+        </div>
       </div>
 
-      <table style={styles.table}>
-        <thead>
-          <tr>
-            <th style={styles.th}>User Email</th>
-            <th style={styles.th}>Role</th>
-            <th style={styles.th}>Report Studio Access</th>
-            <th style={styles.th}>Timetable Access</th>
-          </tr>
-        </thead>
-        <tbody>
-          {users.map(u => (
-            <tr key={u.id}>
-              <td style={styles.td}>{u.email}</td>
-              <td style={styles.td}>
-                {u.is_admin ? <span style={{color: '#ffc078'}}>Admin</span> : <span style={{color: 'var(--muted)'}}>User</span>}
-              </td>
-              <td style={styles.td}>
-                <button 
-                  style={styles.toggleBtn(u.can_access_studio)}
-                  onClick={() => togglePermission(u.id, 'can_access_studio', u.can_access_studio)}
-                  disabled={u.is_admin} // Optional: Prevent toggling access for admins
-                >
-                  {u.can_access_studio ? 'Granted' : 'Revoked'}
-                </button>
-              </td>
-              <td style={styles.td}>
-                <button 
-                  style={styles.toggleBtn(u.can_access_scheduler)}
-                  onClick={() => togglePermission(u.id, 'can_access_scheduler', u.can_access_scheduler)}
-                  disabled={u.is_admin}
-                >
-                  {u.can_access_scheduler ? 'Granted' : 'Revoked'}
-                </button>
-              </td>
+      <div style={styles.card}>
+        <h2 style={{ margin: '0 0 12px 0', fontSize: '16px', fontWeight: 700 }}>
+          Authorized Staff Permissions
+        </h2>
+        <table style={styles.table}>
+          <thead>
+            <tr>
+              <th style={styles.th}>User Email</th>
+              <th style={styles.th}>Role</th>
+              <th style={styles.th}>Report Studio Access</th>
+              <th style={styles.th}>Timetable Access</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {users.map((u) => (
+              <tr key={u.id}>
+                <td style={styles.td}>{u.email}</td>
+                <td style={styles.td}>
+                  {u.is_admin ? (
+                    <span style={{ color: 'var(--accent)', fontWeight: 700 }}>Admin</span>
+                  ) : (
+                    <span style={{ color: 'var(--muted)' }}>User</span>
+                  )}
+                </td>
+                <td style={styles.td}>
+                  <button
+                    type="button"
+                    style={styles.toggleBtn(u.can_access_studio)}
+                    onClick={() => togglePermission(u.id, 'can_access_studio', u.can_access_studio)}
+                    disabled={u.is_admin}
+                  >
+                    {u.can_access_studio ? 'Granted' : 'Revoked'}
+                  </button>
+                </td>
+                <td style={styles.td}>
+                  <button
+                    type="button"
+                    style={styles.toggleBtn(u.can_access_scheduler)}
+                    onClick={() => togglePermission(u.id, 'can_access_scheduler', u.can_access_scheduler)}
+                    disabled={u.is_admin}
+                  >
+                    {u.can_access_scheduler ? 'Granted' : 'Revoked'}
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <div style={styles.card}>
+        <h2 style={{ margin: '0 0 12px 0', fontSize: '16px', fontWeight: 700 }}>
+          Security &amp; Intrusion Audit Log ({auditLogs.length})
+        </h2>
+        <table style={styles.table}>
+          <thead>
+            <tr>
+              <th style={styles.th}>Timestamp</th>
+              <th style={styles.th}>Event</th>
+              <th style={styles.th}>Severity</th>
+              <th style={styles.th}>Account</th>
+              <th style={styles.th}>Detail</th>
+            </tr>
+          </thead>
+          <tbody>
+            {auditLogs.length === 0 ? (
+              <tr>
+                <td colSpan={5} style={{ ...styles.td, color: 'var(--muted)', textAlign: 'center' }}>
+                  No security events recorded yet.
+                </td>
+              </tr>
+            ) : (
+              auditLogs.map((log, i) => (
+                <tr key={log.id || i}>
+                  <td style={{ ...styles.td, fontSize: '12px', color: 'var(--muted)' }}>
+                    {new Date(log.created_at).toLocaleString()}
+                  </td>
+                  <td style={{ ...styles.td, fontWeight: 700 }}>{log.event_type}</td>
+                  <td style={styles.td}>
+                    <span style={{
+                      padding: '2px 8px',
+                      borderRadius: '999px',
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      background: log.severity === 'high' ? 'rgba(224,49,49,0.12)' : (log.severity === 'warning' ? 'rgba(245,158,11,0.12)' : 'rgba(16,185,129,0.12)'),
+                      color: log.severity === 'high' ? '#e03131' : (log.severity === 'warning' ? '#d97706' : '#059669')
+                    }}>
+                      {String(log.severity || 'info').toUpperCase()}
+                    </span>
+                  </td>
+                  <td style={styles.td}>{log.email || '-'}</td>
+                  <td style={{ ...styles.td, fontSize: '12.5px', color: 'var(--muted)' }}>{log.detail}</td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 };

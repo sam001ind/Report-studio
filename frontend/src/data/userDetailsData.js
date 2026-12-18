@@ -1,6 +1,13 @@
 // Kannur University Faculty & User Details Directory
 // Privacy-hardened: personal contact records are NOT bundled in public static assets.
-// They are loaded on demand after authentication from Supabase (RLS-protected) or imported into session storage.
+// They are loaded on demand after authentication from Supabase (RLS-protected)
+// and cached strictly with per-session AES-256-GCM encryption.
+
+import {
+  getEncryptedStorageItem,
+  setEncryptedStorageItem,
+  isSessionVaultUnlocked
+} from '../utils/securityCrypto.js';
 
 export const USER_DETAILS_STORAGE_KEY = 'kannur_user_details_directory';
 export const USER_DETAILS_CONFIG_NAME = 'kannur_user_details_directory';
@@ -52,43 +59,47 @@ export const toCompactUserTuple = (u = {}) => [
 ];
 
 /**
- * Loads User Details from authenticated browser session cache if available.
+ * Synchronous helper never reads plaintext PII from browser storage.
+ * Returns empty unless explicitly populated via authenticated async fetch/decrypt.
  */
-export const loadSavedUserDetails = () => {
-  if (typeof window === 'undefined') return DEFAULT_USER_DETAILS;
+export const loadSavedUserDetails = () => DEFAULT_USER_DETAILS;
+
+/**
+ * Decrypts cached User Details from AES-256-GCM session storage if unlocked.
+ */
+export const loadEncryptedUserDetails = async () => {
+  if (typeof window === 'undefined' || !isSessionVaultUnlocked()) return [];
   try {
-    const saved = localStorage.getItem(USER_DETAILS_STORAGE_KEY);
-    if (!saved) return DEFAULT_USER_DETAILS;
-    const parsed = JSON.parse(saved);
-    if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_USER_DETAILS;
-    return parsed.map(normalizeUserDetailRecord);
-  } catch (err) {
-    console.warn('Failed reading user details directory from storage:', err);
-    return DEFAULT_USER_DETAILS;
+    const decrypted = await getEncryptedStorageItem(USER_DETAILS_STORAGE_KEY);
+    if (!Array.isArray(decrypted) || decrypted.length === 0) return [];
+    return decrypted.map(normalizeUserDetailRecord);
+  } catch {
+    return [];
   }
 };
 
 /**
- * Persists User Details cleanly in compact tuple form (cleared automatically on Sign Out).
+ * Encrypts and persists User Details cleanly with AES-256-GCM (never stores plaintext in localStorage).
  */
-export const saveUserDetailsToStorage = (records = []) => {
-  if (typeof window === 'undefined') return;
+export const saveUserDetailsToStorage = async (records = []) => {
+  if (typeof window === 'undefined' || !isSessionVaultUnlocked()) return false;
   try {
     const compact = (records || []).map(toCompactUserTuple);
-    localStorage.setItem(USER_DETAILS_STORAGE_KEY, JSON.stringify(compact));
+    return await setEncryptedStorageItem(USER_DETAILS_STORAGE_KEY, compact);
   } catch (err) {
-    console.error('Failed saving user details directory to storage:', err);
+    console.error('Failed encrypting user details directory for storage:', err);
+    return false;
   }
 };
 
 /**
  * Fetches User Details from Supabase (authenticated RLS table `user_details`,
- * or authenticated `configs` fallback), paging past PostgREST's 1,000-row limit.
+ * or authenticated `configs` fallback), caching strictly via AES-256-GCM.
  */
 export const fetchUserDetailsFromSupabase = async (supabaseClient, userId = null) => {
   if (!supabaseClient) {
-    const cached = loadSavedUserDetails();
-    return { records: cached, source: cached.length > 0 ? 'local_cache' : 'empty' };
+    const cached = await loadEncryptedUserDetails();
+    return { records: cached, source: cached.length > 0 ? 'encrypted_cache' : 'empty' };
   }
 
   try {
@@ -124,7 +135,7 @@ export const fetchUserDetailsFromSupabase = async (supabaseClient, userId = null
     }
 
     if (tableAvailable && collected.length > 0) {
-      saveUserDetailsToStorage(collected);
+      await saveUserDetailsToStorage(collected);
       return { records: collected, source: 'supabase_table' };
     }
 
@@ -140,15 +151,15 @@ export const fetchUserDetailsFromSupabase = async (supabaseClient, userId = null
 
     if (!cfgError && Array.isArray(cfgRow?.config_data?.records) && cfgRow.config_data.records.length > 0) {
       const normalized = cfgRow.config_data.records.map(normalizeUserDetailRecord);
-      saveUserDetailsToStorage(normalized);
+      await saveUserDetailsToStorage(normalized);
       return { records: normalized, source: 'supabase_configs' };
     }
   } catch (err) {
     console.warn('Supabase User Details fetch fallback:', err);
   }
 
-  const cached = loadSavedUserDetails();
-  return { records: cached, source: cached.length > 0 ? 'local_cache' : 'empty' };
+  const cached = await loadEncryptedUserDetails();
+  return { records: cached, source: cached.length > 0 ? 'encrypted_cache' : 'empty' };
 };
 
 /**

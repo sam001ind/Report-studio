@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { ExternalLink, RefreshCw, AlertCircle } from 'lucide-react';
 import { supabase } from '../supabaseClient';
+import { sanitizeSafeHttpUrl, safeJsonParse } from '../utils/securityGuard';
 
 const STORAGE_KEY = 'rs_short_urls_history';
 
@@ -22,12 +23,13 @@ const UrlRedirectHandler = () => {
       try {
         const saved = localStorage.getItem(STORAGE_KEY);
         if (saved) {
-          const list = JSON.parse(saved);
-          const found = list.find(i => i.slug === code || i.id === code);
-          if (found && found.longUrl) {
-            setTargetUrl(found.longUrl);
-            setStatus(`Redirecting to ${found.longUrl}...`);
-            window.location.href = found.longUrl;
+          const list = safeJsonParse(saved, []);
+          const found = Array.isArray(list) ? list.find(i => i.slug === code || i.id === code) : null;
+          const safeUrl = found?.longUrl ? sanitizeSafeHttpUrl(found.longUrl) : null;
+          if (safeUrl) {
+            setTargetUrl(safeUrl);
+            setStatus(`Redirecting to ${safeUrl}...`);
+            window.location.href = safeUrl;
             return;
           }
         }
@@ -43,11 +45,11 @@ const UrlRedirectHandler = () => {
           .eq('name', `shortlink_${code}`)
           .single();
 
-        if (!sbErr && data?.config?.longUrl) {
-          const url = data.config.longUrl;
-          setTargetUrl(url);
-          setStatus(`Redirecting to ${url}...`);
-          window.location.href = url;
+        const safeUrl = !sbErr && data?.config?.longUrl ? sanitizeSafeHttpUrl(data.config.longUrl) : null;
+        if (safeUrl) {
+          setTargetUrl(safeUrl);
+          setStatus(`Redirecting to ${safeUrl}...`);
+          window.location.href = safeUrl;
           return;
         }
       } catch {

@@ -1,5 +1,6 @@
 import * as XLSX from "xlsx";
 import JSZip from "jszip";
+import { sanitizeSpreadsheetRows } from "./securityGuard.js";
 
 /**
  * Checks if a zip entry path is a macOS/System artifact or directory
@@ -248,7 +249,10 @@ export const readSpreadsheetFile = async (file) => {
     throw new Error("No data rows found in the uploaded file(s). Please verify that the spreadsheet or ZIP contains valid table rows.");
   }
 
-  return { rows: allRows, columns: detectedCols };
+  return {
+    rows: sanitizeSpreadsheetRows(allRows),
+    columns: detectedCols.filter((c) => c !== "__proto__" && c !== "constructor" && c !== "prototype")
+  };
 };
 
 /**
