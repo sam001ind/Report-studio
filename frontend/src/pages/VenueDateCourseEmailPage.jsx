@@ -32,6 +32,7 @@ import {
   saveCollegeEmailsToStorage,
   syncCollegeEmailsToSupabase
 } from '../utils/venueEmailHelpers';
+import { downloadGuidedExcelTemplate, EXCEL_IMPORT_TEMPLATES } from '../utils/excelTemplateBuilder';
 
 export { DEFAULT_COLLEGE_EMAILS };
 
@@ -839,25 +840,9 @@ const VenueDateCourseEmailPage = () => {
     return Array.from(unique.values());
   }, [collegeEmailMap]);
 
-  // Download Blank / Sample College Email Directory Template (.xlsx)
+  // Download Guided College Email Directory Template (3 sample rows + Instructions_Guide)
   const handleDownloadDirectoryTemplate = () => {
-    const wb = XLSX.utils.book_new();
-    const sourceList = collegeEmailList.length > 0
-      ? collegeEmailList
-      : [{ code: 'SC1', name: 'Sample College Alpha', email: 'principal.alpha@example.edu' }];
-    const rows = sourceList.map(c => ({
-      'College Code': c.code,
-      'College Name': c.name,
-      'Email ID': c.email
-    }));
-    const ws = XLSX.utils.json_to_sheet(rows);
-    ws['!cols'] = [
-      { wch: 16 },
-      { wch: 42 },
-      { wch: 36 }
-    ];
-    XLSX.utils.book_append_sheet(wb, ws, 'College_Email_Directory');
-    XLSX.writeFile(wb, 'College_Email_Directory_Template.xlsx');
+    downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.venueEmailDirectory);
   };
 
   return (
@@ -940,14 +925,24 @@ const VenueDateCourseEmailPage = () => {
         
         {/* Card 1: Exam Schedule / Pre-Exam Allotments */}
         <div className="card" style={{ padding: '20px', border: '1.5px dashed var(--line)', background: 'var(--panel)', borderRadius: '12px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '12px' }}>
-            <div style={{ background: 'rgba(23,107,135,0.1)', padding: '10px', borderRadius: '8px', color: 'var(--accent)' }}>
-              <FileSpreadsheet size={20} />
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', marginBottom: '12px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <div style={{ background: 'rgba(23,107,135,0.1)', padding: '10px', borderRadius: '8px', color: 'var(--accent)' }}>
+                <FileSpreadsheet size={20} />
+              </div>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700 }}>Primary: Exam Schedule / Pre-Exam File</h3>
+                <span style={{ fontSize: '12px', color: 'var(--muted)' }}>Contains Date, Venue, Course Code &amp; Name (.xlsx, .xls, .csv)</span>
+              </div>
             </div>
-            <div>
-              <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700 }}>Primary: Exam Schedule / Pre-Exam File</h3>
-              <span style={{ fontSize: '12px', color: 'var(--muted)' }}>Contains Date, Venue, Course Code & Name (.xlsx, .xls, .csv)</span>
-            </div>
+            <button
+              type="button"
+              onClick={() => downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.examScheduleCommon)}
+              title="Download guided Exam Schedule template with 3 sample rows and Instructions_Guide"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '5px 10px', fontSize: '11.5px', fontWeight: 600, background: 'var(--bg)', color: 'var(--ink)', border: '1px solid var(--line)', borderRadius: '6px', cursor: 'pointer', whiteSpace: 'nowrap' }}
+            >
+              <Download size={13} color="var(--accent)" /> Template
+            </button>
           </div>
 
           <label

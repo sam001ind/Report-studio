@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import JSZip from 'jszip';
 import { readSpreadsheetWorkbook } from '../utils/excelParser';
+import { downloadGuidedExcelTemplate, EXCEL_IMPORT_TEMPLATES } from '../utils/excelTemplateBuilder';
 
 const SplitterPage = () => {
   
@@ -284,7 +285,17 @@ const SplitterPage = () => {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(450px, 1fr))', gap: '32px', marginBottom: '32px' }}>
         {/* Settings Panel */}
         <div className="card" style={{ padding: '32px', display: 'flex', flexDirection: 'column', gap: '20px', margin: 0 }}>
-          <h3 style={{ margin: 0 }}>Configuration</h3>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <h3 style={{ margin: 0 }}>Configuration</h3>
+            <button
+              type="button"
+              onClick={() => downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.excelSplitter)}
+              title="Download guided Excel Splitter template with 3 sample rows and Instructions_Guide"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', padding: '5px 10px', fontSize: '12px', fontWeight: 600, background: 'var(--bg)', color: 'var(--ink)', border: '1px solid var(--line)', borderRadius: '6px', cursor: 'pointer' }}
+            >
+              📄 Template (.xlsx)
+            </button>
+          </div>
           
           {/* File Picker */}
           <div style={{ border: '1px dashed var(--line)', padding: '24px', borderRadius: '8px', background: 'var(--bg)', textAlign: 'center', position: 'relative' }}>

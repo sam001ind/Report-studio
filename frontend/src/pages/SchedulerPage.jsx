@@ -2,6 +2,7 @@ import { useState, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import { readSpreadsheetFile } from '../utils/excelParser';
+import { downloadGuidedExcelTemplate, EXCEL_IMPORT_TEMPLATES } from '../utils/excelTemplateBuilder';
 import {
   buildSchedulerExportData,
   checkGroupDayFeasibility,
@@ -332,26 +333,36 @@ const SchedulerPage = () => {
         <div style={{ background: 'white', padding: '24px', borderRadius: '12px', border: '1px solid var(--line)', boxShadow: 'var(--shadow)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', marginBottom: '8px' }}>
             <h3 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span>📁</span> Step 1: Drop & Import Multiple ZIPs or {creatorMode === 'group' ? 'Group' : 'Student'} Excel Datasets
+              <span>📁</span> Step 1: Drop &amp; Import Multiple ZIPs or {creatorMode === 'group' ? 'Group' : 'Student'} Excel Datasets
             </h3>
-            {uploadedPackages.length > 0 && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <button
                 type="button"
-                onClick={clearAllPackages}
-                style={{
-                  background: 'transparent',
-                  border: '1px solid #fecaca',
-                  color: '#dc2626',
-                  borderRadius: '6px',
-                  padding: '4px 10px',
-                  fontSize: '12px',
-                  fontWeight: 600,
-                  cursor: 'pointer'
-                }}
+                onClick={() => downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.scheduler)}
+                title="Download guided Timetable Scheduler enrollment template with 3 sample rows and Instructions_Guide"
+                style={{ background: 'var(--bg)', border: '1px solid var(--line)', color: 'var(--ink)', borderRadius: '6px', padding: '4px 10px', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}
               >
-                Clear All ({uploadedPackages.length})
+                📄 Template (.xlsx)
               </button>
-            )}
+              {uploadedPackages.length > 0 && (
+                <button
+                  type="button"
+                  onClick={clearAllPackages}
+                  style={{
+                    background: 'transparent',
+                    border: '1px solid #fecaca',
+                    color: '#dc2626',
+                    borderRadius: '6px',
+                    padding: '4px 10px',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    cursor: 'pointer'
+                  }}
+                >
+                  Clear All ({uploadedPackages.length})
+                </button>
+              )}
+            </div>
           </div>
           <p style={{ color: 'var(--muted)', fontSize: '14px', marginBottom: '16px' }}>
             Select or drop one or more compressed archives (.zip) or workbooks (.xlsx, .xls, .csv) containing {creatorMode === 'group' ? 'group and paper details' : 'student PRN and paper details'}. You can upload additional ZIPs anytime to merge into the consolidated dataset.

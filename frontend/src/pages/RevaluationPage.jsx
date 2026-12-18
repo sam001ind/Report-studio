@@ -8,6 +8,7 @@ import { extractPrnSeatRowsFromAoa, mergeRevaluationDatasets } from '../utils/re
 import { forceTextColumns } from '../utils/paymentReconciliationHelpers';
 import { loadSavedUserDetails, fetchUserDetailsFromSupabase } from '../data/userDetailsData';
 import { neutralizeFormulaCell } from '../utils/securityGuard';
+import { downloadGuidedExcelTemplate, EXCEL_IMPORT_TEMPLATES } from '../utils/excelTemplateBuilder';
 
 const RevaluationPage = () => {
   const navigate = useNavigate();
@@ -453,7 +454,17 @@ const RevaluationPage = () => {
             transition: 'all 0.15s ease'
           }}
         >
-          <strong style={{ display: 'block' }}>Application Reports (Upload multiple)</strong>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+            <strong style={{ display: 'block' }}>Application Reports (Upload multiple)</strong>
+            <button
+              type="button"
+              onClick={() => downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.revalApplications)}
+              title="Download guided Application Reports template with 3 sample rows and Instructions_Guide"
+              style={{ padding: '4px 9px', fontSize: '11.5px', fontWeight: 600, borderRadius: '5px', border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--ink)', cursor: 'pointer', whiteSpace: 'nowrap' }}
+            >
+              📄 Template (.xlsx)
+            </button>
+          </div>
           <span style={{ fontSize: '12px', color: 'var(--muted)' }}>
             {dragTarget === 'apps' ? 'Drop Application Report file(s) here...' : 'Drag & drop .xlsx, .xls, or .csv files here, or click to select'}
           </span>
@@ -514,7 +525,17 @@ const RevaluationPage = () => {
               transition: 'all 0.15s ease'
             }}
           >
-            <strong style={{ display: 'block' }}>Result Excel Sheet (Single file)</strong>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+              <strong style={{ display: 'block' }}>Result Excel Sheet (Single file)</strong>
+              <button
+                type="button"
+                onClick={() => downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.revalOddResult)}
+                title="Download guided Odd Sem Result Sheet template with 3 sample rows and Instructions_Guide"
+                style={{ padding: '4px 9px', fontSize: '11.5px', fontWeight: 600, borderRadius: '5px', border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--ink)', cursor: 'pointer', whiteSpace: 'nowrap' }}
+              >
+                📄 Template (.xlsx)
+              </button>
+            </div>
             <span style={{ fontSize: '12px', color: 'var(--muted)' }}>
               {dragTarget === 'result'
                 ? 'Drop Result Sheet file here...'
@@ -576,7 +597,17 @@ const RevaluationPage = () => {
               transition: 'all 0.15s ease'
             }}
           >
-            <strong style={{ display: 'block' }}>Camp Report (Even Sem 2, 4, 6 Valuation)</strong>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+              <strong style={{ display: 'block' }}>Camp Report (Even Sem 2, 4, 6 Valuation)</strong>
+              <button
+                type="button"
+                onClick={() => downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.revalEvenCamp)}
+                title="Download guided Even Sem Camp Report template with 3 sample rows and Instructions_Guide"
+                style={{ padding: '4px 9px', fontSize: '11.5px', fontWeight: 600, borderRadius: '5px', border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--ink)', cursor: 'pointer', whiteSpace: 'nowrap' }}
+              >
+                📄 Template (.xlsx)
+              </button>
+            </div>
             <span style={{ fontSize: '12px', color: 'var(--muted)' }}>
               {dragTarget === 'camp'
                 ? 'Drop Camp Report file(s) here...'
@@ -639,7 +670,17 @@ const RevaluationPage = () => {
               transition: 'all 0.15s ease'
             }}
           >
-            <strong style={{ display: 'block' }}>ADES Report (Optional — Extract Register Number)</strong>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+              <strong style={{ display: 'block' }}>ADES Report (Optional — Extract Register Number)</strong>
+              <button
+                type="button"
+                onClick={() => downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.revalAdesMap)}
+                title="Download guided ADES Register Number mapping template with 3 sample rows and Instructions_Guide"
+                style={{ padding: '4px 9px', fontSize: '11.5px', fontWeight: 600, borderRadius: '5px', border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--ink)', cursor: 'pointer', whiteSpace: 'nowrap' }}
+              >
+                📄 Template (.xlsx)
+              </button>
+            </div>
             <span style={{ fontSize: '12px', color: 'var(--muted)' }}>
               {dragTarget === 'ades'
                 ? 'Drop ADES Report file(s) here...'

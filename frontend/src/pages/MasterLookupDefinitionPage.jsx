@@ -71,6 +71,11 @@ import {
   findDuplicateCollegeEmail
 } from '../utils/venueEmailHelpers';
 import { resolveCollegeEmail } from '../utils/confisectionHelpers';
+import {
+  downloadGuidedExcelTemplate,
+  buildMasterLookupTemplateSpec,
+  buildLookupTabTemplateSpec
+} from '../utils/excelTemplateBuilder';
 
 const TAB_ICONS = {
   program: BookOpen,
@@ -1668,88 +1673,21 @@ export default function MasterLookupDefinitionPage() {
     return [p.pgmName, p.admissionYear, p.code, p.workflowId, p.portalProgramName, ...termCells];
   };
 
-  // Download Side-by-Side Template
+  // Download Guided Master Template (3 sample rows per directory + Instructions_Guide)
   const handleDownloadSideBySideTemplate = () => {
-    const headers = [
-      ...programExportHeaders,
-      '',
-      'CollegeId',
-      'CollegeCode',
-      'College Name',
-      'CLG Name'
-    ];
-
-    const sampleRows = [
-      [
-        'FYUGP BA Kannada',
-        '2025',
-        'UCAKANGS25',
-        '82',
-        'Bachelor of Arts in Kannada(with Credits)-Regular-FYUGP-2025-Kannada',
-        'Bachelor of Arts in Kannada(with Credits)-Regular-FYUGP-2025-Kannada-BA Year I SEMESTER I',
-        'Bachelor of Arts in Kannada(with Credits)-Regular-FYUGP-2025-Kannada-BA Year I SEMESTER II',
-        ...new Array(MAX_PROGRAM_TERMS - 2).fill(''),
-        '',
-        '435',
-        '435',
-        'Department of Anthropology',
-        'Department of Anthropology,Dr. Janaki Ammal Campus,Palayad'
-      ],
-      [
-        'Five Year Integrated Masters Programme in  Clinical Psychology',
-        '2025',
-        'PFPSYGS25',
-        '151',
-        'Five Year Integrated Masters Programme in Clinical Psychology(with Credits)-Regular-FYIMP-2025-Clinical Psychology',
-        'Five Year Integrated Masters Programme in Clinical Psychology(with Credits)-Regular-FYIMP-2025-Clinical Psychology-FYIMP Year I SEMESTER I',
-        ...new Array(MAX_PROGRAM_TERMS - 1).fill(''),
-        '',
-        '432',
-        '432',
-        'School of Behavioural Sciences, Mangattuparamba',
-        'Department of Behavioural Sciences,Kannur University, Mangattuparamba Campus,K U Campus P.O,Pin : 670567'
-      ],
-      [
-        'Five Year Integrated Masters Programme in Music',
-        '2025',
-        'PFMUSGA25',
-        '153',
-        'Five Year Integrated Masters Programme in Music(with Credits)-Regular-FYIMP-2025-Music',
-        'Five Year Integrated Masters Programme in Music(with Credits)-Regular-FYIMP-2025-Music-FYIMP Year I SEMESTER I',
-        ...new Array(MAX_PROGRAM_TERMS - 1).fill(''),
-        '',
-        '127',
-        '127',
-        'Department of Music',
-        'Department of Music'
-      ]
-    ];
-
-    const ws = XLSX.utils.aoa_to_sheet([headers, ...sampleRows]);
-    ws['!cols'] = [
-      { wch: 45 }, { wch: 14 }, { wch: 15 }, { wch: 12 }, { wch: 62 }, ...Array.from({ length: MAX_PROGRAM_TERMS }, () => ({ wch: 68 })), { wch: 4 },
-      { wch: 12 }, { wch: 14 }, { wch: 38 }, { wch: 65 }
-    ];
-
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Programme_and_College_Master');
-
-    // Sheet 2: College Email Directory Template
-    const emailTemplateHeaders = ['Sl No', 'College Code', 'College / Venue Name', 'Official Email ID'];
-    const emailSampleRows = [
-      ['1', 'SC1', 'Sample Center One', 'principal.one@example.edu'],
-      ['2', 'SC2', 'Sample Center Two', 'principal.two@example.edu'],
-      ['3', 'SC3', 'Sample Center Three', 'principal.three@example.edu']
-    ];
-    const wsEmail = XLSX.utils.aoa_to_sheet([emailTemplateHeaders, ...emailSampleRows]);
-    wsEmail['!cols'] = [{ wch: 8 }, { wch: 15 }, { wch: 60 }, { wch: 40 }];
-    XLSX.utils.book_append_sheet(wb, wsEmail, 'College_Email_Directory');
-
-    XLSX.writeFile(wb, 'Programme_and_College_Master_Template.xlsx');
-
+    downloadGuidedExcelTemplate(buildMasterLookupTemplateSpec(MAX_PROGRAM_TERMS));
     setStatusAlert({
       type: 'success',
-      message: 'Downloaded Programme_and_College_Master_Template.xlsx (Side-by-side format + College Email Directory).'
+      message: 'Downloaded Programme_and_College_Master_Template.xlsx with 3 sample rows per sheet and Instructions_Guide.'
+    });
+  };
+
+  const handleDownloadTabTemplate = (tabKey) => {
+    const spec = buildLookupTabTemplateSpec(tabKey, MAX_PROGRAM_TERMS);
+    downloadGuidedExcelTemplate(spec);
+    setStatusAlert({
+      type: 'success',
+      message: `Downloaded ${spec.filename} with 3 sample rows and column Instructions_Guide.`
     });
   };
 
@@ -3212,6 +3150,26 @@ export default function MasterLookupDefinitionPage() {
                 </button>
 
                 <button
+                  onClick={() => handleDownloadTabTemplate('email_directory')}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    padding: '6px 12px',
+                    borderRadius: '6px',
+                    background: 'var(--bg)',
+                    color: 'var(--ink)',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    border: '1px solid var(--line)',
+                    cursor: 'pointer'
+                  }}
+                  title="Download guided Email Directory template with 3 sample rows and Instructions_Guide"
+                >
+                  <FileSpreadsheet size={13} color="#0284c7" /> Email Template (.xlsx)
+                </button>
+
+                <button
                   onClick={() => handleOpenAddEmail()}
                   style={{
                     display: 'inline-flex',
@@ -3605,6 +3563,26 @@ export default function MasterLookupDefinitionPage() {
                   }}
                 >
                   <Copy size={13} /> Copy Emails ({filteredUserDetails.length})
+                </button>
+
+                <button
+                  onClick={() => handleDownloadTabTemplate('user_details')}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    padding: '6px 12px',
+                    borderRadius: '6px',
+                    background: 'var(--bg)',
+                    color: 'var(--ink)',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    border: '1px solid var(--line)',
+                    cursor: 'pointer'
+                  }}
+                  title="Download guided User Details template with 3 sample rows and Instructions_Guide"
+                >
+                  <FileSpreadsheet size={13} color="#7c3aed" /> User Template (.xlsx)
                 </button>
 
                 <button
@@ -4042,6 +4020,26 @@ export default function MasterLookupDefinitionPage() {
                   <option value={100}>100 / page</option>
                   <option value={0}>Show All</option>
                 </select>
+
+                <button
+                  onClick={() => handleDownloadTabTemplate(activeTab)}
+                  title="Download guided Excel template for this tab with 3 sample rows and Instructions_Guide"
+                  style={{
+                    padding: '6px 10px',
+                    borderRadius: '5px',
+                    background: 'var(--bg)',
+                    color: 'var(--ink)',
+                    border: '1px solid var(--line)',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px'
+                  }}
+                >
+                  <FileSpreadsheet size={13} color="var(--accent)" /> Tab Template
+                </button>
 
                 <button
                   onClick={() => (activeTab === 'program' ? handleOpenAddProgram() : setIsAddFormOpen(!isAddFormOpen))}

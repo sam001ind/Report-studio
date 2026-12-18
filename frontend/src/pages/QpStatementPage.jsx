@@ -22,6 +22,7 @@ import {
   MapPin
 } from 'lucide-react';
 import { readSpreadsheetAsAoa, cleanTimeText, normalizeKeyText, cleanDisplayField } from '../utils/excelParser';
+import { downloadGuidedExcelTemplate, EXCEL_IMPORT_TEMPLATES } from '../utils/excelTemplateBuilder';
 
 // Robust Date Parser
 const parseDateObject = (dateVal) => {
@@ -742,15 +743,25 @@ const QpStatementPage = () => {
         
         {/* Upload Card */}
         <div className="card" style={{ padding: '24px', margin: 0, display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
             <h3 style={{ margin: 0, fontSize: '17px', display: 'flex', alignItems: 'center', gap: '8px' }}>
               <UploadCloud size={20} color="var(--accent)" /> 1. Upload Source Excel / Report
             </h3>
-            {selectedFiles.length > 0 && (
-              <span style={{ fontSize: '12px', background: 'var(--accent-soft)', color: 'var(--accent)', padding: '2px 8px', borderRadius: '12px', fontWeight: 600 }}>
-                {selectedFiles.length} file(s) loaded
-              </span>
-            )}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <button
+                type="button"
+                onClick={() => downloadGuidedExcelTemplate({ ...EXCEL_IMPORT_TEMPLATES.examScheduleCommon, filename: 'QP_Statement_Source_Template.xlsx' })}
+                title="Download guided QP Statement Excel template with 3 sample rows and Instructions_Guide"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '4px 10px', fontSize: '12px', fontWeight: 600, background: 'var(--bg)', color: 'var(--ink)', border: '1px solid var(--line)', borderRadius: '6px', cursor: 'pointer' }}
+              >
+                <FileSpreadsheet size={13} color="var(--accent)" /> Template (.xlsx)
+              </button>
+              {selectedFiles.length > 0 && (
+                <span style={{ fontSize: '12px', background: 'var(--accent-soft)', color: 'var(--accent)', padding: '2px 8px', borderRadius: '12px', fontWeight: 600 }}>
+                  {selectedFiles.length} file(s) loaded
+                </span>
+              )}
+            </div>
           </div>
 
           <div style={{

@@ -17,6 +17,7 @@ import {
   ListFilter, 
   Layers2 
 } from 'lucide-react';
+import { downloadGuidedExcelTemplate, EXCEL_IMPORT_TEMPLATES } from '../utils/excelTemplateBuilder';
 
 // Format 1: 7-Column Deduplicated Report
 export const DEDUPLICATED_HEADERS = [
@@ -374,35 +375,7 @@ export default function AffiliatedProgrammePage() {
   };
 
   const handleDownloadTemplate = () => {
-    const templateRows = [
-      {
-        'ADEC Code': 'CC01',
-        'ADEC Name': 'Alpha Arts and Science College',
-        'Program Code': 'UGART',
-        'Program Term': 'Year 1 / SEMESTER 1',
-        'Course Details': '(XT01DSCART101) Principles of Literary Criticism, (XT01AECENG101) Academic English, (XT01VACENV101) Environmental Studies'
-      },
-      {
-        'ADEC Code': 'CC01',
-        'ADEC Name': 'Alpha Arts and Science College',
-        'Program Code': 'UGART',
-        'Program Term': 'Year 1 / SEMESTER 2',
-        'Course Details': '(XT02DSCART102) Cultural Studies and Society, (XT02MDCHIS101) World History'
-      },
-      {
-        'ADEC Code': 'CC02',
-        'ADEC Name': 'Beta Commerce Academy',
-        'Program Code': 'UGCOM',
-        'Program Term': 'Year 1 / SEMESTER 1',
-        'Course Details': '(XT01DSCCOM101) Financial Accounting Principles, (XT01DSCCOM102) Business Management, (XT01SEC01) Modern Office Tools'
-      }
-    ];
-
-    const ws = XLSX.utils.json_to_sheet(templateRows);
-    ws['!cols'] = [{ wch: 12 }, { wch: 40 }, { wch: 15 }, { wch: 22 }, { wch: 75 }];
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Affiliated_Programs');
-    XLSX.writeFile(wb, 'Affiliated_Programs_Template.xlsx');
+    downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.affiliatedProgramme);
   };
 
   const handleLoadDemoData = () => {

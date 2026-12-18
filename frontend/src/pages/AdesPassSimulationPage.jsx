@@ -41,6 +41,7 @@ import {
   inferOfficialExamTitle,
   groupCoursesBySubject
 } from '../utils/adesSimulationHelpers';
+import { downloadGuidedExcelTemplate, EXCEL_IMPORT_TEMPLATES } from '../utils/excelTemplateBuilder';
 import {
   generateOfficialCourseStatisticsPdf,
   generateSubjectCourseStatisticsPdf
@@ -674,6 +675,26 @@ const AdesPassSimulationPage = () => {
                 <Trash2 size={13} /> Clear
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.adesMainMarks)}
+              title="Download guided ADES Marks Source template with 3 sample rows and Instructions_Guide"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                padding: '5px 10px',
+                borderRadius: '6px',
+                border: '1px solid var(--line)',
+                background: 'var(--bg)',
+                color: 'var(--ink)',
+                fontSize: '12px',
+                fontWeight: 600,
+                cursor: 'pointer'
+              }}
+            >
+              <FileSpreadsheet size={13} color="#10b981" /> Main Marks Template (.xlsx)
+            </button>
           </div>
         </div>
 

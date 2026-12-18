@@ -23,6 +23,7 @@ import {
   Users
 } from 'lucide-react';
 import { parseAdmissionWideWorkbookBuffer } from '../utils/excelParser';
+import { downloadGuidedExcelTemplate, EXCEL_IMPORT_TEMPLATES } from '../utils/excelTemplateBuilder';
 import { sanitizeRowsForCsv } from '../utils/securityGuard';
 
 export const SAMPLE_FYIMP_WIDE_DATA = [
@@ -1840,6 +1841,25 @@ export default function AdmissionRowWisePage() {
                   <Sparkles size={15} /> Load Sample FYIMP Data
                 </button>
               )}
+              <button
+                onClick={() => downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.admissionRowWise)}
+                title="Download guided Excel template with 3 sample rows and Instructions_Guide"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '9px 14px',
+                  fontSize: '13px',
+                  fontWeight: 600,
+                  background: 'var(--panel)',
+                  color: 'var(--ink)',
+                  border: '1px solid var(--line)',
+                  borderRadius: '6px',
+                  cursor: 'pointer'
+                }}
+              >
+                <FileSpreadsheet size={15} color="var(--accent)" /> Template (.xlsx)
+              </button>
             </div>
           </div>
         </div>

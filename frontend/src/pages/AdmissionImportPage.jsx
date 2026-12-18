@@ -35,6 +35,7 @@ import {
   parseDobDMY,
   formatDobYYMMDD
 } from '../utils/dateHelpers';
+import { downloadGuidedExcelTemplate, EXCEL_IMPORT_TEMPLATES } from '../utils/excelTemplateBuilder';
 
 export { cleanEscapeArtifacts, parseDobYMD, dateToExcelSerial, parseDobDMY, formatDobYYMMDD };
 
@@ -1533,6 +1534,29 @@ export default function AdmissionImportPage() {
             }}
           >
             <Sparkles size={14} /> Load Sample Allotment Data (Instant Demo)
+          </button>
+
+          <button
+            type="button"
+            onClick={() => downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.admissionImport)}
+            title="Download guided source Excel template with 3 sample candidate rows and Instructions_Guide"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '6px',
+              padding: '8px 12px',
+              fontSize: '12px',
+              width: '100%',
+              fontWeight: 600,
+              background: 'var(--panel)',
+              border: '1px solid var(--line)',
+              color: 'var(--ink)',
+              borderRadius: '6px',
+              cursor: 'pointer'
+            }}
+          >
+            <FileSpreadsheet size={14} color="var(--accent)" /> Download Input Template (.xlsx)
           </button>
 
           {/* ID Lookups & Master Codes Card */}

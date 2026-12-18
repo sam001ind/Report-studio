@@ -12,6 +12,7 @@ import {
   Download, 
   Layers 
 } from 'lucide-react';
+import { downloadGuidedExcelTemplate, EXCEL_IMPORT_TEMPLATES } from '../utils/excelTemplateBuilder';
 
 const DEFAULT_TEXT_HEADERS = [
   'CLIENTAPPTRANSCATIONREFERENCENUMBER',
@@ -523,7 +524,17 @@ const MergerPage = () => {
         
         {/* Configuration Panel */}
         <div className="card" style={{ padding: '28px', display: 'flex', flexDirection: 'column', gap: '20px', margin: 0 }}>
-          <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700 }}>1. Ingestion & Alignment Settings</h3>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700 }}>1. Ingestion &amp; Alignment Settings</h3>
+            <button
+              type="button"
+              onClick={() => downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.excelMerger)}
+              title="Download guided Excel Merger template with 3 sample rows and Instructions_Guide"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', padding: '5px 10px', fontSize: '12px', fontWeight: 600, background: 'var(--bg)', color: 'var(--ink)', border: '1px solid var(--line)', borderRadius: '6px', cursor: 'pointer' }}
+            >
+              <FileSpreadsheet size={13} color="var(--accent)" /> Template (.xlsx)
+            </button>
+          </div>
           
           {/* File Upload Area */}
           <div style={{ border: '1.5px dashed var(--line)', padding: '28px', borderRadius: '8px', background: 'var(--bg)', textAlign: 'center', position: 'relative' }}>

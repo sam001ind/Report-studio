@@ -42,7 +42,6 @@ import {
 } from 'lucide-react';
 import { readSpreadsheetAsAoa, cleanTimeText, normalizeKeyText, cleanDisplayField } from '../utils/excelParser';
 import { 
-  CONFIDENTIAL_SECTION_COLUMNS, 
   QP_EMAIL_DISPATCH_COLUMNS,
   generateQpEmailDispatchRows,
   detectColumns,
@@ -52,6 +51,7 @@ import {
   formatExamDate,
   resolveCollegeEmail
 } from '../utils/confisectionHelpers';
+import { downloadGuidedExcelTemplate, EXCEL_IMPORT_TEMPLATES } from '../utils/excelTemplateBuilder';
 
 export default function ConfisectionExamReportPage() {
   const navigate = useNavigate();
@@ -849,20 +849,9 @@ export default function ConfisectionExamReportPage() {
     }
   };
 
-  // Download 13-Column Template
+  // Download 13-Column Template (3 sample rows + Instructions_Guide)
   const handleDownloadTemplate = () => {
-    const ws = XLSX.utils.aoa_to_sheet([
-      CONFIDENTIAL_SECTION_COLUMNS,
-      [
-        'III Sem(R) November 2026', '1', 'Kannur', 'PP', 'Payyannur College, Payyannur',
-        'Bachelor of Arts in English(with Credits)', '25/11/2026', '01:30 PM', '03:30 PM',
-        'KU3DSCENG205', 'Migration and Border Studies', 25, '68'
-      ]
-    ]);
-    ws['!cols'] = CONFIDENTIAL_SECTION_COLUMNS.map(() => ({ wch: 22 }));
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Confi_Template');
-    XLSX.writeFile(wb, 'Confisection_Exam_Source_Template.xlsx');
+    downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.confisectionSchedule);
   };
 
   // College Directory Management Handlers

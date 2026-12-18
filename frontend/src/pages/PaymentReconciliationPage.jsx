@@ -16,6 +16,7 @@ import {
   buildAtomTicketWorkbook,
   buildEpayTicketWorkbook
 } from '../utils/paymentReconciliationHelpers';
+import { downloadGuidedExcelTemplate, EXCEL_IMPORT_TEMPLATES } from '../utils/excelTemplateBuilder';
 import {
   CreditCard,
   Upload,
@@ -896,6 +897,26 @@ export default function PaymentReconciliationPage() {
                 </div>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px' }}>
+                <button
+                  type="button"
+                  onClick={() => downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.paymentUps)}
+                  title="Download guided UPS template with 3 sample rows and Instructions_Guide"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    padding: '4px 8px',
+                    fontSize: '11px',
+                    fontWeight: 600,
+                    background: 'var(--bg)',
+                    color: 'var(--ink)',
+                    border: '1px solid var(--line)',
+                    borderRadius: '5px',
+                    cursor: 'pointer'
+                  }}
+                >
+                  <FileSpreadsheet size={12} color="var(--accent)" /> UPS Template (.xlsx)
+                </button>
                 {upsFiles.length > 0 && (
                   <span style={styles.filePill}>
                     <CheckCircle2 size={12} color="#10b981" />
@@ -1014,6 +1035,26 @@ export default function PaymentReconciliationPage() {
                 </div>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px' }}>
+                <button
+                  type="button"
+                  onClick={() => downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.paymentGateway)}
+                  title="Download guided ATOM & SBI ePay template (both sheets with 3 sample rows + Instructions_Guide)"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    padding: '4px 8px',
+                    fontSize: '11px',
+                    fontWeight: 600,
+                    background: 'var(--bg)',
+                    color: 'var(--ink)',
+                    border: '1px solid var(--line)',
+                    borderRadius: '5px',
+                    cursor: 'pointer'
+                  }}
+                >
+                  <FileSpreadsheet size={12} color="#6366f1" /> Gateway Template (.xlsx)
+                </button>
                 {gatewayFiles.length > 0 && (
                   <span style={{ ...styles.filePill, background: 'rgba(99, 102, 241, 0.12)', color: '#6366f1' }}>
                     <CheckCircle2 size={12} color="#6366f1" />

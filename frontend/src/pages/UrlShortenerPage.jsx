@@ -20,6 +20,7 @@ import { supabase } from '../supabaseClient';
 import { readSpreadsheetFile } from '../utils/excelParser';
 import { getEncryptedStorageItem, setEncryptedStorageItem } from '../utils/securityCrypto';
 import { useAuth } from '../context/AuthContext';
+import { downloadGuidedExcelTemplate, EXCEL_IMPORT_TEMPLATES } from '../utils/excelTemplateBuilder';
 
 const STORAGE_KEY = 'rs_short_urls_history';
 
@@ -658,10 +659,20 @@ const UrlShortenerPage = () => {
               <p style={{ color: 'var(--muted)', fontSize: '12.5px', margin: '0 0 16px 0' }}>
                 Supports university exam rosters, candidate sheets, hall tickets, certificate listings
               </p>
-              <label className="button" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer', padding: '9px 20px', fontSize: '13.5px' }}>
-                Browse Excel File
-                <input type="file" accept=".xlsx, .xls, .csv" onChange={handleBulkUpload} style={{ display: 'none' }} />
-              </label>
+              <div style={{ display: 'flex', justifyContent: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                <label className="button" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer', padding: '9px 20px', fontSize: '13.5px' }}>
+                  Browse Excel File
+                  <input type="file" accept=".xlsx, .xls, .csv" onChange={handleBulkUpload} style={{ display: 'none' }} />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.urlShortenerBulk)}
+                  title="Download guided Bulk URL Shortener template with 3 sample rows and Instructions_Guide"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '9px 16px', fontSize: '13px', fontWeight: 600, background: 'var(--panel)', color: 'var(--ink)', border: '1px solid var(--line)', borderRadius: '6px', cursor: 'pointer' }}
+                >
+                  <FileSpreadsheet size={14} color="var(--accent)" /> Template (.xlsx)
+                </button>
+              </div>
             </div>
 
             {bulkColumns.length > 0 && (
