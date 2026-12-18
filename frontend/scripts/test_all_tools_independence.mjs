@@ -38,7 +38,9 @@ import { extractPrnSeatRowsFromAoa, mergeRevaluationDatasets } from '../src/util
 import {
   DEFAULT_USER_DETAILS,
   USER_DETAILS_HEADERS,
-  parseUserDetailsFromAoA
+  parseUserDetailsFromAoA,
+  dedupeUserDetails,
+  findDuplicateUserDetail
 } from '../src/data/userDetailsData.js';
 import { 
   DEFAULT_LOOKUP_DATA, 
@@ -53,6 +55,8 @@ import {
 import {
   DEFAULT_COLLEGE_EMAILS,
   collegeEmailsToLookupMap,
+  dedupeCollegeEmails,
+  findDuplicateCollegeEmail,
   formatExamDate
 } from '../src/utils/venueEmailHelpers.js';
 import {
@@ -3739,6 +3743,27 @@ test('Master Lookup Definition Tool - includes official Kannur programmes, colle
     email: 'examiner@example.edu',
     facultyIndex: '22abc001'
   });
+
+  // Verify strict duplicate blocking & cleanup in User Details and College Emails
+  const dupList = [
+    { collegeCode: 'TST', collegeName: 'Sample College', collegeDistrict: 'Kannur', name: 'Examiner One', mobile: '9000000001', email: 'ex1@example.edu', facultyIndex: '' },
+    { collegeCode: 'TST', collegeName: 'Sample College', collegeDistrict: 'Kannur', name: 'Examiner One', mobile: '9000000001', email: 'ex1@example.edu', facultyIndex: '22FAC001' },
+    { collegeCode: 'TST2', collegeName: 'Sample College 2', collegeDistrict: 'Kannur', name: 'Examiner One', mobile: '9000000001', email: 'ex1@example.edu', facultyIndex: '22FAC001' }
+  ];
+  const dedupedUsers = dedupeUserDetails(dupList);
+  assert.equal(dedupedUsers.records.length, 1);
+  assert.equal(dedupedUsers.records[0].facultyIndex, '22FAC001');
+  assert.equal(dedupedUsers.removedCount, 2);
+  assert.ok(findDuplicateUserDetail({ name: 'Examiner One', email: 'ex1@example.edu', collegeCode: 'TST', facultyIndex: '22FAC001' }, dedupedUsers.records));
+  assert.equal(findDuplicateUserDetail({ name: 'Examiner One', email: 'ex1@example.edu', collegeCode: 'TST', facultyIndex: '22FAC001' }, dedupedUsers.records, 0), null);
+
+  const dedupedEmails = dedupeCollegeEmails([
+    { code: 'SC1', name: 'Sample Center One', email: 'one@example.edu' },
+    { code: 'sc1', name: 'Sample Center Duplicate Code', email: 'dup@example.edu' },
+    { code: 'SC2', name: 'Sample Center One', email: 'dup2@example.edu' }
+  ]);
+  assert.equal(dedupedEmails.records.length, 1);
+  assert.ok(findDuplicateCollegeEmail({ code: 'SC1', name: 'Other', email: 'x@example.edu' }, dedupedEmails.records));
 });
 
 console.log('\n[Test Suite 26: Confisection Exam Report Engine]');

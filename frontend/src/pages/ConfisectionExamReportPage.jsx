@@ -5,7 +5,8 @@ import { useAuth } from '../context/AuthContext';
 import {
   fetchCollegeEmailsFromSupabase,
   saveCollegeEmailsToStorage,
-  syncCollegeEmailsToSupabase
+  syncCollegeEmailsToSupabase,
+  findDuplicateCollegeEmail
 } from '../utils/venueEmailHelpers';
 import * as XLSX from 'xlsx';
 import {
@@ -872,16 +873,35 @@ export default function ConfisectionExamReportPage() {
       return;
     }
 
+    const normalizedCandidate = {
+      code: newCollegeForm.code.trim().toUpperCase(),
+      name: newCollegeForm.name.trim(),
+      email: newCollegeForm.email.trim().toLowerCase()
+    };
+
+    const dup = findDuplicateCollegeEmail(
+      normalizedCandidate,
+      emailDirectory,
+      editingCollegeIndex !== null ? editingCollegeIndex : -1
+    );
+    if (dup) {
+      setStatusAlert({
+        type: 'warning',
+        message: `Duplicate blocked: ${dup.reason} already exists in the directory.`
+      });
+      return;
+    }
+
     if (editingCollegeIndex !== null) {
       const updated = [...emailDirectory];
-      updated[editingCollegeIndex] = { ...newCollegeForm };
+      updated[editingCollegeIndex] = normalizedCandidate;
       saveEmailDirectory(updated);
       setEditingCollegeIndex(null);
-      setStatusAlert({ type: 'success', message: `Updated email for ${newCollegeForm.name || newCollegeForm.code}` });
+      setStatusAlert({ type: 'success', message: `Updated email for ${normalizedCandidate.name || normalizedCandidate.code}` });
     } else {
-      const updated = [...emailDirectory, { ...newCollegeForm }];
+      const updated = [...emailDirectory, normalizedCandidate];
       saveEmailDirectory(updated);
-      setStatusAlert({ type: 'success', message: `Added ${newCollegeForm.name || newCollegeForm.code} to directory` });
+      setStatusAlert({ type: 'success', message: `Added ${normalizedCandidate.name || normalizedCandidate.code} to directory` });
     }
 
     setNewCollegeForm({ code: '', name: '', email: '' });
