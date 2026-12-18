@@ -176,7 +176,14 @@ export const syncUserDetailsToSupabase = async (supabaseClient, records = [], us
       return { ok: false, source: 'unauthenticated', error: 'Active login required to sync User Details' };
     }
 
-    // 1. Try dedicated `user_details` table
+    const { data: rpcCount, error: rpcErr } = await supabaseClient.rpc('replace_user_details', {
+      p_rows: (records || []).map(normalizeUserDetailRecord)
+    });
+    if (!rpcErr) {
+      return { ok: true, source: 'supabase_rpc', count: typeof rpcCount === 'number' ? rpcCount : records.length };
+    }
+
+    // 1. Fallback to dedicated `user_details` table
     const { error: probeErr } = await supabaseClient
       .from('user_details')
       .select('id')

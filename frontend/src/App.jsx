@@ -458,7 +458,11 @@ function App() {
                   <ConfisectionExamReportPage />
                 </ProtectedRoute>
               } />
-              <Route path="/s/:code" element={<UrlRedirectHandler />} />
+              <Route path="/s/:code" element={
+                <ProtectedRoute requiredPermission="can_access_studio">
+                  <UrlRedirectHandler />
+                </ProtectedRoute>
+              } />
               <Route path="/scheduler" element={
                 <ProtectedRoute requiredPermission="can_access_scheduler">
                   <SchedulerPage />

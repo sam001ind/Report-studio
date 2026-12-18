@@ -2,7 +2,7 @@ import io
 import os
 import hmac
 import pandas as pd
-from fastapi import FastAPI, UploadFile, File, HTTPException, Header
+from fastapi import FastAPI, UploadFile, File, HTTPException, Header, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 app = FastAPI()
@@ -13,7 +13,9 @@ _raw_origins = os.getenv(
 )
 ALLOWED_ORIGINS = [o.strip() for o in _raw_origins.split(",") if o.strip()]
 API_SHARED_SECRET = os.getenv("BACKEND_API_SECRET", "").strip()
+ALLOW_LOCAL_NOAUTH = os.getenv("ALLOW_LOCAL_NOAUTH", "false").strip().lower() == "true"
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MB ceiling
+UPLOAD_CHUNK_BYTES = 1024 * 1024  # 1 MB streaming read chunks
 
 app.add_middleware(
     CORSMiddleware,
@@ -26,12 +28,31 @@ app.add_middleware(
 
 def _verify_auth(authorization: str | None) -> None:
     if not API_SHARED_SECRET:
-        return
+        if ALLOW_LOCAL_NOAUTH:
+            return
+        raise HTTPException(
+            status_code=503,
+            detail="Backend upload authentication is not configured (set BACKEND_API_SECRET or ALLOW_LOCAL_NOAUTH=true for local dev).",
+        )
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Missing bearer authentication token.")
     token = authorization[7:].strip()
     if not hmac.compare_digest(token, API_SHARED_SECRET):
         raise HTTPException(status_code=403, detail="Invalid authentication token.")
+
+
+async def _read_bounded_upload(file: UploadFile) -> bytes:
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await file.read(UPLOAD_CHUNK_BYTES)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="Uploaded file exceeds 50 MB limit.")
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 @app.get("/api/hello")
@@ -41,14 +62,16 @@ def read_root():
 
 @app.post("/api/upload")
 async def upload_file(
+    request: Request,
     file: UploadFile = File(...),
     authorization: str | None = Header(default=None),
 ):
     _verify_auth(authorization)
+    content_length = request.headers.get("content-length")
+    if content_length and content_length.isdigit() and int(content_length) > MAX_UPLOAD_BYTES + 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Uploaded payload exceeds 50 MB limit.")
     try:
-        contents = await file.read()
-        if len(contents) > MAX_UPLOAD_BYTES:
-            raise HTTPException(status_code=413, detail="Uploaded file exceeds 50 MB limit.")
+        contents = await _read_bounded_upload(file)
 
         safe_name = os.path.basename(file.filename or "upload")
         filename = safe_name.lower()

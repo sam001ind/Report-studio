@@ -18,10 +18,13 @@ import {
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import { readSpreadsheetFile } from '../utils/excelParser';
+import { getEncryptedStorageItem, setEncryptedStorageItem } from '../utils/securityCrypto';
+import { useAuth } from '../context/AuthContext';
 
 const STORAGE_KEY = 'rs_short_urls_history';
 
 const UrlShortenerPage = () => {
+  const { user, vaultReady } = useAuth() || {};
   const [activeTab, setActiveTab] = useState('single'); // 'single' | 'bulk' | 'history'
 
   // Single Shortener State
@@ -48,50 +51,46 @@ const UrlShortenerPage = () => {
   const [historyList, setHistoryList] = useState([]);
   const [searchHistory, setSearchHistory] = useState('');
 
-  // Load history from localStorage and Supabase on mount
+  // Load encrypted history from browser vault on mount/unlock
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        setHistoryList(JSON.parse(saved));
-      }
-    } catch {
-      // ignore
-    }
-  }, []);
+    let active = true;
+    if (!vaultReady) return undefined;
+    getEncryptedStorageItem(STORAGE_KEY)
+      .then((saved) => {
+        if (active && Array.isArray(saved)) {
+          setHistoryList(saved);
+        }
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [vaultReady]);
 
-  // Save history to localStorage
+  // Save history strictly with AES-256-GCM encryption + user-owned Supabase sync
   const saveToHistory = (entry) => {
     setHistoryList(prev => {
       const updated = [entry, ...prev.filter(i => i.id !== entry.id)].slice(0, 50);
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
-      } catch {
-        // ignore
-      }
+      setEncryptedStorageItem(STORAGE_KEY, updated).catch(() => {});
       return updated;
     });
 
-    // Also optionally sync to Supabase configs table for persistence
-    try {
-      supabase.from('configs').insert([{
-        name: `shortlink_${entry.slug}`,
-        config: entry,
-        created_at: new Date().toISOString()
-      }]).then(() => {}).catch(() => {});
-    } catch {
-      // ignore
+    if (user?.id) {
+      try {
+        supabase.from('configs').insert([{
+          name: `shortlink_${entry.slug}`,
+          config_data: entry,
+          user_id: user.id,
+          created_at: new Date().toISOString()
+        }]).then(() => {}).catch(() => {});
+      } catch {
+        // ignore
+      }
     }
   };
 
   const deleteHistoryItem = (id) => {
     setHistoryList(prev => {
       const updated = prev.filter(i => i.id !== id);
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
-      } catch {
-        // ignore
-      }
+      setEncryptedStorageItem(STORAGE_KEY, updated).catch(() => {});
       return updated;
     });
   };
@@ -231,7 +230,7 @@ const UrlShortenerPage = () => {
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
     } catch {
-      window.open(qrUrl, '_blank');
+      window.open(qrUrl, '_blank', 'noopener,noreferrer');
     }
   };
 

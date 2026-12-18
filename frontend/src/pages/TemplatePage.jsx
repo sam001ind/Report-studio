@@ -33,6 +33,8 @@ import {
 import { supabase } from '../supabaseClient';
 import { logoBase64 } from '../assets/logoBase64';
 import { DEFAULT_REPORT_TEMPLATE, autoDetectDatasetColumns } from '../utils/templateEngine';
+import { getEncryptedStorageItem, setEncryptedStorageItem } from '../utils/securityCrypto';
+import { neutralizeFormulaCell } from '../utils/securityGuard';
 
 const hexToRgb = (hex) => {
   let c = String(hex || '#000000').replace(/^#/, '');
@@ -499,7 +501,7 @@ const TemplatePage = ({ dataset = { columns: [], rows: [] }, initialTemplate }) 
         else if (c.field === 'seatNo') val = row[columnMappings.seatNo] || row['seatNo'] || '';
         else if (c.field === 'name') val = row[columnMappings.name] || row['name'] || '';
         else val = row[c.field] !== undefined ? row[c.field] : (row[c.label] || '');
-        return `"${String(val).replace(/"/g, '""')}"`;
+        return `"${String(neutralizeFormulaCell(val)).replace(/"/g, '""')}"`;
       }).join(',');
     }).join('\n');
 
@@ -577,14 +579,15 @@ const TemplatePage = ({ dataset = { columns: [], rows: [] }, initialTemplate }) 
       }
     }
 
-    // Always persist to local workspace / storage
+    // Persist strictly to AES-256-GCM encrypted workspace storage
     try {
-      const localTemplates = JSON.parse(localStorage.getItem('saved_templates') || '[]');
+      const existing = await getEncryptedStorageItem('saved_templates');
+      const localTemplates = Array.isArray(existing) ? existing : [];
       const newTemplate = { id: `tpl_${Date.now()}`, name: templateName, layout_data: templateData, created_at: new Date().toISOString() };
       const updated = [newTemplate, ...localTemplates.filter(t => t.name !== templateName)];
-      localStorage.setItem('saved_templates', JSON.stringify(updated));
+      await setEncryptedStorageItem('saved_templates', updated);
     } catch (e) {
-      console.warn('LocalStorage error:', e);
+      console.warn('Encrypted storage error:', e);
     }
 
     if (savedToCloud) {

@@ -6,6 +6,7 @@ import {
   parseDobDMY,
   formatDobYYMMDD 
 } from '../utils/dateHelpers';
+import { sanitizeAoaForCsv } from '../utils/securityGuard';
 import {
   ArrowLeft,
   Upload,
@@ -300,7 +301,7 @@ const DatabaseDumpExtractorPage = () => {
         }))
       ];
 
-      const ws = XLSX.utils.aoa_to_sheet(aoa);
+      const ws = XLSX.utils.aoa_to_sheet(sanitizeAoaForCsv(aoa));
 
       // Auto-fit column widths
       const colWidths = t.cols.map((col, cIdx) => {
@@ -342,7 +343,7 @@ const DatabaseDumpExtractorPage = () => {
       }))
     ];
 
-    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    const ws = XLSX.utils.aoa_to_sheet(sanitizeAoaForCsv(aoa));
     const csvContent = XLSX.utils.sheet_to_csv(ws);
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
