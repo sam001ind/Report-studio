@@ -6,7 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import { readSpreadsheetFile } from '../utils/excelParser';
 import { extractPrnSeatRowsFromAoa, mergeRevaluationDatasets } from '../utils/revaluationHelpers';
 import { forceTextColumns } from '../utils/paymentReconciliationHelpers';
-import { loadSavedUserDetails } from '../data/userDetailsData';
+import { loadSavedUserDetails, fetchUserDetailsFromSupabase } from '../data/userDetailsData';
 
 const RevaluationPage = () => {
   const navigate = useNavigate();
@@ -197,7 +197,14 @@ const RevaluationPage = () => {
         }
       }
 
-      const savedUserDetails = valuationType === 'even' ? loadSavedUserDetails() : [];
+      let savedUserDetails = [];
+      if (valuationType === 'even') {
+        savedUserDetails = loadSavedUserDetails();
+        if (savedUserDetails.length === 0) {
+          const cloudRes = await fetchUserDetailsFromSupabase(supabase, user?.id);
+          savedUserDetails = cloudRes.records || [];
+        }
+      }
 
       const { mergedData: merged, mergedCols: cols, matchedFlags: flags, stats } = mergeRevaluationDatasets({
         valuationType,
