@@ -401,6 +401,8 @@ export const QUALIFICATION_LOOKUP = {
 
 export const MAX_PROGRAM_TERMS = 10;
 
+const ROMAN_NUMERALS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
+
 export function extractPortalProgramName(fullTerm) {
   const str = String(fullTerm || '').trim();
   if (!str) return '';
@@ -415,38 +417,91 @@ export function extractProgramTermLabel(fullTerm) {
   return m ? m[2].trim() : str;
 }
 
+export function parseProgramTermMetadata(termInput) {
+  if (termInput && typeof termInput === 'object') {
+    const name = String(termInput.name || termInput.termName || '').trim();
+    const explicitYear = String(termInput.year || termInput.programYear || '').trim();
+    const explicitTerm = String(termInput.term || termInput.programTerm || '').trim();
+    const extracted = parseProgramTermMetadata(name);
+    return {
+      year: explicitYear || extracted.year,
+      term: explicitTerm || extracted.term,
+      name
+    };
+  }
+  const name = String(termInput || '').trim();
+  if (!name) return { year: '', term: '', name: '' };
+  const tail = extractProgramTermLabel(name);
+  const yearMatch = tail.match(/\b(Year\s+[IVX0-9]+)\b/i) || name.match(/\b(Year\s+[IVX0-9]+)\b/i);
+  const semMatch = tail.match(/\b(SEMESTER\s+[IVX0-9]+)\b/i) || name.match(/\b(SEMESTER\s+[IVX0-9]+)\b/i);
+  return {
+    year: yearMatch ? yearMatch[1].replace(/\s+/g, ' ').trim() : '',
+    term: semMatch ? semMatch[1].toUpperCase().replace(/\s+/g, ' ').trim() : '',
+    name
+  };
+}
+
+export function suggestNextProgramTerm(portalProgramName = '', currentTermDetails = []) {
+  const idx = Array.isArray(currentTermDetails) ? currentTermDetails.length : 0;
+  const clampedIdx = Math.max(0, Math.min(MAX_PROGRAM_TERMS - 1, idx));
+  const yearRoman = ROMAN_NUMERALS[Math.floor(clampedIdx / 2)] || String(Math.floor(clampedIdx / 2) + 1);
+  const semRoman = ROMAN_NUMERALS[clampedIdx] || String(clampedIdx + 1);
+  const nextYear = `Year ${yearRoman}`;
+  const nextTerm = `SEMESTER ${semRoman}`;
+
+  const lastEntry = idx > 0 ? currentTermDetails[idx - 1] : null;
+  const lastName = String((typeof lastEntry === 'object' ? lastEntry?.name : lastEntry) || '').trim();
+  let suggestedName;
+  if (lastName && /\bYear\s+[IVX0-9]+\s+SEMESTER\s+[IVX0-9]+\b/i.test(lastName)) {
+    suggestedName = lastName.replace(/\bYear\s+[IVX0-9]+\s+SEMESTER\s+[IVX0-9]+\b/i, `${nextYear} ${nextTerm}`);
+  } else if (lastName && /\bSEMESTER\s+[IVX0-9]+\b/i.test(lastName)) {
+    suggestedName = lastName.replace(/\bSEMESTER\s+[IVX0-9]+\b/i, nextTerm);
+  } else {
+    const cleanPortal = String(portalProgramName || '').trim();
+    suggestedName = cleanPortal ? `${cleanPortal}-` : '';
+  }
+
+  return {
+    year: nextYear,
+    term: nextTerm,
+    name: suggestedName
+  };
+}
+
 export function normalizeProgramEntry(entry) {
   if (!entry || typeof entry !== 'object') {
-    return { pgmName: '', code: '', workflowId: '', portalProgramName: '', terms: [], name: '' };
+    return { pgmName: '', code: '', workflowId: '', portalProgramName: '', terms: [], termDetails: [], name: '' };
   }
   const pgmName = String(entry.pgmName || '').trim();
   const code = String(entry.code || '').trim();
   const workflowId = String(entry.workflowId !== undefined && entry.workflowId !== null ? entry.workflowId : '').trim();
 
-  const rawTerms = [];
-  if (Array.isArray(entry.terms)) {
-    for (const t of entry.terms) {
-      const s = String(t || '').trim();
-      if (s) rawTerms.push(s);
-    }
+  const rawTermInputs = [];
+  if (Array.isArray(entry.termDetails) && entry.termDetails.length > 0) {
+    for (const td of entry.termDetails) rawTermInputs.push(td);
+  } else if (Array.isArray(entry.terms) && entry.terms.length > 0) {
+    for (const t of entry.terms) rawTermInputs.push(t);
   }
   const fallbackName = String(entry.name || '').trim();
-  if (fallbackName && rawTerms.length === 0) {
-    rawTerms.push(fallbackName);
+  if (fallbackName && rawTermInputs.length === 0) {
+    rawTermInputs.push(fallbackName);
   }
 
-  const uniqueTerms = [];
+  const termDetails = [];
   const seenTerms = new Set();
-  for (const t of rawTerms) {
-    const key = t.toLowerCase();
+  for (const rawInput of rawTermInputs) {
+    const meta = parseProgramTermMetadata(rawInput);
+    if (!meta.name) continue;
+    const key = meta.name.toLowerCase();
     if (!seenTerms.has(key)) {
       seenTerms.add(key);
-      uniqueTerms.push(t);
-      if (uniqueTerms.length >= MAX_PROGRAM_TERMS) break;
+      termDetails.push(meta);
+      if (termDetails.length >= MAX_PROGRAM_TERMS) break;
     }
   }
 
-  const primaryTerm = uniqueTerms[0] || fallbackName;
+  const terms = termDetails.map(d => d.name);
+  const primaryTerm = terms[0] || fallbackName;
   const portalProgramName = String(entry.portalProgramName || '').trim() || extractPortalProgramName(primaryTerm);
 
   return {
@@ -454,7 +509,8 @@ export function normalizeProgramEntry(entry) {
     code,
     workflowId,
     portalProgramName,
-    terms: uniqueTerms,
+    terms,
+    termDetails,
     name: primaryTerm
   };
 }
@@ -8330,26 +8386,31 @@ export function buildLookupMaps(lookupData) {
     for (const rawP of data.program) {
       if (!rawP) continue;
       const entry = normalizeProgramEntry(rawP);
-      const { pgmName, code, workflowId, portalProgramName, terms, name } = entry;
+      const { pgmName, code, workflowId, portalProgramName, termDetails, name } = entry;
+      const defaultYear = termDetails[0]?.year || '';
+      const defaultTerm = termDetails[0]?.term || '';
+      const indexedDefault = { ...entry, programYear: defaultYear, programTerm: defaultTerm };
       if (pgmName) {
-        maps.programByName[pgmName.toLowerCase()] = entry;
-        maps.programByName[normalizeLookupKey(pgmName)] = entry;
+        maps.programByName[pgmName.toLowerCase()] = indexedDefault;
+        maps.programByName[normalizeLookupKey(pgmName)] = indexedDefault;
       }
       if (portalProgramName) {
-        maps.programByName[portalProgramName.toLowerCase()] = entry;
-        maps.programByName[normalizeLookupKey(portalProgramName)] = entry;
+        maps.programByName[portalProgramName.toLowerCase()] = indexedDefault;
+        maps.programByName[normalizeLookupKey(portalProgramName)] = indexedDefault;
       }
-      for (const term of terms) {
-        const termEntry = term === name ? entry : { ...entry, name: term };
-        maps.programByName[term.toLowerCase()] = termEntry;
-        maps.programByName[normalizeLookupKey(term)] = termEntry;
+      for (const td of termDetails) {
+        const termEntry = td.name === name
+          ? { ...entry, programYear: td.year, programTerm: td.term }
+          : { ...entry, name: td.name, programYear: td.year, programTerm: td.term };
+        maps.programByName[td.name.toLowerCase()] = termEntry;
+        maps.programByName[normalizeLookupKey(td.name)] = termEntry;
       }
       if (code) {
-        maps.programByCode[code.toLowerCase()] = entry;
-        maps.programByCode[code] = entry;
+        maps.programByCode[code.toLowerCase()] = indexedDefault;
+        maps.programByCode[code] = indexedDefault;
       }
       if (workflowId) {
-        maps.programById[workflowId] = entry;
+        maps.programById[workflowId] = indexedDefault;
       }
     }
   }
@@ -8586,15 +8647,20 @@ export function parseUploadedLookupSpreadsheet(workbook, activeTabKey = 'caste')
         'ourportalprogramname',
         'portalprogrammename'
       ].map(k => colMap[k]).find(idx => idx !== undefined);
-      const progNameCol = ['programname', 'fullname', 'name'].map(k => colMap[k]).find(idx => idx !== undefined && idx !== progRefCol && idx !== progPortalCol);
+      const progNameCol = ['programname', 'fullname', 'name', 'programmetermname', 'programtermname'].map(k => colMap[k]).find(idx => idx !== undefined && idx !== progRefCol && idx !== progPortalCol);
+      const progYearCol = ['programmeyear', 'programyear', 'year'].map(k => colMap[k]).find(idx => idx !== undefined);
+      const progTermLabelCol = ['programmeterm', 'programterm', 'term'].map(k => colMap[k]).find(idx => idx !== undefined);
       const termCols = [];
       for (let tIdx = 1; tIdx <= MAX_PROGRAM_TERMS; tIdx++) {
         const tc = [
+          `programmetermname${tIdx}`,
           `programmeterm${tIdx}`,
           `programterm${tIdx}`,
           `term${tIdx}`
         ].map(k => colMap[k]).find(idx => idx !== undefined);
-        if (tc !== undefined) termCols.push(tc);
+        const yc = [`programmeyear${tIdx}`, `programyear${tIdx}`, `year${tIdx}`].map(k => colMap[k]).find(idx => idx !== undefined);
+        const lc = [`programmetermlabel${tIdx}`, `termlabel${tIdx}`].map(k => colMap[k]).find(idx => idx !== undefined);
+        if (tc !== undefined) termCols.push({ tc, yc, lc });
       }
 
       if ((progRefCol !== undefined || progNameCol !== undefined || progPortalCol !== undefined) && (progCodeCol !== undefined || progWfCol !== undefined)) {
@@ -8608,14 +8674,21 @@ export function parseUploadedLookupSpreadsheet(workbook, activeTabKey = 'caste')
           const workflowId = String(progWfCol !== undefined ? dataRow[progWfCol] : '').trim();
           const portalProgramName = String(progPortalCol !== undefined ? dataRow[progPortalCol] : '').trim();
           const primaryName = String(progNameCol !== undefined ? dataRow[progNameCol] : '').trim();
-          const rowTerms = [];
-          if (primaryName) rowTerms.push(primaryName);
-          for (const tc of termCols) {
-            const tv = String(dataRow[tc] || '').trim();
-            if (tv) rowTerms.push(tv);
+          const primaryYear = String(progYearCol !== undefined ? dataRow[progYearCol] : '').trim();
+          const primaryTermLabel = String(progTermLabelCol !== undefined ? dataRow[progTermLabelCol] : '').trim();
+          const rowTermDetails = [];
+          if (primaryName) {
+            rowTermDetails.push({ year: primaryYear, term: primaryTermLabel, name: primaryName });
           }
-          if (rowTerms.length === 0 && (portalProgramName || pgmName)) {
-            rowTerms.push(portalProgramName || pgmName);
+          for (const { tc, yc, lc } of termCols) {
+            const tv = String(dataRow[tc] || '').trim();
+            if (!tv) continue;
+            const yv = String(yc !== undefined ? dataRow[yc] : '').trim();
+            const lv = String(lc !== undefined ? dataRow[lc] : '').trim();
+            rowTermDetails.push({ year: yv, term: lv, name: tv });
+          }
+          if (rowTermDetails.length === 0 && (portalProgramName || pgmName)) {
+            rowTermDetails.push({ year: primaryYear, term: primaryTermLabel, name: portalProgramName || pgmName });
           }
           if (!pgmName) continue;
 
@@ -8624,7 +8697,7 @@ export function parseUploadedLookupSpreadsheet(workbook, activeTabKey = 'caste')
             const merged = normalizeProgramEntry({
               ...existing,
               portalProgramName: existing.portalProgramName || portalProgramName,
-              terms: [...(existing.terms || []), ...rowTerms]
+              termDetails: [...(existing.termDetails || []), ...rowTermDetails]
             });
             Object.assign(existing, merged);
           } else {
@@ -8633,8 +8706,8 @@ export function parseUploadedLookupSpreadsheet(workbook, activeTabKey = 'caste')
               code,
               workflowId,
               portalProgramName,
-              terms: rowTerms,
-              name: rowTerms[0] || pgmName
+              termDetails: rowTermDetails,
+              name: rowTermDetails[0]?.name || pgmName
             });
             byRef.set(pgmName.toLowerCase(), entry);
             imported.program.push(entry);

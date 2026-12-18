@@ -40,6 +40,8 @@ import {
   DEFAULT_LOOKUP_DATA,
   MAX_PROGRAM_TERMS,
   extractPortalProgramName,
+  parseProgramTermMetadata,
+  suggestNextProgramTerm,
   normalizeProgramEntry,
   loadSavedLookups,
   loadEncryptedLookups,
@@ -193,14 +195,14 @@ export default function MasterLookupDefinitionPage() {
   const [newName, setNewName] = useState('');
   const [newId, setNewId] = useState('');
 
-  // Programme Add/Edit Modal State (supports Portal Name + 1..10 Terms)
+  // Programme Add/Edit Modal State (supports Portal Name + 1..10 Terms with Year, Term & Term Name)
   const [progModalState, setProgModalState] = useState(null); // null | { mode: 'add' | 'edit', editIndex: number | null }
   const [progForm, setProgForm] = useState({
     pgmName: '',
     code: '',
     workflowId: '',
     portalProgramName: '',
-    terms: ['']
+    termDetails: [{ year: 'Year I', term: 'SEMESTER I', name: '' }]
   });
   const [expandedProgKey, setExpandedProgKey] = useState(null);
 
@@ -301,6 +303,7 @@ export default function MasterLookupDefinitionPage() {
     // 1. Program exact / normalized
     if (maps.programByName[norm] || maps.programByName[q.toLowerCase()]) {
       const p = maps.programByName[norm] || maps.programByName[q.toLowerCase()];
+      const td = (p.termDetails || []).find(d => d.name.toLowerCase() === String(p.name || '').toLowerCase()) || p.termDetails?.[0];
       return {
         entity: 'Programme',
         tabKey: 'program',
@@ -308,7 +311,7 @@ export default function MasterLookupDefinitionPage() {
         title: p.pgmName || p.portalProgramName || p.name,
         code: p.code,
         id: p.workflowId,
-        detail: `Our Portal: ${p.portalProgramName || extractPortalProgramName(p.name)} | Terms (${(p.terms || []).length || 1}): ${(p.terms && p.terms.length > 0 ? p.terms : [p.name]).join(' | ')}`,
+        detail: `Our Portal: ${p.portalProgramName || extractPortalProgramName(p.name)}${td?.year || td?.term ? ` | ${[td.year, td.term].filter(Boolean).join(' • ')}` : ''} | Term Name: ${p.name} (${(p.termDetails || p.terms || []).length || 1} total)`,
         confidence: 'High (Exact)',
         color: '#059669',
         bgColor: 'rgba(5, 150, 105, 0.1)'
@@ -316,6 +319,7 @@ export default function MasterLookupDefinitionPage() {
     }
     if (maps.programByCode[q.toLowerCase()] || maps.programByCode[q]) {
       const p = maps.programByCode[q.toLowerCase()] || maps.programByCode[q];
+      const td = p.termDetails?.[0];
       return {
         entity: 'Programme',
         tabKey: 'program',
@@ -323,7 +327,7 @@ export default function MasterLookupDefinitionPage() {
         title: p.pgmName,
         code: p.code,
         id: p.workflowId,
-        detail: `Our Portal: ${p.portalProgramName || extractPortalProgramName(p.name)} | Terms (${(p.terms || []).length || 1}): ${(p.terms && p.terms.length > 0 ? p.terms : [p.name]).join(' | ')}`,
+        detail: `Our Portal: ${p.portalProgramName || extractPortalProgramName(p.name)}${td?.year || td?.term ? ` | ${[td.year, td.term].filter(Boolean).join(' • ')}` : ''} | Term Name: ${p.name} (${(p.termDetails || p.terms || []).length || 1} total)`,
         confidence: 'High (Code)',
         color: '#059669',
         bgColor: 'rgba(5, 150, 105, 0.1)'
@@ -1082,14 +1086,14 @@ export default function MasterLookupDefinitionPage() {
     });
   };
 
-  // Programme Modal Handlers (1 to 10 Terms + Portal Programme Name)
+  // Programme Modal Handlers (1 to 10 Terms with Year, Term & Term Name)
   const handleOpenAddProgram = () => {
     setProgForm({
       pgmName: '',
       code: '',
       workflowId: '',
       portalProgramName: '',
-      terms: ['']
+      termDetails: [{ year: 'Year I', term: 'SEMESTER I', name: '' }]
     });
     setProgModalState({ mode: 'add', editIndex: null });
   };
@@ -1103,7 +1107,7 @@ export default function MasterLookupDefinitionPage() {
       code: norm.code,
       workflowId: norm.workflowId,
       portalProgramName: norm.portalProgramName,
-      terms: norm.terms.length > 0 ? [...norm.terms] : ['']
+      termDetails: norm.termDetails.length > 0 ? norm.termDetails.map(d => ({ ...d })) : [{ year: 'Year I', term: 'SEMESTER I', name: '' }]
     });
     setProgModalState({ mode: 'edit', editIndex: realIdx >= 0 ? realIdx : null });
   };
@@ -1114,30 +1118,35 @@ export default function MasterLookupDefinitionPage() {
     const code = progForm.code.trim();
     const workflowId = progForm.workflowId.trim();
     const portalProgramName = progForm.portalProgramName.trim();
-    const cleanedTerms = [];
+    const cleanedTermDetails = [];
     const seenTerms = new Set();
 
-    for (const rawTerm of (progForm.terms || [])) {
-      const t = String(rawTerm || '').trim();
-      if (!t) continue;
-      const key = t.toLowerCase();
+    for (const rawRow of (progForm.termDetails || [])) {
+      const name = String(rawRow?.name || '').trim();
+      if (!name) continue;
+      const key = name.toLowerCase();
       if (seenTerms.has(key)) {
-        setStatusAlert({ type: 'warning', message: `Duplicate blocked: Programme Term "${t}" is listed more than once.` });
+        setStatusAlert({ type: 'warning', message: `Duplicate blocked: Programme Term Name "${name}" is listed more than once.` });
         return;
       }
       seenTerms.add(key);
-      cleanedTerms.push(t);
+      const parsedMeta = parseProgramTermMetadata({
+        year: String(rawRow?.year || '').trim(),
+        term: String(rawRow?.term || '').trim(),
+        name
+      });
+      cleanedTermDetails.push(parsedMeta);
     }
 
-    if (!pgmName || !code || !workflowId || !portalProgramName || cleanedTerms.length === 0) {
+    if (!pgmName || !code || !workflowId || !portalProgramName || cleanedTermDetails.length === 0) {
       setStatusAlert({
         type: 'warning',
-        message: 'Please fill Admission Portal Programme Name, ProgramCode, workFlowId, Our Portal Programme Name, and at least 1 Programme Term.'
+        message: 'Please fill Admission Portal Programme Name, ProgramCode, workFlowId, Our Portal Programme Name, and at least 1 Programme Term Name.'
       });
       return;
     }
 
-    if (cleanedTerms.length > MAX_PROGRAM_TERMS) {
+    if (cleanedTermDetails.length > MAX_PROGRAM_TERMS) {
       setStatusAlert({ type: 'warning', message: `A programme can have at most ${MAX_PROGRAM_TERMS} programme terms.` });
       return;
     }
@@ -1156,8 +1165,8 @@ export default function MasterLookupDefinitionPage() {
         code,
         workflowId,
         portalProgramName,
-        terms: cleanedTerms,
-        name: cleanedTerms[0]
+        termDetails: cleanedTermDetails,
+        name: cleanedTermDetails[0].name
       }),
       _edited: true
     };
@@ -1174,7 +1183,7 @@ export default function MasterLookupDefinitionPage() {
     setProgModalState(null);
     setStatusAlert({
       type: 'success',
-      message: `${progModalState?.mode === 'edit' ? 'Updated' : 'Added'} Programme "${pgmName}" with ${savedEntry.terms.length} term(s).`
+      message: `${progModalState?.mode === 'edit' ? 'Updated' : 'Added'} Programme "${pgmName}" with ${savedEntry.termDetails.length} term(s).`
     });
   };
 
@@ -1488,12 +1497,12 @@ export default function MasterLookupDefinitionPage() {
             } else {
               const existingIdx = indexByRef.get(key);
               const existing = normalizeProgramEntry(nextPrograms[existingIdx]);
-              const combinedTerms = [...existing.terms, ...imp.terms];
+              const combinedTermDetails = [...existing.termDetails, ...imp.termDetails];
               const updated = {
                 ...normalizeProgramEntry({
                   ...existing,
                   portalProgramName: imp.portalProgramName || existing.portalProgramName,
-                  terms: combinedTerms
+                  termDetails: combinedTermDetails
                 }),
                 _edited: true
               };
@@ -1771,6 +1780,31 @@ export default function MasterLookupDefinitionPage() {
         XLSX.utils.book_append_sheet(wb, ws, config.label.slice(0, 31));
       }
 
+      // Dedicated Structured Programme Terms Sheet (Year + Term + Term Name, 1 to 10 terms per programme)
+      const termDetailRows = [
+        ['Programme Name (Reference)', 'ProgramCode', 'workFlowId', 'Portal Program Name', 'Term #', 'Programme Year', 'Programme Term', 'Programme Term Name']
+      ];
+      for (const rawP of (lookups.program || [])) {
+        const p = normalizeProgramEntry(rawP);
+        p.termDetails.forEach((td, tIdx) => {
+          termDetailRows.push([
+            p.pgmName,
+            p.code,
+            p.workflowId,
+            p.portalProgramName,
+            tIdx + 1,
+            td.year,
+            td.term,
+            td.name
+          ]);
+        });
+      }
+      const wsTerms = XLSX.utils.aoa_to_sheet(termDetailRows);
+      wsTerms['!cols'] = [
+        { wch: 42 }, { wch: 14 }, { wch: 10 }, { wch: 58 }, { wch: 8 }, { wch: 12 }, { wch: 14 }, { wch: 74 }
+      ];
+      XLSX.utils.book_append_sheet(wb, wsTerms, 'Programme_Terms');
+
       XLSX.writeFile(wb, 'Defined_Admission_Master_Lookups.xlsx');
       setStatusAlert({
         type: 'success',
@@ -1787,8 +1821,42 @@ export default function MasterLookupDefinitionPage() {
 
   const renderProgramDetailsCell = (rawItem, expandKey, showAdmissionName = true) => {
     const norm = normalizeProgramEntry(rawItem);
-    const terms = norm.terms.length > 0 ? norm.terms : (norm.name ? [norm.name] : []);
+    const termDetails = norm.termDetails.length > 0
+      ? norm.termDetails
+      : (norm.name ? [parseProgramTermMetadata(norm.name)] : []);
     const isExpanded = expandedProgKey === expandKey;
+
+    const renderTermBadges = (td) => (
+      <>
+        {td.year && (
+          <span style={{
+            padding: '1px 5px',
+            borderRadius: '4px',
+            background: 'rgba(79, 70, 229, 0.1)',
+            color: '#4f46e5',
+            fontWeight: 700,
+            fontSize: '10px',
+            marginRight: '4px'
+          }}>
+            {td.year}
+          </span>
+        )}
+        {td.term && (
+          <span style={{
+            padding: '1px 5px',
+            borderRadius: '4px',
+            background: 'rgba(5, 150, 105, 0.12)',
+            color: '#047857',
+            fontWeight: 700,
+            fontSize: '10px',
+            marginRight: '5px'
+          }}>
+            {td.term}
+          </span>
+        )}
+      </>
+    );
+
     return (
       <div>
         {showAdmissionName && (
@@ -1799,33 +1867,38 @@ export default function MasterLookupDefinitionPage() {
             Our Portal: <span style={{ fontWeight: 500 }}>{norm.portalProgramName}</span>
           </div>
         )}
-        {terms.length > 0 && (
-          <div style={{ fontSize: '10.5px', color: 'var(--muted)', fontWeight: 400, marginTop: '3px' }}>
-            <span style={{ fontWeight: 600, color: 'var(--ink)' }}>Term 1:</span> {terms[0]}
-            {terms.length > 1 && (
-              <button
-                type="button"
-                onClick={() => setExpandedProgKey(isExpanded ? null : expandKey)}
-                style={{
-                  marginLeft: '6px',
-                  padding: '1px 6px',
-                  fontSize: '10px',
-                  fontWeight: 700,
-                  borderRadius: '10px',
-                  border: '1px solid rgba(5, 150, 105, 0.3)',
-                  background: 'rgba(5, 150, 105, 0.1)',
-                  color: '#059669',
-                  cursor: 'pointer'
-                }}
-              >
-                {isExpanded ? `Hide Terms (${terms.length}/${MAX_PROGRAM_TERMS})` : `+${terms.length - 1} More (${terms.length}/${MAX_PROGRAM_TERMS} Terms)`}
-              </button>
-            )}
-            {isExpanded && terms.length > 1 && (
-              <div style={{ marginTop: '4px', paddingLeft: '8px', borderLeft: '2px solid rgba(5, 150, 105, 0.3)', display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                {terms.slice(1).map((termStr, tIdx) => (
+        {termDetails.length > 0 && (
+          <div style={{ fontSize: '10.5px', color: 'var(--muted)', fontWeight: 400, marginTop: '4px' }}>
+            <div>
+              {renderTermBadges(termDetails[0])}
+              <span style={{ fontWeight: 600, color: 'var(--ink)' }}>Term Name:</span> {termDetails[0].name}
+              {termDetails.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => setExpandedProgKey(isExpanded ? null : expandKey)}
+                  style={{
+                    marginLeft: '6px',
+                    padding: '1px 6px',
+                    fontSize: '10px',
+                    fontWeight: 700,
+                    borderRadius: '10px',
+                    border: '1px solid rgba(5, 150, 105, 0.3)',
+                    background: 'rgba(5, 150, 105, 0.1)',
+                    color: '#059669',
+                    cursor: 'pointer'
+                  }}
+                >
+                  {isExpanded ? `Hide Terms (${termDetails.length}/${MAX_PROGRAM_TERMS})` : `+${termDetails.length - 1} More (${termDetails.length}/${MAX_PROGRAM_TERMS} Terms)`}
+                </button>
+              )}
+            </div>
+            {isExpanded && termDetails.length > 1 && (
+              <div style={{ marginTop: '5px', paddingLeft: '8px', borderLeft: '2px solid rgba(5, 150, 105, 0.3)', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                {termDetails.slice(1).map((td, tIdx) => (
                   <div key={tIdx} style={{ fontSize: '10.5px', color: 'var(--muted)' }}>
-                    <span style={{ fontWeight: 600, color: 'var(--ink)' }}>Term {tIdx + 2}:</span> {termStr}
+                    <span style={{ fontWeight: 600, color: 'var(--ink)', marginRight: '4px' }}>#{tIdx + 2}</span>
+                    {renderTermBadges(td)}
+                    <span>{td.name}</span>
                   </div>
                 ))}
               </div>
@@ -4653,7 +4726,7 @@ export default function MasterLookupDefinitionPage() {
             border: '1px solid var(--line)',
             borderRadius: '10px',
             width: '100%',
-            maxWidth: '680px',
+            maxWidth: '820px',
             maxHeight: '90vh',
             overflowY: 'auto',
             padding: '20px',
@@ -4728,91 +4801,144 @@ export default function MasterLookupDefinitionPage() {
               </div>
 
               <div style={{ border: '1px solid var(--line)', borderRadius: '8px', padding: '12px', background: 'var(--bg)' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
                   <div>
                     <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--ink)' }}>
-                      Programme Terms * ({progForm.terms.length} / {MAX_PROGRAM_TERMS})
+                      Programme Terms * ({progForm.termDetails.length} / {MAX_PROGRAM_TERMS})
                     </span>
                     <div style={{ fontSize: '10.5px', color: 'var(--muted)' }}>
-                      Add 1 to {MAX_PROGRAM_TERMS} terms (e.g. ...-BA Year I SEMESTER I, ...-BA Year I SEMESTER II).
+                      Each term stores Programme Year (e.g. Year I), Programme Term (e.g. SEMESTER I), and full Programme Term Name (1 to {MAX_PROGRAM_TERMS}).
                     </div>
                   </div>
                   <button
                     type="button"
-                    disabled={progForm.terms.length >= MAX_PROGRAM_TERMS}
+                    disabled={progForm.termDetails.length >= MAX_PROGRAM_TERMS}
                     onClick={() => {
-                      if (progForm.terms.length >= MAX_PROGRAM_TERMS) return;
-                      const prefix = progForm.portalProgramName.trim();
-                      const suggested = prefix ? `${prefix}-` : '';
-                      setProgForm({ ...progForm, terms: [...progForm.terms, suggested] });
+                      if (progForm.termDetails.length >= MAX_PROGRAM_TERMS) return;
+                      const suggested = suggestNextProgramTerm(progForm.portalProgramName, progForm.termDetails);
+                      setProgForm({ ...progForm, termDetails: [...progForm.termDetails, suggested] });
                     }}
                     style={{
                       padding: '4px 10px',
                       borderRadius: '5px',
-                      background: progForm.terms.length >= MAX_PROGRAM_TERMS ? 'var(--line)' : '#059669',
-                      color: progForm.terms.length >= MAX_PROGRAM_TERMS ? 'var(--muted)' : '#fff',
+                      background: progForm.termDetails.length >= MAX_PROGRAM_TERMS ? 'var(--line)' : '#059669',
+                      color: progForm.termDetails.length >= MAX_PROGRAM_TERMS ? 'var(--muted)' : '#fff',
                       border: 'none',
                       fontSize: '11.5px',
                       fontWeight: 600,
-                      cursor: progForm.terms.length >= MAX_PROGRAM_TERMS ? 'not-allowed' : 'pointer',
+                      cursor: progForm.termDetails.length >= MAX_PROGRAM_TERMS ? 'not-allowed' : 'pointer',
                       display: 'inline-flex',
                       alignItems: 'center',
                       gap: '4px'
                     }}
                   >
-                    <Plus size={12} /> Add Term ({progForm.terms.length}/{MAX_PROGRAM_TERMS})
+                    <Plus size={12} /> Add Term ({progForm.termDetails.length}/{MAX_PROGRAM_TERMS})
                   </button>
                 </div>
 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  {progForm.terms.map((termVal, tIdx) => (
-                    <div key={tIdx} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      <span style={{
-                        minWidth: '58px',
-                        fontSize: '11px',
-                        fontWeight: 700,
-                        fontFamily: 'monospace',
-                        color: '#059669',
-                        background: 'rgba(5, 150, 105, 0.1)',
-                        padding: '5px 6px',
-                        borderRadius: '4px',
-                        textAlign: 'center'
-                      }}>
-                        Term {tIdx + 1}
-                      </span>
-                      <input
-                        type="text"
-                        value={termVal}
-                        onChange={(e) => {
-                          const nextTerms = [...progForm.terms];
-                          nextTerms[tIdx] = e.target.value;
-                          setProgForm({ ...progForm, terms: nextTerms });
-                        }}
-                        placeholder="e.g. Bachelor of Arts in Kannada(with Credits)-Regular-FYUGP-2025-Kannada-BA Year I SEMESTER I"
-                        required
-                        style={{ flex: 1, padding: '6px 9px', borderRadius: '6px', border: '1px solid var(--line)', background: 'var(--panel)', color: 'var(--ink)', fontSize: '12px', boxSizing: 'border-box' }}
-                      />
-                      <button
-                        type="button"
-                        disabled={progForm.terms.length <= 1}
-                        onClick={() => {
-                          if (progForm.terms.length <= 1) return;
-                          setProgForm({ ...progForm, terms: progForm.terms.filter((_, i) => i !== tIdx) });
-                        }}
-                        title={progForm.terms.length <= 1 ? 'At least 1 term is required' : `Remove Term ${tIdx + 1}`}
-                        style={{
-                          padding: '6px',
-                          borderRadius: '5px',
-                          border: '1px solid var(--line)',
-                          background: 'var(--panel)',
-                          color: progForm.terms.length <= 1 ? 'var(--line)' : '#dc2626',
-                          cursor: progForm.terms.length <= 1 ? 'not-allowed' : 'pointer',
-                          display: 'flex',
-                          alignItems: 'center'
-                        }}
-                      >
-                        <Trash2 size={13} />
-                      </button>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  {progForm.termDetails.map((td, tIdx) => (
+                    <div key={tIdx} style={{
+                      padding: '8px 10px',
+                      borderRadius: '6px',
+                      border: '1px solid var(--line)',
+                      background: 'var(--panel)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '6px'
+                    }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <span style={{
+                          minWidth: '48px',
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          fontFamily: 'monospace',
+                          color: '#059669',
+                          background: 'rgba(5, 150, 105, 0.1)',
+                          padding: '4px 6px',
+                          borderRadius: '4px',
+                          textAlign: 'center'
+                        }}>
+                          #{tIdx + 1}
+                        </span>
+                        <div style={{ flex: '1 1 130px' }}>
+                          <label style={{ display: 'block', fontSize: '10px', fontWeight: 700, color: 'var(--muted)', marginBottom: '2px' }}>
+                            Programme Year
+                          </label>
+                          <input
+                            type="text"
+                            value={td.year}
+                            onChange={(e) => {
+                              const next = [...progForm.termDetails];
+                              next[tIdx] = { ...next[tIdx], year: e.target.value };
+                              setProgForm({ ...progForm, termDetails: next });
+                            }}
+                            placeholder="e.g. Year I"
+                            style={{ width: '100%', padding: '5px 8px', borderRadius: '5px', border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--ink)', fontSize: '11.5px', boxSizing: 'border-box' }}
+                          />
+                        </div>
+                        <div style={{ flex: '1 1 150px' }}>
+                          <label style={{ display: 'block', fontSize: '10px', fontWeight: 700, color: 'var(--muted)', marginBottom: '2px' }}>
+                            Programme Term
+                          </label>
+                          <input
+                            type="text"
+                            value={td.term}
+                            onChange={(e) => {
+                              const next = [...progForm.termDetails];
+                              next[tIdx] = { ...next[tIdx], term: e.target.value };
+                              setProgForm({ ...progForm, termDetails: next });
+                            }}
+                            placeholder="e.g. SEMESTER I"
+                            style={{ width: '100%', padding: '5px 8px', borderRadius: '5px', border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--ink)', fontSize: '11.5px', boxSizing: 'border-box' }}
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          disabled={progForm.termDetails.length <= 1}
+                          onClick={() => {
+                            if (progForm.termDetails.length <= 1) return;
+                            setProgForm({ ...progForm, termDetails: progForm.termDetails.filter((_, i) => i !== tIdx) });
+                          }}
+                          title={progForm.termDetails.length <= 1 ? 'At least 1 term is required' : `Remove Term #${tIdx + 1}`}
+                          style={{
+                            marginTop: '14px',
+                            padding: '6px',
+                            borderRadius: '5px',
+                            border: '1px solid var(--line)',
+                            background: 'var(--bg)',
+                            color: progForm.termDetails.length <= 1 ? 'var(--line)' : '#dc2626',
+                            cursor: progForm.termDetails.length <= 1 ? 'not-allowed' : 'pointer',
+                            display: 'flex',
+                            alignItems: 'center'
+                          }}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                      <div>
+                        <label style={{ display: 'block', fontSize: '10px', fontWeight: 700, color: 'var(--muted)', marginBottom: '2px' }}>
+                          Programme Term Name *
+                        </label>
+                        <input
+                          type="text"
+                          value={td.name}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            const next = [...progForm.termDetails];
+                            const extracted = parseProgramTermMetadata(val);
+                            next[tIdx] = {
+                              year: next[tIdx].year || extracted.year,
+                              term: next[tIdx].term || extracted.term,
+                              name: val
+                            };
+                            setProgForm({ ...progForm, termDetails: next });
+                          }}
+                          placeholder="e.g. Five Year Integrated Masters Programme in Clinical Psychology(with Credits)-Regular-FYIMP-2025-Clinical Psychology-FYIMP Year I SEMESTER I"
+                          required
+                          style={{ width: '100%', padding: '6px 9px', borderRadius: '5px', border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--ink)', fontSize: '12px', boxSizing: 'border-box' }}
+                        />
+                      </div>
                     </div>
                   ))}
                 </div>
