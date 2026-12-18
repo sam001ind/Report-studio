@@ -154,7 +154,8 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
       contextIsolation: true,
-      webSecurity: false
+      webSecurity: true,
+      allowRunningInsecureContent: false
     }
   });
 
@@ -169,8 +170,28 @@ function createWindow() {
     mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
   }
 
+  mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
+    try {
+      const parsed = new URL(targetUrl);
+      const allowedDev = isDev && (parsed.origin === 'http://localhost:5173' || parsed.origin === 'http://127.0.0.1:5173');
+      const allowedProd = !isDev && parsed.protocol === 'file:';
+      if (!allowedDev && !allowedProd) {
+        event.preventDefault();
+      }
+    } catch {
+      event.preventDefault();
+    }
+  });
+
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url);
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        shell.openExternal(parsed.href);
+      }
+    } catch {
+      // Block malformed or non-HTTP schemes
+    }
     return { action: 'deny' };
   });
 

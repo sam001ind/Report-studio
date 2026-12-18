@@ -52,6 +52,7 @@ import {
 } from '../src/data/admissionLookups.js';
 import {
   DEFAULT_COLLEGE_EMAILS,
+  collegeEmailsToLookupMap,
   formatExamDate
 } from '../src/utils/venueEmailHelpers.js';
 import {
@@ -3643,11 +3644,15 @@ test('Venue Date Course Email Report - deduplicates Date + Venue + Course Code a
   assert.equal(formatExamDate('2026-05-18'), '18/05/2026');
   assert.equal(formatExamDate('18-05-2026'), '18/05/2026');
   
-  // 2. Test email resolution for Kannur official colleges
-  assert.ok(DEFAULT_COLLEGE_EMAILS.some(c => c.code === 'GB' && c.email === 'principal_gbc@kannuruniv.ac.in'));
-  assert.ok(DEFAULT_COLLEGE_EMAILS.some(c => c.code === 'PP' && c.email === 'principal_pc@kannuruniv.ac.in'));
-  assert.ok(DEFAULT_COLLEGE_EMAILS.some(c => c.code === 'SN' && c.email === 'principal_snct@kannuruniv.ac.in'));
-  assert.ok(DEFAULT_COLLEGE_EMAILS.some(c => c.code === 'NG' && c.email === 'principal_nck@kannuruniv.ac.in'));
+  // 2. Test zero-PII bundle guarantee & college email map normalization
+  assert.equal(DEFAULT_COLLEGE_EMAILS.length, 0, 'No institutional emails shipped inside public frontend bundle');
+  const sampleEmailDirectory = [
+    { code: 'SC1', name: 'Sample Center One', email: 'principal.sc1@example.edu' },
+    { code: 'SC2', name: 'Sample Center Two', email: 'principal.sc2@example.edu' }
+  ];
+  const emailLookupMap = collegeEmailsToLookupMap(sampleEmailDirectory);
+  assert.equal(emailLookupMap['sc1']?.email, 'principal.sc1@example.edu');
+  assert.equal(emailLookupMap['sample center two']?.email, 'principal.sc2@example.edu');
 });
 
 console.log('\n[Test Suite 25: Master Lookup Definition Tool]');
@@ -3689,11 +3694,13 @@ test('Master Lookup Definition Tool - includes official Kannur programmes, colle
   assert.ok(nirmalagiri, 'College 214 (Nirmalagiri College) must resolve');
   assert.equal(nirmalagiri.name, 'Nirmalagiri College, Kuthuparamba');
 
-  // Verify Kannur University College Email Directory integration
-  assert.ok(Array.isArray(DEFAULT_COLLEGE_EMAILS) && DEFAULT_COLLEGE_EMAILS.length >= 94);
-  assert.ok(DEFAULT_COLLEGE_EMAILS.some(c => c.code === 'GB' && c.email === 'principal_gbc@kannuruniv.ac.in'));
-  assert.ok(DEFAULT_COLLEGE_EMAILS.some(c => c.code === 'GK' && c.email === 'principal_gck@kannuruniv.ac.in'));
-  assert.equal(resolveCollegeEmail('GB', 'Government Brennen College'), 'principal_gbc@kannuruniv.ac.in');
+  // Verify College Email Directory zero-PII bundle guarantee & dynamic resolution
+  assert.ok(Array.isArray(DEFAULT_COLLEGE_EMAILS) && DEFAULT_COLLEGE_EMAILS.length === 0, 'No institutional emails shipped inside public frontend bundle');
+  const sampleEmailDir = [
+    { code: 'SC1', name: 'Sample Center One', email: 'principal.sc1@example.edu' },
+    { code: 'SC2', name: 'Sample Center Two', email: 'principal.sc2@example.edu' }
+  ];
+  assert.equal(resolveCollegeEmail('SC1', 'Sample Center One', sampleEmailDir), 'principal.sc1@example.edu');
 
   // Verify User Details Directory schema & zero-PII bundle guarantee
   assert.deepEqual(USER_DETAILS_HEADERS, [
@@ -3772,9 +3779,9 @@ test('Confisection Exam Report - calculates QP packet bundles, buffer reserves, 
       examDate: '25/11/2026',
       courseCode: 'KU3DSCECO203',
       courseName: 'Economics of Banking and Finance',
-      venueCode: 'PP',
-      venueName: 'Payyannur College, Payyannur',
-      collegeEmail: 'principal_pc@kannuruniv.ac.in',
+      venueCode: 'SC1',
+      venueName: 'Sample Center One',
+      collegeEmail: 'principal.sc1@example.edu',
       session: 'AN',
       studentCount: 16,
       p20: 0,
@@ -3790,9 +3797,9 @@ test('Confisection Exam Report - calculates QP packet bundles, buffer reserves, 
   assert.equal(qpRows[0].examDate, '25/11/2026');
   assert.equal(qpRows[0].courseCode, 'KU3DSCECO203');
   assert.equal(qpRows[0].courseName, 'Economics of Banking and Finance');
-  assert.equal(qpRows[0].venueCode, 'PP');
-  assert.equal(qpRows[0].venueName, 'Payyannur College, Payyannur');
-  assert.equal(qpRows[0].emailId, 'principal_pc@kannuruniv.ac.in');
+  assert.equal(qpRows[0].venueCode, 'SC1');
+  assert.equal(qpRows[0].venueName, 'Sample Center One');
+  assert.equal(qpRows[0].emailId, 'principal.sc1@example.edu');
   assert.equal(qpRows[0].totalQp, 17);
 
   // 6. Test robust detectColumns mapping: strictly binds Course Code, Course Name, Venue Code, Venue Name

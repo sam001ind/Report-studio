@@ -1,5 +1,12 @@
-import { useState, useMemo, useRef } from 'react';
+import { useState, useMemo, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { supabase } from '../supabaseClient';
+import { useAuth } from '../context/AuthContext';
+import {
+  fetchCollegeEmailsFromSupabase,
+  saveCollegeEmailsToStorage,
+  syncCollegeEmailsToSupabase
+} from '../utils/venueEmailHelpers';
 import * as XLSX from 'xlsx';
 import {
   ArrowLeft,
@@ -41,13 +48,13 @@ import {
   calculateQpPackets, 
   getExamSession,
   SAMPLE_CONFISECTION_ROWS,
-  DEFAULT_COLLEGE_EMAILS,
   formatExamDate,
   resolveCollegeEmail
 } from '../utils/confisectionHelpers';
 
 export default function ConfisectionExamReportPage() {
   const navigate = useNavigate();
+  const { user, vaultReady } = useAuth() || {};
 
   // State
   const [rawRows, setRawRows] = useState([]);
@@ -56,19 +63,19 @@ export default function ConfisectionExamReportPage() {
   const [statusAlert, setStatusAlert] = useState(null);
   const [copiedNoticeToast, setCopiedNoticeToast] = useState(null);
 
-  // College Email Directory (persisted to localStorage)
-  const [emailDirectory, setEmailDirectory] = useState(() => {
-    try {
-      const saved = localStorage.getItem('kannur_college_email_directory');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+  // College Email Directory (fetched from authenticated Supabase; cached strictly with AES-256-GCM)
+  const [emailDirectory, setEmailDirectory] = useState([]);
+
+  useEffect(() => {
+    let active = true;
+    if (!user?.id || !vaultReady) return () => { active = false; };
+    fetchCollegeEmailsFromSupabase(supabase, user.id).then(({ records }) => {
+      if (active && Array.isArray(records) && records.length > 0) {
+        setEmailDirectory(records);
       }
-    } catch (e) {
-      console.warn('Failed reading college email directory from storage:', e);
-    }
-    return DEFAULT_COLLEGE_EMAILS;
-  });
+    });
+    return () => { active = false; };
+  }, [user?.id, vaultReady]);
 
   // Modals state
   const [showGuideModal, setShowGuideModal] = useState(false);
@@ -92,14 +99,11 @@ export default function ConfisectionExamReportPage() {
   const fileInputRef = useRef(null);
   const directoryFileInputRef = useRef(null);
 
-  // Save email directory changes to localStorage
+  // Save email directory changes (encrypted in session vault + synced to Supabase)
   const saveEmailDirectory = (updatedList) => {
     setEmailDirectory(updatedList);
-    try {
-      localStorage.setItem('kannur_college_email_directory', JSON.stringify(updatedList));
-    } catch (e) {
-      console.error('Failed to save email directory to localStorage', e);
-    }
+    saveCollegeEmailsToStorage(updatedList);
+    syncCollegeEmailsToSupabase(supabase, updatedList, user?.id).catch(() => {});
   };
 
   // Column auto-detection supporting both 13 Confi headers & 5-8 Venue-Date-Course-Email headers
@@ -897,10 +901,14 @@ export default function ConfisectionExamReportPage() {
     }
   };
 
-  const handleResetDirectoryToDefault = () => {
-    if (window.confirm('Reset College Email Directory to official Kannur University defaults?')) {
-      saveEmailDirectory(DEFAULT_COLLEGE_EMAILS);
-      setStatusAlert({ type: 'success', message: 'Reset email directory to official Kannur University defaults.' });
+  const handleResetDirectoryToDefault = async () => {
+    const { records, source } = await fetchCollegeEmailsFromSupabase(supabase, user?.id);
+    if (records.length > 0) {
+      setEmailDirectory(records);
+      saveCollegeEmailsToStorage(records);
+      setStatusAlert({ type: 'success', message: `Reloaded ${records.length} email directory entries (${source}).` });
+    } else {
+      setStatusAlert({ type: 'info', message: 'No College Email Directory stored in Supabase yet. Upload an Excel directory to import.' });
     }
   };
 
@@ -2641,7 +2649,7 @@ Kannur University`}
                 </label>
                 <input
                   type="email"
-                  placeholder="e.g. payyannurcollege@gmail.com"
+                  placeholder="e.g. principal@example.edu"
                   value={newCollegeForm.email}
                   onChange={(e) => setNewCollegeForm(prev => ({ ...prev, email: e.target.value }))}
                   required
