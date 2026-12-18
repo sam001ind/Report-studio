@@ -1,47 +1,105 @@
 import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { Lock, Eye, EyeOff, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import ThemeToggle from '../components/ThemeToggle';
 
 const styles = {
   container: {
     display: 'flex',
-    height: '100vh',
+    minHeight: '100vh',
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'var(--bg)',
-    fontFamily: 'Inter, sans-serif'
+    fontFamily: 'var(--font-family, Inter, sans-serif)',
+    padding: '24px',
+    position: 'relative',
+    boxSizing: 'border-box'
   },
   card: {
     backgroundColor: 'var(--panel)',
-    padding: '40px',
-    borderRadius: '12px',
+    padding: '36px 34px',
+    borderRadius: '16px',
     border: '1px solid var(--line)',
-    boxShadow: '0 10px 30px rgba(0,0,0,0.5)',
+    boxShadow: '0 16px 40px rgba(0, 0, 0, 0.16)',
     width: '100%',
-    maxWidth: '400px',
-    textAlign: 'center'
+    maxWidth: '410px',
+    textAlign: 'center',
+    boxSizing: 'border-box'
+  },
+  logoWrap: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: '48px',
+    height: '48px',
+    borderRadius: '12px',
+    backgroundColor: 'var(--accent-soft, rgba(23, 107, 135, 0.12))',
+    color: 'var(--accent)',
+    marginBottom: '14px'
+  },
+  badge: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '6px',
+    padding: '4px 10px',
+    borderRadius: '999px',
+    backgroundColor: 'rgba(23, 107, 135, 0.12)',
+    color: 'var(--accent)',
+    fontSize: '11px',
+    fontWeight: 700,
+    marginBottom: '12px',
+    letterSpacing: '0.3px',
+    textTransform: 'uppercase'
   },
   title: {
-    margin: '0 0 10px 0',
+    margin: '0 0 8px 0',
     color: 'var(--ink)',
-    fontSize: '24px'
+    fontSize: '23px',
+    fontWeight: 800
   },
   subtitle: {
     color: 'var(--muted)',
-    fontSize: '14px',
-    margin: '0 0 30px 0'
+    fontSize: '13.5px',
+    lineHeight: 1.5,
+    margin: '0 0 24px 0'
+  },
+  fieldLabel: {
+    display: 'block',
+    textAlign: 'left',
+    fontSize: '12px',
+    fontWeight: 600,
+    color: 'var(--muted)',
+    marginBottom: '6px'
   },
   input: {
     width: '100%',
-    padding: '12px 15px',
-    marginBottom: '15px',
+    padding: '11px 14px',
+    marginBottom: '14px',
     backgroundColor: 'var(--bg)',
     border: '1px solid var(--line)',
-    borderRadius: '8px',
+    borderRadius: '9px',
     color: 'var(--ink)',
     fontSize: '14px',
-    boxSizing: 'border-box'
+    boxSizing: 'border-box',
+    outline: 'none'
+  },
+  passwordWrap: {
+    position: 'relative',
+    marginBottom: '18px'
+  },
+  eyeBtn: {
+    position: 'absolute',
+    right: '10px',
+    top: '50%',
+    transform: 'translateY(-50%)',
+    background: 'transparent',
+    border: 'none',
+    color: 'var(--muted)',
+    cursor: 'pointer',
+    display: 'flex',
+    alignItems: 'center',
+    padding: '4px'
   },
   button: {
     width: '100%',
@@ -49,68 +107,64 @@ const styles = {
     backgroundColor: 'var(--accent)',
     color: 'white',
     border: 'none',
-    borderRadius: '8px',
-    fontSize: '16px',
+    borderRadius: '9px',
+    fontSize: '15px',
     cursor: 'pointer',
-    fontWeight: 'bold',
-    transition: 'background 0.2s',
-    marginBottom: '15px'
+    fontWeight: 700,
+    transition: 'opacity 0.15s',
+    marginBottom: '14px'
   },
-  switchText: {
+  footerNote: {
     color: 'var(--muted)',
-    fontSize: '14px'
-  },
-  switchLink: {
-    color: 'var(--accent)',
-    cursor: 'pointer',
-    fontWeight: 'bold',
-    marginLeft: '5px'
+    fontSize: '12px',
+    lineHeight: 1.5,
+    margin: 0
   },
   error: {
-    color: '#ff6b6b',
-    fontSize: '14px',
-    marginBottom: '15px'
+    color: '#e03131',
+    backgroundColor: 'rgba(224, 49, 49, 0.1)',
+    border: '1px solid rgba(224, 49, 49, 0.25)',
+    borderRadius: '8px',
+    padding: '10px 12px',
+    fontSize: '13px',
+    marginBottom: '16px',
+    textAlign: 'left'
   }
 };
 
 const AuthPage = () => {
-  const { user, signIn, signUp } = useAuth();
+  const { user, signIn } = useAuth();
   const navigate = useNavigate();
-  const [isLogin, setIsLogin] = useState(true);
+  const location = useLocation();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const [message, setMessage] = useState('');
 
-  // Redirect if already logged in
+  const redirectPath = location.state?.from?.pathname || '/';
+
   useEffect(() => {
     if (user) {
-      navigate('/');
+      navigate(redirectPath, { replace: true });
     }
-  }, [user, navigate]);
+  }, [user, navigate, redirectPath]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
-    setMessage('');
     setLoading(true);
 
     try {
-      const loginEmail = email.trim() === 'admin' ? 'admin@reportstudio.com' : email;
+      const loginEmail = email.trim().toLowerCase() === 'admin'
+        ? 'admin@reportstudio.com'
+        : email.trim();
 
-      if (isLogin) {
-        const { error } = await signIn(loginEmail, password);
-        if (error) throw error;
-        navigate('/'); // Immediate redirect
-      } else {
-        const { error } = await signUp(loginEmail, password);
-        if (error) throw error;
-        setMessage("Account created! You can now log in.");
-        setIsLogin(true);
-      }
+      const { error: signInError } = await signIn(loginEmail, password);
+      if (signInError) throw signInError;
+      navigate(redirectPath, { replace: true });
     } catch (err) {
-      setError(err.message);
+      setError(err?.message || 'Invalid credentials. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -122,49 +176,69 @@ const AuthPage = () => {
         <ThemeToggle />
       </div>
       <div style={styles.card}>
-        <h2 style={styles.title}>Report Studio</h2>
+        <div style={styles.logoWrap}>
+          <Lock size={22} />
+        </div>
+        <div>
+          <span style={styles.badge}>
+            <ShieldCheck size={12} /> Authorized Staff Portal
+          </span>
+        </div>
+        <h2 style={styles.title}>Report Studio Login</h2>
         <p style={styles.subtitle}>
-          {isLogin ? 'Sign in to access your templates and configs' : 'Create an account to save your templates'}
+          Sign in with your authorized university credentials to access processing tools and private directories.
         </p>
 
-        {error && <div style={styles.error}>{error}</div>}
-        {message && <div style={{color: '#51cf66', marginBottom: '15px'}}>{message}</div>}
+        {error && <div style={styles.error} role="alert">{error}</div>}
 
         <form onSubmit={handleSubmit}>
-          <input 
-            type="text" 
-            placeholder="Email Address or Username" 
+          <label htmlFor="auth-email" style={styles.fieldLabel}>Email or Username</label>
+          <input
+            id="auth-email"
+            type="text"
+            autoComplete="username"
+            placeholder="admin or user@domain.com"
             style={styles.input}
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             required
           />
-          <input 
-            type="password" 
-            placeholder="Password" 
-            style={styles.input}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-          />
-          <button style={styles.button} type="submit" disabled={loading}>
-            {loading ? 'Processing...' : (isLogin ? 'Sign In' : 'Sign Up')}
+
+          <label htmlFor="auth-password" style={styles.fieldLabel}>Password</label>
+          <div style={styles.passwordWrap}>
+            <input
+              id="auth-password"
+              type={showPassword ? 'text' : 'password'}
+              autoComplete="current-password"
+              placeholder="Enter password"
+              style={{ ...styles.input, marginBottom: 0, paddingRight: '40px' }}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword(prev => !prev)}
+              style={styles.eyeBtn}
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
+              title={showPassword ? 'Hide password' : 'Show password'}
+            >
+              {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+            </button>
+          </div>
+
+          <button
+            style={{ ...styles.button, opacity: loading ? 0.7 : 1 }}
+            type="submit"
+            disabled={loading}
+          >
+            {loading ? 'Signing In...' : 'Sign In'}
           </button>
         </form>
 
-        <div style={styles.switchText}>
-          {isLogin ? "Don't have an account?" : "Already have an account?"}
-          <span 
-            style={styles.switchLink} 
-            onClick={() => {
-              setIsLogin(!isLogin);
-              setError('');
-              setMessage('');
-            }}
-          >
-            {isLogin ? 'Sign Up' : 'Sign In'}
-          </span>
-        </div>
+        <p style={styles.footerNote}>
+          Public registration is disabled. Contact the administrator to provision or reset your account.
+        </p>
       </div>
     </div>
   );

@@ -45,12 +45,15 @@ import {
   normalizeLookupKey
 } from '../data/admissionLookups';
 import {
-  DEFAULT_USER_DETAILS,
   USER_DETAILS_HEADERS,
   loadSavedUserDetails,
   saveUserDetailsToStorage,
-  parseUserDetailsFromAoA
+  parseUserDetailsFromAoA,
+  fetchUserDetailsFromSupabase,
+  syncUserDetailsToSupabase
 } from '../data/userDetailsData';
+import { supabase } from '../supabaseClient';
+import { useAuth } from '../context/AuthContext';
 import { DEFAULT_COLLEGE_EMAILS } from '../utils/venueEmailHelpers';
 import { resolveCollegeEmail } from '../utils/confisectionHelpers';
 
@@ -67,6 +70,7 @@ const TAB_ICONS = {
 };
 
 export default function MasterLookupDefinitionPage() {
+  const { user } = useAuth() || {};
   const [lookups, setLookups] = useState(() => loadSavedLookups());
   const [activeTab, setActiveTab] = useState('program');
   const [viewMode, setViewMode] = useState('split'); // 'split' (Programme + College) | 'email_directory' (Kannur College Emails) | 'tabbed' (All 9 categories)
@@ -118,12 +122,35 @@ export default function MasterLookupDefinitionPage() {
   const [emailForm, setEmailForm] = useState({ code: '', name: '', email: '' });
   const [editingEmailIdx, setEditingEmailIdx] = useState(null);
 
-  // User Details Directory (persisted to localStorage when modified)
+  // User Details Directory (fetched on demand after login from Supabase; never bundled in public JS)
   const [userDetails, setUserDetails] = useState(() => loadSavedUserDetails());
+  const [userDetailsLoading, setUserDetailsLoading] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    if (!user?.id) return () => { active = false; };
+    setUserDetailsLoading(true);
+    fetchUserDetailsFromSupabase(supabase, user.id)
+      .then(({ records }) => {
+        if (active && Array.isArray(records) && records.length > 0) {
+          setUserDetails(records);
+        }
+      })
+      .finally(() => {
+        if (active) setUserDetailsLoading(false);
+      });
+    return () => { active = false; };
+  }, [user?.id]);
+
   const saveUserDetailsDirectory = useCallback((updatedList) => {
     setUserDetails(updatedList);
     saveUserDetailsToStorage(updatedList);
-  }, []);
+    syncUserDetailsToSupabase(supabase, updatedList, user?.id).then((res) => {
+      if (!res.ok) {
+        console.warn('Supabase user details sync note:', res.error);
+      }
+    });
+  }, [user?.id]);
 
   const [userSearch, setUserSearch] = useState('');
   const [userDistrictFilter, setUserDistrictFilter] = useState('all'); // 'all' | 'Kannur' | 'Kasaragod' | 'Wayanad' | 'has_faculty_index'
@@ -908,13 +935,21 @@ export default function MasterLookupDefinitionPage() {
     }
   };
 
-  const handleResetUserDetails = () => {
-    if (window.confirm(`Reset User Details directory back to the ${DEFAULT_USER_DETAILS.length} imported master records?`)) {
-      saveUserDetailsDirectory(DEFAULT_USER_DETAILS);
-      setUserPage(0);
+  const handleResetUserDetails = async () => {
+    setUserDetailsLoading(true);
+    const { records, source } = await fetchUserDetailsFromSupabase(supabase, user?.id);
+    setUserDetailsLoading(false);
+    setUserPage(0);
+    if (records.length > 0) {
+      setUserDetails(records);
       setStatusAlert({
         type: 'success',
-        message: `Reset User Details to the ${DEFAULT_USER_DETAILS.length} default records.`
+        message: `Loaded ${records.length} user records from authenticated storage (${source}).`
+      });
+    } else {
+      setStatusAlert({
+        type: 'info',
+        message: 'No User Details found in Supabase yet. Upload CollegeUser_Report Excel via "Import Excel / CSV" above to populate and sync.'
       });
     }
   };
@@ -3211,6 +3246,7 @@ export default function MasterLookupDefinitionPage() {
 
                 <button
                   onClick={handleResetUserDetails}
+                  disabled={userDetailsLoading}
                   style={{
                     display: 'inline-flex',
                     alignItems: 'center',
@@ -3222,10 +3258,10 @@ export default function MasterLookupDefinitionPage() {
                     fontSize: '12px',
                     fontWeight: 600,
                     border: '1px solid var(--line)',
-                    cursor: 'pointer'
+                    cursor: userDetailsLoading ? 'wait' : 'pointer'
                   }}
                 >
-                  <RotateCcw size={13} /> Reset Defaults
+                  <RotateCcw size={13} /> {userDetailsLoading ? 'Syncing...' : 'Reload Cloud'}
                 </button>
               </div>
             </div>

@@ -1,2 +1,284 @@
-// Contact directory removed from repository history.
-export {};
+// Kannur University Faculty & User Details Directory
+// Privacy-hardened: personal contact records are NOT bundled in public static assets.
+// They are loaded on demand after authentication from Supabase (RLS-protected) or imported into session storage.
+
+export const USER_DETAILS_STORAGE_KEY = 'kannur_user_details_directory';
+export const USER_DETAILS_CONFIG_NAME = 'kannur_user_details_directory';
+
+export const USER_DETAILS_HEADERS = [
+  'College Code',
+  'College Name',
+  'College District',
+  'Name',
+  'Mobile',
+  'Email',
+  'Faculty Index'
+];
+
+// Kept empty intentionally so no PII (names, mobile numbers, emails) ships inside the client JS bundle.
+export const DEFAULT_USER_DETAILS = [];
+
+export const normalizeUserDetailRecord = (u = {}) => {
+  if (Array.isArray(u)) {
+    return {
+      collegeCode: String(u[0] ?? '').trim(),
+      collegeName: String(u[1] ?? '').trim(),
+      collegeDistrict: String(u[2] ?? '').trim(),
+      name: String(u[3] ?? '').trim(),
+      mobile: String(u[4] ?? '').trim(),
+      email: String(u[5] ?? '').trim(),
+      facultyIndex: String(u[6] ?? '').trim()
+    };
+  }
+  return {
+    collegeCode: String(u.collegeCode ?? u.college_code ?? '').trim(),
+    collegeName: String(u.collegeName ?? u.college_name ?? '').trim(),
+    collegeDistrict: String(u.collegeDistrict ?? u.college_district ?? '').trim(),
+    name: String(u.name ?? '').trim(),
+    mobile: String(u.mobile ?? '').trim(),
+    email: String(u.email ?? '').trim(),
+    facultyIndex: String(u.facultyIndex ?? u.faculty_index ?? '').trim()
+  };
+};
+
+export const toCompactUserTuple = (u = {}) => [
+  u.collegeCode || '',
+  u.collegeName || '',
+  u.collegeDistrict || '',
+  u.name || '',
+  u.mobile || '',
+  u.email || '',
+  u.facultyIndex || ''
+];
+
+/**
+ * Loads User Details from authenticated browser session cache if available.
+ */
+export const loadSavedUserDetails = () => {
+  if (typeof window === 'undefined') return DEFAULT_USER_DETAILS;
+  try {
+    const saved = localStorage.getItem(USER_DETAILS_STORAGE_KEY);
+    if (!saved) return DEFAULT_USER_DETAILS;
+    const parsed = JSON.parse(saved);
+    if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_USER_DETAILS;
+    return parsed.map(normalizeUserDetailRecord);
+  } catch (err) {
+    console.warn('Failed reading user details directory from storage:', err);
+    return DEFAULT_USER_DETAILS;
+  }
+};
+
+/**
+ * Persists User Details cleanly in compact tuple form (cleared automatically on Sign Out).
+ */
+export const saveUserDetailsToStorage = (records = []) => {
+  if (typeof window === 'undefined') return;
+  try {
+    const compact = (records || []).map(toCompactUserTuple);
+    localStorage.setItem(USER_DETAILS_STORAGE_KEY, JSON.stringify(compact));
+  } catch (err) {
+    console.error('Failed saving user details directory to storage:', err);
+  }
+};
+
+/**
+ * Fetches User Details from Supabase (authenticated RLS table `user_details`,
+ * or authenticated `configs` fallback), paging past PostgREST's 1,000-row limit.
+ */
+export const fetchUserDetailsFromSupabase = async (supabaseClient, userId = null) => {
+  if (!supabaseClient) {
+    const cached = loadSavedUserDetails();
+    return { records: cached, source: cached.length > 0 ? 'local_cache' : 'empty' };
+  }
+
+  try {
+    const { data: sessionData } = await supabaseClient.auth.getSession();
+    const activeUserId = userId || sessionData?.session?.user?.id || null;
+    if (!activeUserId) {
+      return { records: [], source: 'unauthenticated' };
+    }
+
+    // 1. Try dedicated RLS-protected `user_details` table in 1,000-row pages
+    const pageSize = 1000;
+    const collected = [];
+    let from = 0;
+    let tableAvailable = true;
+
+    while (true) {
+      const { data, error } = await supabaseClient
+        .from('user_details')
+        .select('college_code, college_name, college_district, name, mobile, email, faculty_index')
+        .order('id', { ascending: true })
+        .range(from, from + pageSize - 1);
+
+      if (error) {
+        tableAvailable = false;
+        break;
+      }
+      if (!Array.isArray(data) || data.length === 0) break;
+      for (let i = 0; i < data.length; i++) {
+        collected.push(normalizeUserDetailRecord(data[i]));
+      }
+      if (data.length < pageSize) break;
+      from += pageSize;
+    }
+
+    if (tableAvailable && collected.length > 0) {
+      saveUserDetailsToStorage(collected);
+      return { records: collected, source: 'supabase_table' };
+    }
+
+    // 2. Fallback to authenticated `configs` record (`user_id = activeUserId`)
+    const { data: cfgRow, error: cfgError } = await supabaseClient
+      .from('configs')
+      .select('config_data')
+      .eq('name', USER_DETAILS_CONFIG_NAME)
+      .eq('user_id', activeUserId)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (!cfgError && Array.isArray(cfgRow?.config_data?.records) && cfgRow.config_data.records.length > 0) {
+      const normalized = cfgRow.config_data.records.map(normalizeUserDetailRecord);
+      saveUserDetailsToStorage(normalized);
+      return { records: normalized, source: 'supabase_configs' };
+    }
+  } catch (err) {
+    console.warn('Supabase User Details fetch fallback:', err);
+  }
+
+  const cached = loadSavedUserDetails();
+  return { records: cached, source: cached.length > 0 ? 'local_cache' : 'empty' };
+};
+
+/**
+ * Syncs User Details to Supabase (`user_details` table in 500-row batches,
+ * or authenticated `configs` row fallback if `user_details` table is not created yet).
+ */
+export const syncUserDetailsToSupabase = async (supabaseClient, records = [], userId = null) => {
+  if (!supabaseClient) return { ok: false, source: 'offline', error: 'Supabase client unavailable' };
+
+  try {
+    const { data: sessionData } = await supabaseClient.auth.getSession();
+    const activeUserId = userId || sessionData?.session?.user?.id || null;
+    if (!activeUserId) {
+      return { ok: false, source: 'unauthenticated', error: 'Active login required to sync User Details' };
+    }
+
+    // 1. Try dedicated `user_details` table
+    const { error: probeErr } = await supabaseClient
+      .from('user_details')
+      .select('id')
+      .limit(1);
+
+    if (!probeErr) {
+      const { error: delErr } = await supabaseClient
+        .from('user_details')
+        .delete()
+        .neq('id', 0);
+
+      if (!delErr) {
+        const batchSize = 500;
+        for (let i = 0; i < records.length; i += batchSize) {
+          const slice = records.slice(i, i + batchSize).map((u) => ({
+            college_code: u.collegeCode || '',
+            college_name: u.collegeName || '',
+            college_district: u.collegeDistrict || '',
+            name: u.name || '',
+            mobile: u.mobile || '',
+            email: u.email || '',
+            faculty_index: u.facultyIndex || ''
+          }));
+          const { error: insErr } = await supabaseClient.from('user_details').insert(slice);
+          if (insErr) throw insErr;
+        }
+        return { ok: true, source: 'supabase_table', count: records.length };
+      }
+    }
+
+    // 2. Fallback to authenticated `configs` table (`user_id = activeUserId`)
+    const payload = {
+      name: USER_DETAILS_CONFIG_NAME,
+      user_id: activeUserId,
+      config_data: {
+        isUserDirectory: true,
+        rowCount: records.length,
+        updatedAt: new Date().toISOString(),
+        records: (records || []).map(toCompactUserTuple)
+      }
+    };
+
+    const { data: existingCfg } = await supabaseClient
+      .from('configs')
+      .select('id')
+      .eq('name', USER_DETAILS_CONFIG_NAME)
+      .eq('user_id', activeUserId)
+      .limit(1)
+      .maybeSingle();
+
+    if (existingCfg?.id) {
+      const { error: updErr } = await supabaseClient
+        .from('configs')
+        .update({ config_data: payload.config_data })
+        .eq('id', existingCfg.id)
+        .eq('user_id', activeUserId);
+      if (updErr) throw updErr;
+    } else {
+      const { error: insErr } = await supabaseClient
+        .from('configs')
+        .insert([payload]);
+      if (insErr) throw insErr;
+    }
+
+    return { ok: true, source: 'supabase_configs', count: records.length };
+  } catch (err) {
+    return { ok: false, source: 'error', error: err?.message || 'Supabase sync failed' };
+  }
+};
+
+/**
+ * Scans a worksheet AoA for User Details columns and extracts clean 7-field records.
+ */
+export const parseUserDetailsFromAoA = (aoa = []) => {
+  if (!Array.isArray(aoa) || aoa.length < 2) return [];
+  const norm = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+  for (let rIdx = 0; rIdx < Math.min(10, aoa.length); rIdx++) {
+    const row = aoa[rIdx];
+    if (!Array.isArray(row)) continue;
+
+    let colCode = -1, colCollege = -1, colDistrict = -1, colName = -1, colMobile = -1, colEmail = -1, colFacultyIdx = -1;
+    row.forEach((cell, idx) => {
+      const token = norm(cell);
+      if (!token) return;
+      if (colCode === -1 && (token === 'collegecode' || token === 'colcode')) colCode = idx;
+      if (colCollege === -1 && (token === 'collegename' || token === 'college')) colCollege = idx;
+      if (colDistrict === -1 && (token === 'collegedistrict' || token === 'district')) colDistrict = idx;
+      if (colName === -1 && (token === 'name' || token === 'facultyname' || token === 'username')) colName = idx;
+      if (colMobile === -1 && (token === 'mobile' || token === 'mobileno' || token === 'phone' || token === 'phonenumber')) colMobile = idx;
+      if (colEmail === -1 && (token === 'email' || token === 'emailid' || token === 'mail')) colEmail = idx;
+      if (colFacultyIdx === -1 && (token === 'facultyindex' || token === 'facultyid' || token === 'indexno')) colFacultyIdx = idx;
+    });
+
+    // Require Name + (Mobile or Faculty Index or College District) so we do not misclassify College Email Directory sheets
+    if (colName !== -1 && (colMobile !== -1 || colFacultyIdx !== -1 || colDistrict !== -1)) {
+      const extracted = [];
+      for (let r = rIdx + 1; r < aoa.length; r++) {
+        const d = aoa[r];
+        if (!Array.isArray(d)) continue;
+        const collegeCode = String(colCode !== -1 ? d[colCode] ?? '' : '').trim();
+        const collegeName = String(colCollege !== -1 ? d[colCollege] ?? '' : '').trim();
+        const collegeDistrict = String(colDistrict !== -1 ? d[colDistrict] ?? '' : '').trim();
+        const name = String(d[colName] ?? '').trim();
+        const mobile = String(colMobile !== -1 ? d[colMobile] ?? '' : '').trim();
+        const email = String(colEmail !== -1 ? d[colEmail] ?? '' : '').trim();
+        const facultyIndex = String(colFacultyIdx !== -1 ? d[colFacultyIdx] ?? '' : '').trim();
+
+        if (!name && !mobile && !email && !collegeName && !collegeCode) continue;
+        extracted.push({ collegeCode, collegeName, collegeDistrict, name, mobile, email, facultyIndex });
+      }
+      return extracted;
+    }
+  }
+  return [];
+};
