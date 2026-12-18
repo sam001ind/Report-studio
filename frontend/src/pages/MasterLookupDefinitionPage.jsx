@@ -38,6 +38,9 @@ import {
 import {
   LOOKUP_TAB_CONFIG,
   DEFAULT_LOOKUP_DATA,
+  MAX_PROGRAM_TERMS,
+  extractPortalProgramName,
+  normalizeProgramEntry,
   loadSavedLookups,
   loadEncryptedLookups,
   saveLookupsToStorage,
@@ -190,11 +193,16 @@ export default function MasterLookupDefinitionPage() {
   const [newName, setNewName] = useState('');
   const [newId, setNewId] = useState('');
 
-  // Programme add state
-  const [newProgRef, setNewProgRef] = useState('');
-  const [newProgCode, setNewProgCode] = useState('');
-  const [newProgWorkflow, setNewProgWorkflow] = useState('');
-  const [newProgName, setNewProgName] = useState('');
+  // Programme Add/Edit Modal State (supports Portal Name + 1..10 Terms)
+  const [progModalState, setProgModalState] = useState(null); // null | { mode: 'add' | 'edit', editIndex: number | null }
+  const [progForm, setProgForm] = useState({
+    pgmName: '',
+    code: '',
+    workflowId: '',
+    portalProgramName: '',
+    terms: ['']
+  });
+  const [expandedProgKey, setExpandedProgKey] = useState(null);
 
   // College add state
   const [newClgId, setNewClgId] = useState('');
@@ -210,10 +218,6 @@ export default function MasterLookupDefinitionPage() {
   const [editingTargetTab, setEditingTargetTab] = useState(null);
   const [editName, setEditName] = useState('');
   const [editId, setEditId] = useState('');
-  const [editProgRef, setEditProgRef] = useState('');
-  const [editProgCode, setEditProgCode] = useState('');
-  const [editProgWorkflow, setEditProgWorkflow] = useState('');
-  const [editProgName, setEditProgName] = useState('');
   const [editClgId, setEditClgId] = useState('');
   const [editClgCode, setEditClgCode] = useState('');
   const [editClgName, setEditClgName] = useState('');
@@ -301,10 +305,10 @@ export default function MasterLookupDefinitionPage() {
         entity: 'Programme',
         tabKey: 'program',
         matchType: 'Official Reference Match',
-        title: p.pgmName || p.name,
+        title: p.pgmName || p.portalProgramName || p.name,
         code: p.code,
         id: p.workflowId,
-        detail: p.name,
+        detail: `Our Portal: ${p.portalProgramName || extractPortalProgramName(p.name)} | Terms (${(p.terms || []).length || 1}): ${(p.terms && p.terms.length > 0 ? p.terms : [p.name]).join(' | ')}`,
         confidence: 'High (Exact)',
         color: '#059669',
         bgColor: 'rgba(5, 150, 105, 0.1)'
@@ -319,7 +323,7 @@ export default function MasterLookupDefinitionPage() {
         title: p.pgmName,
         code: p.code,
         id: p.workflowId,
-        detail: p.name,
+        detail: `Our Portal: ${p.portalProgramName || extractPortalProgramName(p.name)} | Terms (${(p.terms || []).length || 1}): ${(p.terms && p.terms.length > 0 ? p.terms : [p.name]).join(' | ')}`,
         confidence: 'High (Code)',
         color: '#059669',
         bgColor: 'rgba(5, 150, 105, 0.1)'
@@ -540,10 +544,6 @@ export default function MasterLookupDefinitionPage() {
     setSelectedRowKeys(new Set());
     setNewName('');
     setNewId('');
-    setNewProgRef('');
-    setNewProgCode('');
-    setNewProgWorkflow('');
-    setNewProgName('');
     setNewClgId('');
     setNewClgCode('');
     setNewClgName('');
@@ -583,10 +583,12 @@ export default function MasterLookupDefinitionPage() {
       if (activeTab === 'program') {
         list = list.filter(item => {
           const ref = String(item.pgmName || '').toLowerCase();
+          const portal = String(item.portalProgramName || extractPortalProgramName(item.name) || '').toLowerCase();
           const code = String(item.code || '').toLowerCase();
           const wf = String(item.workflowId || '').toLowerCase();
           const name = String(item.name || '').toLowerCase();
-          return ref.includes(q) || code.includes(q) || wf.includes(q) || name.includes(q);
+          const termsMatch = Array.isArray(item.terms) && item.terms.some(t => String(t || '').toLowerCase().includes(q));
+          return ref.includes(q) || portal.includes(q) || code.includes(q) || wf.includes(q) || name.includes(q) || termsMatch;
         });
       } else if (activeTab === 'college') {
         list = list.filter(item => {
@@ -635,11 +637,13 @@ export default function MasterLookupDefinitionPage() {
     const q = progSearch.trim().toLowerCase();
     const list = lookups.program || [];
     if (!q) return list;
-    return list.filter(p => 
+    return list.filter(p =>
       (p.pgmName || '').toLowerCase().includes(q) ||
+      (p.portalProgramName || extractPortalProgramName(p.name) || '').toLowerCase().includes(q) ||
       (p.code || '').toLowerCase().includes(q) ||
       (p.workflowId || '').toLowerCase().includes(q) ||
-      (p.name || '').toLowerCase().includes(q)
+      (p.name || '').toLowerCase().includes(q) ||
+      (Array.isArray(p.terms) && p.terms.some(t => String(t || '').toLowerCase().includes(q)))
     );
   }, [lookups.program, progSearch]);
 
@@ -1078,44 +1082,108 @@ export default function MasterLookupDefinitionPage() {
     });
   };
 
+  // Programme Modal Handlers (1 to 10 Terms + Portal Programme Name)
+  const handleOpenAddProgram = () => {
+    setProgForm({
+      pgmName: '',
+      code: '',
+      workflowId: '',
+      portalProgramName: '',
+      terms: ['']
+    });
+    setProgModalState({ mode: 'add', editIndex: null });
+  };
+
+  const handleOpenEditProgram = (item) => {
+    const norm = normalizeProgramEntry(item);
+    const list = lookups.program || [];
+    const realIdx = list.indexOf(item);
+    setProgForm({
+      pgmName: norm.pgmName,
+      code: norm.code,
+      workflowId: norm.workflowId,
+      portalProgramName: norm.portalProgramName,
+      terms: norm.terms.length > 0 ? [...norm.terms] : ['']
+    });
+    setProgModalState({ mode: 'edit', editIndex: realIdx >= 0 ? realIdx : null });
+  };
+
+  const handleSaveProgramModal = (e) => {
+    e?.preventDefault();
+    const pgmName = progForm.pgmName.trim();
+    const code = progForm.code.trim();
+    const workflowId = progForm.workflowId.trim();
+    const portalProgramName = progForm.portalProgramName.trim();
+    const cleanedTerms = [];
+    const seenTerms = new Set();
+
+    for (const rawTerm of (progForm.terms || [])) {
+      const t = String(rawTerm || '').trim();
+      if (!t) continue;
+      const key = t.toLowerCase();
+      if (seenTerms.has(key)) {
+        setStatusAlert({ type: 'warning', message: `Duplicate blocked: Programme Term "${t}" is listed more than once.` });
+        return;
+      }
+      seenTerms.add(key);
+      cleanedTerms.push(t);
+    }
+
+    if (!pgmName || !code || !workflowId || !portalProgramName || cleanedTerms.length === 0) {
+      setStatusAlert({
+        type: 'warning',
+        message: 'Please fill Admission Portal Programme Name, ProgramCode, workFlowId, Our Portal Programme Name, and at least 1 Programme Term.'
+      });
+      return;
+    }
+
+    if (cleanedTerms.length > MAX_PROGRAM_TERMS) {
+      setStatusAlert({ type: 'warning', message: `A programme can have at most ${MAX_PROGRAM_TERMS} programme terms.` });
+      return;
+    }
+
+    const list = lookups.program || [];
+    const editIdx = progModalState?.mode === 'edit' ? progModalState.editIndex : null;
+    const dupProg = list.some((item, i) => i !== editIdx && (item.pgmName || '').trim().toLowerCase() === pgmName.toLowerCase());
+    if (dupProg) {
+      setStatusAlert({ type: 'warning', message: `Duplicate blocked: Programme "${pgmName}" already exists.` });
+      return;
+    }
+
+    const savedEntry = {
+      ...normalizeProgramEntry({
+        pgmName,
+        code,
+        workflowId,
+        portalProgramName,
+        terms: cleanedTerms,
+        name: cleanedTerms[0]
+      }),
+      _edited: true
+    };
+
+    let updatedList;
+    if (progModalState?.mode === 'edit' && editIdx !== null && editIdx >= 0 && editIdx < list.length) {
+      updatedList = [...list];
+      updatedList[editIdx] = savedEntry;
+    } else {
+      updatedList = [savedEntry, ...list];
+    }
+
+    updateLookups({ ...lookups, program: updatedList });
+    setProgModalState(null);
+    setStatusAlert({
+      type: 'success',
+      message: `${progModalState?.mode === 'edit' ? 'Updated' : 'Added'} Programme "${pgmName}" with ${savedEntry.terms.length} term(s).`
+    });
+  };
+
   // Add Entry Handler
   const handleAdd = (e) => {
     e?.preventDefault();
 
     if (activeTab === 'program') {
-      const pgmName = newProgRef.trim();
-      const code = newProgCode.trim();
-      const workflowId = newProgWorkflow.trim();
-      const name = newProgName.trim();
-
-      if (!pgmName || !code || !workflowId || !name) {
-        setStatusAlert({
-          type: 'warning',
-          message: 'Please fill all 4 fields for Programme (Reference Name, ProgramCode, workFlowId, Full Name).'
-        });
-        return;
-      }
-
-      const exists = (lookups.program || []).some(item => (item.pgmName || '').toLowerCase() === pgmName.toLowerCase());
-      if (exists) {
-        setStatusAlert({
-          type: 'warning',
-          message: `Programme reference "${pgmName}" already exists.`
-        });
-        return;
-      }
-
-      const updatedTabList = [{ pgmName, code, workflowId, name }, ...(lookups.program || [])];
-      updateLookups({ ...lookups, program: updatedTabList });
-      setNewProgRef('');
-      setNewProgCode('');
-      setNewProgWorkflow('');
-      setNewProgName('');
-      setIsAddFormOpen(false);
-      setStatusAlert({
-        type: 'success',
-        message: `Successfully added Programme "${pgmName}" (Code: ${code}, Workflow: ${workflowId}).`
-      });
+      handleOpenAddProgram();
       return;
     }
 
@@ -1190,17 +1258,17 @@ export default function MasterLookupDefinitionPage() {
 
   // Inline Edit Handlers
   const handleStartEdit = (item, targetTab = activeTab) => {
+    if (targetTab === 'program') {
+      handleOpenEditProgram(item);
+      return;
+    }
+
     setEditingTargetTab(targetTab);
     const list = lookups[targetTab] || [];
     const realIdx = list.indexOf(item);
     setEditingIdx(realIdx);
 
-    if (targetTab === 'program') {
-      setEditProgRef(item.pgmName || '');
-      setEditProgCode(item.code || '');
-      setEditProgWorkflow(item.workflowId || '');
-      setEditProgName(item.name || '');
-    } else if (targetTab === 'college') {
+    if (targetTab === 'college') {
       setEditClgId(item.id || '');
       setEditClgCode(item.code || '');
       setEditClgName(item.name || '');
@@ -1217,22 +1285,7 @@ export default function MasterLookupDefinitionPage() {
 
     const updatedTabList = [...list];
 
-    if (targetTab === 'program') {
-      const pgmName = editProgRef.trim();
-      const code = editProgCode.trim();
-      const workflowId = editProgWorkflow.trim();
-      const name = editProgName.trim();
-      if (!pgmName || !code || !workflowId || !name) {
-        setStatusAlert({ type: 'warning', message: 'All 4 fields are required.' });
-        return;
-      }
-      const dupProg = list.some((item, i) => i !== editingIdx && (item.pgmName || '').trim().toLowerCase() === pgmName.toLowerCase());
-      if (dupProg) {
-        setStatusAlert({ type: 'warning', message: `Duplicate blocked: Programme reference "${pgmName}" already exists.` });
-        return;
-      }
-      updatedTabList[editingIdx] = { pgmName, code, workflowId, name };
-    } else if (targetTab === 'college') {
+    if (targetTab === 'college') {
       const id = editClgId.trim();
       const code = editClgCode.trim() || id;
       const name = editClgName.trim();
@@ -1248,7 +1301,7 @@ export default function MasterLookupDefinitionPage() {
         setStatusAlert({ type: 'warning', message: `Duplicate blocked: College ID ${id} or Name "${name}" already exists.` });
         return;
       }
-      updatedTabList[editingIdx] = { id, code, name, clgRef };
+      updatedTabList[editingIdx] = { id, code, name, clgRef, _edited: true };
     } else {
       const name = editName.trim();
       const id = editId.trim();
@@ -1421,11 +1474,33 @@ export default function MasterLookupDefinitionPage() {
 
         const merged = { ...lookups };
 
-        // Merge Programmes
+        // Merge Programmes (supports Portal Programme Name & adding new Programme Terms up to MAX_PROGRAM_TERMS)
         if (imported.program && imported.program.length > 0) {
-          const existingRefs = new Set((merged.program || []).map(x => (x.pgmName || '').toLowerCase()));
-          const toAdd = imported.program.filter(x => !existingRefs.has(x.pgmName.toLowerCase()));
-          merged.program = [...toAdd, ...(merged.program || [])];
+          const nextPrograms = [...(merged.program || [])];
+          const indexByRef = new Map(nextPrograms.map((x, idx) => [(x.pgmName || '').toLowerCase(), idx]));
+          for (const rawImp of imported.program) {
+            const imp = normalizeProgramEntry(rawImp);
+            const key = imp.pgmName.toLowerCase();
+            if (!key) continue;
+            if (!indexByRef.has(key)) {
+              indexByRef.set(key, nextPrograms.length);
+              nextPrograms.unshift(imp);
+            } else {
+              const existingIdx = indexByRef.get(key);
+              const existing = normalizeProgramEntry(nextPrograms[existingIdx]);
+              const combinedTerms = [...existing.terms, ...imp.terms];
+              const updated = {
+                ...normalizeProgramEntry({
+                  ...existing,
+                  portalProgramName: imp.portalProgramName || existing.portalProgramName,
+                  terms: combinedTerms
+                }),
+                _edited: true
+              };
+              nextPrograms[existingIdx] = updated;
+            }
+          }
+          merged.program = nextPrograms;
         }
 
         // Merge Colleges (check both ID and Name to prevent duplicate colleges)
@@ -1494,13 +1569,29 @@ export default function MasterLookupDefinitionPage() {
     reader.readAsArrayBuffer(file);
   };
 
+  const extraTermHeaders = Array.from({ length: MAX_PROGRAM_TERMS - 1 }, (_, i) => `Programme Term ${i + 2}`);
+  const programExportHeaders = [
+    'Programme Name (Reference)',
+    'ProgramCode',
+    'workFlowId',
+    'Portal Program Name',
+    'Program Name',
+    ...extraTermHeaders
+  ];
+
+  const serializeProgramExportCells = (rawProg) => {
+    if (!rawProg || (!rawProg.pgmName && !rawProg.name)) {
+      return new Array(5 + extraTermHeaders.length).fill('');
+    }
+    const p = normalizeProgramEntry(rawProg);
+    const termCells = Array.from({ length: MAX_PROGRAM_TERMS }, (_, i) => p.terms[i] || '');
+    return [p.pgmName, p.code, p.workflowId, p.portalProgramName, ...termCells];
+  };
+
   // Download Side-by-Side Template
   const handleDownloadSideBySideTemplate = () => {
     const headers = [
-      'Programme Name (Reference)',
-      'ProgramCode',
-      'workFlowId',
-      'Program Name',
+      ...programExportHeaders,
       '',
       'CollegeId',
       'CollegeCode',
@@ -1510,10 +1601,13 @@ export default function MasterLookupDefinitionPage() {
 
     const sampleRows = [
       [
-        'Five Year Integrated Masters Programme in  Clinical Psychology',
-        'PFPSYGS25',
-        '151',
-        'Five Year Integrated Masters Programme in Clinical Psychology(with Credits)-Regular-FYIMP-2025-Clinical Psychology-FYIMP Year I SEMESTER I',
+        'FYUGP BA Kannada',
+        'UCAKANGS25',
+        '82',
+        'Bachelor of Arts in Kannada(with Credits)-Regular-FYUGP-2025-Kannada',
+        'Bachelor of Arts in Kannada(with Credits)-Regular-FYUGP-2025-Kannada-BA Year I SEMESTER I',
+        'Bachelor of Arts in Kannada(with Credits)-Regular-FYUGP-2025-Kannada-BA Year I SEMESTER II',
+        ...new Array(MAX_PROGRAM_TERMS - 2).fill(''),
         '',
         '435',
         '435',
@@ -1521,10 +1615,12 @@ export default function MasterLookupDefinitionPage() {
         'Department of Anthropology,Dr. Janaki Ammal Campus,Palayad'
       ],
       [
-        'Five Year Integrated Masters Programme in Commerce',
-        'PFCOMGS25',
-        '148',
-        'Five Year Integrated Masters Programme in Commerce(with Credits)-Regular-FYIMP-2025-Commerce-FYIMP Year I SEMESTER I',
+        'Five Year Integrated Masters Programme in  Clinical Psychology',
+        'PFPSYGS25',
+        '151',
+        'Five Year Integrated Masters Programme in Clinical Psychology(with Credits)-Regular-FYIMP-2025-Clinical Psychology',
+        'Five Year Integrated Masters Programme in Clinical Psychology(with Credits)-Regular-FYIMP-2025-Clinical Psychology-FYIMP Year I SEMESTER I',
+        ...new Array(MAX_PROGRAM_TERMS - 1).fill(''),
         '',
         '432',
         '432',
@@ -1535,7 +1631,9 @@ export default function MasterLookupDefinitionPage() {
         'Five Year Integrated Masters Programme in Music',
         'PFMUSGA25',
         '153',
+        'Five Year Integrated Masters Programme in Music(with Credits)-Regular-FYIMP-2025-Music',
         'Five Year Integrated Masters Programme in Music(with Credits)-Regular-FYIMP-2025-Music-FYIMP Year I SEMESTER I',
+        ...new Array(MAX_PROGRAM_TERMS - 1).fill(''),
         '',
         '127',
         '127',
@@ -1546,7 +1644,7 @@ export default function MasterLookupDefinitionPage() {
 
     const ws = XLSX.utils.aoa_to_sheet([headers, ...sampleRows]);
     ws['!cols'] = [
-      { wch: 45 }, { wch: 15 }, { wch: 12 }, { wch: 70 }, { wch: 4 },
+      { wch: 45 }, { wch: 15 }, { wch: 12 }, { wch: 62 }, ...Array.from({ length: MAX_PROGRAM_TERMS }, () => ({ wch: 68 })), { wch: 4 },
       { wch: 12 }, { wch: 14 }, { wch: 38 }, { wch: 65 }
     ];
 
@@ -1581,10 +1679,7 @@ export default function MasterLookupDefinitionPage() {
       const maxRows = Math.max((lookups.program || []).length, (lookups.college || []).length);
       const combinedRows = [
         [
-          'Programme Name (Reference)',
-          'ProgramCode',
-          'workFlowId',
-          'Program Name',
+          ...programExportHeaders,
           '',
           'CollegeId',
           'CollegeCode',
@@ -1597,10 +1692,7 @@ export default function MasterLookupDefinitionPage() {
         const p = (lookups.program || [])[i] || {};
         const c = (lookups.college || [])[i] || {};
         combinedRows.push([
-          p.pgmName || '',
-          p.code || '',
-          p.workflowId || '',
-          p.name || '',
+          ...serializeProgramExportCells(p),
           '',
           c.id || '',
           c.code || '',
@@ -1611,7 +1703,7 @@ export default function MasterLookupDefinitionPage() {
 
       const wsCombined = XLSX.utils.aoa_to_sheet(combinedRows);
       wsCombined['!cols'] = [
-        { wch: 45 }, { wch: 15 }, { wch: 12 }, { wch: 70 }, { wch: 4 },
+        { wch: 45 }, { wch: 15 }, { wch: 12 }, { wch: 62 }, ...Array.from({ length: MAX_PROGRAM_TERMS }, () => ({ wch: 68 })), { wch: 4 },
         { wch: 12 }, { wch: 14 }, { wch: 38 }, { wch: 65 }
       ];
       XLSX.utils.book_append_sheet(wb, wsCombined, 'Master_Programme_College');
@@ -1660,8 +1752,8 @@ export default function MasterLookupDefinitionPage() {
 
         if (config.key === 'program') {
           rows = [
-            ['Programme Name (Reference)', 'ProgramCode', 'workFlowId', 'Program Name'],
-            ...list.map(x => [x.pgmName, x.code, x.workflowId, x.name])
+            programExportHeaders,
+            ...list.map(x => serializeProgramExportCells(x))
           ];
         } else if (config.key === 'college') {
           rows = [
@@ -1691,6 +1783,57 @@ export default function MasterLookupDefinitionPage() {
         message: `Export failed: ${err.message}`
       });
     }
+  };
+
+  const renderProgramDetailsCell = (rawItem, expandKey, showAdmissionName = true) => {
+    const norm = normalizeProgramEntry(rawItem);
+    const terms = norm.terms.length > 0 ? norm.terms : (norm.name ? [norm.name] : []);
+    const isExpanded = expandedProgKey === expandKey;
+    return (
+      <div>
+        {showAdmissionName && (
+          <div style={{ fontWeight: 700, color: 'var(--ink)' }}>{norm.pgmName}</div>
+        )}
+        {norm.portalProgramName && (
+          <div style={{ fontSize: '10.5px', color: '#047857', fontWeight: 600, marginTop: showAdmissionName ? '3px' : 0 }}>
+            Our Portal: <span style={{ fontWeight: 500 }}>{norm.portalProgramName}</span>
+          </div>
+        )}
+        {terms.length > 0 && (
+          <div style={{ fontSize: '10.5px', color: 'var(--muted)', fontWeight: 400, marginTop: '3px' }}>
+            <span style={{ fontWeight: 600, color: 'var(--ink)' }}>Term 1:</span> {terms[0]}
+            {terms.length > 1 && (
+              <button
+                type="button"
+                onClick={() => setExpandedProgKey(isExpanded ? null : expandKey)}
+                style={{
+                  marginLeft: '6px',
+                  padding: '1px 6px',
+                  fontSize: '10px',
+                  fontWeight: 700,
+                  borderRadius: '10px',
+                  border: '1px solid rgba(5, 150, 105, 0.3)',
+                  background: 'rgba(5, 150, 105, 0.1)',
+                  color: '#059669',
+                  cursor: 'pointer'
+                }}
+              >
+                {isExpanded ? `Hide Terms (${terms.length}/${MAX_PROGRAM_TERMS})` : `+${terms.length - 1} More (${terms.length}/${MAX_PROGRAM_TERMS} Terms)`}
+              </button>
+            )}
+            {isExpanded && terms.length > 1 && (
+              <div style={{ marginTop: '4px', paddingLeft: '8px', borderLeft: '2px solid rgba(5, 150, 105, 0.3)', display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                {terms.slice(1).map((termStr, tIdx) => (
+                  <div key={tIdx} style={{ fontSize: '10.5px', color: 'var(--muted)' }}>
+                    <span style={{ fontWeight: 600, color: 'var(--ink)' }}>Term {tIdx + 2}:</span> {termStr}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
   };
 
   return (
@@ -2425,7 +2568,7 @@ export default function MasterLookupDefinitionPage() {
                   </h2>
                 </div>
                 <button
-                  onClick={() => { handleTabChange('program'); setIsAddFormOpen(true); }}
+                  onClick={handleOpenAddProgram}
                   style={{
                     padding: '4px 10px',
                     borderRadius: '5px',
@@ -2470,7 +2613,7 @@ export default function MasterLookupDefinitionPage() {
                   <thead>
                     <tr style={{ background: 'var(--bg)', borderBottom: '1px solid var(--line)', color: 'var(--muted)', fontSize: '11px', textTransform: 'uppercase' }}>
                       <th style={{ padding: '8px 10px', width: '30px', textAlign: 'center' }}>#</th>
-                      <th style={{ padding: '8px 10px' }}>Reference Name</th>
+                      <th style={{ padding: '8px 10px' }}>Admission Portal / Our Portal / Terms</th>
                       <th style={{ padding: '8px 10px', width: '100px' }}>Code</th>
                       <th style={{ padding: '8px 10px', width: '80px' }}>WF ID</th>
                       <th style={{ padding: '8px 10px', width: '60px', textAlign: 'right' }}>Act</th>
@@ -2478,87 +2621,63 @@ export default function MasterLookupDefinitionPage() {
                   </thead>
                   <tbody>
                     {dualPaginatedProgs.map((item, idx) => {
-                      const isEditing = editingTargetTab === 'program' && editingIdx === (lookups.program || []).indexOf(item);
+                      const rowNum = progPage * dualPageSize + idx + 1;
                       return (
-                        <tr key={idx} style={{ borderBottom: '1px solid var(--line)', background: isEditing ? 'rgba(217, 119, 6, 0.08)' : 'transparent' }}>
+                        <tr key={idx} style={{ borderBottom: '1px solid var(--line)', background: 'transparent' }}>
                           <td style={{ padding: '8px 10px', textAlign: 'center', color: 'var(--muted)', fontFamily: 'monospace', fontSize: '11px' }}>
-                            {progPage * dualPageSize + idx + 1}
-                          </td>
-                          <td style={{ padding: '8px 10px', fontWeight: 600 }}>
-                            {isEditing ? (
-                              <input type="text" value={editProgRef} onChange={(e) => setEditProgRef(e.target.value)} style={{ width: '100%', padding: '4px', fontSize: '11.5px' }} />
-                            ) : (
-                              <div>
-                                <span>{item.pgmName}</span>
-                                <div style={{ fontSize: '10.5px', color: 'var(--muted)', fontWeight: 400, marginTop: '2px' }}>{item.name}</div>
-                              </div>
-                            )}
+                            {rowNum}
                           </td>
                           <td style={{ padding: '8px 10px' }}>
-                            {isEditing ? (
-                              <input type="text" value={editProgCode} onChange={(e) => setEditProgCode(e.target.value)} style={{ width: '100%', padding: '4px', fontSize: '11.5px', fontFamily: 'monospace' }} />
-                            ) : (
-                              <button
-                                onClick={() => handleCopy(item.code, `prog_c_${idx}`)}
-                                style={{
-                                  padding: '2px 6px',
-                                  borderRadius: '4px',
-                                  background: 'rgba(5, 150, 105, 0.1)',
-                                  color: '#059669',
-                                  border: '1px solid rgba(5, 150, 105, 0.25)',
-                                  fontFamily: 'monospace',
-                                  fontSize: '11px',
-                                  fontWeight: 700,
-                                  cursor: 'pointer',
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: '4px'
-                                }}
-                              >
-                                {copiedKey === `prog_c_${idx}` ? <CheckCheck size={12} /> : <Copy size={11} opacity={0.6} />}
-                                {item.code}
-                              </button>
-                            )}
+                            {renderProgramDetailsCell(item, `dual_${rowNum}_${item.pgmName}`, true)}
                           </td>
                           <td style={{ padding: '8px 10px' }}>
-                            {isEditing ? (
-                              <input type="text" value={editProgWorkflow} onChange={(e) => setEditProgWorkflow(e.target.value)} style={{ width: '100%', padding: '4px', fontSize: '11.5px', fontFamily: 'monospace' }} />
-                            ) : (
-                              <button
-                                onClick={() => handleCopy(item.workflowId, `prog_w_${idx}`)}
-                                style={{
-                                  padding: '2px 6px',
-                                  borderRadius: '4px',
-                                  background: 'var(--bg)',
-                                  color: 'var(--ink)',
-                                  border: '1px solid var(--line)',
-                                  fontFamily: 'monospace',
-                                  fontSize: '11px',
-                                  fontWeight: 700,
-                                  cursor: 'pointer',
-                                  display: 'inline-flex',
-                                  alignItems: 'center',
-                                  gap: '4px'
-                                }}
-                              >
-                                {copiedKey === `prog_w_${idx}` ? <CheckCheck size={12} /> : <Copy size={11} opacity={0.6} />}
-                                {item.workflowId}
-                              </button>
-                            )}
+                            <button
+                              onClick={() => handleCopy(item.code, `prog_c_${idx}`)}
+                              style={{
+                                padding: '2px 6px',
+                                borderRadius: '4px',
+                                background: 'rgba(5, 150, 105, 0.1)',
+                                color: '#059669',
+                                border: '1px solid rgba(5, 150, 105, 0.25)',
+                                fontFamily: 'monospace',
+                                fontSize: '11px',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px'
+                              }}
+                            >
+                              {copiedKey === `prog_c_${idx}` ? <CheckCheck size={12} /> : <Copy size={11} opacity={0.6} />}
+                              {item.code}
+                            </button>
+                          </td>
+                          <td style={{ padding: '8px 10px' }}>
+                            <button
+                              onClick={() => handleCopy(item.workflowId, `prog_w_${idx}`)}
+                              style={{
+                                padding: '2px 6px',
+                                borderRadius: '4px',
+                                background: 'var(--bg)',
+                                color: 'var(--ink)',
+                                border: '1px solid var(--line)',
+                                fontFamily: 'monospace',
+                                fontSize: '11px',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px'
+                              }}
+                            >
+                              {copiedKey === `prog_w_${idx}` ? <CheckCheck size={12} /> : <Copy size={11} opacity={0.6} />}
+                              {item.workflowId}
+                            </button>
                           </td>
                           <td style={{ padding: '8px 10px', textAlign: 'right' }}>
                             <div style={{ display: 'flex', gap: '4px', justifyContent: 'flex-end' }}>
-                              {isEditing ? (
-                                <>
-                                  <button onClick={() => handleSaveEdit('program')} style={{ padding: '4px', background: '#059669', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer' }}><Check size={12} /></button>
-                                  <button onClick={() => { setEditingIdx(null); setEditingTargetTab(null); }} style={{ padding: '4px', background: 'var(--bg)', color: 'var(--muted)', border: '1px solid var(--line)', borderRadius: '4px', cursor: 'pointer' }}><X size={12} /></button>
-                                </>
-                              ) : (
-                                <>
-                                  <button onClick={() => handleStartEdit(item, 'program')} style={{ padding: '4px', background: 'transparent', border: 'none', color: 'var(--muted)', cursor: 'pointer' }}><Edit2 size={12} /></button>
-                                  <button onClick={() => handleDelete(item, 'program')} style={{ padding: '4px', background: 'transparent', border: 'none', color: '#dc2626', cursor: 'pointer' }}><Trash2 size={12} /></button>
-                                </>
-                              )}
+                              <button onClick={() => handleStartEdit(item, 'program')} title="Edit programme & terms" style={{ padding: '4px', background: 'transparent', border: 'none', color: 'var(--muted)', cursor: 'pointer' }}><Edit2 size={12} /></button>
+                              <button onClick={() => handleDelete(item, 'program')} title="Delete programme" style={{ padding: '4px', background: 'transparent', border: 'none', color: '#dc2626', cursor: 'pointer' }}><Trash2 size={12} /></button>
                             </div>
                           </td>
                         </tr>
@@ -2629,7 +2748,7 @@ export default function MasterLookupDefinitionPage() {
                     <Mail size={12} /> Email Directory ({emailDirectory.length})
                   </button>
                   <button
-                    onClick={() => { handleTabChange('college'); setIsAddFormOpen(true); }}
+                    onClick={() => { handleTabChange('college'); setViewMode('tabbed'); setIsAddFormOpen(true); }}
                     style={{
                       padding: '4px 10px',
                       borderRadius: '5px',
@@ -2677,7 +2796,7 @@ export default function MasterLookupDefinitionPage() {
                       <th style={{ padding: '8px 10px', width: '30px', textAlign: 'center' }}>#</th>
                       <th style={{ padding: '8px 10px', width: '80px' }}>ID</th>
                       <th style={{ padding: '8px 10px', width: '80px' }}>Code</th>
-                      <th style={{ padding: '8px 10px' }}>College / Campus Name</th>
+                      <th style={{ padding: '8px 10px' }}>College Name &amp; Address / Campus</th>
                       <th style={{ padding: '8px 10px', width: '60px', textAlign: 'right' }}>Act</th>
                     </tr>
                   </thead>
@@ -2725,12 +2844,35 @@ export default function MasterLookupDefinitionPage() {
                           </td>
                           <td style={{ padding: '8px 10px', fontWeight: 600 }}>
                             {isEditing ? (
-                              <input type="text" value={editClgName} onChange={(e) => setEditClgName(e.target.value)} style={{ width: '100%', padding: '4px', fontSize: '11.5px' }} />
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                                <div>
+                                  <div style={{ fontSize: '10px', fontWeight: 700, color: 'var(--muted)', marginBottom: '2px' }}>College Name</div>
+                                  <input
+                                    type="text"
+                                    value={editClgName}
+                                    onChange={(e) => setEditClgName(e.target.value)}
+                                    placeholder="College Name..."
+                                    style={{ width: '100%', padding: '4px 6px', fontSize: '11.5px', boxSizing: 'border-box' }}
+                                  />
+                                </div>
+                                <div>
+                                  <div style={{ fontSize: '10px', fontWeight: 700, color: 'var(--muted)', marginBottom: '2px' }}>Address / Campus (CLG Name)</div>
+                                  <input
+                                    type="text"
+                                    value={editClgRef}
+                                    onChange={(e) => setEditClgRef(e.target.value)}
+                                    placeholder="Enter college address / campus..."
+                                    style={{ width: '100%', padding: '4px 6px', fontSize: '11px', boxSizing: 'border-box' }}
+                                  />
+                                </div>
+                              </div>
                             ) : (
                               <div>
                                 <span>{item.name}</span>
-                                {item.clgRef && item.clgRef !== item.name && (
-                                  <div style={{ fontSize: '10.5px', color: 'var(--muted)', fontWeight: 400, marginTop: '2px' }}>{item.clgRef}</div>
+                                {item.clgRef && (
+                                  <div style={{ fontSize: '10.5px', color: 'var(--muted)', fontWeight: 400, marginTop: '2px' }}>
+                                    <span style={{ fontWeight: 600 }}>Address:</span> {item.clgRef}
+                                  </div>
                                 )}
                                 {resolvedEmail ? (
                                   <div style={{ marginTop: '4px', display: 'flex', alignItems: 'center', gap: '4px' }}>
@@ -3709,7 +3851,7 @@ export default function MasterLookupDefinitionPage() {
                 </select>
 
                 <button
-                  onClick={() => setIsAddFormOpen(!isAddFormOpen)}
+                  onClick={() => (activeTab === 'program' ? handleOpenAddProgram() : setIsAddFormOpen(!isAddFormOpen))}
                   style={{
                     padding: '6px 12px',
                     borderRadius: '5px',
@@ -3781,30 +3923,11 @@ export default function MasterLookupDefinitionPage() {
             )}
 
             {/* Expandable Add Entry Form */}
-            {isAddFormOpen && (
+            {isAddFormOpen && activeTab !== 'program' && (
               <div style={{ padding: '14px 18px', background: 'var(--bg)', borderBottom: '1px solid var(--line)' }}>
                 <form onSubmit={handleAdd}>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '10px', marginBottom: '10px' }}>
-                    {activeTab === 'program' ? (
-                      <>
-                        <div>
-                          <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--muted)', marginBottom: '3px' }}>Reference Name *</label>
-                          <input type="text" value={newProgRef} onChange={(e) => setNewProgRef(e.target.value)} placeholder="e.g. Five Year Integrated..." style={{ width: '100%', padding: '6px', fontSize: '12px' }} />
-                        </div>
-                        <div>
-                          <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--muted)', marginBottom: '3px' }}>ProgramCode *</label>
-                          <input type="text" value={newProgCode} onChange={(e) => setNewProgCode(e.target.value)} placeholder="e.g. PFPSYGS25" style={{ width: '100%', padding: '6px', fontSize: '12px', fontFamily: 'monospace' }} />
-                        </div>
-                        <div>
-                          <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--muted)', marginBottom: '3px' }}>workFlowId *</label>
-                          <input type="text" value={newProgWorkflow} onChange={(e) => setNewProgWorkflow(e.target.value)} placeholder="e.g. 151" style={{ width: '100%', padding: '6px', fontSize: '12px', fontFamily: 'monospace' }} />
-                        </div>
-                        <div>
-                          <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--muted)', marginBottom: '3px' }}>Full Program Name *</label>
-                          <input type="text" value={newProgName} onChange={(e) => setNewProgName(e.target.value)} placeholder="e.g. (with Credits)-Regular-FYIMP..." style={{ width: '100%', padding: '6px', fontSize: '12px' }} />
-                        </div>
-                      </>
-                    ) : activeTab === 'college' ? (
+                    {activeTab === 'college' ? (
                       <>
                         <div>
                           <label style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--muted)', marginBottom: '3px' }}>CollegeId *</label>
@@ -3880,7 +4003,7 @@ export default function MasterLookupDefinitionPage() {
                     {activeTab === 'program' ? (
                       <>
                         <th onClick={() => handleSort('pgmName')} style={{ padding: '8px 10px', cursor: 'pointer' }}>
-                          Programme Name (Reference) {sortConfig.column === 'pgmName' ? (sortConfig.direction === 'asc' ? '↑' : '↓') : '↕'}
+                          Admission Portal Name {sortConfig.column === 'pgmName' ? (sortConfig.direction === 'asc' ? '↑' : '↓') : '↕'}
                         </th>
                         <th onClick={() => handleSort('code')} style={{ padding: '8px 10px', width: '130px', cursor: 'pointer' }}>
                           ProgramCode {sortConfig.column === 'code' ? (sortConfig.direction === 'asc' ? '↑' : '↓') : '↕'}
@@ -3889,7 +4012,7 @@ export default function MasterLookupDefinitionPage() {
                           workFlowId {sortConfig.column === 'workflowId' ? (sortConfig.direction === 'asc' ? '↑' : '↓') : '↕'}
                         </th>
                         <th onClick={() => handleSort('name')} style={{ padding: '8px 10px', cursor: 'pointer' }}>
-                          Full Program Name {sortConfig.column === 'name' ? (sortConfig.direction === 'asc' ? '↑' : '↓') : '↕'}
+                          Our Portal Name &amp; Programme Terms (1–10) {sortConfig.column === 'name' ? (sortConfig.direction === 'asc' ? '↑' : '↓') : '↕'}
                         </th>
                       </>
                     ) : activeTab === 'college' ? (
@@ -3949,24 +4072,20 @@ export default function MasterLookupDefinitionPage() {
                         {activeTab === 'program' ? (
                           <>
                             <td style={{ padding: '8px 10px', fontWeight: 600 }}>
-                              {isEditing ? <input type="text" value={editProgRef} onChange={(e) => setEditProgRef(e.target.value)} style={{ width: '100%' }} /> : item.pgmName}
+                              {item.pgmName}
                             </td>
                             <td style={{ padding: '8px 10px' }}>
-                              {isEditing ? <input type="text" value={editProgCode} onChange={(e) => setEditProgCode(e.target.value)} style={{ width: '100%', fontFamily: 'monospace' }} /> : (
-                                <button onClick={() => handleCopy(item.code, `tab_c_${idx}`)} style={{ padding: '2px 6px', borderRadius: '4px', background: 'rgba(5, 150, 105, 0.1)', color: '#059669', border: '1px solid rgba(5, 150, 105, 0.25)', fontFamily: 'monospace', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}>
-                                  {copiedKey === `tab_c_${idx}` ? 'Copied!' : item.code}
-                                </button>
-                              )}
+                              <button onClick={() => handleCopy(item.code, `tab_c_${idx}`)} style={{ padding: '2px 6px', borderRadius: '4px', background: 'rgba(5, 150, 105, 0.1)', color: '#059669', border: '1px solid rgba(5, 150, 105, 0.25)', fontFamily: 'monospace', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}>
+                                {copiedKey === `tab_c_${idx}` ? 'Copied!' : item.code}
+                              </button>
                             </td>
                             <td style={{ padding: '8px 10px' }}>
-                              {isEditing ? <input type="text" value={editProgWorkflow} onChange={(e) => setEditProgWorkflow(e.target.value)} style={{ width: '100%', fontFamily: 'monospace' }} /> : (
-                                <button onClick={() => handleCopy(item.workflowId, `tab_w_${idx}`)} style={{ padding: '2px 6px', borderRadius: '4px', background: 'var(--bg)', color: 'var(--ink)', border: '1px solid var(--line)', fontFamily: 'monospace', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}>
-                                  {copiedKey === `tab_w_${idx}` ? 'Copied!' : item.workflowId}
-                                </button>
-                              )}
+                              <button onClick={() => handleCopy(item.workflowId, `tab_w_${idx}`)} style={{ padding: '2px 6px', borderRadius: '4px', background: 'var(--bg)', color: 'var(--ink)', border: '1px solid var(--line)', fontFamily: 'monospace', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}>
+                                {copiedKey === `tab_w_${idx}` ? 'Copied!' : item.workflowId}
+                              </button>
                             </td>
                             <td style={{ padding: '8px 10px', fontSize: '11.5px', color: 'var(--muted)' }}>
-                              {isEditing ? <input type="text" value={editProgName} onChange={(e) => setEditProgName(e.target.value)} style={{ width: '100%' }} /> : item.name}
+                              {renderProgramDetailsCell(item, `tab_${rowNumber}_${item.pgmName}`, false)}
                             </td>
                           </>
                         ) : activeTab === 'college' ? (
@@ -4510,6 +4629,208 @@ export default function MasterLookupDefinitionPage() {
                   style={{ padding: '6px 16px', borderRadius: '6px', background: '#7c3aed', color: '#fff', border: 'none', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}
                 >
                   {showUserModal === 'add' ? 'Save User Detail' : 'Update Record'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Programme & Multi-Term (1 to 10) Add/Edit Modal */}
+      {progModalState && (
+        <div style={{
+          position: 'fixed',
+          inset: 0,
+          background: 'rgba(0,0,0,0.45)',
+          zIndex: 1000,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: '16px'
+        }}>
+          <div style={{
+            background: 'var(--panel)',
+            border: '1px solid var(--line)',
+            borderRadius: '10px',
+            width: '100%',
+            maxWidth: '680px',
+            maxHeight: '90vh',
+            overflowY: 'auto',
+            padding: '20px',
+            boxShadow: '0 20px 50px rgba(0,0,0,0.2)'
+          }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+              <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <BookOpen size={17} color="#059669" />
+                {progModalState.mode === 'add' ? 'Add Programme & Terms' : 'Edit Programme & Terms'}
+              </h3>
+              <button type="button" onClick={() => setProgModalState(null)} style={{ background: 'transparent', border: 'none', color: 'var(--muted)', cursor: 'pointer' }}>
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveProgramModal} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: 'var(--muted)', marginBottom: '4px' }}>
+                  Programme Name (Kannur University Admission Portal) *
+                </label>
+                <input
+                  type="text"
+                  value={progForm.pgmName}
+                  onChange={(e) => setProgForm({ ...progForm, pgmName: e.target.value })}
+                  placeholder="e.g. FYUGP BA Kannada"
+                  required
+                  style={{ width: '100%', padding: '7px 10px', borderRadius: '6px', border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--ink)', fontSize: '12.5px', boxSizing: 'border-box' }}
+                />
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: 'var(--muted)', marginBottom: '4px' }}>
+                    ProgramCode *
+                  </label>
+                  <input
+                    type="text"
+                    value={progForm.code}
+                    onChange={(e) => setProgForm({ ...progForm, code: e.target.value })}
+                    placeholder="e.g. UCAKANGS25"
+                    required
+                    style={{ width: '100%', padding: '7px 10px', borderRadius: '6px', border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--ink)', fontSize: '12.5px', fontFamily: 'monospace', boxSizing: 'border-box' }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: 'var(--muted)', marginBottom: '4px' }}>
+                    workFlowId *
+                  </label>
+                  <input
+                    type="text"
+                    value={progForm.workflowId}
+                    onChange={(e) => setProgForm({ ...progForm, workflowId: e.target.value })}
+                    placeholder="e.g. 82"
+                    required
+                    style={{ width: '100%', padding: '7px 10px', borderRadius: '6px', border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--ink)', fontSize: '12.5px', fontFamily: 'monospace', boxSizing: 'border-box' }}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: 'var(--muted)', marginBottom: '4px' }}>
+                  Programme Name in Our Portal *
+                </label>
+                <input
+                  type="text"
+                  value={progForm.portalProgramName}
+                  onChange={(e) => setProgForm({ ...progForm, portalProgramName: e.target.value })}
+                  placeholder="e.g. Bachelor of Arts in Kannada(with Credits)-Regular-FYUGP-2025-Kannada"
+                  required
+                  style={{ width: '100%', padding: '7px 10px', borderRadius: '6px', border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--ink)', fontSize: '12.5px', boxSizing: 'border-box' }}
+                />
+              </div>
+
+              <div style={{ border: '1px solid var(--line)', borderRadius: '8px', padding: '12px', background: 'var(--bg)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                  <div>
+                    <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--ink)' }}>
+                      Programme Terms * ({progForm.terms.length} / {MAX_PROGRAM_TERMS})
+                    </span>
+                    <div style={{ fontSize: '10.5px', color: 'var(--muted)' }}>
+                      Add 1 to {MAX_PROGRAM_TERMS} terms (e.g. ...-BA Year I SEMESTER I, ...-BA Year I SEMESTER II).
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={progForm.terms.length >= MAX_PROGRAM_TERMS}
+                    onClick={() => {
+                      if (progForm.terms.length >= MAX_PROGRAM_TERMS) return;
+                      const prefix = progForm.portalProgramName.trim();
+                      const suggested = prefix ? `${prefix}-` : '';
+                      setProgForm({ ...progForm, terms: [...progForm.terms, suggested] });
+                    }}
+                    style={{
+                      padding: '4px 10px',
+                      borderRadius: '5px',
+                      background: progForm.terms.length >= MAX_PROGRAM_TERMS ? 'var(--line)' : '#059669',
+                      color: progForm.terms.length >= MAX_PROGRAM_TERMS ? 'var(--muted)' : '#fff',
+                      border: 'none',
+                      fontSize: '11.5px',
+                      fontWeight: 600,
+                      cursor: progForm.terms.length >= MAX_PROGRAM_TERMS ? 'not-allowed' : 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px'
+                    }}
+                  >
+                    <Plus size={12} /> Add Term ({progForm.terms.length}/{MAX_PROGRAM_TERMS})
+                  </button>
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  {progForm.terms.map((termVal, tIdx) => (
+                    <div key={tIdx} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <span style={{
+                        minWidth: '58px',
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        fontFamily: 'monospace',
+                        color: '#059669',
+                        background: 'rgba(5, 150, 105, 0.1)',
+                        padding: '5px 6px',
+                        borderRadius: '4px',
+                        textAlign: 'center'
+                      }}>
+                        Term {tIdx + 1}
+                      </span>
+                      <input
+                        type="text"
+                        value={termVal}
+                        onChange={(e) => {
+                          const nextTerms = [...progForm.terms];
+                          nextTerms[tIdx] = e.target.value;
+                          setProgForm({ ...progForm, terms: nextTerms });
+                        }}
+                        placeholder="e.g. Bachelor of Arts in Kannada(with Credits)-Regular-FYUGP-2025-Kannada-BA Year I SEMESTER I"
+                        required
+                        style={{ flex: 1, padding: '6px 9px', borderRadius: '6px', border: '1px solid var(--line)', background: 'var(--panel)', color: 'var(--ink)', fontSize: '12px', boxSizing: 'border-box' }}
+                      />
+                      <button
+                        type="button"
+                        disabled={progForm.terms.length <= 1}
+                        onClick={() => {
+                          if (progForm.terms.length <= 1) return;
+                          setProgForm({ ...progForm, terms: progForm.terms.filter((_, i) => i !== tIdx) });
+                        }}
+                        title={progForm.terms.length <= 1 ? 'At least 1 term is required' : `Remove Term ${tIdx + 1}`}
+                        style={{
+                          padding: '6px',
+                          borderRadius: '5px',
+                          border: '1px solid var(--line)',
+                          background: 'var(--panel)',
+                          color: progForm.terms.length <= 1 ? 'var(--line)' : '#dc2626',
+                          cursor: progForm.terms.length <= 1 ? 'not-allowed' : 'pointer',
+                          display: 'flex',
+                          alignItems: 'center'
+                        }}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '6px' }}>
+                <button
+                  type="button"
+                  onClick={() => setProgModalState(null)}
+                  style={{ padding: '6px 14px', borderRadius: '6px', background: 'var(--bg)', color: 'var(--ink)', border: '1px solid var(--line)', fontSize: '12px', cursor: 'pointer' }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  style={{ padding: '6px 16px', borderRadius: '6px', background: '#059669', color: '#fff', border: 'none', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}
+                >
+                  {progModalState.mode === 'add' ? 'Save Programme' : 'Update Programme & Terms'}
                 </button>
               </div>
             </form>
