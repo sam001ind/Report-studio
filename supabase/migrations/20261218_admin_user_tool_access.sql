@@ -457,3 +457,5 @@ $$;
 REVOKE ALL ON FUNCTION public.admin_delete_staff_access(TEXT) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.admin_delete_staff_access(TEXT) FROM anon;
 GRANT EXECUTE ON FUNCTION public.admin_delete_staff_access(TEXT) TO authenticated;
+
+NOTIFY pgrst, 'reload schema';
