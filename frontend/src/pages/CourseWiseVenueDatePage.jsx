@@ -13,6 +13,7 @@ import {
   Calendar
 } from 'lucide-react';
 import { readSpreadsheetAsAoa, cleanTimeText, normalizeKeyText, cleanDisplayField } from '../utils/excelParser';
+import { sanitizeRowsForCsv } from '../utils/securityGuard';
 
 const CourseWiseVenueDatePage = () => {
   const navigate = useNavigate();
@@ -679,7 +680,7 @@ const CourseWiseVenueDatePage = () => {
       'PGM_Date_CourseCode_Venue': r.concatPgmDateCourseVenue
     }));
 
-    const ws = XLSX.utils.json_to_sheet(exportRows);
+    const ws = XLSX.utils.json_to_sheet(sanitizeRowsForCsv(exportRows));
 
     // Apply standard column widths
     ws['!cols'] = [
@@ -725,7 +726,7 @@ const CourseWiseVenueDatePage = () => {
       'PGM_Date_CourseCode_Venue': r.concatPgmDateCourseVenue
     }));
 
-    const ws = XLSX.utils.json_to_sheet(exportRows);
+    const ws = XLSX.utils.json_to_sheet(sanitizeRowsForCsv(exportRows));
     const csvContent = XLSX.utils.sheet_to_csv(ws);
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);

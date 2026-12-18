@@ -35,6 +35,13 @@ const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 
 if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
   const normalized = collegeEmails.map(normalizeCollegeEmailRecord).filter((r) => r.email);
+  const { data: rpcCount, error: rpcErr } = await supabase.rpc('replace_master_college_emails', {
+    p_rows: normalized
+  });
+  if (!rpcErr) {
+    console.log(`Synced ${typeof rpcCount === 'number' ? rpcCount : normalized.length} College Email Directory records to Supabase (atomic RPC).`);
+    process.exit(0);
+  }
   const { error: probeErr } = await supabase.from('master_college_emails').select('id').limit(1);
   if (probeErr) {
     console.error('master_college_emails table error:', probeErr.message);

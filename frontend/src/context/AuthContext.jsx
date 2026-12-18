@@ -15,13 +15,25 @@ const AuthContext = createContext(null);
 
 export const useAuth = () => useContext(AuthContext);
 
-export const AUTHORIZED_USER_EMAILS = new Set([
-  'abhijiththirutheri@gmail.com',
-  'safeedasaneer@gmail.com'
+export const AUTHORIZED_EMAIL_DIGESTS = new Set([
+  '0e3863e1fcb1906bbbcfdb1ac4da2e21cd4d65c4237fec3f2568633857f82dcb',
+  '5b1dbf5d4f0e03e2215703a2250683a5b3b6ecda79c4201667767c8a9d939983'
 ]);
 
-export const isAuthorizedEmail = (email) =>
-  AUTHORIZED_USER_EMAILS.has(String(email || '').trim().toLowerCase());
+const sha256Hex = async (text) => {
+  const cryptoObj = typeof globalThis !== 'undefined' ? globalThis.crypto : null;
+  if (!cryptoObj?.subtle) return '';
+  const data = new TextEncoder().encode(String(text || '').trim().toLowerCase());
+  const hashBuf = await cryptoObj.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(hashBuf))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+};
+
+export const isAuthorizedEmail = async (email) => {
+  const digest = await sha256Hex(email);
+  return AUTHORIZED_EMAIL_DIGESTS.has(digest);
+};
 
 export const SENSITIVE_LOCAL_STORAGE_KEYS = [
   'kannur_user_details_directory',
@@ -52,7 +64,8 @@ export const AuthProvider = ({ children }) => {
   const activeUserRef = useRef(null);
 
   const loadUserMetadata = useCallback(async (currentUser) => {
-    if (!currentUser || !isAuthorizedEmail(currentUser.email)) {
+    const emailAuthorized = currentUser ? await isAuthorizedEmail(currentUser.email) : false;
+    if (!currentUser || !emailAuthorized) {
       if (currentUser) {
         logSecurityEvent(supabase, {
           eventType: 'UNAUTHORIZED_ACCOUNT_BLOCKED',
@@ -74,8 +87,7 @@ export const AuthProvider = ({ children }) => {
     await unlockSessionVault(currentUser.id);
     setVaultReady(true);
 
-    const cleanEmail = (currentUser.email || '').trim().toLowerCase();
-    const isDefaultAdmin = isAuthorizedEmail(cleanEmail);
+    const isDefaultAdmin = emailAuthorized;
 
     let profData = null;
     let permData = null;
@@ -120,8 +132,8 @@ export const AuthProvider = ({ children }) => {
       setPermissions(
         permData || {
           user_id: currentUser.id,
-          can_access_studio: true,
-          can_access_scheduler: true
+          can_access_studio: false,
+          can_access_scheduler: false
         }
       );
     }
@@ -246,7 +258,7 @@ export const AuthProvider = ({ children }) => {
       };
     }
 
-    if (!isAuthorizedEmail(cleanEmail)) {
+    if (!(await isAuthorizedEmail(cleanEmail))) {
       const failState = recordFailedLogin(cleanEmail);
       await logSecurityEvent(supabase, {
         eventType: 'UNAUTHORIZED_ACCOUNT_BLOCKED',

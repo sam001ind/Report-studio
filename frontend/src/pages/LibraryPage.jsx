@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
 import { supabase } from '../supabaseClient';
+import { getEncryptedStorageItem, setEncryptedStorageItem } from '../utils/securityCrypto';
 import { Sparkles, TableProperties, Plus, ArrowRight, FileText, Trash2, FolderOpen } from 'lucide-react';
 
 const LibraryPage = ({ onLoadConfig, onLoadTemplate }) => {
@@ -40,12 +41,14 @@ const LibraryPage = ({ onLoadConfig, onLoadTemplate }) => {
       if (templatesData) cloudTemplates = templatesData;
     }
 
-    // Load Local Storage configs & templates
+    // Load AES-256-GCM encrypted Local Storage configs & templates
     let localConfigs = [];
     let localTemplates = [];
     try {
-      localConfigs = JSON.parse(localStorage.getItem('saved_configs') || '[]');
-      localTemplates = JSON.parse(localStorage.getItem('saved_templates') || '[]');
+      const decConfigs = await getEncryptedStorageItem('saved_configs');
+      const decTemplates = await getEncryptedStorageItem('saved_templates');
+      if (Array.isArray(decConfigs)) localConfigs = decConfigs;
+      if (Array.isArray(decTemplates)) localTemplates = decTemplates;
     } catch (e) {
       console.warn(e);
     }
@@ -85,9 +88,10 @@ const LibraryPage = ({ onLoadConfig, onLoadTemplate }) => {
 
     try {
       const storageKey = table === 'configs' ? 'saved_configs' : 'saved_templates';
-      const items = JSON.parse(localStorage.getItem(storageKey) || '[]');
+      const dec = await getEncryptedStorageItem(storageKey);
+      const items = Array.isArray(dec) ? dec : [];
       const updated = items.filter(it => it.id !== id);
-      localStorage.setItem(storageKey, JSON.stringify(updated));
+      await setEncryptedStorageItem(storageKey, updated);
     } catch (e) {
       console.warn(e);
     }

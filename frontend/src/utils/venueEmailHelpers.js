@@ -131,6 +131,13 @@ export const syncCollegeEmailsToSupabase = async (supabaseClient, records = [], 
 
     const normalized = (records || []).map(normalizeCollegeEmailRecord).filter((r) => r.email);
 
+    const { data: rpcCount, error: rpcErr } = await supabaseClient.rpc('replace_master_college_emails', {
+      p_rows: normalized
+    });
+    if (!rpcErr) {
+      return { ok: true, source: 'supabase_rpc', count: typeof rpcCount === 'number' ? rpcCount : normalized.length };
+    }
+
     const { error: probeErr } = await supabaseClient.from('master_college_emails').select('id').limit(1);
     if (!probeErr) {
       const { error: delErr } = await supabaseClient.from('master_college_emails').delete().neq('id', 0);

@@ -1,6 +1,27 @@
 import * as XLSX from "xlsx";
 import JSZip from "jszip";
-import { sanitizeSpreadsheetRows } from "./securityGuard.js";
+import { sanitizeSpreadsheetRows, validateUploadedFile } from "./securityGuard.js";
+
+const ALLOWED_UPLOAD_EXTENSIONS = [
+  ".xlsx", ".xls", ".csv", ".xlsm", ".tsv", ".txt", ".html", ".htm", ".xml", ".xlsb", ".ods", ".zip"
+];
+const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
+
+const assertSafeUploadInput = (file) => {
+  if (!file) return;
+  if (typeof file.size === "number" && file.size > MAX_UPLOAD_BYTES) {
+    throw new Error("Uploaded file exceeds the 100 MB safety limit.");
+  }
+  if (typeof file.name === "string" && file.name.trim() !== "") {
+    const check = validateUploadedFile(file, {
+      allowedExtensions: ALLOWED_UPLOAD_EXTENSIONS,
+      maxBytes: MAX_UPLOAD_BYTES
+    });
+    if (!check.valid) {
+      throw new Error(check.error);
+    }
+  }
+};
 
 /**
  * Checks if a zip entry path is a macOS/System artifact or directory
@@ -170,6 +191,7 @@ export const parseWorkbookFromBuffer = (buffer) => {
  * Auto-extracts any spreadsheets from ZIPs (including nested folders & HTML/ERP exports).
  */
 export const readSpreadsheetFile = async (file) => {
+  assertSafeUploadInput(file);
   let allRows = [];
   let detectedCols = [];
 
@@ -259,6 +281,7 @@ export const readSpreadsheetFile = async (file) => {
  * Universal Streamlined Spreadsheet Reader returning Array-of-Arrays (AOA)
  */
 export const readSpreadsheetAsAoa = async (file) => {
+  assertSafeUploadInput(file);
   let combinedAoa = [];
   let headerRow = null;
 

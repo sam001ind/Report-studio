@@ -24,6 +24,7 @@ import {
   FileText
 } from 'lucide-react';
 import { readSpreadsheetAsAoa, normalizeKeyText, cleanDisplayField } from '../utils/excelParser';
+import { sanitizeRowsForCsv } from '../utils/securityGuard';
 import {
   DEFAULT_COLLEGE_EMAILS,
   collegeEmailsToLookupMap,
@@ -815,7 +816,7 @@ const VenueDateCourseEmailPage = () => {
       'Session': item.session || ''
     }));
 
-    const ws = XLSX.utils.json_to_sheet(exportRows);
+    const ws = XLSX.utils.json_to_sheet(sanitizeRowsForCsv(exportRows));
     const csv = XLSX.utils.sheet_to_csv(ws);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);

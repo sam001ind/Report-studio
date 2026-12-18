@@ -15,7 +15,7 @@ if (process.defaultApp) {
   app.setAsDefaultProtocolClient('reportstudio');
 }
 
-function setupApplicationMenu() {
+function setupApplicationMenu(isDev = false) {
   const isMac = process.platform === 'darwin';
 
   const template = [
@@ -89,7 +89,7 @@ function setupApplicationMenu() {
         { type: 'separator' },
         { role: 'reload' },
         { role: 'forceReload' },
-        { role: 'toggleDevTools' },
+        ...(isDev ? [{ role: 'toggleDevTools' }] : []),
         { type: 'separator' },
         { role: 'resetZoom' },
         { role: 'zoomIn' },
@@ -154,6 +154,7 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
       contextIsolation: true,
+      sandbox: true,
       webSecurity: true,
       allowRunningInsecureContent: false
     }
@@ -195,7 +196,7 @@ function createWindow() {
     return { action: 'deny' };
   });
 
-  setupApplicationMenu();
+  setupApplicationMenu(isDev);
 }
 
 app.whenReady().then(() => {

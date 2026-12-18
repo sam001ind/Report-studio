@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import { parseWorkbookFromBuffer } from '../utils/excelParser';
 import { stringSimilarity, calculateCompositeSimilarity } from '../utils/fuzzyMatch';
+import { sanitizeRowsForCsv } from '../utils/securityGuard';
 
 const SAMPLE_DATASET_A = [
   { "PRN": "XT2099001", "StudentName": "Student Alpha", "CourseCode": "ENG101", "CourseTitle": "English Literature", "College": "Alpha Arts and Science College", "Marks": "85" },
@@ -1642,7 +1643,7 @@ const DataComparisonPage = () => {
     }
 
     const wb = XLSX.utils.book_new();
-    const ws = XLSX.utils.json_to_sheet(rows);
+    const ws = XLSX.utils.json_to_sheet(sanitizeRowsForCsv(rows));
     const fileName = `${customReportName.trim() || 'Custom_Reconciled_Report'}.xlsx`;
     XLSX.utils.book_append_sheet(wb, ws, "Custom_Report");
     XLSX.writeFile(wb, fileName);
@@ -1660,7 +1661,7 @@ const DataComparisonPage = () => {
       return;
     }
 
-    const ws = XLSX.utils.json_to_sheet(rows);
+    const ws = XLSX.utils.json_to_sheet(sanitizeRowsForCsv(rows));
     const csvData = XLSX.utils.sheet_to_csv(ws);
     const blob = new Blob([csvData], { type: 'text/csv;charset=utf-8;' });
     const fileName = `${customReportName.trim() || 'Custom_Reconciled_Report'}.csv`;
