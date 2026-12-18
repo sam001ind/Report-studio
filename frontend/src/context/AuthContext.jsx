@@ -64,31 +64,64 @@ export const AuthProvider = ({ children }) => {
   const activeUserRef = useRef(null);
 
   const loadUserMetadata = useCallback(async (currentUser) => {
-    const emailAuthorized = currentUser ? await isAuthorizedEmail(currentUser.email) : false;
-    if (!currentUser || !emailAuthorized) {
-      if (currentUser) {
-        logSecurityEvent(supabase, {
-          eventType: 'UNAUTHORIZED_ACCOUNT_BLOCKED',
-          userId: currentUser.id,
-          email: currentUser.email,
-          severity: 'high',
-          detail: 'Session rejected: account not in authorized email allowlist'
-        });
-        supabase.auth.signOut().catch(() => {});
-      }
+    if (!currentUser) {
       setUser(null);
       setProfile(null);
       setPermissions(null);
       setVaultReady(false);
       lockAndPurgeSessionVault(SENSITIVE_LOCAL_STORAGE_KEYS);
-      return;
+      return { authorized: false };
     }
 
-    await unlockSessionVault(currentUser.id);
-    setVaultReady(true);
+    const isBootstrapAdmin = await isAuthorizedEmail(currentUser.email);
 
-    const isDefaultAdmin = emailAuthorized;
+    // 1. Primary server-authoritative access check (authorized_staff_access + user_profiles + user_permissions)
+    try {
+      const { data: rpcData, error: rpcErr } = await supabase.rpc('get_my_access_profile');
+      if (!rpcErr && rpcData && typeof rpcData === 'object') {
+        if (!rpcData.authorized) {
+          logSecurityEvent(supabase, {
+            eventType: 'UNAUTHORIZED_ACCOUNT_BLOCKED',
+            userId: currentUser.id,
+            email: currentUser.email,
+            severity: 'high',
+            detail: rpcData.reason === 'disabled'
+              ? 'Session rejected: account disabled by administrator'
+              : 'Session rejected: account not in authorized staff allowlist'
+          });
+          supabase.auth.signOut().catch(() => {});
+          setUser(null);
+          setProfile(null);
+          setPermissions(null);
+          setVaultReady(false);
+          lockAndPurgeSessionVault(SENSITIVE_LOCAL_STORAGE_KEYS);
+          return { authorized: false, reason: rpcData.reason || 'unauthorized' };
+        }
 
+        await unlockSessionVault(currentUser.id);
+        setVaultReady(true);
+
+        setProfile({
+          id: currentUser.id,
+          email: rpcData.email || currentUser.email,
+          full_name: rpcData.full_name || '',
+          is_admin: Boolean(rpcData.is_admin || isBootstrapAdmin),
+          is_active: rpcData.is_active !== false
+        });
+
+        setPermissions({
+          user_id: currentUser.id,
+          can_access_studio: Boolean(rpcData.is_admin || isBootstrapAdmin || rpcData.can_access_studio),
+          can_access_scheduler: Boolean(rpcData.is_admin || isBootstrapAdmin || rpcData.can_access_scheduler),
+          allowed_tools: Array.isArray(rpcData.allowed_tools) ? rpcData.allowed_tools : null
+        });
+        return { authorized: true };
+      }
+    } catch {
+      // Fall back to direct profile/permissions lookup when RPC migration is pending
+    }
+
+    // 2. Fallback lookup if get_my_access_profile RPC has not been installed yet
     let profData = null;
     let permData = null;
 
@@ -114,29 +147,56 @@ export const AuthProvider = ({ children }) => {
       // Safe fallback
     }
 
+    const activeFlag = profData?.is_active !== false;
+    const isAuthorizedFallback = Boolean((profData && activeFlag) || isBootstrapAdmin);
+    if (!isAuthorizedFallback) {
+      logSecurityEvent(supabase, {
+        eventType: 'UNAUTHORIZED_ACCOUNT_BLOCKED',
+        userId: currentUser.id,
+        email: currentUser.email,
+        severity: 'high',
+        detail: 'Session rejected: account disabled or not authorized'
+      });
+      supabase.auth.signOut().catch(() => {});
+      setUser(null);
+      setProfile(null);
+      setPermissions(null);
+      setVaultReady(false);
+      lockAndPurgeSessionVault(SENSITIVE_LOCAL_STORAGE_KEYS);
+      return { authorized: false };
+    }
+
+    await unlockSessionVault(currentUser.id);
+    setVaultReady(true);
+
     setProfile(
       profData || {
         id: currentUser.id,
         email: currentUser.email,
-        is_admin: isDefaultAdmin
+        full_name: '',
+        is_admin: isBootstrapAdmin,
+        is_active: true
       }
     );
 
-    if (isDefaultAdmin || profData?.is_admin) {
+    if (isBootstrapAdmin || profData?.is_admin) {
       setPermissions({
         user_id: currentUser.id,
         can_access_studio: true,
-        can_access_scheduler: true
+        can_access_scheduler: true,
+        allowed_tools: null
       });
     } else {
       setPermissions(
         permData || {
           user_id: currentUser.id,
           can_access_studio: false,
-          can_access_scheduler: false
+          can_access_scheduler: false,
+          allowed_tools: []
         }
       );
     }
+    return { authorized: true };
   }, []);
 
   const performSignOut = useCallback(async ({ reason = 'LOGOUT', lockNotice = '' } = {}) => {
@@ -258,21 +318,6 @@ export const AuthProvider = ({ children }) => {
       };
     }
 
-    if (!(await isAuthorizedEmail(cleanEmail))) {
-      const failState = recordFailedLogin(cleanEmail);
-      await logSecurityEvent(supabase, {
-        eventType: 'UNAUTHORIZED_ACCOUNT_BLOCKED',
-        email: cleanEmail,
-        severity: 'high',
-        detail: 'Sign-in rejected: account is not authorized'
-      });
-      return {
-        data: null,
-        error: new Error('This account is not authorized to access OpsGrid Workbench.'),
-        lockoutSeconds: failState.remainingSeconds
-      };
-    }
-
     const { data, error } = await supabase.auth.signInWithPassword({
       email: cleanEmail,
       password
@@ -298,11 +343,24 @@ export const AuthProvider = ({ children }) => {
       };
     }
 
+    const accessCheck = await loadUserMetadata(data.user);
+    if (!accessCheck?.authorized) {
+      const failState = recordFailedLogin(cleanEmail);
+      return {
+        data: null,
+        error: new Error(
+          accessCheck?.reason === 'disabled'
+            ? 'Your account has been disabled by an administrator.'
+            : 'This account is not authorized to access OpsGrid Workbench.'
+        ),
+        lockoutSeconds: failState.remainingSeconds
+      };
+    }
+
     clearLoginFailures(cleanEmail);
     setSessionLockMessage('');
     lastActivityRef.current = Date.now();
     setUser(data.user);
-    await loadUserMetadata(data.user);
     await logSecurityEvent(supabase, {
       eventType: 'LOGIN_SUCCESS',
       userId: data.user.id,
@@ -330,6 +388,7 @@ export const AuthProvider = ({ children }) => {
     sessionLockMessage,
     clearSessionLockMessage: () => setSessionLockMessage(''),
     resetIdleTimer,
+    refreshAccessMetadata: () => (activeUserRef.current ? loadUserMetadata(activeUserRef.current) : Promise.resolve()),
     signIn,
     signUp,
     signOut

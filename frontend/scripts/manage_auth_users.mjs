@@ -47,7 +47,30 @@ const adminClient = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
   auth: { autoRefreshToken: false, persistSession: false }
 });
 
-const keepSet = new Set(KEEP_USERS.map((u) => u.email.toLowerCase()));
+const { data: staffRows } = await adminClient
+  .from('authorized_staff_access')
+  .select('email, full_name, is_admin, is_active, can_access_studio, can_access_scheduler, allowed_tools');
+
+const staffList = Array.isArray(staffRows) && staffRows.length > 0
+  ? staffRows.map((r) => ({
+      email: r.email,
+      fullName: r.full_name || '',
+      isAdmin: Boolean(r.is_admin),
+      isActive: r.is_active !== false,
+      canAccessStudio: Boolean(r.can_access_studio),
+      canAccessScheduler: Boolean(r.can_access_scheduler),
+      allowedTools: r.allowed_tools ?? null
+    }))
+  : KEEP_USERS.map((u) => ({
+      ...u,
+      fullName: '',
+      isActive: true,
+      canAccessStudio: true,
+      canAccessScheduler: true,
+      allowedTools: null
+    }));
+
+const keepSet = new Set(staffList.map((u) => u.email.toLowerCase()));
 
 // 1. List all existing Auth users
 const allUsers = [];
@@ -83,7 +106,7 @@ for (const u of allUsers) {
 const existingByEmail = new Map(allUsers.map((u) => [(u.email || '').toLowerCase(), u]));
 
 console.log('\n=== Provisioned Credentials (save securely, printed once) ===');
-for (const spec of KEEP_USERS) {
+for (const spec of staffList) {
   const password = generateStrongPassword(20);
   const existing = existingByEmail.get(spec.email.toLowerCase());
   let userId;
@@ -114,14 +137,22 @@ for (const spec of KEEP_USERS) {
   await adminClient.from('user_profiles').upsert({
     id: userId,
     email: spec.email,
-    is_admin: spec.isAdmin
+    full_name: spec.fullName,
+    is_admin: spec.isAdmin,
+    is_active: spec.isActive
   });
 
   await adminClient.from('user_permissions').upsert({
     user_id: userId,
-    can_access_studio: true,
-    can_access_scheduler: true
+    can_access_studio: spec.canAccessStudio,
+    can_access_scheduler: spec.canAccessScheduler,
+    allowed_tools: spec.allowedTools
   });
+
+  await adminClient
+    .from('authorized_staff_access')
+    .update({ user_id: userId })
+    .eq('email', spec.email.toLowerCase());
 
   console.log(`${spec.email}  ->  ${password}`);
 }
