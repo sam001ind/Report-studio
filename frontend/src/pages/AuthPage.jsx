@@ -233,7 +233,7 @@ const AuthPage = () => {
         </div>
         <h2 style={styles.title}>Report Studio Login</h2>
         <p style={styles.subtitle}>
-          Sign in with your authorized university credentials to unlock encrypted directories and report modules.
+          Sign in with your authorized credentials to unlock encrypted directories and report modules.
         </p>
 
         {sessionLockMessage && (
