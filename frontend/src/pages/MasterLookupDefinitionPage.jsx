@@ -32,7 +32,8 @@ import {
   Zap,
   ExternalLink,
   ShieldAlert,
-  Mail
+  Mail,
+  UserCheck
 } from 'lucide-react';
 import {
   LOOKUP_TAB_CONFIG,
@@ -43,6 +44,13 @@ import {
   buildLookupMaps,
   normalizeLookupKey
 } from '../data/admissionLookups';
+import {
+  DEFAULT_USER_DETAILS,
+  USER_DETAILS_HEADERS,
+  loadSavedUserDetails,
+  saveUserDetailsToStorage,
+  parseUserDetailsFromAoA
+} from '../data/userDetailsData';
 import { DEFAULT_COLLEGE_EMAILS } from '../utils/venueEmailHelpers';
 import { resolveCollegeEmail } from '../utils/confisectionHelpers';
 
@@ -109,6 +117,29 @@ export default function MasterLookupDefinitionPage() {
   const [showEmailModal, setShowEmailModal] = useState(false); // false | 'add' | 'edit'
   const [emailForm, setEmailForm] = useState({ code: '', name: '', email: '' });
   const [editingEmailIdx, setEditingEmailIdx] = useState(null);
+
+  // User Details Directory (persisted to localStorage when modified)
+  const [userDetails, setUserDetails] = useState(() => loadSavedUserDetails());
+  const saveUserDetailsDirectory = useCallback((updatedList) => {
+    setUserDetails(updatedList);
+    saveUserDetailsToStorage(updatedList);
+  }, []);
+
+  const [userSearch, setUserSearch] = useState('');
+  const [userDistrictFilter, setUserDistrictFilter] = useState('all'); // 'all' | 'Kannur' | 'Kasaragod' | 'Wayanad' | 'has_faculty_index'
+  const [userPage, setUserPage] = useState(0);
+  const [userPageSize] = useState(25);
+  const [showUserModal, setShowUserModal] = useState(false); // false | 'add' | 'edit'
+  const [userForm, setUserForm] = useState({
+    collegeCode: '',
+    collegeName: '',
+    collegeDistrict: '',
+    name: '',
+    mobile: '',
+    email: '',
+    facultyIndex: ''
+  });
+  const [editingUserIdx, setEditingUserIdx] = useState(null);
 
   // Sorting state: { column: 'name' | 'id' | 'code' | 'workflowId' | ..., direction: 'asc' | 'desc' }
   const [sortConfig, setSortConfig] = useState({ column: null, direction: 'asc' });
@@ -395,7 +426,30 @@ export default function MasterLookupDefinitionPage() {
       };
     }
 
-    // 9. Fuzzy Keyword fallbacks
+    // 9. Exact User Details match (Faculty Index, Mobile, Email, or Name)
+    const qLower = q.toLowerCase();
+    const userMatch = userDetails.find(u =>
+      (u.facultyIndex && u.facultyIndex.toLowerCase() === qLower) ||
+      (u.mobile && u.mobile === q) ||
+      (u.email && u.email.toLowerCase() === qLower) ||
+      (u.name && u.name.toLowerCase() === qLower)
+    );
+    if (userMatch) {
+      return {
+        entity: 'User Detail',
+        tabKey: 'user_details',
+        matchType: userMatch.facultyIndex?.toLowerCase() === qLower ? 'Exact Faculty Index Match' : 'Exact User Record Match',
+        title: userMatch.name || userMatch.email,
+        code: userMatch.collegeCode || '-',
+        id: userMatch.facultyIndex || userMatch.mobile || '-',
+        detail: `${userMatch.collegeName}${userMatch.collegeDistrict ? ` (${userMatch.collegeDistrict})` : ''}${userMatch.email ? ` • ${userMatch.email}` : ''}${userMatch.mobile ? ` • ${userMatch.mobile}` : ''}`,
+        confidence: 'Exact (100%)',
+        color: '#7c3aed',
+        bgColor: 'rgba(124, 58, 237, 0.1)'
+      };
+    }
+
+    // 10. Fuzzy Keyword fallbacks
     for (const p of (lookups.program || [])) {
       if ((p.pgmName || '').toLowerCase().includes(q.toLowerCase()) || (p.name || '').toLowerCase().includes(q.toLowerCase())) {
         return {
@@ -441,7 +495,7 @@ export default function MasterLookupDefinitionPage() {
       color: 'var(--muted)',
       bgColor: 'var(--bg)'
     };
-  }, [resolverInput, lookups, emailDirectory]);
+  }, [resolverInput, lookups, emailDirectory, userDetails]);
 
   // Handle Tab Switch
   const handleTabChange = (newTab) => {
@@ -763,6 +817,174 @@ export default function MasterLookupDefinitionPage() {
     }
   };
 
+  // Filtered and Paginated User Details Directory
+  const userDistrictStats = useMemo(() => {
+    let kannur = 0, kasaragod = 0, wayanad = 0, withIndex = 0;
+    for (let i = 0; i < userDetails.length; i++) {
+      const u = userDetails[i];
+      const d = (u.collegeDistrict || '').trim().toLowerCase();
+      if (d === 'kannur') kannur++;
+      else if (d === 'kasaragod' || d === 'kasargod') kasaragod++;
+      else if (d === 'wayanad') wayanad++;
+      if ((u.facultyIndex || '').trim()) withIndex++;
+    }
+    return { kannur, kasaragod, wayanad, withIndex };
+  }, [userDetails]);
+
+  const filteredUserDetails = useMemo(() => {
+    let list = userDetails;
+    if (userDistrictFilter === 'Kannur' || userDistrictFilter === 'Kasaragod' || userDistrictFilter === 'Wayanad') {
+      const target = userDistrictFilter.toLowerCase();
+      list = list.filter(u => (u.collegeDistrict || '').trim().toLowerCase() === target);
+    } else if (userDistrictFilter === 'has_faculty_index') {
+      list = list.filter(u => Boolean((u.facultyIndex || '').trim()));
+    }
+
+    const q = userSearch.trim().toLowerCase();
+    if (q) {
+      list = list.filter(u =>
+        (u.collegeCode || '').toLowerCase().includes(q) ||
+        (u.collegeName || '').toLowerCase().includes(q) ||
+        (u.collegeDistrict || '').toLowerCase().includes(q) ||
+        (u.name || '').toLowerCase().includes(q) ||
+        (u.mobile || '').toLowerCase().includes(q) ||
+        (u.email || '').toLowerCase().includes(q) ||
+        (u.facultyIndex || '').toLowerCase().includes(q)
+      );
+    }
+    return list;
+  }, [userDetails, userDistrictFilter, userSearch]);
+
+  const paginatedUserDetails = useMemo(() => {
+    const start = userPage * userPageSize;
+    return filteredUserDetails.slice(start, start + userPageSize);
+  }, [filteredUserDetails, userPage, userPageSize]);
+
+  const totalUserPages = Math.ceil(filteredUserDetails.length / userPageSize) || 1;
+
+  const handleCopyFilteredUserEmails = () => {
+    const valid = Array.from(new Set(
+      filteredUserDetails.map(u => (u.email || '').trim()).filter(e => e.includes('@'))
+    ));
+    if (valid.length === 0) {
+      setStatusAlert({ type: 'warning', message: 'No valid email addresses found in current filter.' });
+      return;
+    }
+    navigator.clipboard?.writeText(valid.join('; '));
+    setStatusAlert({
+      type: 'success',
+      message: `Copied ${valid.length} unique email addresses from User Details to clipboard.`
+    });
+  };
+
+  const handleExportUserDetailsToExcel = () => {
+    try {
+      const wb = XLSX.utils.book_new();
+      const rows = [
+        USER_DETAILS_HEADERS,
+        ...filteredUserDetails.map(u => [
+          u.collegeCode || '',
+          u.collegeName || '',
+          u.collegeDistrict || '',
+          u.name || '',
+          u.mobile || '',
+          u.email || '',
+          u.facultyIndex || ''
+        ])
+      ];
+      const ws = XLSX.utils.aoa_to_sheet(rows);
+      ws['!cols'] = [
+        { wch: 14 }, { wch: 46 }, { wch: 16 }, { wch: 30 }, { wch: 15 }, { wch: 34 }, { wch: 16 }
+      ];
+      XLSX.utils.book_append_sheet(wb, ws, 'User_Details');
+      XLSX.writeFile(wb, 'Kannur_University_User_Details.xlsx');
+      setStatusAlert({
+        type: 'success',
+        message: `Exported ${filteredUserDetails.length} user records to Kannur_University_User_Details.xlsx.`
+      });
+    } catch (err) {
+      console.error('Export user details error:', err);
+      setStatusAlert({ type: 'error', message: `Export failed: ${err.message}` });
+    }
+  };
+
+  const handleResetUserDetails = () => {
+    if (window.confirm(`Reset User Details directory back to the ${DEFAULT_USER_DETAILS.length} imported master records?`)) {
+      saveUserDetailsDirectory(DEFAULT_USER_DETAILS);
+      setUserPage(0);
+      setStatusAlert({
+        type: 'success',
+        message: `Reset User Details to the ${DEFAULT_USER_DETAILS.length} default records.`
+      });
+    }
+  };
+
+  const handleOpenAddUser = () => {
+    setUserForm({
+      collegeCode: '',
+      collegeName: '',
+      collegeDistrict: '',
+      name: '',
+      mobile: '',
+      email: '',
+      facultyIndex: ''
+    });
+    setEditingUserIdx(null);
+    setShowUserModal('add');
+  };
+
+  const handleOpenEditUser = (item, idx) => {
+    setUserForm({
+      collegeCode: item.collegeCode || '',
+      collegeName: item.collegeName || '',
+      collegeDistrict: item.collegeDistrict || '',
+      name: item.name || '',
+      mobile: item.mobile || '',
+      email: item.email || '',
+      facultyIndex: item.facultyIndex || ''
+    });
+    setEditingUserIdx(idx);
+    setShowUserModal('edit');
+  };
+
+  const handleSaveUserForm = (e) => {
+    e?.preventDefault();
+    const record = {
+      collegeCode: userForm.collegeCode.trim().toUpperCase(),
+      collegeName: userForm.collegeName.trim(),
+      collegeDistrict: userForm.collegeDistrict.trim(),
+      name: userForm.name.trim(),
+      mobile: userForm.mobile.trim(),
+      email: userForm.email.trim(),
+      facultyIndex: userForm.facultyIndex.trim()
+    };
+
+    if (!record.name && !record.collegeName) {
+      setStatusAlert({ type: 'warning', message: 'Please provide at least Name and College Name.' });
+      return;
+    }
+
+    if (showUserModal === 'add') {
+      saveUserDetailsDirectory([record, ...userDetails]);
+      setStatusAlert({ type: 'success', message: `Added user "${record.name || record.email}" to User Details.` });
+    } else if (showUserModal === 'edit' && editingUserIdx !== null) {
+      const updated = [...userDetails];
+      updated[editingUserIdx] = record;
+      saveUserDetailsDirectory(updated);
+      setStatusAlert({ type: 'success', message: `Updated user record for "${record.name || record.email}".` });
+    }
+    setShowUserModal(false);
+  };
+
+  const handleDeleteUser = (idx) => {
+    const item = userDetails[idx];
+    if (!item) return;
+    if (window.confirm(`Delete "${item.name || item.email}" from User Details?`)) {
+      saveUserDetailsDirectory(userDetails.filter((_, i) => i !== idx));
+      setStatusAlert({ type: 'success', message: `Deleted "${item.name || item.email}" from User Details.` });
+    }
+  };
+
   // Column Sort Handler
   const handleSort = (column) => {
     setSortConfig(prev => {
@@ -1017,45 +1239,78 @@ export default function MasterLookupDefinitionPage() {
         const workbook = XLSX.read(data, { type: 'array' });
         const { imported, summary, total } = parseUploadedLookupSpreadsheet(workbook, activeTab);
 
-        // Check for College Email Directory sheet or columns
-        let emailImportCount = 0;
-        const newEmails = [...emailDirectory];
+        // Check for User Details sheet or columns (College Code, College Name, College District, Name, Mobile, Email, Faculty Index)
+        let userImportCount = 0;
+        const importedUserRows = [];
         for (const sheetName of workbook.SheetNames) {
           const sheet = workbook.Sheets[sheetName];
           if (!sheet) continue;
           const aoa = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
-          if (!aoa || aoa.length < 2) continue;
+          const parsedUsers = parseUserDetailsFromAoA(aoa);
+          if (parsedUsers.length > 0) {
+            for (let i = 0; i < parsedUsers.length; i++) importedUserRows.push(parsedUsers[i]);
+          }
+        }
+        if (importedUserRows.length > 0) {
+          const existingKeys = new Set(
+            userDetails.map(u => `${(u.email || '').toLowerCase()}_${(u.facultyIndex || '').toLowerCase()}_${(u.name || '').toLowerCase()}_${(u.collegeCode || '').toLowerCase()}`)
+          );
+          const toAdd = [];
+          for (let i = 0; i < importedUserRows.length; i++) {
+            const u = importedUserRows[i];
+            const k = `${(u.email || '').toLowerCase()}_${(u.facultyIndex || '').toLowerCase()}_${(u.name || '').toLowerCase()}_${(u.collegeCode || '').toLowerCase()}`;
+            if (!existingKeys.has(k)) {
+              existingKeys.add(k);
+              toAdd.push(u);
+            }
+          }
+          if (toAdd.length > 0) {
+            saveUserDetailsDirectory([...toAdd, ...userDetails]);
+            userImportCount = toAdd.length;
+          }
+        }
 
-          for (let rIdx = 0; rIdx < Math.min(5, aoa.length); rIdx++) {
-            const row = aoa[rIdx];
-            if (!Array.isArray(row)) continue;
-            let codeCol = -1, nameCol = -1, emailCol = -1;
-            row.forEach((cell, idx) => {
-              const val = String(cell || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-              if (['email', 'collegeemail', 'mail', 'principalemail', 'officialemail', 'emailid'].includes(val)) emailCol = idx;
-              if (['collegecode', 'code', 'venuecode', 'colcode'].includes(val)) codeCol = idx;
-              if (['collegename', 'name', 'venuename', 'college', 'centername'].includes(val)) nameCol = idx;
-            });
+        // Check for College Email Directory sheet or columns (skip sheets that are pure User Details faculty rosters)
+        let emailImportCount = 0;
+        const newEmails = [...emailDirectory];
+        if (importedUserRows.length === 0) {
+          for (const sheetName of workbook.SheetNames) {
+            const sheet = workbook.Sheets[sheetName];
+            if (!sheet) continue;
+            const aoa = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
+            if (!aoa || aoa.length < 2) continue;
 
-            if (emailCol !== -1 && (codeCol !== -1 || nameCol !== -1)) {
-              for (let r = rIdx + 1; r < aoa.length; r++) {
-                const dataRow = aoa[r];
-                if (!Array.isArray(dataRow)) continue;
-                const email = String(dataRow[emailCol] || '').trim().toLowerCase();
-                const code = String(codeCol !== -1 ? dataRow[codeCol] : '').trim().toUpperCase();
-                const name = String(nameCol !== -1 ? dataRow[nameCol] : code).trim();
-                if (email && email.includes('@')) {
-                  const existingIdx = newEmails.findIndex(e => (e.code && e.code === code) || (e.name && e.name.toLowerCase() === name.toLowerCase()));
-                  if (existingIdx !== -1) {
-                    newEmails[existingIdx] = { ...newEmails[existingIdx], email, name: name || newEmails[existingIdx].name, code: code || newEmails[existingIdx].code };
-                    emailImportCount++;
-                  } else if (code || name) {
-                    newEmails.push({ code: code || name.slice(0, 3).toUpperCase(), name, email });
-                    emailImportCount++;
+            for (let rIdx = 0; rIdx < Math.min(5, aoa.length); rIdx++) {
+              const row = aoa[rIdx];
+              if (!Array.isArray(row)) continue;
+              let codeCol = -1, nameCol = -1, emailCol = -1;
+              row.forEach((cell, idx) => {
+                const val = String(cell || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+                if (['email', 'collegeemail', 'mail', 'principalemail', 'officialemail', 'emailid'].includes(val)) emailCol = idx;
+                if (['collegecode', 'code', 'venuecode', 'colcode'].includes(val)) codeCol = idx;
+                if (['collegename', 'name', 'venuename', 'college', 'centername'].includes(val)) nameCol = idx;
+              });
+
+              if (emailCol !== -1 && (codeCol !== -1 || nameCol !== -1)) {
+                for (let r = rIdx + 1; r < aoa.length; r++) {
+                  const dataRow = aoa[r];
+                  if (!Array.isArray(dataRow)) continue;
+                  const email = String(dataRow[emailCol] || '').trim().toLowerCase();
+                  const code = String(codeCol !== -1 ? dataRow[codeCol] : '').trim().toUpperCase();
+                  const name = String(nameCol !== -1 ? dataRow[nameCol] : code).trim();
+                  if (email && email.includes('@')) {
+                    const existingIdx = newEmails.findIndex(e => (e.code && e.code === code) || (e.name && e.name.toLowerCase() === name.toLowerCase()));
+                    if (existingIdx !== -1) {
+                      newEmails[existingIdx] = { ...newEmails[existingIdx], email, name: name || newEmails[existingIdx].name, code: code || newEmails[existingIdx].code };
+                      emailImportCount++;
+                    } else if (code || name) {
+                      newEmails.push({ code: code || name.slice(0, 3).toUpperCase(), name, email });
+                      emailImportCount++;
+                    }
                   }
                 }
+                break;
               }
-              break;
             }
           }
         }
@@ -1064,10 +1319,10 @@ export default function MasterLookupDefinitionPage() {
           saveCollegeEmailDirectory(newEmails);
         }
 
-        if (total === 0 && emailImportCount === 0) {
+        if (total === 0 && emailImportCount === 0 && importedUserRows.length === 0) {
           setStatusAlert({
             type: 'warning',
-            message: `No matching master columns found in "${file.name}". Expected headers like "Programme Name (Reference)", "ProgramCode", "CollegeId", "College Name", or "Official Email ID".`
+            message: `No matching master columns found in "${file.name}". Expected headers like "Programme Name (Reference)", "ProgramCode", "CollegeId", "College Name", "Official Email ID", or User Details ("College Code", "Name", "Mobile", "Email", "Faculty Index").`
           });
           setIsProcessing(false);
           return;
@@ -1109,10 +1364,11 @@ export default function MasterLookupDefinitionPage() {
           .join(', ');
 
         const emailText = emailImportCount > 0 ? ` + ${emailImportCount} College Emails` : '';
+        const userText = importedUserRows.length > 0 ? ` + ${userImportCount} new User Details (${importedUserRows.length} parsed)` : '';
 
         setStatusAlert({
           type: 'success',
-          message: `Successfully ingested spreadsheet "${file.name}": ${summaryText ? summaryText : ''}${emailText}. Saved to active definitions.`
+          message: `Successfully ingested spreadsheet "${file.name}": ${summaryText ? summaryText : ''}${emailText}${userText}. Saved to active definitions.`
         });
       } catch (err) {
         console.error('Lookup upload error:', err);
@@ -1277,6 +1533,25 @@ export default function MasterLookupDefinitionPage() {
       ];
       XLSX.utils.book_append_sheet(wb, wsEmail, 'College_Email_Directory');
 
+      // Sheet 3: Kannur University User Details
+      const userExportRows = [
+        USER_DETAILS_HEADERS,
+        ...userDetails.map(u => [
+          u.collegeCode || '',
+          u.collegeName || '',
+          u.collegeDistrict || '',
+          u.name || '',
+          u.mobile || '',
+          u.email || '',
+          u.facultyIndex || ''
+        ])
+      ];
+      const wsUsers = XLSX.utils.aoa_to_sheet(userExportRows);
+      wsUsers['!cols'] = [
+        { wch: 14 }, { wch: 46 }, { wch: 16 }, { wch: 30 }, { wch: 15 }, { wch: 34 }, { wch: 16 }
+      ];
+      XLSX.utils.book_append_sheet(wb, wsUsers, 'User_Details');
+
       // Individual sheets for each lookup type
       for (const config of LOOKUP_TAB_CONFIG) {
         const list = lookups[config.key] || [];
@@ -1306,7 +1581,7 @@ export default function MasterLookupDefinitionPage() {
       XLSX.writeFile(wb, 'Defined_Admission_Master_Lookups.xlsx');
       setStatusAlert({
         type: 'success',
-        message: 'Downloaded Defined_Admission_Master_Lookups.xlsx containing all 9 master tables + College Email Directory.'
+        message: 'Downloaded Defined_Admission_Master_Lookups.xlsx containing all 9 master tables, College Email Directory & User Details.'
       });
     } catch (err) {
       console.error('Export error:', err);
@@ -1443,6 +1718,24 @@ export default function MasterLookupDefinitionPage() {
               }}
             >
               <Mail size={13} /> College Email Directory ({emailDirectory.length})
+            </button>
+            <button
+              onClick={() => setViewMode('user_details')}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                padding: '5px 10px',
+                fontSize: '11.5px',
+                fontWeight: 600,
+                borderRadius: '4px',
+                background: viewMode === 'user_details' ? '#7c3aed' : 'transparent',
+                color: viewMode === 'user_details' ? '#fff' : 'var(--muted)',
+                border: 'none',
+                cursor: 'pointer'
+              }}
+            >
+              <UserCheck size={13} /> User Details ({userDetails.length})
             </button>
             <button
               onClick={() => setViewMode('tabbed')}
@@ -1681,6 +1974,34 @@ export default function MasterLookupDefinitionPage() {
             </div>
           </div>
 
+          {/* Card 3b: User Details Directory */}
+          <div
+            onClick={() => setViewMode('user_details')}
+            style={{
+              background: 'var(--panel)',
+              border: viewMode === 'user_details' ? '2px solid #7c3aed' : '1px solid var(--line)',
+              borderRadius: '10px',
+              padding: '14px 18px',
+              cursor: 'pointer',
+              boxShadow: '0 2px 8px rgba(0,0,0,0.03)',
+              transition: 'all 0.15s ease'
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div style={{ padding: '8px', borderRadius: '8px', background: 'rgba(124, 58, 237, 0.12)', color: '#7c3aed', display: 'flex' }}>
+                <UserCheck size={18} />
+              </div>
+              <span style={{ fontSize: '10.5px', fontWeight: 700, textTransform: 'uppercase', color: '#7c3aed', background: 'rgba(124, 58, 237, 0.1)', padding: '2px 8px', borderRadius: '10px' }}>
+                User Details
+              </span>
+            </div>
+            <div style={{ marginTop: '10px' }}>
+              <p style={{ margin: 0, fontSize: '11px', fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.4px' }}>User Details Directory</p>
+              <h3 style={{ margin: '4px 0 2px 0', fontSize: '22px', fontWeight: 800 }}>{userDetails.length}</h3>
+              <p style={{ margin: 0, fontSize: '11.5px', color: 'var(--muted)' }}>Principals, Faculty &amp; Examiners</p>
+            </div>
+          </div>
+
           {/* Card 4: Social Quota */}
           <div
             onClick={() => { setViewMode('tabbed'); handleTabChange('caste'); }}
@@ -1915,6 +2236,27 @@ export default function MasterLookupDefinitionPage() {
                         }}
                       >
                         View in Email Directory <ExternalLink size={12} />
+                      </button>
+                    ) : resolvedResult.tabKey === 'user_details' ? (
+                      <button
+                        onClick={() => {
+                          setViewMode('user_details');
+                          setUserSearch(resolvedResult.id !== '-' ? resolvedResult.id : resolvedResult.title);
+                          setUserPage(0);
+                        }}
+                        style={{
+                          background: 'transparent',
+                          border: 'none',
+                          color: '#7c3aed',
+                          fontSize: '11.5px',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '3px'
+                        }}
+                      >
+                        View in User Details <ExternalLink size={12} />
                       </button>
                     ) : resolvedResult.tabKey && (
                       <button
@@ -2776,6 +3118,360 @@ export default function MasterLookupDefinitionPage() {
           </div>
         )}
 
+        {/* View Mode 2b: USER DETAILS DIRECTORY */}
+        {viewMode === 'user_details' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+            {/* Header Banner */}
+            <div style={{
+              background: 'var(--panel)',
+              border: '1px solid var(--line)',
+              borderRadius: '10px',
+              padding: '16px 20px',
+              boxShadow: '0 2px 8px rgba(0,0,0,0.02)',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '12px'
+            }}>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <div style={{ padding: '6px', borderRadius: '6px', background: 'rgba(124, 58, 237, 0.12)', color: '#7c3aed', display: 'flex' }}>
+                    <UserCheck size={18} />
+                  </div>
+                  <h2 style={{ fontSize: '16px', fontWeight: 800, margin: 0, color: 'var(--ink)' }}>
+                    User Details Directory
+                  </h2>
+                  <span style={{ fontSize: '11px', background: 'rgba(124, 58, 237, 0.1)', color: '#7c3aed', border: '1px solid rgba(124, 58, 237, 0.25)', padding: '2px 8px', borderRadius: '12px', fontWeight: 700 }}>
+                    {userDetails.length} Users Recorded
+                  </span>
+                </div>
+                <p style={{ margin: '6px 0 0 0', fontSize: '12px', color: 'var(--muted)' }}>
+                  Master directory of principals, HODs, nodal officers, faculty members, and examiners recorded with College Code, College Name, College District, Name, Mobile, Email, and Faculty Index.
+                </p>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <button
+                  onClick={handleCopyFilteredUserEmails}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    padding: '6px 12px',
+                    borderRadius: '6px',
+                    background: '#7c3aed',
+                    color: '#fff',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    border: 'none',
+                    cursor: 'pointer'
+                  }}
+                >
+                  <Copy size={13} /> Copy Emails ({filteredUserDetails.length})
+                </button>
+
+                <button
+                  onClick={handleOpenAddUser}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    padding: '6px 12px',
+                    borderRadius: '6px',
+                    background: 'var(--accent)',
+                    color: '#fff',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    border: 'none',
+                    cursor: 'pointer'
+                  }}
+                >
+                  <Plus size={13} /> Add User
+                </button>
+
+                <button
+                  onClick={handleExportUserDetailsToExcel}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    padding: '6px 12px',
+                    borderRadius: '6px',
+                    background: 'var(--bg)',
+                    color: 'var(--ink)',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    border: '1px solid var(--line)',
+                    cursor: 'pointer'
+                  }}
+                >
+                  <Download size={13} /> Export User Details (.xlsx)
+                </button>
+
+                <button
+                  onClick={handleResetUserDetails}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    padding: '6px 10px',
+                    borderRadius: '6px',
+                    background: 'var(--bg)',
+                    color: 'var(--muted)',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    border: '1px solid var(--line)',
+                    cursor: 'pointer'
+                  }}
+                >
+                  <RotateCcw size={13} /> Reset Defaults
+                </button>
+              </div>
+            </div>
+
+            {/* Filter & Search Toolbar */}
+            <div style={{
+              background: 'var(--panel)',
+              border: '1px solid var(--line)',
+              borderRadius: '10px',
+              padding: '12px 16px',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '12px'
+            }}>
+              <div style={{ position: 'relative', flex: 1, minWidth: '280px' }}>
+                <Search size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--muted)' }} />
+                <input
+                  type="text"
+                  value={userSearch}
+                  onChange={(e) => { setUserSearch(e.target.value); setUserPage(0); }}
+                  placeholder="Search by College Code, College Name, District, Name, Mobile, Email, or Faculty Index..."
+                  style={{
+                    width: '100%',
+                    padding: '7px 10px 7px 32px',
+                    borderRadius: '6px',
+                    border: '1px solid var(--line)',
+                    background: 'var(--bg)',
+                    color: 'var(--ink)',
+                    fontSize: '12.5px',
+                    outline: 'none',
+                    boxSizing: 'border-box'
+                  }}
+                />
+                {userSearch && (
+                  <button
+                    onClick={() => { setUserSearch(''); setUserPage(0); }}
+                    style={{ position: 'absolute', right: '8px', top: '50%', transform: 'translateY(-50%)', background: 'transparent', border: 'none', color: 'var(--muted)', cursor: 'pointer' }}
+                  >
+                    <X size={13} />
+                  </button>
+                )}
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                <span style={{ fontSize: '11px', color: 'var(--muted)', fontWeight: 600 }}>Filter:</span>
+                {[
+                  { id: 'all', label: `All (${userDetails.length})` },
+                  { id: 'Kannur', label: `Kannur (${userDistrictStats.kannur})` },
+                  { id: 'Kasaragod', label: `Kasaragod (${userDistrictStats.kasaragod})` },
+                  { id: 'Wayanad', label: `Wayanad (${userDistrictStats.wayanad})` },
+                  { id: 'has_faculty_index', label: `With Faculty Index (${userDistrictStats.withIndex})` }
+                ].map(chip => (
+                  <button
+                    key={chip.id}
+                    onClick={() => { setUserDistrictFilter(chip.id); setUserPage(0); }}
+                    style={{
+                      padding: '4px 10px',
+                      borderRadius: '12px',
+                      border: '1px solid',
+                      borderColor: userDistrictFilter === chip.id ? '#7c3aed' : 'var(--line)',
+                      background: userDistrictFilter === chip.id ? 'rgba(124, 58, 237, 0.12)' : 'var(--bg)',
+                      color: userDistrictFilter === chip.id ? '#7c3aed' : 'var(--muted)',
+                      fontSize: '11.5px',
+                      fontWeight: 600,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {chip.label}
+                  </button>
+                ))}
+              </div>
+
+              <div style={{ fontSize: '12px', color: 'var(--muted)', fontWeight: 500 }}>
+                Showing <strong>{filteredUserDetails.length}</strong> of {userDetails.length} users
+              </div>
+            </div>
+
+            {/* User Details Table */}
+            <div style={{
+              background: 'var(--panel)',
+              border: '1px solid var(--line)',
+              borderRadius: '10px',
+              overflow: 'hidden',
+              boxShadow: '0 2px 8px rgba(0,0,0,0.02)'
+            }}>
+              <div style={{ overflowX: 'auto', minHeight: '420px' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12.5px', textAlign: 'left' }}>
+                  <thead>
+                    <tr style={{ background: 'var(--bg)', borderBottom: '1px solid var(--line)', color: 'var(--muted)', fontSize: '11.5px', textTransform: 'uppercase' }}>
+                      <th style={{ padding: '10px 12px', width: '48px', textAlign: 'center' }}>#</th>
+                      <th style={{ padding: '10px 12px', width: '100px' }}>College Code</th>
+                      <th style={{ padding: '10px 12px', minWidth: '210px' }}>College Name</th>
+                      <th style={{ padding: '10px 12px', width: '115px' }}>College District</th>
+                      <th style={{ padding: '10px 12px', minWidth: '170px' }}>Name</th>
+                      <th style={{ padding: '10px 12px', width: '120px' }}>Mobile</th>
+                      <th style={{ padding: '10px 12px', minWidth: '220px' }}>Email</th>
+                      <th style={{ padding: '10px 12px', width: '130px' }}>Faculty Index</th>
+                      <th style={{ padding: '10px 12px', width: '120px', textAlign: 'right' }}>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {paginatedUserDetails.length === 0 ? (
+                      <tr>
+                        <td colSpan={9} style={{ padding: '40px', textAlign: 'center', color: 'var(--muted)' }}>
+                          No user records found matching "{userSearch}".
+                        </td>
+                      </tr>
+                    ) : (
+                      paginatedUserDetails.map((item, idx) => {
+                        const actualIdx = userDetails.indexOf(item);
+                        return (
+                          <tr key={actualIdx !== -1 ? actualIdx : idx} style={{ borderBottom: '1px solid var(--line)' }}>
+                            <td style={{ padding: '9px 12px', textAlign: 'center', color: 'var(--muted)', fontFamily: 'monospace', fontSize: '11.5px' }}>
+                              {userPage * userPageSize + idx + 1}
+                            </td>
+                            <td style={{ padding: '9px 12px' }}>
+                              {item.collegeCode ? (
+                                <span style={{
+                                  padding: '2px 7px',
+                                  borderRadius: '4px',
+                                  background: 'rgba(124, 58, 237, 0.1)',
+                                  color: '#7c3aed',
+                                  border: '1px solid rgba(124, 58, 237, 0.22)',
+                                  fontFamily: 'monospace',
+                                  fontSize: '11.5px',
+                                  fontWeight: 700
+                                }}>
+                                  {item.collegeCode}
+                                </span>
+                              ) : (
+                                <span style={{ color: 'var(--muted)' }}>—</span>
+                              )}
+                            </td>
+                            <td style={{ padding: '9px 12px', fontWeight: 500, color: 'var(--ink)' }}>{item.collegeName || '—'}</td>
+                            <td style={{ padding: '9px 12px', color: 'var(--muted)' }}>{item.collegeDistrict || '—'}</td>
+                            <td style={{ padding: '9px 12px', fontWeight: 600, color: 'var(--ink)' }}>{item.name || '—'}</td>
+                            <td style={{ padding: '9px 12px', fontFamily: 'monospace', fontSize: '12px' }}>{item.mobile || '—'}</td>
+                            <td style={{ padding: '9px 12px', fontFamily: 'monospace', fontSize: '11.5px' }}>
+                              {item.email ? (
+                                <a href={`mailto:${item.email}`} style={{ color: '#0284c7', textDecoration: 'none', fontWeight: 600 }}>
+                                  {item.email}
+                                </a>
+                              ) : '—'}
+                            </td>
+                            <td style={{ padding: '9px 12px', fontFamily: 'monospace', fontSize: '11.5px', color: item.facultyIndex ? '#059669' : 'var(--muted)', fontWeight: item.facultyIndex ? 700 : 400 }}>
+                              {item.facultyIndex || '—'}
+                            </td>
+                            <td style={{ padding: '9px 12px', textAlign: 'right' }}>
+                              <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end', alignItems: 'center' }}>
+                                <button
+                                  onClick={() => handleOpenEditUser(item, actualIdx)}
+                                  style={{
+                                    padding: '4px 8px',
+                                    borderRadius: '4px',
+                                    background: 'var(--bg)',
+                                    border: '1px solid var(--line)',
+                                    color: 'var(--ink)',
+                                    cursor: 'pointer',
+                                    fontSize: '11px',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '3px'
+                                  }}
+                                >
+                                  <Edit2 size={12} /> Edit
+                                </button>
+                                <button
+                                  onClick={() => handleDeleteUser(actualIdx)}
+                                  style={{
+                                    padding: '4px 8px',
+                                    borderRadius: '4px',
+                                    background: 'var(--bg)',
+                                    border: '1px solid rgba(220, 38, 38, 0.3)',
+                                    color: '#dc2626',
+                                    cursor: 'pointer',
+                                    fontSize: '11px',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '3px'
+                                  }}
+                                >
+                                  <Trash2 size={12} />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Pagination Bar */}
+              {filteredUserDetails.length > userPageSize && (
+                <div style={{
+                  padding: '10px 16px',
+                  borderTop: '1px solid var(--line)',
+                  background: 'var(--bg)',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  fontSize: '12px',
+                  color: 'var(--muted)'
+                }}>
+                  <span>Page {userPage + 1} of {totalUserPages}</span>
+                  <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                    <button
+                      onClick={() => setUserPage(p => Math.max(0, p - 1))}
+                      disabled={userPage === 0}
+                      style={{
+                        padding: '4px 10px',
+                        fontSize: '11.5px',
+                        borderRadius: '4px',
+                        background: 'var(--panel)',
+                        color: 'var(--ink)',
+                        border: '1px solid var(--line)',
+                        cursor: userPage === 0 ? 'not-allowed' : 'pointer'
+                      }}
+                    >
+                      Previous
+                    </button>
+                    <button
+                      onClick={() => setUserPage(p => Math.min(totalUserPages - 1, p + 1))}
+                      disabled={userPage >= totalUserPages - 1}
+                      style={{
+                        padding: '4px 10px',
+                        fontSize: '11.5px',
+                        borderRadius: '4px',
+                        background: 'var(--panel)',
+                        color: 'var(--ink)',
+                        border: '1px solid var(--line)',
+                        cursor: userPage >= totalUserPages - 1 ? 'not-allowed' : 'pointer'
+                      }}
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* View Mode 3: TABBED MASTER DIRECTORY (All 9 Categories) */}
         {viewMode === 'tabbed' && (
           <div style={{
@@ -3537,6 +4233,161 @@ export default function MasterLookupDefinitionPage() {
                   }}
                 >
                   {showEmailModal === 'add' ? 'Save College Email' : 'Update Record'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ADD / EDIT USER DETAIL MODAL */}
+      {showUserModal && (
+        <div style={{
+          position: 'fixed',
+          inset: 0,
+          background: 'rgba(0, 0, 0, 0.5)',
+          backdropFilter: 'blur(3px)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          zIndex: 100,
+          padding: '20px'
+        }}>
+          <div style={{
+            background: 'var(--panel)',
+            border: '1px solid var(--line)',
+            borderRadius: '12px',
+            maxWidth: '520px',
+            width: '100%',
+            padding: '24px',
+            boxShadow: '0 20px 50px rgba(0, 0, 0, 0.2)'
+          }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <div style={{ padding: '6px', borderRadius: '6px', background: 'rgba(124, 58, 237, 0.12)', color: '#7c3aed', display: 'flex' }}>
+                  <UserCheck size={16} />
+                </div>
+                <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800 }}>
+                  {showUserModal === 'add' ? 'Add User Detail Record' : 'Edit User Detail Record'}
+                </h3>
+              </div>
+              <button
+                onClick={() => setShowUserModal(false)}
+                style={{ background: 'transparent', border: 'none', color: 'var(--muted)', cursor: 'pointer', padding: '4px' }}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveUserForm} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: 'var(--muted)', marginBottom: '4px' }}>
+                    College Code
+                  </label>
+                  <input
+                    type="text"
+                    value={userForm.collegeCode}
+                    onChange={(e) => setUserForm({ ...userForm, collegeCode: e.target.value })}
+                    placeholder="e.g. AL"
+                    style={{ width: '100%', padding: '7px 10px', borderRadius: '6px', border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--ink)', fontSize: '12.5px', boxSizing: 'border-box' }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: 'var(--muted)', marginBottom: '4px' }}>
+                    College District
+                  </label>
+                  <input
+                    type="text"
+                    value={userForm.collegeDistrict}
+                    onChange={(e) => setUserForm({ ...userForm, collegeDistrict: e.target.value })}
+                    placeholder="Kannur / Kasaragod / Wayanad"
+                    style={{ width: '100%', padding: '7px 10px', borderRadius: '6px', border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--ink)', fontSize: '12.5px', boxSizing: 'border-box' }}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: 'var(--muted)', marginBottom: '4px' }}>
+                  College Name
+                </label>
+                <input
+                  type="text"
+                  value={userForm.collegeName}
+                  onChange={(e) => setUserForm({ ...userForm, collegeName: e.target.value })}
+                  placeholder="e.g. Al-Maquar Arabic College, Nadukani"
+                  style={{ width: '100%', padding: '7px 10px', borderRadius: '6px', border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--ink)', fontSize: '12.5px', boxSizing: 'border-box' }}
+                />
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: 'var(--muted)', marginBottom: '4px' }}>
+                    Name *
+                  </label>
+                  <input
+                    type="text"
+                    value={userForm.name}
+                    onChange={(e) => setUserForm({ ...userForm, name: e.target.value })}
+                    placeholder="e.g. Mahamood VN"
+                    required
+                    style={{ width: '100%', padding: '7px 10px', borderRadius: '6px', border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--ink)', fontSize: '12.5px', boxSizing: 'border-box' }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: 'var(--muted)', marginBottom: '4px' }}>
+                    Mobile
+                  </label>
+                  <input
+                    type="text"
+                    value={userForm.mobile}
+                    onChange={(e) => setUserForm({ ...userForm, mobile: e.target.value })}
+                    placeholder="e.g. 9895209284"
+                    style={{ width: '100%', padding: '7px 10px', borderRadius: '6px', border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--ink)', fontSize: '12.5px', fontFamily: 'monospace', boxSizing: 'border-box' }}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: 'var(--muted)', marginBottom: '4px' }}>
+                    Email
+                  </label>
+                  <input
+                    type="email"
+                    value={userForm.email}
+                    onChange={(e) => setUserForm({ ...userForm, email: e.target.value })}
+                    placeholder="e.g. user@example.com"
+                    style={{ width: '100%', padding: '7px 10px', borderRadius: '6px', border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--ink)', fontSize: '12.5px', fontFamily: 'monospace', boxSizing: 'border-box' }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '11.5px', fontWeight: 600, color: 'var(--muted)', marginBottom: '4px' }}>
+                    Faculty Index
+                  </label>
+                  <input
+                    type="text"
+                    value={userForm.facultyIndex}
+                    onChange={(e) => setUserForm({ ...userForm, facultyIndex: e.target.value })}
+                    placeholder="e.g. 22ara0038"
+                    style={{ width: '100%', padding: '7px 10px', borderRadius: '6px', border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--ink)', fontSize: '12.5px', fontFamily: 'monospace', boxSizing: 'border-box' }}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '10px' }}>
+                <button
+                  type="button"
+                  onClick={() => setShowUserModal(false)}
+                  style={{ padding: '6px 14px', borderRadius: '6px', background: 'var(--bg)', color: 'var(--ink)', border: '1px solid var(--line)', fontSize: '12px', cursor: 'pointer' }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  style={{ padding: '6px 16px', borderRadius: '6px', background: '#7c3aed', color: '#fff', border: 'none', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}
+                >
+                  {showUserModal === 'add' ? 'Save User Detail' : 'Update Record'}
                 </button>
               </div>
             </form>

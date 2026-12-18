@@ -1,6 +1,21 @@
-import { useState, useMemo, useCallback } from 'react';
+import { useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import * as XLSX from 'xlsx';
+import {
+  isSuccessStatus,
+  isFailedStatus,
+  extractDateRange,
+  getVal,
+  parsePaymentWorkbook,
+  extractSheetRowsWithHeaderScan,
+  detectGatewayFromRows,
+  pickDefaultSheetName,
+  extractGatewayRecord,
+  reconcilePayments,
+  forceTextColumns,
+  buildAtomTicketWorkbook,
+  buildEpayTicketWorkbook
+} from '../utils/paymentReconciliationHelpers';
 import {
   CreditCard,
   Upload,
@@ -270,204 +285,12 @@ const DEMO_GATEWAY_DATA = [
   }
 ];
 
-// Helper normalizers & pure utility functions
+// Helper normalizers & Excel formatting utilities
 const formatFileSize = (bytes) => {
   if (!bytes && bytes !== 0) return '';
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-};
-
-const normalizeText = (text) => String(text || '').trim().toUpperCase();
-const normalizeRef = (val) => String(val || '').trim().replace(/[^a-zA-Z0-9]/g, '');
-
-const isSuccessStatus = (statusStr) => {
-  const s = normalizeText(statusStr);
-  return (
-    s === 'SUCCESS' ||
-    s === 'COMPLETED' ||
-    s === 'RECONCILED' ||
-    s.includes('RECONCILED') ||
-    s === 'OK' ||
-    s === 'PAID' ||
-    s === 'PAID OUT' ||
-    s === 'TRANSACTION PAID OUT' ||
-    s === 'SETTLED' ||
-    s === 'RS'
-  );
-};
-
-const isFailedStatus = (statusStr) => {
-  const s = normalizeText(statusStr);
-  return (
-    s === 'FAILED' ||
-    s === 'FAIL' ||
-    s === 'INITIATED' ||
-    s === 'PENDING' ||
-    s === 'CANCELLED' ||
-    s === 'DECLINED' ||
-    s === 'AUTO REVERSAL' ||
-    s === 'AUTO REFUND' ||
-    s === 'RNS' ||
-    s === 'ABORTED' ||
-    s === 'TIMEOUT' ||
-    s === 'AUTHORIZATION FAILED'
-  );
-};
-
-// Flexible Date Parser handling ISO, DD/MM/YYYY, DD-Mon-YYYY, and Excel serial numbers
-const parseFlexibleDate = (raw) => {
-  if (!raw) return null;
-  if (raw instanceof Date) {
-    return isNaN(raw.getTime()) ? null : raw;
-  }
-  if (typeof raw === 'number') {
-    if (raw > 20000 && raw < 80000) {
-      const utcDays = Math.floor(raw - 25569);
-      const utcValue = utcDays * 86400;
-      const dateInfo = new Date(utcValue * 1000);
-      const fractionalDay = raw - Math.floor(raw) + 0.0000001;
-      const totalSeconds = Math.floor(86400 * fractionalDay);
-      const seconds = totalSeconds % 60;
-      const hours = Math.floor(totalSeconds / 3600);
-      const minutes = Math.floor((totalSeconds % 3600) / 60);
-      const d = new Date(dateInfo.getFullYear(), dateInfo.getMonth(), dateInfo.getDate(), hours, minutes, seconds);
-      return isNaN(d.getTime()) ? null : d;
-    }
-  }
-
-  let s = String(raw).trim();
-  if (!s || s === '—' || s === 'NA' || s === 'null' || s === 'undefined') return null;
-
-  let isPM = false;
-  let hasAMPM = false;
-  if (/(\bAM\b|\bPM\b)/i.test(s)) {
-    hasAMPM = true;
-    isPM = /\bPM\b/i.test(s);
-    s = s.replace(/\s*(AM|PM)\s*/gi, ' ').trim();
-  }
-
-  // Pattern 1: DD-Mon-YYYY or DD Mon YYYY (e.g. 22-Apr-2099 11:15:30 or 22/Apr/2099)
-  const monMatch = s.match(/^(\d{1,2})[-\s/]([A-Za-z]{3,9})[-\s/](\d{2,4})(?:\s+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
-  if (monMatch) {
-    const months = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
-    const mStr = monMatch[2].toLowerCase().substring(0, 3);
-    const m = months[mStr];
-    if (m !== undefined) {
-      const day = parseInt(monMatch[1], 10);
-      let year = parseInt(monMatch[3], 10);
-      if (year < 100) year += 2000;
-      let hour = monMatch[4] ? parseInt(monMatch[4], 10) : 0;
-      const min = monMatch[5] ? parseInt(monMatch[5], 10) : 0;
-      const sec = monMatch[6] ? parseInt(monMatch[6], 10) : 0;
-      if (hasAMPM) {
-        if (isPM && hour < 12) hour += 12;
-        if (!isPM && hour === 12) hour = 0;
-      }
-      const d = new Date(year, m, day, hour, min, sec);
-      if (!isNaN(d.getTime())) return d;
-    }
-  }
-
-  // Pattern 2: YYYY-MM-DD or YYYY/MM/DD (ISO-style)
-  const isoMatch = s.match(/^(\d{4})[-\s/](\d{1,2})[-\s/](\d{1,2})(?:[T\s](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
-  if (isoMatch) {
-    const year = parseInt(isoMatch[1], 10);
-    const month = parseInt(isoMatch[2], 10) - 1;
-    const day = parseInt(isoMatch[3], 10);
-    let hour = isoMatch[4] ? parseInt(isoMatch[4], 10) : 0;
-    const min = isoMatch[5] ? parseInt(isoMatch[5], 10) : 0;
-    const sec = isoMatch[6] ? parseInt(isoMatch[6], 10) : 0;
-    if (hasAMPM) {
-      if (isPM && hour < 12) hour += 12;
-      if (!isPM && hour === 12) hour = 0;
-    }
-    const d = new Date(year, month, day, hour, min, sec);
-    if (!isNaN(d.getTime())) return d;
-  }
-
-  // Pattern 3: DD/MM/YYYY or DD-MM-YYYY
-  const dmyMatch = s.match(/^(\d{1,2})[-\s/](\d{1,2})[-\s/](\d{4})(?:[T\s](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
-  if (dmyMatch) {
-    const day = parseInt(dmyMatch[1], 10);
-    const month = parseInt(dmyMatch[2], 10) - 1;
-    const year = parseInt(dmyMatch[3], 10);
-    let hour = dmyMatch[4] ? parseInt(dmyMatch[4], 10) : 0;
-    const min = dmyMatch[5] ? parseInt(dmyMatch[5], 10) : 0;
-    const sec = dmyMatch[6] ? parseInt(dmyMatch[6], 10) : 0;
-    if (hasAMPM) {
-      if (isPM && hour < 12) hour += 12;
-      if (!isPM && hour === 12) hour = 0;
-    }
-    const d = new Date(year, month, day, hour, min, sec);
-    if (!isNaN(d.getTime())) return d;
-  }
-
-  const parsed = new Date(s);
-  return isNaN(parsed.getTime()) ? null : parsed;
-};
-
-const formatDisplayDate = (d, includeTime = false) => {
-  if (!d || isNaN(d.getTime())) return '—';
-  const day = String(d.getDate()).padStart(2, '0');
-  const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  const month = monthNames[d.getMonth()];
-  const year = d.getFullYear();
-
-  if (includeTime) {
-    let hours = d.getHours();
-    const minutes = String(d.getMinutes()).padStart(2, '0');
-    const ampm = hours >= 12 ? 'PM' : 'AM';
-    hours = hours % 12 || 12;
-    return `${day} ${month} ${year}, ${String(hours).padStart(2, '0')}:${minutes} ${ampm}`;
-  }
-  return `${day} ${month} ${year}`;
-};
-
-const extractDateRange = (dateStrings = []) => {
-  let minDate = null;
-  let maxDate = null;
-  let validCount = 0;
-
-  dateStrings.forEach((val) => {
-    const d = parseFlexibleDate(val);
-    if (d) {
-      validCount++;
-      if (!minDate || d < minDate) minDate = d;
-      if (!maxDate || d > maxDate) maxDate = d;
-    }
-  });
-
-  if (!minDate || !maxDate) {
-    return {
-      hasDates: false,
-      startDate: null,
-      endDate: null,
-      startDateStr: '—',
-      endDateStr: '—',
-      startDateTimeStr: '—',
-      endDateTimeStr: '—',
-      daysSpan: 0,
-      validCount: 0
-    };
-  }
-
-  const msPerDay = 1000 * 60 * 60 * 24;
-  const startDay = new Date(minDate.getFullYear(), minDate.getMonth(), minDate.getDate()).getTime();
-  const endDay = new Date(maxDate.getFullYear(), maxDate.getMonth(), maxDate.getDate()).getTime();
-  const daysSpan = Math.max(1, Math.round((endDay - startDay) / msPerDay) + 1);
-
-  return {
-    hasDates: true,
-    startDate: minDate,
-    endDate: maxDate,
-    startDateStr: formatDisplayDate(minDate, false),
-    endDateStr: formatDisplayDate(maxDate, false),
-    startDateTimeStr: formatDisplayDate(minDate, true),
-    endDateTimeStr: formatDisplayDate(maxDate, true),
-    daysSpan,
-    validCount
-  };
 };
 
 export default function PaymentReconciliationPage() {
@@ -530,42 +353,7 @@ export default function PaymentReconciliationPage() {
   // Clipboard copy state
   const [copiedType, setCopiedType] = useState(null);
 
-  // Inspect gateway headers to auto-detect gateway provider
-  const detectGatewayFromRows = useCallback((rows) => {
-    if (!rows || rows.length === 0) return 'UNKNOWN';
-    const first = rows[0];
-    const keys = Object.keys(first).map((k) => k.toLowerCase().replace(/[^a-z0-9]/g, ''));
-
-    const hasAtom = keys.some(
-      (k) =>
-        k.includes('atomtxnid') ||
-        k.includes('merchanttxnid') ||
-        k.includes('atommid') ||
-        k.includes('atomtid') ||
-        k.includes('discriminator')
-    );
-    if (hasAtom) return 'ATOM';
-
-    const hasEpay = keys.some(
-      (k) =>
-        k.includes('atrn') ||
-        k.includes('merchantorderno') ||
-        k.includes('gatewaytracenumber') ||
-        k.includes('cinnumber') ||
-        k.includes('paymodecode')
-    );
-    if (hasEpay) return 'SBI_EPAY';
-
-    return 'UNKNOWN';
-  }, []);
-
-  // Parse Excel / CSV into JSON array
-  const parseFileBuffer = (buffer) => {
-    const wb = XLSX.read(buffer, { type: 'array', cellDates: false, defval: '' });
-    return wb;
-  };
-
-  // Handle UPS file upload (supports multiple files)
+  // Handle UPS file upload (supports multiple files with smart header scanning)
   const handleUpsUpload = async (e) => {
     const files = Array.from(e.target.files || []);
     if (!files.length) return;
@@ -577,15 +365,9 @@ export default function PaymentReconciliationPage() {
       const parsedList = await Promise.all(
         files.map(async (file) => {
           const buffer = await file.arrayBuffer();
-          const wb = parseFileBuffer(buffer);
-          let defaultSheet = wb.SheetNames[0];
-          const match = wb.SheetNames.find((s) =>
-            s.toLowerCase().includes('ups') ||
-            s.toLowerCase().includes('failed') ||
-            s.toLowerCase().includes('transaction')
-          );
-          if (match) defaultSheet = match;
-          const rows = XLSX.utils.sheet_to_json(wb.Sheets[defaultSheet], { defval: '' });
+          const wb = parsePaymentWorkbook(buffer);
+          const defaultSheet = pickDefaultSheetName(wb, ['ups', 'failed', 'transaction', 'payment']);
+          const rows = extractSheetRowsWithHeaderScan(wb.Sheets[defaultSheet], 'ups');
           return {
             id: `${file.name}_${file.size}_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
             name: file.name,
@@ -622,7 +404,7 @@ export default function PaymentReconciliationPage() {
     setUpsFiles((prev) =>
       prev.map((f) => {
         if (f.id !== fileId) return f;
-        const rows = XLSX.utils.sheet_to_json(f.workbook.Sheets[newSheet], { defval: '' });
+        const rows = extractSheetRowsWithHeaderScan(f.workbook.Sheets[newSheet], 'ups');
         return {
           ...f,
           selectedSheet: newSheet,
@@ -654,17 +436,9 @@ export default function PaymentReconciliationPage() {
       const parsedList = await Promise.all(
         files.map(async (file) => {
           const buffer = await file.arrayBuffer();
-          const wb = parseFileBuffer(buffer);
-          let defaultSheet = wb.SheetNames[0];
-          const match = wb.SheetNames.find((s) =>
-            s.toLowerCase().includes('epay') ||
-            s.toLowerCase().includes('atom') ||
-            s.toLowerCase().includes('settlement') ||
-            s.toLowerCase().includes('success') ||
-            s.toLowerCase().includes('mis')
-          );
-          if (match) defaultSheet = match;
-          const rows = XLSX.utils.sheet_to_json(wb.Sheets[defaultSheet], { defval: '' });
+          const wb = parsePaymentWorkbook(buffer);
+          const defaultSheet = pickDefaultSheetName(wb, ['epay', 'atom', 'settlement', 'success', 'mis']);
+          const rows = extractSheetRowsWithHeaderScan(wb.Sheets[defaultSheet], 'gateway');
           const detected = detectGatewayFromRows(rows);
           return {
             id: `${file.name}_${file.size}_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
@@ -711,7 +485,7 @@ export default function PaymentReconciliationPage() {
     setGatewayFiles((prev) =>
       prev.map((f) => {
         if (f.id !== fileId) return f;
-        const rows = XLSX.utils.sheet_to_json(f.workbook.Sheets[newSheet], { defval: '' });
+        const rows = extractSheetRowsWithHeaderScan(f.workbook.Sheets[newSheet], 'gateway');
         const detected = detectGatewayFromRows(rows);
         return {
           ...f,
@@ -785,86 +559,10 @@ export default function PaymentReconciliationPage() {
     setSearchQuery('');
   };
 
-  // Extract cell value helper
-  const getVal = (row, ...keys) => {
-    for (const k of keys) {
-      if (row[k] !== undefined && row[k] !== null && String(row[k]).trim() !== '') {
-        return row[k];
-      }
-      // Case-insensitive / normalized lookup
-      const target = k.toLowerCase().replace(/[^a-z0-9]/g, '');
-      for (const actualKey of Object.keys(row)) {
-        if (actualKey.toLowerCase().replace(/[^a-z0-9]/g, '') === target) {
-          if (row[actualKey] !== undefined && row[actualKey] !== null && String(row[actualKey]).trim() !== '') {
-            return row[actualKey];
-          }
-        }
-      }
-    }
-    return '';
-  };
-
-  // Standardize Gateway Record
-  const extractGatewayRecord = useCallback((row, forcedType = 'auto') => {
-    const hasMerchantTxnId = getVal(row, 'Merchant Txn ID', 'MerchantTxnID', 'atomtxnid') !== '';
-    const hasMerchantOrderNo = getVal(row, 'MERCHANT ORDER NO', 'MerchantOrderNo', 'atrn') !== '';
-
-    let isAtom = forcedType === 'atom';
-
-    if (forcedType === 'auto') {
-      if (hasMerchantTxnId) isAtom = true;
-      else if (hasMerchantOrderNo) isAtom = false;
-      else if (row['Atom Txn ID'] || row['Atom TID']) isAtom = true;
-      else if (row['ATRN'] || row['GATEWAY TRACE NUMBER']) isAtom = false;
-      else isAtom = false; // default fallback
-    }
-
-    if (isAtom) {
-      return {
-        gatewayName: 'ATOM',
-        merchantRef: normalizeRef(getVal(row, 'Merchant Txn ID', 'MerchantTxnID', 'Customer Acc. No.', 'Merchant Ref')),
-        gatewayTxnId: String(getVal(row, 'Atom Txn ID', 'AtomTxnID')).trim(),
-        bankRefNo: String(getVal(row, 'Bank Ref No', 'BankRefNo', 'Auth No.', 'AuthNo')).trim(),
-        amount: Number(getVal(row, 'Amount', 'amount', 'Total Chargeable')) || 0,
-        gatewayStatus: String(getVal(row, 'Txn Status', 'TxnStatus', 'Recon Status')).trim(),
-        description: String(getVal(row, 'Description', 'description')).trim(),
-        txnDate: String(getVal(row, 'Txn Date', 'TxnDate', 'Settlement Date')).trim(),
-        customerEmail: String(getVal(row, 'Udf2', 'Email', 'email')).trim(),
-        customerPhone: String(getVal(row, 'Udf3', 'Phone', 'Mobile', 'mobile')).trim(),
-        raw: row
-      };
-    } else {
-      // SBI ePay
-      return {
-        gatewayName: 'SBI_EPAY',
-        merchantRef: normalizeRef(getVal(row, 'MERCHANT ORDER NO', 'MerchantOrderNo', 'ORDER ID', 'Order No', 'Merchant Order Number')),
-        gatewayTxnId: String(getVal(row, 'ATRN', 'atrn', 'Gateway Ref')).trim(),
-        bankRefNo: String(getVal(row, 'GATEWAY TRACE NUMBER', 'GatewayTraceNumber', 'CIN NUMBER', 'CinNumber')).trim(),
-        amount: Number(getVal(row, 'MERCHANT ORDER AMOUNT', 'GATEWAY POSTING AMOUNT', 'PAYOUT AMOUNT', 'Amount')) || 0,
-        gatewayStatus: String(getVal(row, 'STATUS', 'status', 'STATUS DESCRIPTION')).trim(),
-        description: String(getVal(row, 'STATUS DESCRIPTION', 'StatusDescription', 'DESCRIPTION')).trim(),
-        txnDate: String(getVal(row, 'TRANSACTION SUCCESS DATE & TIME', 'TRANSACTION REQUEST DATE & TIME', 'TRANSACTION BOOKING DATE & TIME')).trim(),
-        customerEmail: String(getVal(row, 'BILLING EMAIL ADDRESS', 'Email', 'email')).trim(),
-        customerPhone: String(getVal(row, 'BILLING MOBILE NUMBER', 'Mobile', 'phone')).trim(),
-        raw: row
-      };
-    }
-  }, []);
-
   // Extracted Date Ranges for Individual Uploaded Reports
   const upsDateRange = useMemo(() => {
     if (!upsRawRows || upsRawRows.length === 0) {
-      return {
-        hasDates: false,
-        startDate: null,
-        endDate: null,
-        startDateStr: '—',
-        endDateStr: '—',
-        startDateTimeStr: '—',
-        endDateTimeStr: '—',
-        daysSpan: 0,
-        validCount: 0
-      };
+      return extractDateRange([]);
     }
     const dates = upsRawRows.map((r) =>
       getVal(r, 'TRANSACTIONDATE', 'TransactionDate', 'Date', 'Created At', 'TRANSACTION_DATE', 'Txn Date', 'TxnDate', 'CLIENTSYNCDATE')
@@ -874,277 +572,22 @@ export default function PaymentReconciliationPage() {
 
   const gatewayDateRange = useMemo(() => {
     if (!gatewayRawRows || gatewayRawRows.length === 0) {
-      return {
-        hasDates: false,
-        startDate: null,
-        endDate: null,
-        startDateStr: '—',
-        endDateStr: '—',
-        startDateTimeStr: '—',
-        endDateTimeStr: '—',
-        daysSpan: 0,
-        validCount: 0
-      };
+      return extractDateRange([]);
     }
-    const dates = gatewayRawRows.map((r) => {
-      const g = extractGatewayRecord(r, gatewayType);
-      return g.txnDate;
-    });
+    const dates = gatewayRawRows.map((r) => extractGatewayRecord(r, gatewayType).txnDate);
     return extractDateRange(dates);
-  }, [gatewayRawRows, gatewayType, extractGatewayRecord]);
+  }, [gatewayRawRows, gatewayType]);
 
-  // Reconciliation Pipeline
-  const { reconciledRecords, kpiSummary, uniquePurposes } = useMemo(() => {
-    if (!upsRawRows.length && !gatewayRawRows.length) {
-      return {
-        reconciledRecords: [],
-        kpiSummary: {
-          total: 0,
-          actionNeededCount: 0,
-          actionNeededAmount: 0,
-          reconciledCount: 0,
-          reconciledAmount: 0,
-          bothFailedCount: 0,
-          discrepancyCount: 0,
-          missingInGatewayCount: 0,
-          missingInUpsCount: 0,
-          dateSummary: {
-            hasDates: false,
-            startDate: null,
-            endDate: null,
-            startDateStr: '—',
-            endDateStr: '—',
-            startDateTimeStr: '—',
-            endDateTimeStr: '—',
-            daysSpan: 0,
-            validCount: 0,
-            upsStartDateStr: '—',
-            upsEndDateStr: '—',
-            upsStartDateTimeStr: '—',
-            upsEndDateTimeStr: '—',
-            upsDaysSpan: 0,
-            upsCount: 0,
-            gatewayStartDateStr: '—',
-            gatewayEndDateStr: '—',
-            gatewayStartDateTimeStr: '—',
-            gatewayEndDateTimeStr: '—',
-            gatewayDaysSpan: 0,
-            gatewayCount: 0,
-            hasDiscrepancy: false
-          }
-        },
-        uniquePurposes: []
-      };
-    }
-
-    // 1. Build Map of Gateway Records
-    const gatewayMap = new Map();
-    const allGatewayRecords = [];
-
-    gatewayRawRows.forEach((row, idx) => {
-      const gRec = extractGatewayRecord(row, gatewayType);
-      if (gRec.merchantRef) {
-        gatewayMap.set(gRec.merchantRef, gRec);
-      }
-      allGatewayRecords.push({ ...gRec, _origIndex: idx });
-    });
-
-    const purposes = new Set();
-    const matchedGatewayRefs = new Set();
-    const results = [];
-
-    // 2. Iterate UPS Records and Link
-    upsRawRows.forEach((row, idx) => {
-      const upsTxnRef = normalizeRef(getVal(row, 'CLIENTAPPTRANSCATIONREFERENCENUMBER', 'ClientAppTranscationReferenceNumber', 'Client App Txn Ref', 'Merchant Order No', 'Order Id', 'Txn Ref'));
-      const upsBankRef = String(getVal(row, 'TRANSCATIONREFERENCENUMBER', 'TranscationReferenceNumber', 'Bank Ref', 'ATRN')).trim();
-      const prn = String(getVal(row, 'REF1', 'ref1', 'PRN', 'prn', 'Register No', 'Candidate Code', 'Student ID')).trim();
-      const studentName = String(getVal(row, 'NAME', 'Student Name', 'Candidate Name', 'name')).trim();
-      const purpose = String(getVal(row, 'PURPOSENAME', 'PurposeName', 'Purpose', 'Description')).trim() || 'General Fee';
-      const amount = Number(getVal(row, 'AMOUNT', 'amount', 'Fee', 'Total')) || 0;
-      const upsStatus = String(getVal(row, 'UPSSTATUS', 'upsstatus', 'Status', 'Payment Status')).trim() || 'Pending';
-      const txnDate = String(getVal(row, 'TRANSACTIONDATE', 'TransactionDate', 'Date', 'Created At')).trim();
-
-      if (purpose) purposes.add(purpose);
-
-      // Find matching gateway record by merchant ref or secondary bank ref
-      let gMatch = gatewayMap.get(upsTxnRef);
-      if (!gMatch && upsBankRef && upsBankRef !== 'NA' && upsBankRef !== '0') {
-        // Fallback match on bank ref / ATRN
-        gMatch = allGatewayRecords.find((g) => g.gatewayTxnId === upsBankRef || g.bankRefNo === upsBankRef);
-      }
-
-      if (gMatch) {
-        matchedGatewayRefs.add(gMatch.merchantRef);
-      }
-
-      const upsIsSuccess = isSuccessStatus(upsStatus);
-      const upsIsFailed = isFailedStatus(upsStatus) || !upsIsSuccess;
-
-      let category = 'MISSING_IN_GATEWAY';
-      let remarks = 'No transaction found in payment gateway report.';
-
-      if (gMatch) {
-        const gatewayIsSuccess = isSuccessStatus(gMatch.gatewayStatus);
-        const gatewayIsFailed = isFailedStatus(gMatch.gatewayStatus) || !gatewayIsSuccess;
-
-        if (upsIsFailed && gatewayIsSuccess) {
-          category = 'ACTION_NEEDED';
-          remarks = 'CRITICAL: Paid in Gateway but marked Failed/Pending in UPS. Fee sync required!';
-        } else if (upsIsSuccess && gatewayIsSuccess) {
-          category = 'RECONCILED';
-          remarks = 'Verified: Payment is fully recorded in both UPS and Gateway.';
-        } else if (upsIsSuccess && gatewayIsFailed) {
-          category = 'DISCREPANCY';
-          remarks = 'WARNING: Marked Complete in UPS, but Gateway reports Failed / Reversed.';
-        } else if (upsIsFailed && gatewayIsFailed) {
-          category = 'BOTH_FAILED';
-          remarks = 'Clean Fail: Both systems confirm incomplete/failed payment. No funds held.';
-        } else {
-          category = 'DISCREPANCY';
-          remarks = `Status divergence: UPS (${upsStatus}) vs Gateway (${gMatch.gatewayStatus}).`;
-        }
-
-        // Amount mismatch check
-        if (amount > 0 && gMatch.amount > 0 && Math.abs(amount - gMatch.amount) > 1) {
-          remarks += ` [Amount Mismatch: UPS ₹${amount} vs Gateway ₹${gMatch.amount}]`;
-        }
-      }
-
-      results.push({
-        id: `ups_${idx}`,
-        refNo: upsTxnRef,
-        upsBankRef,
-        prn,
-        studentName,
-        purpose,
-        amount,
-        upsStatus,
-        upsDate: txnDate,
-        gatewayMatched: !!gMatch,
-        gatewayName: gMatch ? (gMatch.gatewayName === 'SBI_EPAY' ? 'SBI ePay' : 'ATOM') : '—',
-        gatewayTxnId: gMatch ? gMatch.gatewayTxnId : '—',
-        gatewayBankRef: gMatch ? gMatch.bankRefNo : '—',
-        gatewayAmount: gMatch ? gMatch.amount : 0,
-        gatewayStatus: gMatch ? gMatch.gatewayStatus : 'NOT_FOUND',
-        gatewayDesc: gMatch ? gMatch.description : '—',
-        gatewayDate: gMatch ? gMatch.txnDate : '—',
-        category,
-        remarks,
-        rawUps: row,
-        rawGateway: gMatch ? gMatch.raw : null,
-        sourceUpsFile: row._sourceFileName || '',
-        sourceGatewayFile: gMatch ? gMatch.raw?._sourceFileName || '' : ''
-      });
-    });
-
-    // 3. Check for Gateway records missing in UPS
-    allGatewayRecords.forEach((g, idx) => {
-      if (!matchedGatewayRefs.has(g.merchantRef)) {
-        const gatewayIsSuccess = isSuccessStatus(g.gatewayStatus);
-        results.push({
-          id: `gateway_${idx}`,
-          refNo: g.merchantRef,
-          upsBankRef: '—',
-          prn: 'UNKNOWN (Gateway Only)',
-          studentName: g.customerEmail || '—',
-          purpose: 'Unrecorded in UPS',
-          amount: g.amount,
-          upsStatus: 'MISSING',
-          upsDate: '—',
-          gatewayMatched: false,
-          gatewayName: g.gatewayName === 'SBI_EPAY' ? 'SBI ePay' : 'ATOM',
-          gatewayTxnId: g.gatewayTxnId || '—',
-          gatewayBankRef: g.bankRefNo || '—',
-          gatewayAmount: g.amount,
-          gatewayStatus: g.gatewayStatus,
-          gatewayDesc: g.description || '—',
-          gatewayDate: g.txnDate || '—',
-          category: 'MISSING_IN_UPS',
-          remarks: gatewayIsSuccess
-            ? 'Gateway processed fee, but transaction record is absent from UPS report.'
-            : 'Unlinked failed attempt recorded on gateway.',
-          rawUps: null,
-          rawGateway: g.raw,
-          sourceUpsFile: '',
-          sourceGatewayFile: g.raw?._sourceFileName || ''
-        });
-      }
-    });
-
-    // 4. Calculate KPI metrics
-    let actionNeededCount = 0;
-    let actionNeededAmount = 0;
-    let reconciledCount = 0;
-    let reconciledAmount = 0;
-    let bothFailedCount = 0;
-    let discrepancyCount = 0;
-    let missingInGatewayCount = 0;
-    let missingInUpsCount = 0;
-
-    results.forEach((r) => {
-      if (r.category === 'ACTION_NEEDED') {
-        actionNeededCount++;
-        actionNeededAmount += r.amount || r.gatewayAmount || 0;
-      } else if (r.category === 'RECONCILED') {
-        reconciledCount++;
-        reconciledAmount += r.amount || 0;
-      } else if (r.category === 'BOTH_FAILED') {
-        bothFailedCount++;
-      } else if (r.category === 'DISCREPANCY') {
-        discrepancyCount++;
-      } else if (r.category === 'MISSING_IN_GATEWAY') {
-        missingInGatewayCount++;
-      } else if (r.category === 'MISSING_IN_UPS') {
-        missingInUpsCount++;
-      }
-    });
-
-    // 5. Calculate overall transaction date range across all records
-    const allDates = [];
-    results.forEach((r) => {
-      if (r.upsDate && r.upsDate !== '—') allDates.push(r.upsDate);
-      if (r.gatewayDate && r.gatewayDate !== '—') allDates.push(r.gatewayDate);
-    });
-    const overallDateRange = extractDateRange(allDates);
-
-    const dateSummary = {
-      ...overallDateRange,
-      upsStartDateStr: upsDateRange.startDateStr,
-      upsEndDateStr: upsDateRange.endDateStr,
-      upsStartDateTimeStr: upsDateRange.startDateTimeStr,
-      upsEndDateTimeStr: upsDateRange.endDateTimeStr,
-      upsDaysSpan: upsDateRange.daysSpan,
-      upsCount: upsRawRows.length,
-      gatewayStartDateStr: gatewayDateRange.startDateStr,
-      gatewayEndDateStr: gatewayDateRange.endDateStr,
-      gatewayStartDateTimeStr: gatewayDateRange.startDateTimeStr,
-      gatewayEndDateTimeStr: gatewayDateRange.endDateTimeStr,
-      gatewayDaysSpan: gatewayDateRange.daysSpan,
-      gatewayCount: gatewayRawRows.length,
-      hasDiscrepancy:
-        upsDateRange.hasDates &&
-        gatewayDateRange.hasDates &&
-        (upsDateRange.startDateStr !== gatewayDateRange.startDateStr ||
-          upsDateRange.endDateStr !== gatewayDateRange.endDateStr)
-    };
-
-    return {
-      reconciledRecords: results,
-      kpiSummary: {
-        total: results.length,
-        actionNeededCount,
-        actionNeededAmount,
-        reconciledCount,
-        reconciledAmount,
-        bothFailedCount,
-        discrepancyCount,
-        missingInGatewayCount,
-        missingInUpsCount,
-        dateSummary
-      },
-      uniquePurposes: Array.from(purposes).sort()
-    };
-  }, [upsRawRows, gatewayRawRows, gatewayType, extractGatewayRecord, upsDateRange, gatewayDateRange]);
+  // Reconciliation Pipeline (via verified O(N+M) engine)
+  const { reconciledRecords, kpiSummary, uniquePurposes } = useMemo(
+    () =>
+      reconcilePayments(upsRawRows, gatewayRawRows, {
+        gatewayType,
+        upsDateRange,
+        gatewayDateRange
+      }),
+    [upsRawRows, gatewayRawRows, gatewayType, upsDateRange, gatewayDateRange]
+  );
 
   // Filtered display records
   const filteredRecords = useMemo(() => {
@@ -1254,6 +697,12 @@ export default function PaymentReconciliationPage() {
     const wb = XLSX.utils.book_new();
     const ws = XLSX.utils.json_to_sheet(exportRows);
     ws['!cols'] = Object.keys(exportRows[0] || {}).map((k) => ({ wch: Math.max(k.length + 4, 15) }));
+    forceTextColumns(ws, [
+      'CLIENTAPPTRANSCATIONREFERENCENUMBER',
+      'TRANSCATIONREFERENCENUMBER',
+      'REF1_PRN',
+      'GATEWAY_BANK_REF'
+    ]);
     XLSX.utils.book_append_sheet(wb, ws, 'UPS_Sync_Update_List');
 
     const fileName = `UPS_Failed_Gateway_Success_Sync_${new Date().toISOString().slice(0, 10)}.xlsx`;
@@ -1290,9 +739,11 @@ export default function PaymentReconciliationPage() {
       ['Fully Reconciled Transactions (Both Success)', kpiSummary.reconciledCount],
       ['Total Reconciled Amount (₹)', kpiSummary.reconciledAmount],
       ['Both Failed / Incomplete', kpiSummary.bothFailedCount],
-      ['Discrepancies / Reversals', kpiSummary.discrepancyCount],
+      ['Discrepancies / Amount Mismatches', kpiSummary.discrepancyCount],
       ['Missing in Gateway (Dropped Attempts)', kpiSummary.missingInGatewayCount],
-      ['Missing in UPS (Gateway Unrecorded)', kpiSummary.missingInUpsCount]
+      ['Missing in UPS (Gateway Only)', kpiSummary.missingInUpsCount],
+      ['Missing in UPS — Gateway PAID (Count)', kpiSummary.missingInUpsPaidCount || 0],
+      ['Missing in UPS — Gateway PAID Amount (₹)', kpiSummary.missingInUpsPaidAmount || 0]
     ];
     const wsSummary = XLSX.utils.aoa_to_sheet(summaryRows);
     wsSummary['!cols'] = [{ wch: 55 }, { wch: 35 }];
@@ -1305,11 +756,14 @@ export default function PaymentReconciliationPage() {
         'Student PRN (REF1)': r.prn,
         'Student / Billing Name': r.studentName,
         'Purpose': r.purpose,
-        'Amount (₹)': r.amount || r.gatewayAmount,
+        'UPS Amount (₹)': r.amount,
+        'Gateway Amount (₹)': r.gatewayAmount,
         'UPS Status': r.upsStatus,
         'UPS Txn Date': r.upsDate,
         'Gateway Provider': r.gatewayName,
         'Gateway Status': r.gatewayStatus,
+        'Recon Status (RS/RNS)': r.reconStatus || '—',
+        'Settlement Date': r.settlementDate || '—',
         'Gateway Txn ID': r.gatewayTxnId,
         'Bank Ref / Trace No': r.gatewayBankRef,
         'Gateway Date': r.gatewayDate,
@@ -1321,6 +775,7 @@ export default function PaymentReconciliationPage() {
       const ws = XLSX.utils.json_to_sheet(data);
       if (data.length) {
         ws['!cols'] = Object.keys(data[0]).map((k) => ({ wch: Math.max(k.length + 3, 16) }));
+        forceTextColumns(ws, ['Transaction Ref No', 'Student PRN (REF1)', 'Gateway Txn ID', 'Bank Ref / Trace No']);
       }
       return ws;
     };
@@ -1329,24 +784,60 @@ export default function PaymentReconciliationPage() {
     const actionList = reconciledRecords.filter((r) => r.category === 'ACTION_NEEDED');
     if (actionList.length) XLSX.utils.book_append_sheet(wb, makeSheet(actionList), 'Action_Needed_Paid');
 
-    // Sheet 3: Fully Reconciled
-    const reconciledList = reconciledRecords.filter((r) => r.category === 'RECONCILED');
-    if (reconciledList.length) XLSX.utils.book_append_sheet(wb, makeSheet(reconciledList), 'Fully_Reconciled');
+    // Sheet 3: Missing in UPS (Gateway Unrecorded)
+    const missingUpsList = reconciledRecords.filter((r) => r.category === 'MISSING_IN_UPS');
+    if (missingUpsList.length) XLSX.utils.book_append_sheet(wb, makeSheet(missingUpsList), 'Missing_In_UPS');
 
     // Sheet 4: Discrepancies
     const discList = reconciledRecords.filter((r) => r.category === 'DISCREPANCY');
     if (discList.length) XLSX.utils.book_append_sheet(wb, makeSheet(discList), 'Discrepancies');
 
-    // Sheet 5: Missing in Gateway
+    // Sheet 5: Fully Reconciled
+    const reconciledList = reconciledRecords.filter((r) => r.category === 'RECONCILED');
+    if (reconciledList.length) XLSX.utils.book_append_sheet(wb, makeSheet(reconciledList), 'Fully_Reconciled');
+
+    // Sheet 6: Missing in Gateway
     const missingList = reconciledRecords.filter((r) => r.category === 'MISSING_IN_GATEWAY');
     if (missingList.length) XLSX.utils.book_append_sheet(wb, makeSheet(missingList), 'Missing_In_Gateway');
 
-    // Sheet 6: All Records
+    // Sheet 7: All Records
     XLSX.utils.book_append_sheet(wb, makeSheet(reconciledRecords), 'All_Records');
 
     const fileName = `Fee_Payment_Reconciliation_Full_Report_${new Date().toISOString().slice(0, 10)}.xlsx`;
     XLSX.writeFile(wb, fileName);
     setStatusMsg(`Downloaded Full Audit Report (${fileName}) with all tabs!`);
+    setStatusType('success');
+  };
+
+  // 3. Export ATOM Reconciliation Ticket Format (.xlsx)
+  const handleDownloadAtomTicketFormat = () => {
+    if (!reconciledRecords.length) {
+      alert('No reconciliation data available to generate ATOM ticket Excel.');
+      return;
+    }
+    const { wb, rowCount, rnsCount, filename } = buildAtomTicketWorkbook(reconciledRecords);
+    XLSX.writeFile(wb, filename);
+    setStatusMsg(
+      rowCount > 0
+        ? `Downloaded Atom Reconciliation Ticket Format (${filename}) with ${rowCount} row(s) (${rnsCount} Recon RNS)!`
+        : `Downloaded Atom Reconciliation Ticket Format template (${filename}).`
+    );
+    setStatusType('success');
+  };
+
+  // 4. Export SBI ePay Reconciliation Ticket Format (.xlsx)
+  const handleDownloadEpayTicketFormat = () => {
+    if (!reconciledRecords.length) {
+      alert('No reconciliation data available to generate ePay ticket Excel.');
+      return;
+    }
+    const { wb, rowCount, filename } = buildEpayTicketWorkbook(reconciledRecords);
+    XLSX.writeFile(wb, filename);
+    setStatusMsg(
+      rowCount > 0
+        ? `Downloaded ePay Reconciliation Ticket Format (${filename}) with ${rowCount} SBI ePay row(s) across 2 sheets (UPS failed & ePay transaction)!`
+        : `Downloaded ePay Reconciliation Ticket Format (${filename}) template with 2 sheets (UPS failed & ePay transaction).`
+    );
     setStatusType('success');
   };
 
@@ -1689,7 +1180,7 @@ export default function PaymentReconciliationPage() {
             <span style={{ fontSize: '12.5px', fontWeight: 500 }}>{statusMsg}</span>
           </div>
           {reconciledRecords.length > 0 && (
-            <div style={{ display: 'flex', gap: '8px' }}>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
               <button
                 type="button"
                 style={styles.quickExportBtn}
@@ -1699,6 +1190,24 @@ export default function PaymentReconciliationPage() {
               >
                 <Download size={13} />
                 <span>Export UPS Sync List ({kpiSummary.actionNeededCount})</span>
+              </button>
+              <button
+                type="button"
+                style={{ ...styles.quickExportBtn, borderColor: '#7c3aed', color: '#6d28d9' }}
+                onClick={handleDownloadAtomTicketFormat}
+                title="Download Excel formatted for raising ATOM / NTT DATA Reconciliation Tickets (includes Recon Status RNS & RS details)"
+              >
+                <FileSpreadsheet size={13} />
+                <span>Atom Reconciliation Ticket Format ({kpiSummary.atomTicketCount || 0})</span>
+              </button>
+              <button
+                type="button"
+                style={{ ...styles.quickExportBtn, borderColor: '#2563eb', color: '#1d4ed8' }}
+                onClick={handleDownloadEpayTicketFormat}
+                title="Download Excel formatted for raising SBI ePay Reconciliation Tickets (Merchant Order No, ATRN, CIN, Gateway Trace)"
+              >
+                <FileSpreadsheet size={13} />
+                <span>ePay Reconciliation Ticket Format ({kpiSummary.epayTicketCount || 0})</span>
               </button>
               <button
                 type="button"
@@ -1872,7 +1381,63 @@ export default function PaymentReconciliationPage() {
               <div style={styles.kpiFooterNote}>Both systems report failed / cancelled</div>
             </div>
 
-            {/* 4. Missing in Gateway */}
+            {/* 4. Missing in UPS (Gateway Recorded, Absent in UPS) */}
+            <div
+              style={{
+                ...styles.kpiCard,
+                border: kpiSummary.missingInUpsPaidCount > 0 ? '1.5px solid #f97316' : '1px solid var(--line)',
+                background: statusFilter === 'MISSING_IN_UPS' ? 'rgba(249, 115, 22, 0.08)' : 'var(--card-bg)',
+                cursor: 'pointer'
+              }}
+              onClick={() => {
+                setStatusFilter('MISSING_IN_UPS');
+                setPage(0);
+              }}
+            >
+              <div style={styles.kpiHeader}>
+                <span style={{ ...styles.kpiTitle, color: '#ea580c', fontWeight: 700 }}>Missing in UPS</span>
+                <AlertTriangle size={18} color="#ea580c" />
+              </div>
+              <div style={styles.kpiBody}>
+                <div style={{ fontSize: '24px', fontWeight: 700, color: '#ea580c' }}>
+                  {kpiSummary.missingInUpsCount}
+                </div>
+                <div style={{ fontSize: '11.5px', color: 'var(--muted)', marginTop: '2px' }}>
+                  Gateway Paid: <strong style={{ color: 'var(--text)' }}>{kpiSummary.missingInUpsPaidCount || 0} (₹{(kpiSummary.missingInUpsPaidAmount || 0).toLocaleString()})</strong>
+                </div>
+              </div>
+              <div style={styles.kpiFooterNote}>Present in Gateway but absent in UPS export</div>
+            </div>
+
+            {/* 5. Discrepancies (Status / Amount Mismatch / Reversal) */}
+            <div
+              style={{
+                ...styles.kpiCard,
+                border: kpiSummary.discrepancyCount > 0 ? '1.5px solid #dc2626' : '1px solid var(--line)',
+                background: statusFilter === 'DISCREPANCY' ? 'rgba(220, 38, 38, 0.08)' : 'var(--card-bg)',
+                cursor: 'pointer'
+              }}
+              onClick={() => {
+                setStatusFilter('DISCREPANCY');
+                setPage(0);
+              }}
+            >
+              <div style={styles.kpiHeader}>
+                <span style={{ ...styles.kpiTitle, color: '#dc2626', fontWeight: 700 }}>Discrepancies</span>
+                <ShieldAlert size={18} color="#dc2626" />
+              </div>
+              <div style={styles.kpiBody}>
+                <div style={{ fontSize: '24px', fontWeight: 700, color: '#dc2626' }}>
+                  {kpiSummary.discrepancyCount}
+                </div>
+                <div style={{ fontSize: '11.5px', color: 'var(--muted)', marginTop: '2px' }}>
+                  Mismatch / Reversal: <strong style={{ color: 'var(--text)' }}>₹{(kpiSummary.discrepancyAmount || 0).toLocaleString()}</strong>
+                </div>
+              </div>
+              <div style={styles.kpiFooterNote}>UPS Success vs GW Fail, or Amount mismatch</div>
+            </div>
+
+            {/* 6. Missing in Gateway */}
             <div
               style={{
                 ...styles.kpiCard,
@@ -1894,13 +1459,15 @@ export default function PaymentReconciliationPage() {
                   {kpiSummary.missingInGatewayCount}
                 </div>
                 <div style={{ fontSize: '11.5px', color: 'var(--muted)', marginTop: '2px' }}>
-                  Abandoned before payment gateway
+                  {kpiSummary.missingInGatewayPaidCount > 0
+                    ? `⚠️ ${kpiSummary.missingInGatewayPaidCount} marked Paid in UPS`
+                    : 'Abandoned before payment gateway'}
                 </div>
               </div>
-              <div style={styles.kpiFooterNote}>Initiated in UPS but never reached bank</div>
+              <div style={styles.kpiFooterNote}>Initiated in UPS but absent in Gateway</div>
             </div>
 
-            {/* 5. Total Transactions */}
+            {/* 7. Total Transactions */}
             <div
               style={{
                 ...styles.kpiCard,
@@ -1979,6 +1546,32 @@ export default function PaymentReconciliationPage() {
                 }}
               >
                 Both Failed ({kpiSummary.bothFailedCount})
+              </button>
+              <button
+                type="button"
+                style={{
+                  ...styles.tabBtn,
+                  ...(statusFilter === 'MISSING_IN_UPS' ? styles.tabBtnActive : {})
+                }}
+                onClick={() => {
+                  setStatusFilter('MISSING_IN_UPS');
+                  setPage(0);
+                }}
+              >
+                Missing in UPS ({kpiSummary.missingInUpsCount})
+              </button>
+              <button
+                type="button"
+                style={{
+                  ...styles.tabBtn,
+                  ...(statusFilter === 'DISCREPANCY' ? styles.tabBtnAlert : {})
+                }}
+                onClick={() => {
+                  setStatusFilter('DISCREPANCY');
+                  setPage(0);
+                }}
+              >
+                Discrepancies ({kpiSummary.discrepancyCount})
               </button>
               <button
                 type="button"
@@ -2204,7 +1797,12 @@ export default function PaymentReconciliationPage() {
                             <span style={styles.purposePill}>{r.purpose}</span>
                           </td>
                           <td style={{ ...styles.td, padding: rowPad, textAlign: 'right', fontWeight: 700 }}>
-                            ₹{(r.amount || r.gatewayAmount).toLocaleString()}
+                            <div>₹{(r.amount || r.gatewayAmount).toLocaleString()}</div>
+                            {r.gatewayMatched && r.amount > 0 && r.gatewayAmount > 0 && Math.abs(r.amount - r.gatewayAmount) > 1 && (
+                              <div style={{ fontSize: '10px', color: '#dc2626', fontWeight: 600 }}>
+                                GW: ₹{r.gatewayAmount.toLocaleString()}
+                              </div>
+                            )}
                           </td>
                           <td style={{ ...styles.td, padding: rowPad }}>
                             <span
@@ -2224,18 +1822,33 @@ export default function PaymentReconciliationPage() {
                             {r.gatewayName}
                           </td>
                           <td style={{ ...styles.td, padding: rowPad }}>
-                            <span
-                              style={{
-                                ...styles.statusBadge,
-                                ...(isSuccessStatus(r.gatewayStatus)
-                                  ? styles.badgeSuccess
-                                  : isFailedStatus(r.gatewayStatus)
-                                  ? styles.badgeFailed
-                                  : styles.badgeMissing)
-                              }}
-                            >
-                              {r.gatewayStatus}
-                            </span>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
+                              <span
+                                style={{
+                                  ...styles.statusBadge,
+                                  ...(isSuccessStatus(r.gatewayStatus)
+                                    ? styles.badgeSuccess
+                                    : isFailedStatus(r.gatewayStatus)
+                                    ? styles.badgeFailed
+                                    : styles.badgeMissing)
+                                }}
+                              >
+                                {r.gatewayStatus}
+                              </span>
+                              {r.gatewayName === 'ATOM' && r.reconStatus && (
+                                <span
+                                  style={{
+                                    ...styles.statusBadge,
+                                    ...(String(r.reconStatus).trim().toUpperCase() === 'RS'
+                                      ? styles.badgeSuccess
+                                      : styles.badgePending)
+                                  }}
+                                  title={r.settlementDate ? `Settled on ${r.settlementDate}` : 'ATOM Recon Status'}
+                                >
+                                  {r.reconStatus}
+                                </span>
+                              )}
+                            </div>
                           </td>
                           <td style={{ ...styles.td, padding: rowPad, fontSize: '11px', fontFamily: 'monospace', color: 'var(--muted)' }}>
                             <div>{r.gatewayTxnId !== '—' ? r.gatewayTxnId : ''}</div>
@@ -2256,9 +1869,17 @@ export default function PaymentReconciliationPage() {
                               <span style={{ ...styles.catBadge, background: 'rgba(148, 163, 184, 0.15)', color: 'var(--muted)' }}>
                                 Clean Fail
                               </span>
+                            ) : r.category === 'DISCREPANCY' ? (
+                              <span style={{ ...styles.catBadge, background: 'rgba(220, 38, 38, 0.15)', color: '#dc2626' }}>
+                                ⚠️ Discrepancy
+                              </span>
+                            ) : r.category === 'MISSING_IN_UPS' ? (
+                              <span style={{ ...styles.catBadge, background: 'rgba(249, 115, 22, 0.15)', color: '#ea580c' }}>
+                                Missing in UPS
+                              </span>
                             ) : (
                               <span style={{ ...styles.catBadge, background: 'rgba(245, 158, 11, 0.15)', color: '#f59e0b' }}>
-                                {r.category}
+                                Missing in Gateway
                               </span>
                             )}
                           </td>
@@ -2845,7 +2466,7 @@ const styles = {
   },
   kpiGrid: {
     display: 'grid',
-    gridTemplateColumns: 'repeat(5, 1fr)',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
     gap: '12px'
   },
   kpiCard: {

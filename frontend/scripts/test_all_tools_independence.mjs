@@ -14,12 +14,32 @@
 import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
 import JSZip from 'jszip';
-import { 
+import {
   normalizeKeyText, 
   cleanDisplayField,
   parseAdmissionWideWorkbookBuffer,
   readSpreadsheetFile
 } from '../src/utils/excelParser.js';
+import {
+  normalizeRef,
+  parseAmount,
+  isSuccessStatus,
+  isFailedStatus,
+  parseFlexibleDate,
+  extractDateRange,
+  parsePaymentWorkbook,
+  extractSheetRowsWithHeaderScan,
+  detectGatewayFromRows,
+  reconcilePayments,
+  buildAtomTicketWorkbook,
+  buildEpayTicketWorkbook
+} from '../src/utils/paymentReconciliationHelpers.js';
+import { extractPrnSeatRowsFromAoa, mergeRevaluationDatasets } from '../src/utils/revaluationHelpers.js';
+import {
+  DEFAULT_USER_DETAILS,
+  USER_DETAILS_HEADERS,
+  parseUserDetailsFromAoA
+} from '../src/data/userDetailsData.js';
 import { 
   DEFAULT_LOOKUP_DATA, 
   LOOKUP_TAB_CONFIG, 
@@ -266,155 +286,286 @@ test('Moderation Engine awards exact deficit up to limit', () => {
 // -------------------------------------------------------------
 console.log('\n[Test Suite 4: Payment Reconciliation Engine]');
 
-test('Matches UPS transaction against ATOM and SBI ePay by merchant ref', () => {
+test('Matches UPS transaction against ATOM and SBI ePay using real reconciliation engine', () => {
   const upsRecords = [
-    { ref: '20990417085945959', prn: '2099010000000001', status: 'initiated', amount: 965 },
-    { ref: '20990417090123456', prn: '2099010000000002', status: 'reconciled', amount: 1200 },
-    { ref: '20990417090234567', prn: '2099010000000003', status: 'Failed', amount: 500 }
+    { CLIENTAPPTRANSCATIONREFERENCENUMBER: '20990417085945959', REF1: '2099010000000001', UPSSTATUS: 'initiated', AMOUNT: 965 },
+    { CLIENTAPPTRANSCATIONREFERENCENUMBER: '20990417090123456', REF1: '2099010000000002', UPSSTATUS: 'reconciled', AMOUNT: 1200 },
+    { CLIENTAPPTRANSCATIONREFERENCENUMBER: '20990417090234567', REF1: '2099010000000003', UPSSTATUS: 'Failed', AMOUNT: 500 },
+    { CLIENTAPPTRANSACTIONREFERENCENUMBER: '20990417090999888', REF1: '2099010000000004', UPSSTATUS: 'Not Reconciled', AMOUNT: 750 }
   ];
 
   const gatewayRecords = [
     // SBI ePay format
-    { merchantOrderNo: '20990417085945959', status: 'SUCCESS', atrn: 'ATRN123456', amount: 965 },
+    { 'MERCHANT ORDER NO': '20990417085945959', STATUS: 'SUCCESS', ATRN: 'ATRN123456', 'MERCHANT ORDER AMOUNT': '₹ 965.00' },
     // ATOM format
-    { merchantTxnId: '20990417090123456', status: 'SUCCESS', atomTxnId: 'ATOM987654', amount: 1200 },
-    { merchantTxnId: '20990417090234567', status: 'FAIL', atomTxnId: 'ATOM987655', amount: 500 }
+    { 'Merchant Txn ID': '20990417090123456', 'Txn Status': 'SUCCESS', 'Atom Txn ID': 'ATOM987654', Amount: '1,200.00' },
+    { 'Merchant Txn ID': '20990417090234567', 'Txn Status': 'FAIL', 'Atom Txn ID': 'ATOM987655', Amount: 500 },
+    // SBI ePay paid for "Not Reconciled" UPS record
+    { 'MERCHANT ORDER NO': '20990417090999888', STATUS: 'SUCCESS', ATRN: 'ATRN999888', 'MERCHANT ORDER AMOUNT': 750 }
   ];
 
-  const isSuccessStatus = (s) => {
-    const norm = String(s || '').trim().toUpperCase();
-    return norm === 'SUCCESS' || norm === 'COMPLETED' || norm === 'RECONCILED' || norm.includes('RECONCILED') || norm === 'PAID' || norm === 'OK';
-  };
+  assert.equal(isSuccessStatus('reconciled'), true, 'UPS status "reconciled" must be recognized as SUCCESS');
+  assert.equal(isSuccessStatus('Not Reconciled'), false, '"Not Reconciled" must NOT be falsely classified as SUCCESS');
+  assert.equal(isFailedStatus('Not Reconciled'), true, '"Not Reconciled" must be recognized as FAILED');
+  assert.equal(parseAmount('₹ 1,200.50'), 1200.5);
 
-  const isFailedStatus = (s) => {
-    const norm = String(s || '').trim().toUpperCase();
-    return norm === 'FAILED' || norm === 'FAIL' || norm === 'INITIATED' || norm === 'PENDING';
-  };
-
-  // Reconcile record 1: UPS initiated + Gateway SUCCESS -> ACTION_NEEDED
-  const r1G = gatewayRecords.find(g => g.merchantOrderNo === upsRecords[0].ref || g.merchantTxnId === upsRecords[0].ref);
-  assert.ok(r1G);
-  assert.equal(isFailedStatus(upsRecords[0].status), true);
-  assert.equal(isSuccessStatus(r1G.status), true);
-  const r1Category = (isFailedStatus(upsRecords[0].status) && isSuccessStatus(r1G.status)) ? 'ACTION_NEEDED' : 'OTHER';
-  assert.equal(r1Category, 'ACTION_NEEDED');
-
-  // Reconcile record 2: UPS 'reconciled' + Gateway SUCCESS -> RECONCILED (Both Success)
-  const r2G = gatewayRecords.find(g => g.merchantOrderNo === upsRecords[1].ref || g.merchantTxnId === upsRecords[1].ref);
-  assert.ok(r2G);
-  assert.equal(isSuccessStatus(upsRecords[1].status), true, 'UPS status "reconciled" must be recognized as SUCCESS');
-  assert.equal(isSuccessStatus(r2G.status), true);
-  const r2Category = (isSuccessStatus(upsRecords[1].status) && isSuccessStatus(r2G.status)) ? 'RECONCILED' : 'OTHER';
-  assert.equal(r2Category, 'RECONCILED');
-
-  // Reconcile record 3: UPS Failed + Gateway FAIL -> BOTH_FAILED
-  const r3G = gatewayRecords.find(g => g.merchantOrderNo === upsRecords[2].ref || g.merchantTxnId === upsRecords[2].ref);
-  assert.ok(r3G);
-  assert.equal(isFailedStatus(upsRecords[2].status), true);
-  assert.equal(isFailedStatus(r3G.status), true);
-  const r3Category = (isFailedStatus(upsRecords[2].status) && isFailedStatus(r3G.status)) ? 'BOTH_FAILED' : 'OTHER';
-  assert.equal(r3Category, 'BOTH_FAILED');
+  const { reconciledRecords, kpiSummary } = reconcilePayments(upsRecords, gatewayRecords);
+  assert.equal(reconciledRecords.length, 4);
+  assert.equal(reconciledRecords[0].category, 'ACTION_NEEDED');
+  assert.equal(reconciledRecords[1].category, 'RECONCILED');
+  assert.equal(reconciledRecords[2].category, 'BOTH_FAILED');
+  assert.equal(reconciledRecords[3].category, 'ACTION_NEEDED');
+  assert.equal(kpiSummary.actionNeededCount, 2);
+  assert.equal(kpiSummary.actionNeededAmount, 1715);
+  assert.equal(kpiSummary.reconciledCount, 1);
+  assert.equal(kpiSummary.reconciledAmount, 1200);
 });
 
 test('Correctly parses flexible date formats and computes earliest/latest transaction window', () => {
   const dates = [
     '2099-04-17 12:18:27',     // ISO (UPS)
     '22-Apr-2099 11:15:30 AM', // Named Month (ATOM)
-    '2099-04-20 09:00:00',     // Midpoint
-    '25-Apr-2099 16:45:10'      // End (ATOM)
+    '20/04/99 09:00:00',       // 2-digit year DD/MM/YY
+    '25-Apr-2099 16:45:10'     // End (ATOM)
   ];
 
-  const parseFlexible = (raw) => {
-    let s = String(raw).trim();
-    const monMatch = s.match(/^(\d{1,2})[-\s/]([A-Za-z]{3,9})[-\s/](\d{2,4})(?:\s+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
-    if (monMatch) {
-      const months = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
-      const m = months[monMatch[2].toLowerCase().substring(0, 3)];
-      if (m !== undefined) {
-        return new Date(parseInt(monMatch[3], 10), m, parseInt(monMatch[1], 10));
-      }
-    }
-    const isoMatch = s.match(/^(\d{4})[-\s/](\d{1,2})[-\s/](\d{1,2})/);
-    if (isoMatch) {
-      return new Date(parseInt(isoMatch[1], 10), parseInt(isoMatch[2], 10) - 1, parseInt(isoMatch[3], 10));
-    }
-    return null;
-  };
-
-  const parsed = dates.map(d => parseFlexible(d)).filter(Boolean);
+  const parsed = dates.map((d) => parseFlexibleDate(d)).filter(Boolean);
   assert.equal(parsed.length, 4);
 
-  let minDate = parsed[0];
-  let maxDate = parsed[0];
-  parsed.forEach(d => {
-    if (d < minDate) minDate = d;
-    if (d > maxDate) maxDate = d;
-  });
-
-  assert.equal(minDate.getDate(), 17);
-  assert.equal(minDate.getMonth(), 3); // 0-indexed April
-  assert.equal(maxDate.getDate(), 25);
-  assert.equal(maxDate.getMonth(), 3);
-
-  const daysSpan = Math.round((maxDate - minDate) / (1000 * 60 * 60 * 24)) + 1;
-  assert.equal(daysSpan, 9);
+  const range = extractDateRange(dates);
+  assert.equal(range.hasDates, true);
+  assert.equal(range.startDate.getDate(), 17);
+  assert.equal(range.startDate.getMonth(), 3);
+  assert.equal(range.endDate.getDate(), 25);
+  assert.equal(range.endDate.getMonth(), 3);
+  assert.equal(range.daysSpan, 9);
 });
 
-test('Reconciles across multiple payment gateway files simultaneously (ATOM + SBI ePay)', () => {
-  const upsRecords = [
-    { ref: 'REF_ATOM_001', prn: '2099010000000001', status: 'initiated', amount: 965 },
-    { ref: 'REF_EPAY_002', prn: '2099010000000002', status: 'initiated', amount: 1440 }
-  ];
+test('Reconciles across multiple payment gateway files simultaneously and handles CSV 17-digit IDs, banner headers, duplicates, and amount mismatches', () => {
+  // 1. Verify 17-digit ID preservation in CSV parsing & header scanning past banner rows
+  const upsCsv = [
+    'KANNUR UNIVERSITY - UPS STATUS REPORT',
+    'Generated: 2026-12-18',
+    '',
+    'TRANSACTIONDATE,NAME,PURPOSENAME,AMOUNT,CLIENTAPPTRANSCATIONREFERENCENUMBER,TRANSCATIONREFERENCENUMBER,REF1,UPSSTATUS',
+    '2099-04-17 10:00:00,Student One,Exam Fee,"1,250.00",20990417121827889,NA,PRN001,initiated',
+    '2099-04-17 11:00:00,Student Two,Exam Fee,645,ref_atom_case_02,NA,PRN002,reconciled',
+    '2099-04-17 12:00:00,Student Three,Exam Fee,800,0020990417000333,9988776655,PRN003,reconciled'
+  ].join('\n');
+  const upsWb = parsePaymentWorkbook(new TextEncoder().encode(upsCsv));
+  const upsRows = extractSheetRowsWithHeaderScan(upsWb.Sheets[upsWb.SheetNames[0]], 'ups').map((r) => ({
+    ...r,
+    _sourceFileId: 'ups1',
+    _sourceFileName: 'ups_export.csv'
+  }));
+  assert.equal(upsRows.length, 3);
+  assert.equal(normalizeRef(upsRows[0].CLIENTAPPTRANSCATIONREFERENCENUMBER), '20990417121827889');
 
-  const gatewayFiles = [
+  // 2. Build ATOM sheet with top banner row + SBI ePay sheet with duplicate/failed+success attempts & paid Missing-in-UPS row
+  const atomWs = XLSX.utils.aoa_to_sheet([
+    ['ATOM TECHNOLOGIES SETTLEMENT REPORT'],
+    ['Merchant Txn ID', 'Atom Txn ID', 'Txn Status', 'Recon Status', 'Amount', 'Txn Date', 'Bank Ref No'],
+    ['REF_ATOM_CASE_02', 'ATOM111', 'OK', 'RS', '600.00', '17-Apr-2099 11:02:00', 'BANK111'], // Amount mismatch (645 vs 600)
+    ['20990417000333', 'ATOM222', 'FAILED', 'RNS', '800.00', '17-Apr-2099 12:01:00', ''],
+    ['20990417000333', 'ATOM223', 'OK', 'RS', '800.00', '17-Apr-2099 12:02:00', '9988776655'], // Retry succeeded!
+    ['GW_ONLY_999', 'ATOM999', 'SUCCESS', 'RS', '500.00', '17-Apr-2099 13:00:00', 'BANK999']
+  ]);
+  const atomRows = extractSheetRowsWithHeaderScan(atomWs, 'gateway').map((r) => ({
+    ...r,
+    _sourceFileId: 'gw1',
+    _sourceFileName: 'ATOM_Report.xlsx',
+    _fileGateway: 'ATOM'
+  }));
+  assert.equal(detectGatewayFromRows(atomRows), 'ATOM');
+
+  const epayRows = [
     {
-      id: 'f1',
-      name: 'ATOM_Settlement.xlsx',
-      detectedGateway: 'ATOM',
-      rows: [
-        { 'Merchant Txn ID': 'REF_ATOM_001', 'Txn Status': 'SUCCESS', 'Atom Txn ID': 'ATOM111', Amount: 965 }
-      ]
+      'MERCHANT ORDER NO': '20990417121827889',
+      STATUS: 'SUCCESS',
+      ATRN: 'ATRN889',
+      'MERCHANT ORDER AMOUNT': '1,250.00',
+      'TRANSACTION SUCCESS DATE & TIME': '2099-04-17 10:01:00'
+    },
+    // Overlapping duplicate from second gateway file -> must deduplicate cleanly
+    {
+      'MERCHANT ORDER NO': '20990417121827889',
+      STATUS: 'SUCCESS',
+      ATRN: 'ATRN889',
+      'MERCHANT ORDER AMOUNT': '1,250.00',
+      'TRANSACTION SUCCESS DATE & TIME': '2099-04-17 10:01:00',
+      _sourceFileId: 'gw3',
+      _sourceFileName: 'SBI_Overlap.xlsx',
+      _fileGateway: 'SBI_EPAY'
+    }
+  ].map((r, i) => ({
+    _sourceFileId: i === 0 ? 'gw2' : r._sourceFileId,
+    _sourceFileName: i === 0 ? 'SBI_ePay.xlsx' : r._sourceFileName,
+    _fileGateway: 'SBI_EPAY',
+    ...r
+  }));
+  assert.equal(detectGatewayFromRows(epayRows), 'SBI_EPAY');
+
+  const { reconciledRecords, kpiSummary } = reconcilePayments(upsRows, [...atomRows, ...epayRows]);
+
+  const row1 = reconciledRecords.find((r) => r.prn === 'PRN001');
+  assert.equal(row1.category, 'ACTION_NEEDED', '17-digit CSV ref matches SBI ePay exactly');
+  assert.equal(row1.gatewayName, 'SBI ePay');
+  assert.equal(row1.amount, 1250);
+
+  const row2 = reconciledRecords.find((r) => r.prn === 'PRN002');
+  assert.equal(row2.category, 'DISCREPANCY', 'Case-insensitive ATOM match + Amount mismatch (645 vs 600) flags DISCREPANCY');
+
+  const row3 = reconciledRecords.find((r) => r.prn === 'PRN003');
+  assert.equal(row3.category, 'RECONCILED', 'Leading-zero numeric fallback + retry SUCCESS wins over FAILED attempt');
+
+  assert.equal(kpiSummary.missingInUpsCount, 1, 'Overlapping duplicate did NOT create spurious MISSING_IN_UPS; only GW_ONLY_999 remains');
+  assert.equal(kpiSummary.missingInUpsPaidCount, 1);
+  assert.equal(kpiSummary.missingInUpsPaidAmount, 500);
+});
+
+test('Builds Atom and ePay Reconciliation Ticket Format workbooks preserving 17-digit IDs and RNS priority', () => {
+  const upsRows = [
+    { CLIENTAPPTRANSCATIONREFERENCENUMBER: '20261215053821078', REF1: '2025012600220401', REF2: 22040, AMOUNT: 530, UPSSTATUS: 'Failed', PURPOSENAME: 'Student Exam form Submission' },
+    { CLIENTAPPTRANSCATIONREFERENCENUMBER: '20261216101404436', REF1: '2025012600176976', REF2: 17697, AMOUNT: 965, UPSSTATUS: 'Failed', PURPOSENAME: 'Student Exam form Submission' },
+    { CLIENTAPPTRANSCATIONREFERENCENUMBER: '20261216000000999', REF1: '2025012600000999', REF2: 999, AMOUNT: 500, UPSSTATUS: 'Failed', PURPOSENAME: 'Student Exam form Submission' },
+    { CLIENTAPPTRANSCATIONREFERENCENUMBER: '20261216999888777', REF1: '2025012600999999', REF2: 9999, AMOUNT: 1200, UPSSTATUS: 'initiated', PURPOSENAME: 'Student Exam form Submission' }
+  ];
+  const gwRows = [
+    {
+      'Merchant Name': 'KANNUR UNIVERSITY',
+      'Merchant ID': '605514',
+      'Client Code': '22040',
+      'Atom Txn ID': '11000395569958',
+      'Merchant Txn ID': '20261215053821078',
+      Amount: '530.00',
+      Currency: 'INR',
+      'Txn Date': '15-Dec-2026 17:40:46',
+      Product: 'UNIVERSITY_FEES',
+      'Bank Name': 'HDFC BANK UPI',
+      'Txn Status': 'OK',
+      'Recon Status': 'RS',
+      'Bank Ref No': '671584659955',
+      'Auth No.': '171808627838',
+      'Settlement Date': '16-Dec-2026 17:13:52',
+      Discriminator: 'UPI',
+      _fileGateway: 'ATOM'
     },
     {
-      id: 'f2',
-      name: 'SBI_ePay_Report.xlsx',
-      detectedGateway: 'SBI_EPAY',
-      rows: [
-        { 'MERCHANT ORDER NO': 'REF_EPAY_002', STATUS: 'SUCCESS', ATRN: 'ATRN222', 'MERCHANT ORDER AMOUNT': 1440 }
-      ]
+      'Merchant Name': 'KANNUR UNIVERSITY',
+      'Merchant ID': '605514',
+      'Client Code': '17697',
+      'Atom Txn ID': '11000395666902',
+      'Merchant Txn ID': '20261216101404436',
+      Amount: '965.00',
+      Currency: 'INR',
+      'Txn Date': '16-Dec-2026 10:16:38',
+      Product: 'UNIVERSITY_FEES',
+      'Bank Name': 'HDFC BANK UPI',
+      'Txn Status': 'OK',
+      'Recon Status': 'RNS',
+      'Bank Ref No': '671642875493',
+      'Auth No.': '171850865311',
+      'Settlement Date': '',
+      Discriminator: 'UPI',
+      _fileGateway: 'ATOM'
+    },
+    {
+      'Merchant Name': 'KANNUR UNIVERSITY',
+      'Merchant ID': '605514',
+      'Client Code': '999',
+      'Atom Txn ID': '11000395000999',
+      'Merchant Txn ID': '20261216000000999',
+      Amount: '500.00',
+      Currency: 'INR',
+      'Txn Date': '16-Dec-2026 10:30:00',
+      Product: 'UNIVERSITY_FEES',
+      'Bank Name': 'HDFC BANK UPI',
+      'Txn Status': 'FAILED',
+      'Recon Status': 'RNS',
+      'Bank Ref No': '',
+      'Auth No.': '',
+      'Settlement Date': '',
+      Discriminator: 'UPI',
+      _fileGateway: 'ATOM'
+    },
+    {
+      'Merchant Name': 'KANNUR UNIVERSITY',
+      'Merchant ID': '605514',
+      'Client Code': '888',
+      'Atom Txn ID': '11000395888888',
+      'Merchant Txn ID': 'ATOM_ONLY_888',
+      Amount: '300.00',
+      Currency: 'INR',
+      'Txn Date': '16-Dec-2026 10:40:00',
+      Product: 'UNIVERSITY_FEES',
+      'Bank Name': 'HDFC BANK UPI',
+      'Txn Status': 'OK',
+      'Recon Status': 'RS',
+      _fileGateway: 'ATOM'
+    },
+    {
+      'MERCHANT ORDER NO': '20261216999888777',
+      ATRN: '5865985978227',
+      'MERCHANT ORDER AMOUNT': 1200,
+      STATUS: 'SUCCESS',
+      'STATUS DESCRIPTION': 'Transaction Paid Out',
+      'GATEWAY NAME': 'State Bank of India',
+      'PAY MODE CODE': 'UPI',
+      'GATEWAY TRACE NUMBER': '121760878998',
+      'CIN NUMBER': '10032442026121600027',
+      'TRANSACTION REQUEST DATE & TIME': '16-Dec-2026 11:00:00',
+      'TRANSACTION SUCCESS DATE & TIME': '16-Dec-2026 11:01:00',
+      _fileGateway: 'SBI_EPAY'
+    },
+    {
+      'MERCHANT ORDER NO': 'EPAY_ONLY_777',
+      ATRN: '5865985977777',
+      'MERCHANT ORDER AMOUNT': 450,
+      STATUS: 'SUCCESS',
+      'STATUS DESCRIPTION': 'Transaction Paid Out',
+      _fileGateway: 'SBI_EPAY'
     }
   ];
 
-  // Flatten rows from all gateway files, preserving source tags
-  const combinedGatewayRows = gatewayFiles.flatMap((f) =>
-    f.rows.map((r) => ({ ...r, _sourceFileName: f.name, _fileGateway: f.detectedGateway }))
-  );
-  assert.equal(combinedGatewayRows.length, 2);
+  const { reconciledRecords, kpiSummary } = reconcilePayments(upsRows, gwRows);
+  assert.equal(kpiSummary.rnsCount, 2);
+  assert.equal(kpiSummary.atomTicketCount, 2, 'Only ACTION_NEEDED ATOM rows (excluding BOTH_FAILED & MISSING_IN_UPS)');
+  assert.equal(kpiSummary.epayTicketCount, 1, 'Only ACTION_NEEDED SBI ePay rows (excluding MISSING_IN_UPS)');
 
-  const gatewayMap = new Map();
-  combinedGatewayRows.forEach((row) => {
-    const isAtom = row._fileGateway === 'ATOM';
-    const ref = isAtom ? row['Merchant Txn ID'] : row['MERCHANT ORDER NO'];
-    const gatewayName = isAtom ? 'ATOM' : 'SBI_EPAY';
-    gatewayMap.set(ref, { ...row, ref, gatewayName });
-  });
+  const atomPkg = buildAtomTicketWorkbook(reconciledRecords);
+  assert.equal(atomPkg.rowCount, 2);
+  assert.equal(atomPkg.rnsCount, 1);
+  assert.equal(atomPkg.rsCount, 1);
+  assert.deepEqual(atomPkg.wb.SheetNames, ['UPS failed', 'Atom transaction'], 'ATOM ticket must have strictly the exact 2 sheets');
 
-  // Both UPS records should find their respective gateway matches across the two files
-  const match1 = gatewayMap.get('REF_ATOM_001');
-  assert.ok(match1);
-  assert.equal(match1.gatewayName, 'ATOM');
-  assert.equal(match1._sourceFileName, 'ATOM_Settlement.xlsx');
+  const atomUpsSheet = atomPkg.wb.Sheets['UPS failed'];
+  const atomUpsRows = XLSX.utils.sheet_to_json(atomUpsSheet);
+  assert.equal(atomUpsRows[0].CLIENTAPPTRANSCATIONREFERENCENUMBER, '20261215053821078');
+  assert.equal(atomUpsRows[0].Atom, 'OK');
+  assert.equal(atomUpsSheet.G2.t, 's', '17-digit CLIENTAPPTRANSCATIONREFERENCENUMBER must be text (@)');
+  assert.equal(atomUpsSheet.G2.z, '@');
 
-  const match2 = gatewayMap.get('REF_EPAY_002');
-  assert.ok(match2);
-  assert.equal(match2.gatewayName, 'SBI_EPAY');
-  assert.equal(match2._sourceFileName, 'SBI_ePay_Report.xlsx');
+  const atomTxnSheet = atomPkg.wb.Sheets['Atom transaction'];
+  const atomOut = XLSX.utils.sheet_to_json(atomTxnSheet);
+  assert.equal(atomOut[0]['Merchant Txn ID'], '20261215053821078');
+  assert.equal(atomOut[1]['Recon Status'], 'RNS');
+  assert.equal(atomTxnSheet.E2.t, 's', '17-digit Merchant Txn ID cell must be text type (@)');
+  assert.equal(atomTxnSheet.E2.z, '@');
 
-  // Verify file removal: removing f1 drops REF_ATOM_001
-  const remainingFiles = gatewayFiles.filter((f) => f.id !== 'f1');
-  const remainingRows = remainingFiles.flatMap((f) => f.rows);
-  assert.equal(remainingRows.length, 1);
-  assert.equal(remainingRows[0]['MERCHANT ORDER NO'], 'REF_EPAY_002');
+  const epayPkg = buildEpayTicketWorkbook(reconciledRecords);
+  assert.equal(epayPkg.rowCount, 1);
+  assert.deepEqual(epayPkg.wb.SheetNames, ['UPS failed', 'ePay transaction'], 'SBI ePay ticket must have strictly the exact 2 sheets');
+
+  const epayUpsSheet = epayPkg.wb.Sheets['UPS failed'];
+  const epayUpsRows = XLSX.utils.sheet_to_json(epayUpsSheet);
+  assert.equal(epayUpsRows[0].CLIENTAPPTRANSCATIONREFERENCENUMBER, '20261216999888777');
+  assert.equal(epayUpsRows[0].ePay, 'SUCCESS');
+
+  const epayTxnSheet = epayPkg.wb.Sheets['ePay transaction'];
+  const epayOut = XLSX.utils.sheet_to_json(epayTxnSheet);
+  assert.equal(epayOut[0]['MERCHANT ORDER NO'], '20261216999888777');
+  assert.equal(epayOut[0].ATRN, 'ATRN5865985978227'.replace('ATRN', ''));
+  assert.equal(epayTxnSheet.A2.t, 's', '17-digit Merchant Order No cell must be text type (@)');
 });
 
 // -------------------------------------------------------------
@@ -568,6 +719,167 @@ test('Computes mark difference and detects Benefited/Revised status', () => {
 
   assert.equal(diff, 7);
   assert.equal(remark, 'Benefited (Change of Status to Pass)');
+});
+
+test('Supports Odd Semester (Result Sheet TH+ESE) and Even Semester Camp Valuation matching', () => {
+  const appRows = [
+    { 'PRN number': '202501001', 'course code': 'KU3DSCENG301', Name: 'Asha', TransactionStatus: 'Paid' },
+    { 'PRN number': '202501002', 'course code': 'KU3DSCENG301', Name: 'Binu', TransactionStatus: 'Failed' }
+  ];
+
+  // 1. Odd Semester Mode: must filter Result rows for TH + ESE
+  const oddResultRows = [
+    { PRN: '202501001', 'Course Code': 'KU3DSCENG301', AssessmentType: 'TH', AssessmentMethod: 'CE', Marks: 18 },
+    { PRN: '202501001', 'Course Code': 'KU3DSCENG301', AssessmentType: 'TH', AssessmentMethod: 'ESE', Marks: 42 }
+  ];
+  const oddOut = mergeRevaluationDatasets({ valuationType: 'odd', appRows, targetRows: oddResultRows });
+  assert.equal(oddOut.mergedData.length, 1, 'Filters strictly Paid applications');
+  assert.equal(oddOut.mergedData[0].Marks, 42, 'Matches ESE TH row instead of CE row');
+  assert.equal(oddOut.stats.matchedCount, 1);
+
+  // 2. Even Semester Mode: matches against Camp Report (without requiring TH/ESE columns)
+  const evenAppRows = [
+    { 'PRN number': '202501003', 'course code': 'KU2DSCENG201', Name: 'Chitra', TransactionStatus: 'Paid' },
+    { 'PRN number': '202501004', 'course code': 'KU2DSCMAT201', Name: 'Deepak', TransactionStatus: 'Paid' }
+  ];
+  const campRows = [
+    { PRN: '202501003', 'Course Code': 'KU2DSCENG201', 'Camp Name': 'Thalassery Camp', 'Packet No': 'PKT-12', 'Camp Mark': 48 }
+  ];
+  const evenOut = mergeRevaluationDatasets({ valuationType: 'even', appRows: evenAppRows, targetRows: campRows });
+  assert.equal(evenOut.mergedData.length, 2);
+  assert.equal(evenOut.stats.matchedCount, 1);
+  assert.equal(evenOut.stats.unmatchedCount, 1);
+  assert.equal(evenOut.mergedData[0]['Camp Name'], 'Thalassery Camp');
+  assert.equal(evenOut.mergedData[0]['Camp Mark'], 48);
+  assert.equal(evenOut.matchedFlags[0], true);
+  assert.equal(evenOut.matchedFlags[1], false);
+
+  // 3. Even Semester Course-only Camp Allocation fallback (when Camp Report omits PRN/Seat/Name)
+  const courseCampRows = [
+    { 'Course Code': 'KU2DSCENG201', 'Camp Name': 'Payyannur English Camp', 'Camp Code': 'CMP-04' },
+    { 'Course Code': 'KU2DSCMAT201', 'Camp Name': 'Kanhangad Maths Camp', 'Camp Code': 'CMP-09' }
+  ];
+  const campAllocOut = mergeRevaluationDatasets({ valuationType: 'even', appRows: evenAppRows, targetRows: courseCampRows });
+  assert.equal(campAllocOut.stats.matchedCount, 2);
+  assert.equal(campAllocOut.mergedData[1]['Camp Name'], 'Kanhangad Maths Camp');
+
+  // 4. Custom_Report Camp Report schema: strictly filters Match_Status === 'Exact Match',
+  //    normalizes trailing period in A_Course Code (e.g. 'KU3DSCCOM203.'),
+  //    and matches via A_Seat Number or A_Student Name + Course Code
+  const customApps = [
+    { 'PRN number': 'PP24BBA030', 'course code': 'KU3DSCCOM203', Name: 'ABHINAV T', TransactionStatus: 'Paid' },
+    { 'PRN number': '240099999', 'course code': 'KU3DSCECO201', Name: 'SREELAKSHMI K.', TransactionStatus: 'Paid' },
+    { 'PRN number': 'PP24BBA099', 'course code': 'KU3DSCCOM203', Name: 'UNMATCHED FUZZY', TransactionStatus: 'Paid' }
+  ];
+  const customCampRows = [
+    {
+      Row_Index: 1,
+      Match_Status: 'Exact Match',
+      A_Course_Skip: 'x',
+      'A_Course Code': 'KU3DSCCOM203.',
+      'A_Student Name': 'ABHINAV T',
+      'A_Seat Number': 'PP24BBA030',
+      'B_Camp Name': 'Kannur Camp 1',
+      B_Marks: 51
+    },
+    {
+      Row_Index: 2,
+      Match_Status: 'Exact Match',
+      'A_Course Code': 'KU3DSCECO201.',
+      'A_Student Name': 'Sreelakshmi K',
+      'A_Seat Number': 'PP24ECO015',
+      'B_Camp Name': 'Thalassery Camp 2',
+      B_Marks: 44
+    },
+    {
+      Row_Index: 3,
+      Match_Status: 'Partial Match',
+      'A_Course Code': 'KU3DSCCOM203.',
+      'A_Student Name': 'UNMATCHED FUZZY',
+      'A_Seat Number': 'PP24BBA099',
+      'B_Camp Name': 'Should Be Excluded Camp',
+      B_Marks: 99
+    }
+  ];
+  const customOut = mergeRevaluationDatasets({ valuationType: 'even', appRows: customApps, targetRows: customCampRows });
+  assert.equal(customOut.stats.hasExactMatchFilter, true);
+  assert.equal(customOut.stats.targetRowsCount, 2, 'Only Exact Match rows are kept from Camp Report');
+  assert.equal(customOut.stats.totalRawCampRows, 3);
+  assert.equal(customOut.stats.matchedCount, 2);
+  assert.equal(customOut.stats.unmatchedCount, 1);
+  assert.equal(customOut.mergedData[0].B_Marks, 51, 'Matches A_Seat Number + trailing-dot course code');
+  assert.equal(customOut.mergedData[1].B_Marks, 44, 'Falls back to A_Student Name + trailing-dot course code');
+  assert.equal(customOut.mergedData[2].B_Marks, undefined, 'Excludes Partial Match rows cleanly');
+
+  // 5. ADES Report enrichment in Even Semester Camp Valuation:
+  //    Extracts Seat Number against PRN from ADES Report, injects "Register number" column immediately after PRN Number,
+  //    and matches Camp Report via the extracted Register number + Course Code!
+  const prnOnlyApps = [
+    { 'Application No': 'APP-101', 'PRN number': '2024100101', 'course code': 'KU3DSCCOM203', TransactionStatus: 'Paid' },
+    { 'Application No': 'APP-102', 'PRN number': '2024100999', 'course code': 'KU3DSCCOM203', TransactionStatus: 'Paid' }
+  ];
+  const adesRows = [
+    { PRN: '2024100101', 'Seat Number': 'PP24BBA030', 'Student Name': 'ABHINAV T', CourseCode: 'KU3DSCCOM203' },
+    { PRN: '2024100102', 'Seat Number': 'PP24BBA031', 'Student Name': 'OTHER', CourseCode: 'KU3DSCCOM203' }
+  ];
+  const adesOut = mergeRevaluationDatasets({
+    valuationType: 'even',
+    appRows: prnOnlyApps,
+    targetRows: customCampRows,
+    adesRows
+  });
+  const prnColIdx = adesOut.mergedCols.indexOf('PRN number');
+  assert.equal(adesOut.mergedCols[prnColIdx + 1], 'Register number', 'Register number placed immediately next to PRN number');
+  assert.equal(adesOut.mergedData[0]['Register number'], 'PP24BBA030');
+  assert.equal(adesOut.mergedData[1]['Register number'], '');
+  assert.equal(adesOut.stats.hasAdesReport, true);
+  assert.equal(adesOut.stats.adesMappedCount, 1);
+  assert.equal(adesOut.stats.matchedCount, 1);
+  assert.equal(adesOut.mergedData[0].B_Marks, 51, 'Matches Camp Report using ADES extracted Seat Number');
+
+  // 6. Stress test extractPrnSeatRowsFromAoa with 150,000 rows (must NOT hit Maximum call stack size exceeded)
+  const hugeAoa = [
+    ['University ADES Result Sheet'],
+    ['PRN', 'Seat Number', 'Course Code', 'Marks']
+  ];
+  for (let i = 0; i < 150000; i++) {
+    hugeAoa.push([`2400${String(i).padStart(6, '0')}`, `SEAT${i}`, 'KU3DSCCOM203', 40]);
+  }
+  const pairs = extractPrnSeatRowsFromAoa(hugeAoa);
+  assert.equal(pairs.length, 150000, 'Extracts all 150k PRN-Seat pairs iteratively without stack overflow');
+
+  // 7. B_Faculty User Details enrichment in Even Semester Camp Valuation (e.g. 22COM0153)
+  const facApps = [
+    { 'PRN number': '2024100101', 'course code': 'KU3DSCCOM203', TransactionStatus: 'Paid' },
+    { 'PRN number': '2024100999', 'course code': 'KU3DSCCOM203', TransactionStatus: 'Paid' }
+  ];
+  const facCamp = [
+    {
+      Match_Status: 'Exact Match',
+      'A_Course Code': 'KU3DSCCOM203.',
+      'A_Seat Number': 'PP24BBA030',
+      B_Faculty: '22COM0153',
+      B_Marks: 47
+    }
+  ];
+  const facOut = mergeRevaluationDatasets({
+    valuationType: 'even',
+    appRows: facApps,
+    targetRows: facCamp,
+    adesRows
+  });
+  assert.equal(facOut.stats.hasCampFacultyCol, true);
+  assert.equal(facOut.stats.facultyMatchedCount, 1);
+  assert.equal(facOut.mergedData[0]['College Code'], 'AC');
+  assert.equal(facOut.mergedData[0]['College Name'], 'College of Applied Science, Cheemeni');
+  assert.equal(facOut.mergedData[0]['College District'], 'Kasaragod');
+  assert.equal(facOut.mergedData[0]['Name'], 'Treesamol Augustine');
+  assert.equal(facOut.mergedData[0]['Mobile'], '9961297221');
+  assert.equal(facOut.mergedData[0]['Email'], 'treesa7585@gmail.com');
+  assert.equal(facOut.mergedData[0]['Faculty Index'], '22COM0153');
+  // Unmatched row still carries all 7 columns empty cleanly
+  assert.equal(facOut.mergedData[1]['College Code'], '');
+  assert.equal(facOut.mergedData[1]['Faculty Index'], '');
 });
 
 // -------------------------------------------------------------
@@ -3272,6 +3584,44 @@ test('Master Lookup Definition Tool - includes official Kannur programmes, colle
   assert.ok(DEFAULT_COLLEGE_EMAILS.some(c => c.code === 'GB' && c.email === 'principal_gbc@kannuruniv.ac.in'));
   assert.ok(DEFAULT_COLLEGE_EMAILS.some(c => c.code === 'GK' && c.email === 'principal_gck@kannuruniv.ac.in'));
   assert.equal(resolveCollegeEmail('GB', 'Government Brennen College'), 'principal_gbc@kannuruniv.ac.in');
+
+  // Verify User Details Directory records & headers
+  assert.deepEqual(USER_DETAILS_HEADERS, [
+    'College Code',
+    'College Name',
+    'College District',
+    'Name',
+    'Mobile',
+    'Email',
+    'Faculty Index'
+  ]);
+  assert.equal(DEFAULT_USER_DETAILS.length, 6531, 'All 6531 non-empty user detail records loaded');
+  const firstUser = DEFAULT_USER_DETAILS[0];
+  assert.equal(firstUser.collegeCode, 'AW');
+  assert.equal(firstUser.name, 'Shakeer ET');
+  assert.equal(firstUser.mobile, '9400991766');
+
+  const indexedUser = DEFAULT_USER_DETAILS.find(u => u.facultyIndex === '22ara0038');
+  assert.ok(indexedUser, 'Faculty Index 22ara0038 record present');
+  assert.equal(indexedUser.name, 'Mahamood VN');
+
+  // Verify AoA parser extracts strictly the 7 user fields and skips blank placeholder rows
+  const aoaSample = [
+    ['Sr. No', 'College Code', 'College Name', 'College District', 'Name', 'Mobile', 'Email', 'Faculty Index', 'Username'],
+    ['1', '', '', 'Kannur', '', '', '', '', 'uuuuu..'],
+    ['2', 'AW', 'A.W.H. Al-Badar Special College', 'Kannur', 'Shakeer ET', '9400991766', 'awhcollege@gmail.com', '22abc001', 'CAW']
+  ];
+  const parsedUsers = parseUserDetailsFromAoA(aoaSample);
+  assert.equal(parsedUsers.length, 1);
+  assert.deepEqual(parsedUsers[0], {
+    collegeCode: 'AW',
+    collegeName: 'A.W.H. Al-Badar Special College',
+    collegeDistrict: 'Kannur',
+    name: 'Shakeer ET',
+    mobile: '9400991766',
+    email: 'awhcollege@gmail.com',
+    facultyIndex: '22abc001'
+  });
 });
 
 console.log('\n[Test Suite 26: Confisection Exam Report Engine]');
