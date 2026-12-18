@@ -177,9 +177,7 @@ const AuthPage = () => {
   }, [user, navigate, redirectPath]);
 
   useEffect(() => {
-    const loginEmail = email.trim().toLowerCase() === 'admin'
-      ? 'admin@reportstudio.com'
-      : email.trim();
+    const loginEmail = email.trim().toLowerCase();
     const state = checkLoginThrottle(loginEmail);
     setLockoutSeconds(state.allowed ? 0 : state.remainingSeconds);
   }, [email]);
@@ -200,9 +198,7 @@ const AuthPage = () => {
     setLoading(true);
 
     try {
-      const loginEmail = email.trim().toLowerCase() === 'admin'
-        ? 'admin@reportstudio.com'
-        : email.trim();
+      const loginEmail = email.trim().toLowerCase();
 
       const res = await signIn(loginEmail, password);
       if (res.lockoutSeconds > 0) {
@@ -256,12 +252,12 @@ const AuthPage = () => {
         )}
 
         <form onSubmit={handleSubmit}>
-          <label htmlFor="auth-email" style={styles.fieldLabel}>Email or Username</label>
+          <label htmlFor="auth-email" style={styles.fieldLabel}>Authorized Email</label>
           <input
             id="auth-email"
-            type="text"
-            autoComplete="username"
-            placeholder="admin or user@domain.com"
+            type="email"
+            autoComplete="email"
+            placeholder="name@gmail.com"
             style={styles.input}
             value={email}
             onChange={(e) => setEmail(e.target.value)}
