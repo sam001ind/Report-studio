@@ -19,21 +19,21 @@ export const TOOL_GUIDES = {
     ]
   },
   'revaluation': {
-    title: 'Revaluation - Extraction Logic & Guide',
+    title: 'Revaluation Process - Odd & Even Semester Guide',
     icon: 'TableProperties',
-    description: 'Merge multiple application reports with result sheets to generate combined datasets and final PDFs.',
+    description: 'Merge multiple Revaluation Application reports with the Result Excel Sheet (Odd Semesters 1, 3, 5) or Centralized Camp Report (Even Semesters 2, 4, 6).',
     sections: [
       {
-        heading: '1. Input Sheets',
-        content: 'Upload the Revaluation Application Excel and the Original Results Master Sheet.'
+        heading: '1. Odd Semester Valuation (Sem 1, 3, 5)',
+        content: 'Stack multiple Revaluation Application Reports and compare directly against the single Result Excel Sheet (filtered for TH + ESE assessment entries) on PRN + Course Code.'
       },
       {
-        heading: '2. Matching & Difference Calculations',
-        content: 'Matches records using Register No / Student ID and Subject/Course Code. Calculates (Updated Marks - Original Marks) and detects status changes (Pass/Fail).'
+        heading: '2. Even Semester Camp Valuation (Sem 2, 4, 6)',
+        content: 'Drag & drop or upload Camp Report(s) (strictly filtered to Exact Match rows when Match_Status is present) and optionally upload ADES Report(s) to extract Seat Numbers against PRN into a "Register number" column right after PRN Number.'
       },
       {
-        heading: '3. Output Master & PDFs',
-        content: 'Produces combined audit spreadsheets and formatted university notification notification PDFs.'
+        heading: '3. Paid Filter, Exports & Template Studio',
+        content: 'Automatically filters for Paid applications, summarizes matched vs unmatched entries, exports clean CSV/Excel sheets preserving 16-digit PRNs, and sends merged tables directly to Template Creator.'
       }
     ]
   },

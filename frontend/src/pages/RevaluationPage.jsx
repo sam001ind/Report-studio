@@ -1,16 +1,27 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
+import * as XLSX from 'xlsx';
 import { supabase } from '../supabaseClient';
 import { useAuth } from '../context/AuthContext';
 import { readSpreadsheetFile } from '../utils/excelParser';
+import { extractPrnSeatRowsFromAoa, mergeRevaluationDatasets } from '../utils/revaluationHelpers';
+import { forceTextColumns } from '../utils/paymentReconciliationHelpers';
+import { loadSavedUserDetails } from '../data/userDetailsData';
 
 const RevaluationPage = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
+  const [valuationType, setValuationType] = useState('odd'); // 'odd' (Sem 1,3,5 Result Sheet) | 'even' (Sem 2,4,6 Camp Report)
   const [appFiles, setAppFiles] = useState([]);
   const [resultFile, setResultFile] = useState(null);
+  const [campFiles, setCampFiles] = useState([]);
+  const [adesFiles, setAdesFiles] = useState([]);
   const [mergedData, setMergedData] = useState([]);
   const [mergedCols, setMergedCols] = useState([]);
+  const [matchedFlags, setMatchedFlags] = useState([]);
+  const [matchStats, setMatchStats] = useState(null);
+  const [matchFilter, setMatchFilter] = useState('all'); // 'all' | 'matched' | 'unmatched'
+  const [dragTarget, setDragTarget] = useState(null); // 'apps' | 'result' | 'camp' | 'ades' | null
   const [isProcessing, setIsProcessing] = useState(false);
   
   // Database Saved Datasets States
@@ -54,177 +65,208 @@ const RevaluationPage = () => {
     }
   };
 
+  // ADES reports can contain 100k+ rows and banner headers; scan AoA directly without stack-unsafe array spreads
+  const parseAdesFile = async (file) => {
+    try {
+      const buf = await file.arrayBuffer();
+      const wb = XLSX.read(buf, { type: 'array' });
+      const collected = [];
+      for (const sheetName of wb.SheetNames || []) {
+        const ws = wb.Sheets[sheetName];
+        if (!ws) continue;
+        const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true });
+        const pairs = extractPrnSeatRowsFromAoa(aoa);
+        for (let i = 0; i < pairs.length; i++) {
+          collected.push(pairs[i]);
+        }
+      }
+      if (collected.length > 0) return collected;
+      return await parseFile(file);
+    } catch (err) {
+      throw new Error(`Failed to read ADES report ${file.name}: ${err.message}`, { cause: err });
+    }
+  };
+
+  const filterValidSpreadsheets = (fileList) => {
+    const files = Array.from(fileList || []);
+    const valid = files.filter((f) => /\.(csv|xlsx|xls)$/i.test(f.name));
+    if (files.length > 0 && valid.length === 0) {
+      alert('Please drop valid spreadsheet files (.csv, .xlsx, .xls).');
+    }
+    return valid;
+  };
+
   const handleAppFilesChange = (e) => {
-    const selected = Array.from(e.target.files);
-    setAppFiles((prev) => [...prev, ...selected]);
+    const selected = filterValidSpreadsheets(e.target.files);
+    if (selected.length > 0) setAppFiles((prev) => [...prev, ...selected]);
+    e.target.value = '';
   };
 
   const removeAppFile = (index) => {
     setAppFiles((prev) => prev.filter((_, i) => i !== index));
   };
 
-  const findRowKey = (row, possibleNames) => {
-    if (!row) return null;
-    const keys = Object.keys(row);
-    for (const name of possibleNames) {
-      const found = keys.find(k => k.toLowerCase().replace(/[\s_-]/g, '') === name.toLowerCase().replace(/[\s_-]/g, ''));
-      if (found) return found;
-    }
-    for (const name of possibleNames) {
-      const found = keys.find(k => k.toLowerCase().includes(name.toLowerCase()));
-      if (found) return found;
-    }
-    return null;
+  const handleCampFilesChange = (e) => {
+    const selected = filterValidSpreadsheets(e.target.files);
+    if (selected.length > 0) setCampFiles((prev) => [...prev, ...selected]);
+    e.target.value = '';
   };
 
-  const matchesCondition = (row) => {
-    const keys = Object.keys(row);
-    const assessmentKeys = keys.filter(k => k.toLowerCase().includes('assessment'));
-    
-    let hasTH = false;
-    let hasESE = false;
-    
-    for (const k of assessmentKeys) {
-      const val = String(row[k]).trim().toUpperCase();
-      if (k.toLowerCase().includes('type')) {
-        if (val === 'TH') hasTH = true;
-      } else if (k.toLowerCase().includes('method')) {
-        if (val === 'ESE') hasESE = true;
-      } else {
-        if (val === 'TH') hasTH = true;
-        if (val === 'ESE') hasESE = true;
+  const removeCampFile = (index) => {
+    setCampFiles((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const handleAdesFilesChange = (e) => {
+    const selected = filterValidSpreadsheets(e.target.files);
+    if (selected.length > 0) setAdesFiles((prev) => [...prev, ...selected]);
+    e.target.value = '';
+  };
+
+  const removeAdesFile = (index) => {
+    setAdesFiles((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const getDropZoneProps = (targetId, onValidFiles, { multiple = true } = {}) => ({
+    onDragEnter: (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setDragTarget(targetId);
+    },
+    onDragOver: (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (dragTarget !== targetId) setDragTarget(targetId);
+    },
+    onDragLeave: (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.currentTarget.contains(e.relatedTarget)) {
+        setDragTarget((prev) => (prev === targetId ? null : prev));
+      }
+    },
+    onDrop: (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setDragTarget(null);
+      const valid = filterValidSpreadsheets(e.dataTransfer?.files);
+      if (valid.length > 0) {
+        onValidFiles(multiple ? valid : [valid[0]]);
       }
     }
-    
-    if (!hasTH || !hasESE) {
-      for (const k of keys) {
-        const val = String(row[k]).trim().toUpperCase();
-        if (val === 'TH') hasTH = true;
-        if (val === 'ESE') hasESE = true;
-      }
-    }
-    
-    return hasTH && hasESE;
+  });
+
+  const handleValuationTypeChange = (mode) => {
+    if (mode === valuationType) return;
+    setValuationType(mode);
+    setMergedData([]);
+    setMergedCols([]);
+    setMatchedFlags([]);
+    setMatchStats(null);
+    setMatchFilter('all');
   };
 
   const handleMerge = async () => {
-    if (appFiles.length === 0) return alert("Upload at least one Application Report.");
-    if (!resultFile) return alert("Upload the Result sheet.");
-    
+    if (appFiles.length === 0) return alert('Upload at least one Application Report.');
+    if (valuationType === 'odd' && !resultFile) {
+      return alert('Upload the Result Excel Sheet for Odd Semester Valuation.');
+    }
+    if (valuationType === 'even' && campFiles.length === 0) {
+      return alert('Upload at least one Camp Report for Even Semester Camp Valuation.');
+    }
+
     setIsProcessing(true);
     try {
       let stackedApps = [];
-      
-      // Parse all Application Reports and stack them
       for (const file of appFiles) {
         const parsed = await parseFile(file);
         stackedApps = stackedApps.concat(parsed);
       }
-      
-      // Clean Keys (in case of whitespace)
-      stackedApps = stackedApps.map(row => {
-        const newRow = {};
-        for(let key in row) newRow[key.trim()] = row[key];
-        return newRow;
-      });
 
-      // Parse Result
-      let resultData = await parseFile(resultFile);
-      resultData = resultData.map(row => {
-        const newRow = {};
-        for(let key in row) newRow[key.trim()] = row[key];
-        return newRow;
-      });
-
-      // Locate column keys dynamically
-      const appPrnKey = findRowKey(stackedApps[0], ['PRN number', 'PRN', 'PRNNo', 'PRN No']);
-      const appCourseCodeKey = findRowKey(stackedApps[0], ['course code', 'course_code', 'Course Code', 'Course Cod']);
-      const resPrnKey = findRowKey(resultData[0], ['PRN', 'PRN number', 'PRNNo', 'PRN No']);
-      const resCourseCodeKey = findRowKey(resultData[0], ['Course Cod', 'Course Code', 'CourseCode', 'course_code']);
-
-      if (!appPrnKey || !appCourseCodeKey) {
-        setIsProcessing(false);
-        return alert(`Error: Could not locate 'PRN number' or 'course code' columns in Application Reports.`);
-      }
-      if (!resPrnKey || !resCourseCodeKey) {
-        setIsProcessing(false);
-        return alert(`Error: Could not locate 'PRN' or 'Course Code' columns in Result Sheet.`);
-      }
-
-      // Create a dictionary for fast Result lookup (only including matched Assessment conditions)
-      const resultLookup = {};
-      resultData.forEach(row => {
-        if (!matchesCondition(row)) return;
-        
-        const prnVal = String(row[resPrnKey] || '').trim().toLowerCase();
-        const courseCodeVal = String(row[resCourseCodeKey] || '').trim().toLowerCase();
-        
-        if (prnVal && courseCodeVal) {
-          const matchKey = prnVal + "_" + courseCodeVal;
-          resultLookup[matchKey] = row;
-        }
-      });
-
-      // Left Join Application data with Result data on matchKey (PRN + Course Code)
-      const merged = stackedApps.map(appRow => {
-        const prnVal = String(appRow[appPrnKey] || '').trim().toLowerCase();
-        const courseCodeVal = String(appRow[appCourseCodeKey] || '').trim().toLowerCase();
-        const matchKey = prnVal + "_" + courseCodeVal;
-        
-        const resRow = resultLookup[matchKey] || {};
-        
-        // Merge - result fields override/supplement application fields
-        return { ...appRow, ...resRow };
-      });
-
-      // Filter by TransactionStatus === 'Paid'
-      const statusKey = findRowKey(merged[0] || {}, ['TransactionStatus', 'Transaction Status', 'PaymentStatus', 'Payment Status']);
-      let filteredMerged = merged;
-      if (statusKey) {
-        filteredMerged = merged.filter(row => String(row[statusKey] || '').trim().toLowerCase() === 'paid');
+      let targetRows = [];
+      let adesRows = [];
+      if (valuationType === 'odd') {
+        targetRows = await parseFile(resultFile);
       } else {
-        // Fallback: Filter rows containing the value 'paid' in any column if exact header isn't found
-        filteredMerged = merged.filter(row => 
-          Object.values(row).some(val => String(val).trim().toLowerCase() === 'paid')
-        );
+        for (const file of campFiles) {
+          const parsed = await parseFile(file);
+          for (let i = 0; i < parsed.length; i++) targetRows.push(parsed[i]);
+        }
+        for (const file of adesFiles) {
+          const parsed = await parseAdesFile(file);
+          for (let i = 0; i < parsed.length; i++) adesRows.push(parsed[i]);
+        }
       }
 
-      if (filteredMerged.length === 0) {
-        setIsProcessing(false);
-        return alert("Merged dataset is empty after filtering for Paid transaction status.");
-      }
-      
-      const columns = Array.from(new Set(filteredMerged.flatMap(Object.keys)));
-      setMergedData(filteredMerged);
-      setMergedCols(columns);
+      const savedUserDetails = valuationType === 'even' ? loadSavedUserDetails() : [];
+
+      const { mergedData: merged, mergedCols: cols, matchedFlags: flags, stats } = mergeRevaluationDatasets({
+        valuationType,
+        appRows: stackedApps,
+        targetRows,
+        adesRows,
+        userDetails: savedUserDetails
+      });
+
+      setMergedData(merged);
+      setMergedCols(cols);
+      setMatchedFlags(flags);
+      setMatchStats(stats);
+      setMatchFilter('all');
     } catch (err) {
-      alert("Error processing files: " + err.message);
+      alert('Error processing files: ' + err.message);
     }
     setIsProcessing(false);
   };
 
+  const filteredRows = useMemo(() => {
+    if (matchFilter === 'all' || matchedFlags.length !== mergedData.length) return mergedData;
+    return mergedData.filter((_, idx) => (matchFilter === 'matched' ? matchedFlags[idx] : !matchedFlags[idx]));
+  }, [mergedData, matchedFlags, matchFilter]);
+
   const handleExportCsv = () => {
-    if (mergedData.length === 0) return;
-    const header = mergedCols.join(",");
-    const csvContent = mergedData.map(row => 
-      mergedCols.map(col => `"${String(row[col] || '').replace(/"/g, '""')}"`).join(",")
-    ).join("\n");
-    
-    const dataStr = "data:text/csv;charset=utf-8," + encodeURIComponent(header + "\n" + csvContent);
+    if (filteredRows.length === 0) return;
+    const header = mergedCols.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',');
+    const csvRows = filteredRows.map((row) =>
+      mergedCols.map((col) => `"${String(row[col] ?? '').replace(/"/g, '""')}"`).join(',')
+    );
+    const blob = new Blob(['\uFEFF' + header + '\n' + csvRows.join('\n')], {
+      type: 'text/csv;charset=utf-8;'
+    });
+    const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = dataStr;
-    a.download = "Revaluation_Summary.csv";
+    a.href = url;
+    a.download =
+      valuationType === 'even' ? 'Revaluation_Even_Sem_Camp_Summary.csv' : 'Revaluation_Odd_Sem_Summary.csv';
     a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportExcel = () => {
+    if (filteredRows.length === 0) return;
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.json_to_sheet(filteredRows, { header: mergedCols });
+    ws['!cols'] = mergedCols.map((c) => ({ wch: Math.max(String(c).length + 3, 14) }));
+    forceTextColumns(ws, ['PRN number', 'PRN', 'PRNNo', 'PRN No', 'Register number', 'Register No', 'Register Number', 'Mobile', 'Faculty Index', 'College Code', 'TransactionID', 'Transaction ID']);
+    XLSX.utils.book_append_sheet(
+      wb,
+      ws,
+      valuationType === 'even' ? 'Even_Sem_Camp_Reval' : 'Odd_Sem_Result_Reval'
+    );
+    const filename =
+      valuationType === 'even'
+        ? `Revaluation_Even_Sem_Camp_Summary_${new Date().toISOString().slice(0, 10)}.xlsx`
+        : `Revaluation_Odd_Sem_Summary_${new Date().toISOString().slice(0, 10)}.xlsx`;
+    XLSX.writeFile(wb, filename);
   };
 
   const handleSendToStudio = () => {
-    if (mergedData.length === 0) return;
-    navigate('/studio', { 
-      state: { 
-        activePage: 'template', 
-        dataset: { columns: mergedCols, rows: mergedData },
-        stats: { rows: mergedData.length, cols: mergedCols.length } 
-      } 
+    if (filteredRows.length === 0) return;
+    navigate('/studio', {
+      state: {
+        activePage: 'template',
+        dataset: { columns: mergedCols, rows: filteredRows },
+        stats: { rows: filteredRows.length, cols: mergedCols.length }
+      }
     });
   };
 
@@ -314,12 +356,99 @@ const RevaluationPage = () => {
       </div>
 
       <h2>Revaluation Process</h2>
-      <p className="subtitle">Upload multiple Application Reports and a single Result Sheet. They will be stacked and merged automatically using the <strong>PRN number</strong>.</p>
-      
+      <p className="subtitle">
+        {valuationType === 'odd'
+          ? 'Odd Semester Valuation (Sem 1, 3, 5): Upload multiple Application Reports and match directly against the single Result Excel Sheet using PRN & Course Code.'
+          : 'Even Semester Camp Valuation (Sem 2, 4, 6): Upload multiple Application Reports and match against the Centralized Valuation Camp Report(s).'}
+      </p>
+
+      {/* Valuation Type Selector */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+          gap: '14px',
+          marginBottom: '24px'
+        }}
+      >
+        <button
+          type="button"
+          onClick={() => handleValuationTypeChange('odd')}
+          style={{
+            textAlign: 'left',
+            padding: '16px 20px',
+            borderRadius: '10px',
+            cursor: 'pointer',
+            border: valuationType === 'odd' ? '2px solid var(--accent)' : '1px solid var(--line)',
+            background: valuationType === 'odd' ? 'var(--accent-soft)' : 'var(--panel)',
+            color: 'var(--ink)',
+            transition: 'all 0.15s ease'
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+            <strong style={{ fontSize: '14.5px', color: valuationType === 'odd' ? 'var(--accent)' : 'var(--ink)' }}>
+              1. Odd Semester Valuation (Sem 1, 3, 5)
+            </strong>
+            {valuationType === 'odd' && (
+              <span style={{ fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '999px', background: 'var(--accent)', color: '#fff' }}>
+                ACTIVE
+              </span>
+            )}
+          </div>
+          <div style={{ fontSize: '12px', color: 'var(--muted)' }}>
+            Compare multiple Application Reports directly with a single Result Excel Sheet (TH &amp; ESE).
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleValuationTypeChange('even')}
+          style={{
+            textAlign: 'left',
+            padding: '16px 20px',
+            borderRadius: '10px',
+            cursor: 'pointer',
+            border: valuationType === 'even' ? '2px solid var(--accent)' : '1px solid var(--line)',
+            background: valuationType === 'even' ? 'var(--accent-soft)' : 'var(--panel)',
+            color: 'var(--ink)',
+            transition: 'all 0.15s ease'
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+            <strong style={{ fontSize: '14.5px', color: valuationType === 'even' ? 'var(--accent)' : 'var(--ink)' }}>
+              2. Even Semester Camp Valuation (Sem 2, 4, 6)
+            </strong>
+            {valuationType === 'even' && (
+              <span style={{ fontSize: '11px', fontWeight: 700, padding: '2px 8px', borderRadius: '999px', background: 'var(--accent)', color: '#fff' }}>
+                ACTIVE
+              </span>
+            )}
+          </div>
+          <div style={{ fontSize: '12px', color: 'var(--muted)' }}>
+            Match multiple Application Reports against uploaded Camp Report(s) for Even Semester camp valuation.
+          </div>
+        </button>
+      </div>
+
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(350px, 1fr))', gap: '24px', marginBottom: '32px' }}>
-        {/* Application Reports Box (Multi-upload) */}
-        <div style={{ border: '1px dashed var(--line)', padding: '24px', borderRadius: '8px', background: 'var(--panel)', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+        {/* Application Reports Box (Multi-upload + Drag & Drop) */}
+        <div
+          {...getDropZoneProps('apps', (files) => setAppFiles((prev) => [...prev, ...files]), { multiple: true })}
+          style={{
+            border: dragTarget === 'apps' ? '2px dashed var(--accent)' : '1px dashed var(--line)',
+            padding: '24px',
+            borderRadius: '8px',
+            background: dragTarget === 'apps' ? 'var(--accent-soft)' : 'var(--panel)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '12px',
+            transition: 'all 0.15s ease'
+          }}
+        >
           <strong style={{ display: 'block' }}>Application Reports (Upload multiple)</strong>
+          <span style={{ fontSize: '12px', color: 'var(--muted)' }}>
+            {dragTarget === 'apps' ? 'Drop Application Report file(s) here...' : 'Drag & drop .xlsx, .xls, or .csv files here, or click to select'}
+          </span>
           <input 
             type="file" 
             multiple 
@@ -342,7 +471,7 @@ const RevaluationPage = () => {
               border: '1px solid var(--accent)'
             }}
           >
-            Select Files
+            Select or Drop Files
           </label>
           {appFiles.length > 0 && (
             <div style={{ marginTop: '12px', display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '180px', overflowY: 'auto' }}>
@@ -361,47 +490,194 @@ const RevaluationPage = () => {
           )}
         </div>
 
-        {/* Result Sheet Box (Single-upload) */}
-        <div style={{ border: '1px dashed var(--line)', padding: '24px', borderRadius: '8px', background: 'var(--panel)', display: 'flex', flexDirection: 'column', gap: '12px', justifyContent: 'center' }}>
-          <strong style={{ display: 'block' }}>Result Excel Sheet (Single file)</strong>
-          {resultFile ? (
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'var(--bg)', padding: '12px', borderRadius: '4px', border: '1px solid var(--line)' }}>
-              <span style={{ fontWeight: 600, color: 'var(--accent)' }}>✅ {resultFile.name}</span>
-              <button 
-                onClick={() => setResultFile(null)} 
-                style={{ background: 'transparent', color: 'var(--danger)', border: 'none', padding: '0 4px', fontSize: '16px', cursor: 'pointer' }}
-              >
-                ×
-              </button>
-            </div>
-          ) : (
-            <>
-              <input 
-                type="file" 
-                accept=".csv, .xlsx, .xls" 
-                onChange={e => setResultFile(e.target.files[0])}
-                id="result-upload"
-                style={{ display: 'none' }}
-              />
-              <label 
-                htmlFor="result-upload" 
-                style={{ 
-                  display: 'inline-block', 
-                  padding: '12px 20px', 
-                  background: 'var(--accent-soft)', 
-                  color: 'var(--accent)', 
-                  borderRadius: '6px', 
-                  cursor: 'pointer', 
-                  textAlign: 'center', 
-                  fontWeight: '600',
-                  border: '1px solid var(--accent)'
-                }}
-              >
-                Select Result Sheet
-              </label>
-            </>
-          )}
-        </div>
+        {/* Target Sheet Box: Result Sheet (Odd Sem) OR Camp Report(s) (Even Sem) */}
+        {valuationType === 'odd' ? (
+          <div
+            {...getDropZoneProps('result', ([file]) => setResultFile(file), { multiple: false })}
+            style={{
+              border: dragTarget === 'result' ? '2px dashed var(--accent)' : '1px dashed var(--line)',
+              padding: '24px',
+              borderRadius: '8px',
+              background: dragTarget === 'result' ? 'var(--accent-soft)' : 'var(--panel)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '12px',
+              justifyContent: 'center',
+              transition: 'all 0.15s ease'
+            }}
+          >
+            <strong style={{ display: 'block' }}>Result Excel Sheet (Single file)</strong>
+            <span style={{ fontSize: '12px', color: 'var(--muted)' }}>
+              {dragTarget === 'result'
+                ? 'Drop Result Sheet file here...'
+                : 'Odd Semester (1, 3, 5) — Drag & drop or select file for PRN + Course Code (TH & ESE)'}
+            </span>
+            {resultFile ? (
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'var(--bg)', padding: '12px', borderRadius: '4px', border: '1px solid var(--line)' }}>
+                <span style={{ fontWeight: 600, color: 'var(--accent)' }}>✅ {resultFile.name}</span>
+                <button
+                  onClick={() => setResultFile(null)}
+                  style={{ background: 'transparent', color: 'var(--danger)', border: 'none', padding: '0 4px', fontSize: '16px', cursor: 'pointer' }}
+                >
+                  ×
+                </button>
+              </div>
+            ) : (
+              <>
+                <input
+                  type="file"
+                  accept=".csv, .xlsx, .xls"
+                  onChange={(e) => {
+                    const valid = filterValidSpreadsheets(e.target.files);
+                    if (valid[0]) setResultFile(valid[0]);
+                    e.target.value = '';
+                  }}
+                  id="result-upload"
+                  style={{ display: 'none' }}
+                />
+                <label
+                  htmlFor="result-upload"
+                  style={{
+                    display: 'inline-block',
+                    padding: '12px 20px',
+                    background: 'var(--accent-soft)',
+                    color: 'var(--accent)',
+                    borderRadius: '6px',
+                    cursor: 'pointer',
+                    textAlign: 'center',
+                    fontWeight: '600',
+                    border: '1px solid var(--accent)'
+                  }}
+                >
+                  Select or Drop Result Sheet
+                </label>
+              </>
+            )}
+          </div>
+        ) : (
+          <div
+            {...getDropZoneProps('camp', (files) => setCampFiles((prev) => [...prev, ...files]), { multiple: true })}
+            style={{
+              border: dragTarget === 'camp' ? '2px dashed var(--accent)' : '1px dashed var(--accent)',
+              padding: '24px',
+              borderRadius: '8px',
+              background: dragTarget === 'camp' ? 'var(--accent-soft)' : 'var(--panel)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '12px',
+              transition: 'all 0.15s ease'
+            }}
+          >
+            <strong style={{ display: 'block' }}>Camp Report (Even Sem 2, 4, 6 Valuation)</strong>
+            <span style={{ fontSize: '12px', color: 'var(--muted)' }}>
+              {dragTarget === 'camp'
+                ? 'Drop Camp Report file(s) here...'
+                : <>Drag &amp; drop or select Camp Report file(s) (.xlsx, .xls, .csv). When a Match_Status column is present, strictly uses <strong>Exact Match</strong> rows.</>}
+            </span>
+            <input
+              type="file"
+              multiple
+              accept=".csv, .xlsx, .xls"
+              onChange={handleCampFilesChange}
+              id="camp-upload"
+              style={{ display: 'none' }}
+            />
+            <label
+              htmlFor="camp-upload"
+              style={{
+                display: 'inline-block',
+                padding: '12px 20px',
+                background: 'var(--accent-soft)',
+                color: 'var(--accent)',
+                borderRadius: '6px',
+                cursor: 'pointer',
+                textAlign: 'center',
+                fontWeight: '600',
+                border: '1px solid var(--accent)'
+              }}
+            >
+              Select or Drop Camp Report(s)
+            </label>
+            {campFiles.length > 0 && (
+              <div style={{ marginTop: '12px', display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '180px', overflowY: 'auto' }}>
+                {campFiles.map((file, idx) => (
+                  <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'var(--bg)', padding: '6px 12px', borderRadius: '4px', border: '1px solid var(--line)', fontSize: '13px' }}>
+                    <span style={{ textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap', maxWidth: '80%' }}>🏕️ {file.name}</span>
+                    <button
+                      onClick={() => removeCampFile(idx)}
+                      style={{ background: 'transparent', color: 'var(--danger)', border: 'none', padding: '0 4px', fontSize: '16px', cursor: 'pointer' }}
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Optional ADES Report Box for Even Semester (extracts Seat Number -> Register number next to PRN) */}
+        {valuationType === 'even' && (
+          <div
+            {...getDropZoneProps('ades', (files) => setAdesFiles((prev) => [...prev, ...files]), { multiple: true })}
+            style={{
+              border: dragTarget === 'ades' ? '2px dashed var(--accent)' : '1px dashed var(--line)',
+              padding: '24px',
+              borderRadius: '8px',
+              background: dragTarget === 'ades' ? 'var(--accent-soft)' : 'var(--panel)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '12px',
+              transition: 'all 0.15s ease'
+            }}
+          >
+            <strong style={{ display: 'block' }}>ADES Report (Optional — Extract Register Number)</strong>
+            <span style={{ fontSize: '12px', color: 'var(--muted)' }}>
+              {dragTarget === 'ades'
+                ? 'Drop ADES Report file(s) here...'
+                : <>Drag &amp; drop or select ADES report(s) (.xlsx, .xls, .csv) to look up Seat Number against PRN and add a <strong>Register number</strong> column next to PRN Number.</>}
+            </span>
+            <input
+              type="file"
+              multiple
+              accept=".csv, .xlsx, .xls"
+              onChange={handleAdesFilesChange}
+              id="ades-upload"
+              style={{ display: 'none' }}
+            />
+            <label
+              htmlFor="ades-upload"
+              style={{
+                display: 'inline-block',
+                padding: '12px 20px',
+                background: 'var(--accent-soft)',
+                color: 'var(--accent)',
+                borderRadius: '6px',
+                cursor: 'pointer',
+                textAlign: 'center',
+                fontWeight: '600',
+                border: '1px solid var(--accent)'
+              }}
+            >
+              Select or Drop ADES Report(s)
+            </label>
+            {adesFiles.length > 0 && (
+              <div style={{ marginTop: '12px', display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '180px', overflowY: 'auto' }}>
+                {adesFiles.map((file, idx) => (
+                  <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'var(--bg)', padding: '6px 12px', borderRadius: '4px', border: '1px solid var(--line)', fontSize: '13px' }}>
+                    <span style={{ textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap', maxWidth: '80%' }}>🎓 {file.name}</span>
+                    <button
+                      onClick={() => removeAdesFile(idx)}
+                      style={{ background: 'transparent', color: 'var(--danger)', border: 'none', padding: '0 4px', fontSize: '16px', cursor: 'pointer' }}
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Database Saved Datasets */}
         <div style={{ border: '1px solid var(--line)', padding: '24px', borderRadius: '8px', background: 'var(--panel)', display: 'flex', flexDirection: 'column', gap: '12px' }}>
@@ -433,31 +709,105 @@ const RevaluationPage = () => {
       </div>
 
       <button onClick={handleMerge} disabled={isProcessing} style={{ width: '100%', marginBottom: '32px', padding: '16px', fontSize: '16px' }}>
-        {isProcessing ? "Merging Data..." : "Combine and Process"}
+        {isProcessing
+          ? 'Merging Data...'
+          : valuationType === 'even'
+          ? 'Combine Application & Camp Reports'
+          : 'Combine Application & Result Sheet'}
       </button>
 
       {mergedData.length > 0 && (
         <div className="card">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-            <h3 style={{ margin: 0 }}>Merged Result - {mergedData.length} Rows</h3>
-            <div style={{ display: 'flex', gap: '12px' }}>
+          {matchStats && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center', marginBottom: '14px', padding: '10px 14px', borderRadius: '8px', background: 'var(--bg)', border: '1px solid var(--line)', fontSize: '12.5px' }}>
+              <span style={{ fontWeight: 700, color: 'var(--accent)' }}>
+                {matchStats.valuationType === 'even' ? '🏕️ Even Sem Camp Valuation' : '📄 Odd Sem Result Valuation'}
+              </span>
+              <span style={{ color: 'var(--muted)' }}>|</span>
+              <span>Match Key: <strong>{matchStats.matchMode}</strong></span>
+              <span style={{ color: 'var(--muted)' }}>|</span>
+              <span>Paid Apps: <strong>{matchStats.paidAppRows}</strong> / {matchStats.totalAppRows}</span>
+              <span style={{ color: 'var(--muted)' }}>|</span>
+              <span style={{ color: '#059669', fontWeight: 600 }}>Matched: {matchStats.matchedCount}</span>
+              <span style={{ color: matchStats.unmatchedCount > 0 ? '#d97706' : 'var(--muted)', fontWeight: 600 }}>Unmatched: {matchStats.unmatchedCount}</span>
+              {matchStats.hasExactMatchFilter && (
+                <>
+                  <span style={{ color: 'var(--muted)' }}>|</span>
+                  <span style={{ color: 'var(--accent)', fontWeight: 600 }}>
+                    Exact Match Camp Rows: {matchStats.targetRowsCount} / {matchStats.totalRawCampRows}
+                  </span>
+                </>
+              )}
+              {matchStats.hasAdesReport && (
+                <>
+                  <span style={{ color: 'var(--muted)' }}>|</span>
+                  <span style={{ color: '#0284c7', fontWeight: 600 }}>
+                    ADES Register Mapped: {matchStats.adesMappedCount} / {matchStats.paidAppRows}
+                  </span>
+                </>
+              )}
+              {matchStats.hasCampFacultyCol && (
+                <>
+                  <span style={{ color: 'var(--muted)' }}>|</span>
+                  <span style={{ color: '#7c3aed', fontWeight: 600 }}>
+                    B_Faculty Details Matched: {matchStats.facultyMatchedCount} / {matchStats.matchedCount}
+                  </span>
+                </>
+              )}
+            </div>
+          )}
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '16px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+              <h3 style={{ margin: 0 }}>Merged Result - {filteredRows.length} Rows</h3>
+              {matchedFlags.length === mergedData.length && matchStats && (
+                <div style={{ display: 'flex', gap: '6px' }}>
+                  <button
+                    type="button"
+                    onClick={() => setMatchFilter('all')}
+                    className={matchFilter === 'all' ? '' : 'secondary'}
+                    style={{ padding: '4px 10px', fontSize: '11.5px' }}
+                  >
+                    All Paid ({mergedData.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMatchFilter('matched')}
+                    className={matchFilter === 'matched' ? '' : 'secondary'}
+                    style={{ padding: '4px 10px', fontSize: '11.5px' }}
+                  >
+                    Matched ({matchStats.matchedCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMatchFilter('unmatched')}
+                    className={matchFilter === 'unmatched' ? '' : 'secondary'}
+                    style={{ padding: '4px 10px', fontSize: '11.5px' }}
+                  >
+                    Unmatched ({matchStats.unmatchedCount})
+                  </button>
+                </div>
+              )}
+            </div>
+            <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
               <button onClick={handleExportCsv} className="secondary" style={{ borderColor: 'var(--accent)', color: 'var(--accent)' }}>⬇️ Export CSV</button>
+              <button onClick={handleExportExcel} className="secondary" style={{ borderColor: 'var(--accent)', color: 'var(--accent)' }}>📊 Export Excel</button>
               <button onClick={() => setShowSaveModal(true)} className="secondary" style={{ borderColor: 'var(--accent)', color: 'var(--accent)' }}>💾 Save to Database</button>
               <button onClick={handleSendToStudio}>🎨 Send to Template Creator</button>
             </div>
           </div>
-          
+
           <div style={{ overflowX: 'auto', maxHeight: '400px' }}>
             <table className="data-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
               <thead>
                 <tr>
-                  {mergedCols.map(c => <th key={c} style={{ padding: '8px', textAlign: 'left', borderBottom: '1px solid var(--line)', background: '#f3f6f5', position: 'sticky', top: 0 }}>{c}</th>)}
+                  {mergedCols.map((c) => <th key={c} style={{ padding: '8px', textAlign: 'left', borderBottom: '1px solid var(--line)', background: '#f3f6f5', position: 'sticky', top: 0 }}>{c}</th>)}
                 </tr>
               </thead>
               <tbody>
-                {mergedData.slice(0, 50).map((row, idx) => (
+                {filteredRows.slice(0, 50).map((row, idx) => (
                   <tr key={idx}>
-                    {mergedCols.map(c => <td key={c} style={{ padding: '8px', borderBottom: '1px solid var(--line)' }}>{row[c]}</td>)}
+                    {mergedCols.map((c) => <td key={c} style={{ padding: '8px', borderBottom: '1px solid var(--line)' }}>{row[c]}</td>)}
                   </tr>
                 ))}
               </tbody>
