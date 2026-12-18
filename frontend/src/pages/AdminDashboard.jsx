@@ -14,14 +14,15 @@ import {
   Square,
   ExternalLink,
   AlertTriangle,
-  Sliders
+  Sliders,
+  Tags
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useToolCatalog } from '../context/ToolCatalogContext';
+import CategoryManagerModal from '../components/CategoryManagerModal';
 import { supabase } from '../supabaseClient';
 import { getLocalSecurityAuditLog, logSecurityEvent } from '../utils/securityGuard';
 import {
-  CATEGORIES,
-  CATEGORY_META,
   TOOL_CATALOG,
   ALL_TOOL_KEYS,
   deriveModuleFlagsFromTools
@@ -233,7 +234,9 @@ const TOOL_TITLE_BY_KEY = Object.fromEntries(TOOL_CATALOG.map((t) => [t.key, t.t
 
 const AdminDashboard = () => {
   const { user: currentUser, profile, loading: authLoading, refreshAccessMetadata } = useAuth();
+  const { categories, categoryMeta, tools: catalogTools } = useToolCatalog();
   const navigate = useNavigate();
+  const [categoryModalOpen, setCategoryModalOpen] = useState(false);
   const [users, setUsers] = useState([]);
   const [auditLogs, setAuditLogs] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -366,7 +369,7 @@ const AdminDashboard = () => {
   };
 
   const toggleCategoryTools = (catId) => {
-    const catKeys = TOOL_CATALOG.filter((t) => t.category === catId).map((t) => t.key);
+    const catKeys = catalogTools.filter((t) => t.category === catId).map((t) => t.key);
     const allSelected = catKeys.every((k) => formTools.includes(k));
     if (allSelected) {
       setFormTools((prev) => prev.filter((k) => !catKeys.includes(k)));
@@ -585,9 +588,9 @@ const AdminDashboard = () => {
 
   const groupedToolsForModal = useMemo(() => {
     const q = toolSearch.trim().toLowerCase();
-    return CATEGORIES.filter((c) => c.id !== 'all')
+    return categories.filter((c) => c.id !== 'all')
       .map((cat) => {
-        const items = TOOL_CATALOG.filter((t) => {
+        const items = catalogTools.filter((t) => {
           if (t.category !== cat.id) return false;
           if (!q) return true;
           return (
@@ -599,7 +602,7 @@ const AdminDashboard = () => {
         return { ...cat, items };
       })
       .filter((group) => group.items.length > 0);
-  }, [toolSearch]);
+  }, [toolSearch, categories, catalogTools]);
 
   if (authLoading || loading || !profile?.is_admin) {
     return <div style={styles.container}>Loading Admin Access &amp; Security Console...</div>;
@@ -624,6 +627,14 @@ const AdminDashboard = () => {
             title="Authorize a new user and choose their allowed tools"
           >
             <UserPlus size={15} /> Add User
+          </button>
+          <button
+            type="button"
+            style={styles.btn}
+            onClick={() => setCategoryModalOpen(true)}
+            title="Add, rename, remove categories or change tool categories"
+          >
+            <Tags size={14} /> Manage Categories
           </button>
           <button type="button" style={styles.btn} onClick={fetchDashboardData}>
             <RefreshCw size={14} /> Refresh
@@ -1130,10 +1141,10 @@ const AdminDashboard = () => {
 
                     {/* Category quick toggles + tool search */}
                     <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', marginBottom: '12px' }}>
-                      {CATEGORIES.filter((c) => c.id !== 'all').map((cat) => {
-                        const catKeys = TOOL_CATALOG.filter((t) => t.category === cat.id).map((t) => t.key);
+                      {categories.filter((c) => c.id !== 'all').map((cat) => {
+                        const catKeys = catalogTools.filter((t) => t.category === cat.id).map((t) => t.key);
                         const selectedInCat = catKeys.filter((k) => formTools.includes(k)).length;
-                        const allInCat = selectedInCat === catKeys.length;
+                        const allInCat = catKeys.length > 0 && selectedInCat === catKeys.length;
                         return (
                           <button
                             key={cat.id}
@@ -1167,7 +1178,7 @@ const AdminDashboard = () => {
                     {/* Grouped Checkboxes */}
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', maxHeight: '300px', overflowY: 'auto', paddingRight: '4px' }}>
                       {groupedToolsForModal.map((group) => {
-                        const catMeta = CATEGORY_META[group.id];
+                        const catMeta = categoryMeta[group.id];
                         return (
                           <div key={group.id}>
                             <div style={{
@@ -1269,6 +1280,10 @@ const AdminDashboard = () => {
           </div>
         </div>
       )}
+      <CategoryManagerModal
+        isOpen={categoryModalOpen}
+        onClose={() => setCategoryModalOpen(false)}
+      />
     </div>
   );
 };

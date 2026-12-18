@@ -4,6 +4,7 @@ import LandingPage from './pages/LandingPage';
 import ErrorBoundary from './components/ErrorBoundary';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
+import { ToolCatalogProvider } from './context/ToolCatalogContext';
 import { startSupabaseKeepAlive } from './utils/supabaseKeepAlive';
 import { enforceFrameProtection } from './utils/securityGuard';
 import { isToolAllowedForUser } from './data/toolCatalog';
@@ -220,6 +221,7 @@ function App() {
     <ErrorBoundary>
       <ThemeProvider>
       <AuthProvider>
+      <ToolCatalogProvider>
         <IdleWarningBanner />
         <Router>
           <Suspense fallback={<LoadingFallback />}>
@@ -496,7 +498,8 @@ function App() {
             </Routes>
           </Suspense>
         </Router>
-        </AuthProvider>
+      </ToolCatalogProvider>
+      </AuthProvider>
       </ThemeProvider>
     </ErrorBoundary>
   );
