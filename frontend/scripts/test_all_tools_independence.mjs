@@ -47,6 +47,8 @@ import {
   LOOKUP_TAB_CONFIG, 
   MAX_PROGRAM_TERMS,
   extractPortalProgramName,
+  extractAdmissionYear,
+  getProgramIdentityKey,
   parseProgramTermMetadata,
   suggestNextProgramTerm,
   normalizeProgramEntry,
@@ -3787,6 +3789,58 @@ test('Master Lookup Definition Tool - includes official Kannur programmes, colle
     nextPsych.name,
     'Five Year Integrated Masters Programme in Clinical Psychology(with Credits)-Regular-FYIMP-2025-Clinical Psychology-FYIMP Year I SEMESTER II'
   );
+
+  // Verify Admission Year support (same Admission Portal programme across 2024 & 2025 with changed Our Portal names)
+  const funcEng2025 = KANNUR_PROGRAMMES.find(p => p.pgmName === 'FYUGP BA Functional English');
+  assert.ok(funcEng2025);
+  assert.equal(funcEng2025.admissionYear, '2025');
+  assert.equal(extractAdmissionYear(funcEng2025.portalProgramName), '2025');
+
+  const funcEng2024 = normalizeProgramEntry({
+    pgmName: 'FYUGP BA Functional English',
+    admissionYear: '2024',
+    code: 'UCAFENGS24',
+    workflowId: '78',
+    portalProgramName: 'Bachelor of Arts in Functional English(with Credits)-Regular-FYUGP-2024-Functional English',
+    termDetails: [{
+      year: 'Year I',
+      term: 'SEMESTER I',
+      name: 'Bachelor of Arts in Functional English(with Credits)-Regular-FYUGP-2024-Functional English-BA Year I SEMESTER I'
+    }]
+  });
+  assert.notEqual(getProgramIdentityKey(funcEng2024), getProgramIdentityKey(funcEng2025));
+
+  const multiYearMaps = buildLookupMaps({ ...DEFAULT_LOOKUP_DATA, program: [funcEng2024, funcEng2025] });
+  assert.equal(multiYearMaps.programByName['fyugp ba functional english']?.admissionYear, '2025', 'Bare name defaults to newest admission year');
+  assert.equal(multiYearMaps.programByName['fyugp ba functional english::2024']?.admissionYear, '2024');
+  assert.equal(multiYearMaps.programByName['fyugp ba functional english 2024']?.code, 'UCAFENGS24');
+  assert.equal(multiYearMaps.programByName['bachelor of arts in functional english(with credits)-regular-fyugp-2024-functional english']?.admissionYear, '2024');
+
+  const multiYearSheet = XLSX.utils.aoa_to_sheet([
+    ['Programme Name (Reference)', 'Admission Year', 'ProgramCode', 'workFlowId', 'Portal Program Name', 'Program Name'],
+    [
+      'FYUGP BA Functional English',
+      '2024',
+      'UCAFENGS24',
+      '78',
+      'Bachelor of Arts in Functional English(with Credits)-Regular-FYUGP-2024-Functional English',
+      'Bachelor of Arts in Functional English(with Credits)-Regular-FYUGP-2024-Functional English-BA Year I SEMESTER I'
+    ],
+    [
+      'FYUGP BA Functional English',
+      '2025',
+      'UCAFENGS25',
+      '78',
+      'Bachelor of Arts in Functional English(with Credits)-Regular-FYUGP-2025-Functional English',
+      'Bachelor of Arts in Functional English(with Credits)-Regular-FYUGP-2025-Functional English-BA Year I SEMESTER I'
+    ]
+  ]);
+  const multiYearWb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(multiYearWb, multiYearSheet, 'Programmes');
+  const parsedMultiYear = parseUploadedLookupSpreadsheet(multiYearWb, 'program');
+  assert.equal(parsedMultiYear.imported.program.length, 2, 'Distinct Admission Years for the same programme must not collapse');
+  assert.equal(parsedMultiYear.imported.program[0].admissionYear, '2024');
+  assert.equal(parsedMultiYear.imported.program[1].admissionYear, '2025');
 
   const nirmalagiri = COLLEGE_LOOKUP['214'];
   assert.ok(nirmalagiri, 'College 214 (Nirmalagiri College) must resolve');
