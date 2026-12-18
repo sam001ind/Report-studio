@@ -410,6 +410,23 @@ export function extractPortalProgramName(fullTerm) {
   return m ? m[1].trim() : str;
 }
 
+export function extractAdmissionYear(input) {
+  const str = String(input || '').trim();
+  if (!str) return '';
+  const exact = str.match(/^(20\d{2})$/);
+  if (exact) return exact[1];
+  const delimited = str.match(/[-_\s/](20\d{2})(?:[-_\s/]|$)/);
+  if (delimited) return delimited[1];
+  const anyYear = str.match(/\b(20\d{2})\b/);
+  return anyYear ? anyYear[1] : '';
+}
+
+export function getProgramIdentityKey(entry) {
+  const normName = normalizeLookupKey(entry?.pgmName || entry?.name);
+  const admYear = extractAdmissionYear(entry?.admissionYear || entry?.portalProgramName || entry?.name);
+  return admYear ? `${normName}::${admYear}` : normName;
+}
+
 export function extractProgramTermLabel(fullTerm) {
   const str = String(fullTerm || '').trim();
   if (!str) return '';
@@ -470,7 +487,7 @@ export function suggestNextProgramTerm(portalProgramName = '', currentTermDetail
 
 export function normalizeProgramEntry(entry) {
   if (!entry || typeof entry !== 'object') {
-    return { pgmName: '', code: '', workflowId: '', portalProgramName: '', terms: [], termDetails: [], name: '' };
+    return { pgmName: '', admissionYear: '', code: '', workflowId: '', portalProgramName: '', terms: [], termDetails: [], name: '' };
   }
   const pgmName = String(entry.pgmName || '').trim();
   const code = String(entry.code || '').trim();
@@ -503,9 +520,14 @@ export function normalizeProgramEntry(entry) {
   const terms = termDetails.map(d => d.name);
   const primaryTerm = terms[0] || fallbackName;
   const portalProgramName = String(entry.portalProgramName || '').trim() || extractPortalProgramName(primaryTerm);
+  const admissionYear = String(entry.admissionYear || '').trim() ||
+    extractAdmissionYear(portalProgramName) ||
+    extractAdmissionYear(primaryTerm) ||
+    extractAdmissionYear(pgmName);
 
   return {
     pgmName,
+    admissionYear,
     code,
     workflowId,
     portalProgramName,
@@ -8381,18 +8403,27 @@ export function buildLookupMaps(lookupData) {
 
   const data = lookupData || DEFAULT_LOOKUP_DATA;
 
-  // Populate Programmes
+  // Populate Programmes (prefer newer Admission Year when indexing bare pgmName)
   if (Array.isArray(data.program)) {
-    for (const rawP of data.program) {
-      if (!rawP) continue;
-      const entry = normalizeProgramEntry(rawP);
-      const { pgmName, code, workflowId, portalProgramName, termDetails, name } = entry;
+    const normalizedPrograms = data.program
+      .filter(Boolean)
+      .map(normalizeProgramEntry)
+      .sort((a, b) => Number(a.admissionYear || 0) - Number(b.admissionYear || 0));
+
+    for (const entry of normalizedPrograms) {
+      const { pgmName, admissionYear, code, workflowId, portalProgramName, termDetails, name } = entry;
       const defaultYear = termDetails[0]?.year || '';
       const defaultTerm = termDetails[0]?.term || '';
       const indexedDefault = { ...entry, programYear: defaultYear, programTerm: defaultTerm };
       if (pgmName) {
         maps.programByName[pgmName.toLowerCase()] = indexedDefault;
         maps.programByName[normalizeLookupKey(pgmName)] = indexedDefault;
+        if (admissionYear) {
+          maps.programByName[`${pgmName.toLowerCase()}::${admissionYear}`] = indexedDefault;
+          maps.programByName[`${pgmName.toLowerCase()} ${admissionYear}`] = indexedDefault;
+          maps.programByName[`${pgmName.toLowerCase()} (${admissionYear})`] = indexedDefault;
+          maps.programByName[`${normalizeLookupKey(pgmName)}${admissionYear}`] = indexedDefault;
+        }
       }
       if (portalProgramName) {
         maps.programByName[portalProgramName.toLowerCase()] = indexedDefault;
@@ -8408,6 +8439,9 @@ export function buildLookupMaps(lookupData) {
       if (code) {
         maps.programByCode[code.toLowerCase()] = indexedDefault;
         maps.programByCode[code] = indexedDefault;
+        if (admissionYear) {
+          maps.programByCode[`${code.toLowerCase()}::${admissionYear}`] = indexedDefault;
+        }
       }
       if (workflowId) {
         maps.programById[workflowId] = indexedDefault;
@@ -8468,13 +8502,16 @@ const mergeWithDefaultLookups = (parsed) => {
 
   let mergedProgram = DEFAULT_LOOKUP_DATA.program;
   if (Array.isArray(parsed.program) && parsed.program.length > 0) {
-    const savedByNormName = new Map();
+    const savedByIdentity = new Map();
     for (const sp of parsed.program) {
-      const k = normalizeLookupKey(sp?.pgmName || sp?.name);
-      if (k && !savedByNormName.has(k)) savedByNormName.set(k, sp);
+      const idKey = getProgramIdentityKey(sp);
+      if (idKey && !savedByIdentity.has(idKey)) savedByIdentity.set(idKey, sp);
     }
+    const defaultIdentityKeys = new Set();
     const updatedDefaults = DEFAULT_LOOKUP_DATA.program.map(defP => {
-      const savedP = savedByNormName.get(normalizeLookupKey(defP.pgmName));
+      const idKey = getProgramIdentityKey(defP);
+      defaultIdentityKeys.add(idKey);
+      const savedP = savedByIdentity.get(idKey);
       if (!savedP) return defP;
       const hasMultiTerms = Array.isArray(savedP.terms) && savedP.terms.length > 1;
       if (savedP._edited || hasMultiTerms) {
@@ -8483,15 +8520,12 @@ const mergeWithDefaultLookups = (parsed) => {
       return defP;
     });
 
-    const defaultByCode = new Map(DEFAULT_LOOKUP_DATA.program.map(p => [String(p.code || '').toLowerCase().trim(), p]));
-    const defaultByName = new Map(DEFAULT_LOOKUP_DATA.program.map(p => [normalizeLookupKey(p.pgmName), p]));
     const customPrograms = parsed.program
       .filter(p => {
-        const c = String(p.code || '').toLowerCase().trim();
-        const n = normalizeLookupKey(p.pgmName || p.name);
-        return (!c || !defaultByCode.has(c)) && (!n || !defaultByName.has(n));
+        const idKey = getProgramIdentityKey(p);
+        return Boolean(idKey) && !defaultIdentityKeys.has(idKey);
       })
-      .map(normalizeProgramEntry);
+      .map(p => ({ ...normalizeProgramEntry(p), _edited: Boolean(p?._edited) }));
     mergedProgram = [...updatedDefaults, ...customPrograms];
   }
 
@@ -8639,6 +8673,7 @@ export function parseUploadedLookupSpreadsheet(workbook, activeTabKey = 'caste')
         'admissionportalprogrammename',
         'admissionportalprogramname'
       ].map(k => colMap[k]).find(idx => idx !== undefined);
+      const progAdmissionYearCol = ['admissionyear', 'yearofadmission', 'admnyear'].map(k => colMap[k]).find(idx => idx !== undefined);
       const progCodeCol = ['programcode', 'progcode', 'coursecode'].map(k => colMap[k]).find(idx => idx !== undefined);
       const progWfCol = ['workflowid', 'workflow'].map(k => colMap[k]).find(idx => idx !== undefined);
       const progPortalCol = [
@@ -8648,7 +8683,7 @@ export function parseUploadedLookupSpreadsheet(workbook, activeTabKey = 'caste')
         'portalprogrammename'
       ].map(k => colMap[k]).find(idx => idx !== undefined);
       const progNameCol = ['programname', 'fullname', 'name', 'programmetermname', 'programtermname'].map(k => colMap[k]).find(idx => idx !== undefined && idx !== progRefCol && idx !== progPortalCol);
-      const progYearCol = ['programmeyear', 'programyear', 'year'].map(k => colMap[k]).find(idx => idx !== undefined);
+      const progYearCol = ['programmeyear', 'programyear', 'academicyear'].map(k => colMap[k]).find(idx => idx !== undefined);
       const progTermLabelCol = ['programmeterm', 'programterm', 'term'].map(k => colMap[k]).find(idx => idx !== undefined);
       const termCols = [];
       for (let tIdx = 1; tIdx <= MAX_PROGRAM_TERMS; tIdx++) {
@@ -8665,11 +8700,12 @@ export function parseUploadedLookupSpreadsheet(workbook, activeTabKey = 'caste')
 
       if ((progRefCol !== undefined || progNameCol !== undefined || progPortalCol !== undefined) && (progCodeCol !== undefined || progWfCol !== undefined)) {
         matchedSpecificPairs++;
-        const byRef = new Map(imported.program.map(x => [x.pgmName.toLowerCase(), x]));
+        const byIdentity = new Map(imported.program.map(x => [getProgramIdentityKey(x), x]));
         for (let r = rIdx + 1; r < aoa.length; r++) {
           const dataRow = aoa[r];
           if (!Array.isArray(dataRow)) continue;
           const pgmName = String(progRefCol !== undefined ? dataRow[progRefCol] : (progPortalCol !== undefined ? dataRow[progPortalCol] : (dataRow[progNameCol] || ''))).trim();
+          const admissionYear = String(progAdmissionYearCol !== undefined ? dataRow[progAdmissionYearCol] : '').trim();
           const code = String(progCodeCol !== undefined ? dataRow[progCodeCol] : '').trim();
           const workflowId = String(progWfCol !== undefined ? dataRow[progWfCol] : '').trim();
           const portalProgramName = String(progPortalCol !== undefined ? dataRow[progPortalCol] : '').trim();
@@ -8692,25 +8728,28 @@ export function parseUploadedLookupSpreadsheet(workbook, activeTabKey = 'caste')
           }
           if (!pgmName) continue;
 
-          const existing = byRef.get(pgmName.toLowerCase());
+          const candidate = normalizeProgramEntry({
+            pgmName,
+            admissionYear,
+            code,
+            workflowId,
+            portalProgramName,
+            termDetails: rowTermDetails,
+            name: rowTermDetails[0]?.name || pgmName
+          });
+          const idKey = getProgramIdentityKey(candidate);
+          const existing = byIdentity.get(idKey);
           if (existing) {
             const merged = normalizeProgramEntry({
               ...existing,
-              portalProgramName: existing.portalProgramName || portalProgramName,
-              termDetails: [...(existing.termDetails || []), ...rowTermDetails]
+              admissionYear: existing.admissionYear || candidate.admissionYear,
+              portalProgramName: existing.portalProgramName || candidate.portalProgramName,
+              termDetails: [...(existing.termDetails || []), ...candidate.termDetails]
             });
             Object.assign(existing, merged);
           } else {
-            const entry = normalizeProgramEntry({
-              pgmName,
-              code,
-              workflowId,
-              portalProgramName,
-              termDetails: rowTermDetails,
-              name: rowTermDetails[0]?.name || pgmName
-            });
-            byRef.set(pgmName.toLowerCase(), entry);
-            imported.program.push(entry);
+            byIdentity.set(idKey, candidate);
+            imported.program.push(candidate);
           }
         }
       }
