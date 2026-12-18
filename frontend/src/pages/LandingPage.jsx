@@ -22,13 +22,17 @@ import {
   Mail,
   SlidersHorizontal,
   ShieldCheck,
-  TrendingUp
+  TrendingUp,
+  LogOut,
+  Shield
 } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import ThemeToggle from '../components/ThemeToggle';
 import { TOOL_GUIDES } from '../data/toolGuides';
 
 const LandingPage = () => {
   const navigate = useNavigate();
+  const { user, profile, signOut } = useAuth();
   const [activeGuideKey, setActiveGuideKey] = useState(null);
 
   const selectedGuide = activeGuideKey ? TOOL_GUIDES[activeGuideKey] : null;
@@ -66,8 +70,63 @@ const LandingPage = () => {
           <div style={styles.logoMark}>RS</div>
           <span style={styles.logoText}>Report Studio</span>
         </div>
-        <div style={{ display: 'flex', gap: '15px', alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+          {user?.email && (
+            <span style={{
+              fontSize: '12px',
+              fontWeight: 600,
+              color: 'var(--muted)',
+              padding: '5px 10px',
+              borderRadius: '8px',
+              border: '1px solid var(--line)',
+              background: 'var(--bg)'
+            }}>
+              {user.email}
+            </span>
+          )}
+          {profile?.is_admin && (
+            <button
+              type="button"
+              onClick={() => navigate('/admin')}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '7px 12px',
+                borderRadius: '8px',
+                border: '1px solid var(--line)',
+                background: 'var(--bg)',
+                color: 'var(--ink)',
+                fontSize: '12px',
+                fontWeight: 600,
+                cursor: 'pointer'
+              }}
+            >
+              <Shield size={14} /> Admin
+            </button>
+          )}
           <ThemeToggle />
+          {user && (
+            <button
+              type="button"
+              onClick={() => signOut()}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '7px 12px',
+                borderRadius: '8px',
+                border: '1px solid var(--line)',
+                background: 'var(--bg)',
+                color: 'var(--ink)',
+                fontSize: '12px',
+                fontWeight: 600,
+                cursor: 'pointer'
+              }}
+            >
+              <LogOut size={14} /> Sign Out
+            </button>
+          )}
         </div>
       </nav>
 

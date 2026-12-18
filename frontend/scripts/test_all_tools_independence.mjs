@@ -849,6 +849,17 @@ test('Supports Odd Semester (Result Sheet TH+ESE) and Even Semester Camp Valuati
   assert.equal(pairs.length, 150000, 'Extracts all 150k PRN-Seat pairs iteratively without stack overflow');
 
   // 7. B_Faculty User Details enrichment in Even Semester Camp Valuation (e.g. 22COM0153)
+  const syntheticUserDetails = [
+    {
+      collegeCode: 'TST',
+      collegeName: 'Test Arts and Science College',
+      collegeDistrict: 'Kannur',
+      name: 'Sample Faculty Member',
+      mobile: '9000000001',
+      email: 'faculty.sample@example.edu',
+      facultyIndex: '22COM0153'
+    }
+  ];
   const facApps = [
     { 'PRN number': '2024100101', 'course code': 'KU3DSCCOM203', TransactionStatus: 'Paid' },
     { 'PRN number': '2024100999', 'course code': 'KU3DSCCOM203', TransactionStatus: 'Paid' }
@@ -858,7 +869,7 @@ test('Supports Odd Semester (Result Sheet TH+ESE) and Even Semester Camp Valuati
       Match_Status: 'Exact Match',
       'A_Course Code': 'KU3DSCCOM203.',
       'A_Seat Number': 'PP24BBA030',
-      B_Faculty: '22COM0153',
+      B_Faculty: '22com0153',
       B_Marks: 47
     }
   ];
@@ -866,16 +877,17 @@ test('Supports Odd Semester (Result Sheet TH+ESE) and Even Semester Camp Valuati
     valuationType: 'even',
     appRows: facApps,
     targetRows: facCamp,
-    adesRows
+    adesRows,
+    userDetails: syntheticUserDetails
   });
   assert.equal(facOut.stats.hasCampFacultyCol, true);
   assert.equal(facOut.stats.facultyMatchedCount, 1);
-  assert.equal(facOut.mergedData[0]['College Code'], 'AC');
-  assert.equal(facOut.mergedData[0]['College Name'], 'College of Applied Science, Cheemeni');
-  assert.equal(facOut.mergedData[0]['College District'], 'Kasaragod');
-  assert.equal(facOut.mergedData[0]['Name'], 'Treesamol Augustine');
-  assert.equal(facOut.mergedData[0]['Mobile'], '9961297221');
-  assert.equal(facOut.mergedData[0]['Email'], 'treesa7585@gmail.com');
+  assert.equal(facOut.mergedData[0]['College Code'], 'TST');
+  assert.equal(facOut.mergedData[0]['College Name'], 'Test Arts and Science College');
+  assert.equal(facOut.mergedData[0]['College District'], 'Kannur');
+  assert.equal(facOut.mergedData[0]['Name'], 'Sample Faculty Member');
+  assert.equal(facOut.mergedData[0]['Mobile'], '9000000001');
+  assert.equal(facOut.mergedData[0]['Email'], 'faculty.sample@example.edu');
   assert.equal(facOut.mergedData[0]['Faculty Index'], '22COM0153');
   // Unmatched row still carries all 7 columns empty cleanly
   assert.equal(facOut.mergedData[1]['College Code'], '');
@@ -3585,7 +3597,7 @@ test('Master Lookup Definition Tool - includes official Kannur programmes, colle
   assert.ok(DEFAULT_COLLEGE_EMAILS.some(c => c.code === 'GK' && c.email === 'principal_gck@kannuruniv.ac.in'));
   assert.equal(resolveCollegeEmail('GB', 'Government Brennen College'), 'principal_gbc@kannuruniv.ac.in');
 
-  // Verify User Details Directory records & headers
+  // Verify User Details Directory schema & zero-PII bundle guarantee
   assert.deepEqual(USER_DETAILS_HEADERS, [
     'College Code',
     'College Name',
@@ -3595,31 +3607,23 @@ test('Master Lookup Definition Tool - includes official Kannur programmes, colle
     'Email',
     'Faculty Index'
   ]);
-  assert.equal(DEFAULT_USER_DETAILS.length, 6531, 'All 6531 non-empty user detail records loaded');
-  const firstUser = DEFAULT_USER_DETAILS[0];
-  assert.equal(firstUser.collegeCode, 'AW');
-  assert.equal(firstUser.name, 'Shakeer ET');
-  assert.equal(firstUser.mobile, '9400991766');
-
-  const indexedUser = DEFAULT_USER_DETAILS.find(u => u.facultyIndex === '22ara0038');
-  assert.ok(indexedUser, 'Faculty Index 22ara0038 record present');
-  assert.equal(indexedUser.name, 'Mahamood VN');
+  assert.equal(DEFAULT_USER_DETAILS.length, 0, 'No PII records shipped inside public frontend bundle');
 
   // Verify AoA parser extracts strictly the 7 user fields and skips blank placeholder rows
   const aoaSample = [
     ['Sr. No', 'College Code', 'College Name', 'College District', 'Name', 'Mobile', 'Email', 'Faculty Index', 'Username'],
     ['1', '', '', 'Kannur', '', '', '', '', 'uuuuu..'],
-    ['2', 'AW', 'A.W.H. Al-Badar Special College', 'Kannur', 'Shakeer ET', '9400991766', 'awhcollege@gmail.com', '22abc001', 'CAW']
+    ['2', 'TST', 'Sample College', 'Kannur', 'Sample Examiner', '9000000002', 'examiner@example.edu', '22abc001', 'CTST']
   ];
   const parsedUsers = parseUserDetailsFromAoA(aoaSample);
   assert.equal(parsedUsers.length, 1);
   assert.deepEqual(parsedUsers[0], {
-    collegeCode: 'AW',
-    collegeName: 'A.W.H. Al-Badar Special College',
+    collegeCode: 'TST',
+    collegeName: 'Sample College',
     collegeDistrict: 'Kannur',
-    name: 'Shakeer ET',
-    mobile: '9400991766',
-    email: 'awhcollege@gmail.com',
+    name: 'Sample Examiner',
+    mobile: '9000000002',
+    email: 'examiner@example.edu',
     facultyIndex: '22abc001'
   });
 });

@@ -1,5 +1,5 @@
 import { useEffect, lazy, Suspense } from 'react';
-import { HashRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { HashRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import LandingPage from './pages/LandingPage';
 import ErrorBoundary from './components/ErrorBoundary';
 import { AuthProvider, useAuth } from './context/AuthContext';
@@ -66,9 +66,52 @@ const LoadingFallback = () => (
   </div>
 );
 
-const ProtectedRoute = ({ children }) => {
-  const { user } = useAuth();
-  if (!user) return <Navigate to="/auth" />;
+const ProtectedRoute = ({ children, requiredPermission }) => {
+  const { user, profile, permissions, loading, signOut } = useAuth();
+  const location = useLocation();
+
+  if (loading) return <LoadingFallback />;
+  if (!user) return <Navigate to="/auth" replace state={{ from: location }} />;
+
+  if (requiredPermission && profile && !profile.is_admin && permissions && permissions[requiredPermission] === false) {
+    return (
+      <div style={{
+        minHeight: '100vh',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        background: 'var(--bg)',
+        color: 'var(--ink)',
+        padding: '24px',
+        textAlign: 'center',
+        gap: '12px'
+      }}>
+        <h2 style={{ margin: 0 }}>Access Denied</h2>
+        <p style={{ margin: 0, color: 'var(--muted)' }}>
+          Your account ({user.email}) does not have permission to access this module.
+        </p>
+        <div style={{ display: 'flex', gap: '10px', marginTop: '8px' }}>
+          <button
+            type="button"
+            onClick={() => signOut()}
+            style={{
+              padding: '9px 18px',
+              borderRadius: '8px',
+              border: '1px solid var(--line)',
+              background: 'var(--panel)',
+              color: 'var(--ink)',
+              cursor: 'pointer',
+              fontWeight: 600
+            }}
+          >
+            Sign Out
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return children;
 };
 
@@ -91,9 +134,17 @@ function App() {
         <Router>
           <Suspense fallback={<LoadingFallback />}>
             <Routes>
-              <Route path="/" element={<LandingPage />} />
+              <Route path="/" element={
+                <ProtectedRoute>
+                  <LandingPage />
+                </ProtectedRoute>
+              } />
               <Route path="/auth" element={<AuthPage />} />
-              <Route path="/admin" element={<AdminDashboard />} />
+              <Route path="/admin" element={
+                <ProtectedRoute>
+                  <AdminDashboard />
+                </ProtectedRoute>
+              } />
               <Route path="/studio" element={
                 <ProtectedRoute requiredPermission="can_access_studio">
                   <StudioLayout />
