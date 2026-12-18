@@ -1,11 +1,12 @@
 import { useEffect, lazy, Suspense } from 'react';
-import { HashRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { HashRouter as Router, Routes, Route, Navigate, Link, useLocation } from 'react-router-dom';
 import LandingPage from './pages/LandingPage';
 import ErrorBoundary from './components/ErrorBoundary';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { startSupabaseKeepAlive } from './utils/supabaseKeepAlive';
 import { enforceFrameProtection } from './utils/securityGuard';
+import { isToolAllowedForUser } from './data/toolCatalog';
 
 // Code-split heavy tool pages on demand to keep initial load lightweight and buttery smooth
 const StudioLayout = lazy(() => import('./pages/StudioLayout'));
@@ -67,14 +68,23 @@ const LoadingFallback = () => (
   </div>
 );
 
-const ProtectedRoute = ({ children, requiredPermission }) => {
+const ProtectedRoute = ({ children, requiredPermission, toolKey }) => {
   const { user, profile, permissions, loading, signOut } = useAuth();
   const location = useLocation();
 
   if (loading) return <LoadingFallback />;
   if (!user) return <Navigate to="/auth" replace state={{ from: location }} />;
 
-  if (requiredPermission && profile && !profile.is_admin && permissions && permissions[requiredPermission] === false) {
+  const toolPermitted = toolKey
+    ? isToolAllowedForUser(toolKey, profile, permissions)
+    : true;
+  const legacyPermitted =
+    !requiredPermission ||
+    profile?.is_admin ||
+    Array.isArray(permissions?.allowed_tools) ||
+    permissions?.[requiredPermission] !== false;
+
+  if ((toolKey && !toolPermitted) || (!toolKey && !legacyPermitted)) {
     return (
       <div style={{
         minHeight: '100vh',
@@ -93,6 +103,20 @@ const ProtectedRoute = ({ children, requiredPermission }) => {
           Your account ({user.email}) does not have permission to access this module.
         </p>
         <div style={{ display: 'flex', gap: '10px', marginTop: '8px' }}>
+          <Link
+            to="/"
+            style={{
+              padding: '9px 18px',
+              borderRadius: '8px',
+              border: '1px solid var(--accent)',
+              background: 'var(--accent)',
+              color: '#ffffff',
+              textDecoration: 'none',
+              fontWeight: 600
+            }}
+          >
+            Back to Portal
+          </Link>
           <button
             type="button"
             onClick={() => signOut()}
@@ -212,259 +236,259 @@ function App() {
                 </ProtectedRoute>
               } />
               <Route path="/studio" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="studio">
                   <StudioLayout />
                 </ProtectedRoute>
               } />
               <Route path="/revaluation" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="revaluation">
                   <RevaluationPage />
                 </ProtectedRoute>
               } />
               <Route path="/splitter" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="splitter">
                   <SplitterPage />
                 </ProtectedRoute>
               } />
               <Route path="/excel-splitter" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="splitter">
                   <SplitterPage />
                 </ProtectedRoute>
               } />
               <Route path="/merger" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="merger">
                   <MergerPage />
                 </ProtectedRoute>
               } />
               <Route path="/excel-merger" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="merger">
                   <MergerPage />
                 </ProtectedRoute>
               } />
               <Route path="/sll-nominal" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="sll-nominal">
                   <SllNominalPage />
                 </ProtectedRoute>
               } />
               <Route path="/qp-statement" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="qp-statement">
                   <QpStatementPage />
                 </ProtectedRoute>
               } />
               <Route path="/qp-label" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="qp-label">
                   <QpLabelPage />
                 </ProtectedRoute>
               } />
               <Route path="/course-wise-venue-date" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="course-wise-venue-date">
                   <CourseWiseVenueDatePage />
                 </ProtectedRoute>
               } />
               <Route path="/course-venue-date-report" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="course-wise-venue-date">
                   <CourseWiseVenueDatePage />
                 </ProtectedRoute>
               } />
               <Route path="/dump-extractor" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="dump-extractor">
                   <DatabaseDumpExtractorPage />
                 </ProtectedRoute>
               } />
               <Route path="/db-dump-extractor" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="dump-extractor">
                   <DatabaseDumpExtractorPage />
                 </ProtectedRoute>
               } />
               <Route path="/compare" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="compare">
                   <DataComparisonPage />
                 </ProtectedRoute>
               } />
               <Route path="/shortener" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="shortener">
                   <UrlShortenerPage />
                 </ProtectedRoute>
               } />
               <Route path="/image-tools" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="image-tools">
                   <ImageToolsPage />
                 </ProtectedRoute>
               } />
               <Route path="/images" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="image-tools">
                   <ImageToolsPage />
                 </ProtectedRoute>
               } />
               <Route path="/pdf-tools" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="pdf-tools">
                   <PdfToolsPage />
                 </ProtectedRoute>
               } />
               <Route path="/pdf" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="pdf-tools">
                   <PdfToolsPage />
                 </ProtectedRoute>
               } />
               <Route path="/admission-import" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="admission-import">
                   <AdmissionImportPage />
                 </ProtectedRoute>
               } />
               <Route path="/admission" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="admission-import">
                   <AdmissionImportPage />
                 </ProtectedRoute>
               } />
               <Route path="/admission-row-wise" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="admission-row-wise">
                   <AdmissionRowWisePage />
                 </ProtectedRoute>
               } />
               <Route path="/admission-report-maker-row-wise" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="admission-row-wise">
                   <AdmissionRowWisePage />
                 </ProtectedRoute>
               } />
               <Route path="/course-master-import" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="course-master-import">
                   <CourseMasterImportPage />
                 </ProtectedRoute>
               } />
               <Route path="/course-master" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="course-master-import">
                   <CourseMasterImportPage />
                 </ProtectedRoute>
               } />
               <Route path="/affiliated-programs" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="affiliated-programs">
                   <AffiliatedProgrammePage />
                 </ProtectedRoute>
               } />
               <Route path="/affiliated-programmes" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="affiliated-programs">
                   <AffiliatedProgrammePage />
                 </ProtectedRoute>
               } />
               <Route path="/affiliated" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="affiliated-programs">
                   <AffiliatedProgrammePage />
                 </ProtectedRoute>
               } />
               <Route path="/ades-result-calculator" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="ades-result-calculator">
                   <AdesResultCalculatorPage />
                 </ProtectedRoute>
               } />
               <Route path="/ades-calculator" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="ades-result-calculator">
                   <AdesResultCalculatorPage />
                 </ProtectedRoute>
               } />
               <Route path="/ades" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="ades-result-calculator">
                   <AdesResultCalculatorPage />
                 </ProtectedRoute>
               } />
               <Route path="/ades-supplementary-calculator" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="ades-supplementary-calculator">
                   <AdesSupplementaryCalculatorPage />
                 </ProtectedRoute>
               } />
               <Route path="/ades-supplementary" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="ades-supplementary-calculator">
                   <AdesSupplementaryCalculatorPage />
                 </ProtectedRoute>
               } />
               <Route path="/supplementary-calculator" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="ades-supplementary-calculator">
                   <AdesSupplementaryCalculatorPage />
                 </ProtectedRoute>
               } />
               <Route path="/ades-pass-simulation" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="ades-pass-simulation">
                   <AdesPassSimulationPage />
                 </ProtectedRoute>
               } />
               <Route path="/pass-simulation" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="ades-pass-simulation">
                   <AdesPassSimulationPage />
                 </ProtectedRoute>
               } />
               <Route path="/ades-student-simulation" element={<Navigate to="/ades-pass-simulation?tab=student" replace />} />
               <Route path="/student-pass-simulation" element={<Navigate to="/ades-pass-simulation?tab=student" replace />} />
               <Route path="/payment-reconciler" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="payment-reconciler">
                   <PaymentReconciliationPage />
                 </ProtectedRoute>
               } />
               <Route path="/payment-reconciliation" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="payment-reconciler">
                   <PaymentReconciliationPage />
                 </ProtectedRoute>
               } />
               <Route path="/fee-reconciliation" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="payment-reconciler">
                   <PaymentReconciliationPage />
                 </ProtectedRoute>
               } />
               <Route path="/ups-reconciler" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="payment-reconciler">
                   <PaymentReconciliationPage />
                 </ProtectedRoute>
               } />
               <Route path="/venue-date-course-email" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="confisection-exam-report">
                   <VenueDateCourseEmailPage />
                 </ProtectedRoute>
               } />
               <Route path="/venue-date-course-college-email" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="confisection-exam-report">
                   <VenueDateCourseEmailPage />
                 </ProtectedRoute>
               } />
               <Route path="/master-definitions" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="master-definitions">
                   <MasterLookupDefinitionPage />
                 </ProtectedRoute>
               } />
               <Route path="/programme-college-definition" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="master-definitions">
                   <MasterLookupDefinitionPage />
                 </ProtectedRoute>
               } />
               <Route path="/master-lookups" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="master-definitions">
                   <MasterLookupDefinitionPage />
                 </ProtectedRoute>
               } />
               <Route path="/lookup-manager" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="master-definitions">
                   <MasterLookupDefinitionPage />
                 </ProtectedRoute>
               } />
               <Route path="/confisection-exam-report" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="confisection-exam-report">
                   <ConfisectionExamReportPage />
                 </ProtectedRoute>
               } />
               <Route path="/confisection-report" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="confisection-exam-report">
                   <ConfisectionExamReportPage />
                 </ProtectedRoute>
               } />
               <Route path="/confi-exam-report" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="confisection-exam-report">
                   <ConfisectionExamReportPage />
                 </ProtectedRoute>
               } />
               <Route path="/s/:code" element={
-                <ProtectedRoute requiredPermission="can_access_studio">
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="shortener">
                   <UrlRedirectHandler />
                 </ProtectedRoute>
               } />
               <Route path="/scheduler" element={
-                <ProtectedRoute requiredPermission="can_access_scheduler">
+                <ProtectedRoute requiredPermission="can_access_scheduler" toolKey="scheduler">
                   <SchedulerPage />
                 </ProtectedRoute>
               } />
