@@ -8649,6 +8649,7 @@ export function parseUploadedLookupSpreadsheet(workbook, activeTabKey = 'caste')
 
   // Scan sheets
   for (const sheetName of workbook.SheetNames) {
+    if (normalizeLookupKey(sheetName) === 'instructionsguide') continue;
     const sheet = workbook.Sheets[sheetName];
     if (!sheet) continue;
     const aoa = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
@@ -8754,13 +8755,16 @@ export function parseUploadedLookupSpreadsheet(workbook, activeTabKey = 'caste')
         }
       }
 
-      // Check College columns
+      // Check College columns (ignore User Details / College Email Directory sheets that share College Code/Name without CollegeId)
       const clgIdCol = ['collegeid', 'colid'].map(k => colMap[k]).find(idx => idx !== undefined);
       const clgCodeCol = ['collegecode', 'colcode', 'centrecode'].map(k => colMap[k]).find(idx => idx !== undefined);
       const clgNameCol = ['collegename', 'college', 'centername'].map(k => colMap[k]).find(idx => idx !== undefined);
       const clgRefCol = ['clgname', 'collegeref', 'collegeaddress', 'campus'].map(k => colMap[k]).find(idx => idx !== undefined);
+      const isEmailOrUserRosterSheet =
+        clgIdCol === undefined &&
+        (colMap.emailid !== undefined || colMap.email !== undefined || colMap.officialemailid !== undefined || colMap.facultyindex !== undefined || colMap.mobile !== undefined);
 
-      if ((clgIdCol !== undefined || clgCodeCol !== undefined) && (clgNameCol !== undefined || clgRefCol !== undefined)) {
+      if ((clgIdCol !== undefined || (clgCodeCol !== undefined && !isEmailOrUserRosterSheet)) && (clgNameCol !== undefined || clgRefCol !== undefined)) {
         matchedSpecificPairs++;
         const seen = new Set(imported.college.map(x => (x.name + '_' + x.id).toLowerCase()));
         for (let r = rIdx + 1; r < aoa.length; r++) {

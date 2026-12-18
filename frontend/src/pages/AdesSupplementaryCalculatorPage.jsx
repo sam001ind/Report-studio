@@ -44,6 +44,11 @@ import {
   Maximize2, 
   Minimize2 
 } from "lucide-react";
+import {
+  downloadGuidedExcelTemplate,
+  buildAdesModerationTemplateSpec,
+  EXCEL_IMPORT_TEMPLATES
+} from "../utils/excelTemplateBuilder";
 
 export const ADES_OUTPUT_HEADERS = [
   "Faculty",
@@ -5358,28 +5363,10 @@ export default function AdesSupplementaryCalculatorPage() {
     if (modFileInputRef.current) modFileInputRef.current.value = "";
   };
 
-  // Download Pre-filled Moderation Template Excel (Course Code, Current Moderation Marks)
+  // Download Guided Moderation Template Excel (pre-filled if loaded, else 3 sample courses + Instructions_Guide)
   const handleDownloadModerationTemplate = () => {
-    if (distinctCourses.length === 0) {
-      alert("Please upload a source marks sheet first to extract unique course codes.");
-      return;
-    }
-
-    const templateData = [
-      ["Course Code", "Current Moderation Marks"],
-      ...distinctCourses.map(c => [
-        c.courseCode,
-        courseModerationMap[c.normCode] || 0
-      ])
-    ];
-
-    const wb = XLSX.utils.book_new();
-    const ws = XLSX.utils.aoa_to_sheet(templateData);
-    ws["!cols"] = [{ wch: 22 }, { wch: 28 }];
-    XLSX.utils.book_append_sheet(wb, ws, "Course_Moderation_Template");
-
-    XLSX.writeFile(wb, "course_moderation_template.xlsx");
-    setStatus("Downloaded pre-filled Course Moderation Template (.xlsx) with Course Code & Current Moderation Marks.", "success");
+    downloadGuidedExcelTemplate(buildAdesModerationTemplateSpec(distinctCourses, courseModerationMap));
+    setStatus("Downloaded guided Course Moderation Template (.xlsx) with Course Code, Moderation Marks, and Instructions_Guide.", "success");
   };
 
   // Helper to read multiple Excel files and extract all rows across all sheets
@@ -5507,94 +5494,10 @@ export default function AdesSupplementaryCalculatorPage() {
     setStatus("Cleared absent records. Source marks reverted to original.", "info");
   };
 
-  // Download Absent Report Template (.xlsx) with standard ADES format and sample rows
+  // Download Absent Report Template (.xlsx) with 3 sample rows and Instructions_Guide
   const handleDownloadAbsentTemplate = () => {
-    const headers = [
-      "Student Name",
-      "PRN",
-      "Seat Number",
-      "Program Name",
-      "Program Branch",
-      "Program Pattern",
-      "Program Part Name",
-      "Program Term Name",
-      "Specialization",
-      "College Code",
-      "College Name",
-      "Course Code",
-      "Course Name",
-      "TLM",
-      "AM",
-      "AT",
-      "Absent Status (categorized as)"
-    ];
-
-    const sampleRows = [
-      [
-        "STUDENT ALPHA",
-        "2099010000000001",
-        "AA99ARTS001",
-        "Bachelor of Arts in Sample Studies",
-        "Humanities",
-        "FYUGP-2099",
-        "BA Year II",
-        "SEMESTER IV",
-        "",
-        "AA",
-        "Alpha Arts and Science College, Sample City",
-        "XT9DSCSAM101",
-        "Introduction to Management",
-        "Lec-Lab",
-        "ESE",
-        "TH",
-        "Marked Absent During Mark Entry"
-      ],
-      [
-        "STUDENT BETA",
-        "2099010000000002",
-        "AA99ARTS002",
-        "Bachelor of Arts in Sample Studies",
-        "Humanities",
-        "FYUGP-2099",
-        "BA Year II",
-        "SEMESTER IV",
-        "",
-        "AA",
-        "Alpha Arts and Science College, Sample City",
-        "XT9DSCSAM102",
-        "Fundamentals of Economics",
-        "Lec-Lab",
-        "ESE",
-        "TH",
-        "Marked Absent During Mark Entry"
-      ]
-    ];
-
-    const wb = XLSX.utils.book_new();
-    const ws = XLSX.utils.aoa_to_sheet([headers, ...sampleRows]);
-    ws["!cols"] = [
-      { wch: 22 }, // Student Name
-      { wch: 20 }, // PRN
-      { wch: 16 }, // Seat Number
-      { wch: 34 }, // Program Name
-      { wch: 18 }, // Program Branch
-      { wch: 16 }, // Program Pattern
-      { wch: 16 }, // Program Part Name
-      { wch: 16 }, // Program Term Name
-      { wch: 16 }, // Specialization
-      { wch: 14 }, // College Code
-      { wch: 38 }, // College Name
-      { wch: 18 }, // Course Code
-      { wch: 34 }, // Course Name
-      { wch: 12 }, // TLM
-      { wch: 10 }, // AM
-      { wch: 10 }, // AT
-      { wch: 34 }  // Absent Status
-    ];
-
-    XLSX.utils.book_append_sheet(wb, ws, "Absent_Report_Template");
-    XLSX.writeFile(wb, "absent_report_template.xlsx");
-    setStatus("Downloaded Absent Report Template (.xlsx) with standard ADES columns and sample entries.", "success");
+    downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.adesAbsent);
+    setStatus("Downloaded Absent Report Template (.xlsx) with 3 sample rows and Instructions_Guide.", "success");
   };
 
   // Handle Upload of Malpractice Students Report Excel (.xlsx, .xls, .csv) - Supports single or multi-file uploads
@@ -5676,156 +5579,10 @@ export default function AdesSupplementaryCalculatorPage() {
     setStatus("Cleared malpractice records. Source marks reverted to original.", "info");
   };
 
-  // Download Malpractice Report Template (.xlsx) with standard university UM columns and sample rows
+  // Download Malpractice Report Template (.xlsx) with 3 sample rows and Instructions_Guide
   const handleDownloadMalpracticeTemplate = () => {
-    const headers = [
-      "Student Name",
-      "PRN",
-      "Seat Number",
-      "Program Name",
-      "Program Branch",
-      "Program Pattern",
-      "Program Part Name",
-      "Program Term Name",
-      "Specialization",
-      "College Code",
-      "College Name",
-      "Course Code",
-      "Center Name",
-      "Venue Name",
-      "Course Name",
-      "TLM",
-      "AM",
-      "AT",
-      "Status (e.g., Unresolved, Resolved, SPC, CPC,NP)",
-      "Description / Remarks",
-      "UM Marked Date"
-    ];
-
-    const sampleRows = [
-      [
-        "STUDENT ALPHA",
-        "2099010000000001",
-        "BB99COMM001",
-        "Bachelor of Commerce (Sample)",
-        "Commerce",
-        "FYUGP-2099",
-        "BCom Year II",
-        "SEMESTER IV",
-        "",
-        "BB",
-        "Beta Commerce College, Sample City",
-        "XT9DSCSAM201",
-        "1",
-        "Beta Commerce College, Sample City",
-        "Environmental Studies",
-        "Lec-Lab",
-        "ESE",
-        "TH",
-        "EHB",
-        "malpractice sample entry",
-        "01/01/2099"
-      ],
-      [
-        "STUDENT BETA",
-        "2099010000000002",
-        "CC99ARTS001",
-        "Bachelor of Arts in Sample Studies",
-        "Humanities",
-        "FYUGP-2099",
-        "BA Year II",
-        "SEMESTER IV",
-        "",
-        "CC",
-        "Gamma Science College, Sample District",
-        "XT9DSCSAM202",
-        "1",
-        "Gamma Science College, Sample District",
-        "Principles of Political Science",
-        "Lec-Lab",
-        "ESE",
-        "TH",
-        "EHB",
-        "",
-        "01/01/2099"
-      ],
-      [
-        "STUDENT GAMMA",
-        "2099010000000003",
-        "CC99ARTS002",
-        "Bachelor of Arts in Sample Studies",
-        "Humanities",
-        "FYUGP-2099",
-        "BA Year II",
-        "SEMESTER IV",
-        "",
-        "CC",
-        "Gamma Science College, Sample District",
-        "XT9DSCSAM203",
-        "1",
-        "Gamma Science College, Sample District",
-        "Introduction to Sociology",
-        "Lec-Lab",
-        "ESE",
-        "TH",
-        "EHB",
-        "",
-        "01/01/2099"
-      ],
-      [
-        "STUDENT DELTA",
-        "2099010000000004",
-        "DD99COMM001",
-        "Bachelor of Commerce (Sample)",
-        "Commerce",
-        "FYUGP-2099",
-        "BCom Year II",
-        "SEMESTER IV",
-        "",
-        "DD",
-        "Delta Academy, Sample Town",
-        "XT9DSCSAM204",
-        "1",
-        "Delta Academy, Sample Town",
-        "Financial Accounting",
-        "Lec-Lab",
-        "ESE",
-        "TH",
-        "EHB",
-        "SMP",
-        "01/01/2099"
-      ]
-    ];
-
-    const wb = XLSX.utils.book_new();
-    const ws = XLSX.utils.aoa_to_sheet([headers, ...sampleRows]);
-    ws["!cols"] = [
-      { wch: 22 }, // Student Name
-      { wch: 20 }, // PRN
-      { wch: 16 }, // Seat Number
-      { wch: 32 }, // Program Name
-      { wch: 18 }, // Program Branch
-      { wch: 16 }, // Program Pattern
-      { wch: 16 }, // Program Part Name
-      { wch: 16 }, // Program Term Name
-      { wch: 16 }, // Specialization
-      { wch: 14 }, // College Code
-      { wch: 38 }, // College Name
-      { wch: 18 }, // Course Code
-      { wch: 14 }, // Center Name
-      { wch: 38 }, // Venue Name
-      { wch: 36 }, // Course Name
-      { wch: 12 }, // TLM
-      { wch: 10 }, // AM
-      { wch: 10 }, // AT
-      { wch: 36 }, // Status
-      { wch: 24 }, // Description / Remarks
-      { wch: 16 }  // UM Marked Date
-    ];
-
-    XLSX.utils.book_append_sheet(wb, ws, "Malpractice_Template");
-    XLSX.writeFile(wb, "malpractice_report_template.xlsx");
-    setStatus("Downloaded Malpractice Report Template (.xlsx) with standard 21 UM columns and sample entries.", "success");
+    downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.adesMalpractice);
+    setStatus("Downloaded Malpractice Report Template (.xlsx) with 3 sample rows and Instructions_Guide.", "success");
   };
 
   // Handle Upload of Heldback Students Report Excel (.xlsx, .xls, .csv) - Supports single or multi-file uploads across programmes
@@ -6301,192 +6058,19 @@ export default function AdesSupplementaryCalculatorPage() {
   };
 
   const handleDownloadGazetteTemplate = () => {
-    const headers = [
-      "TermUID", "Exam Event", "Program Full Name", "Program Name", "Program Code", "Branch Desc", 
-      "Program Part Name", "Program Part Abbrevation", "Program Part Term", "Name of Student", 
-      "Vernacular Name", "Mother's name", "PRN-Permanent Registration Number", "RegionalCenterCode", 
-      "RegionalCenterName", "College Code", "College Name", "Gender", "Mobile", "Category", 
-      "Admitted UNDER Category", "Physically Challenged", "Eligiblity Status", "Examination Seat Number", 
-      "Statement Number", "RESULT STATUS", "OTHER STATUS", "Reappear Paper Codes", "No of Fail Subjects", 
-      "Grand Total", "Ordinance", "Ord Total", "THTotal", "TPTotal", "PRTotal", "Grade", 
-      "Total Credits", "Earned Credits", "EGP", "SGPA", "CGPA", "Result Declaration Date", "Result Processed Date"
-    ];
-
-    const sampleRows = [
-      [
-        "80", "April 2025 (CT)", "Bachelor of Commerce(with Credits)-Regular-FYUGP-2024-Commerce", 
-        "Bachelor of Commerce", "COM_BCOM(HONOURS)", "Commerce", "FIRST YEAR BACHELOR OF COMMERCE", 
-        "BCom Year I", "SEMESTER II", "MUHAMMED JINAS P", "മുഹമ്മദ് ജിനാസ് പി", "", 
-        "2024012600012471", "", "", "WM", "WMO Imam Gazzali Arts and Science College, Wayanad", 
-        "Male", "8590333495", "Socially Economic Backward Class", "", "", "", "WM24COMR048", "", 
-        "Fail", "", "KU2DSCBBA103", "1", "296", "NO", "", "259", "259", "37", "F", 
-        "21.00", "17.00", "105.00", "5.00", "5.33", "30/12/2025", "5/08/2026"
-      ],
-      [
-        "80", "April 2025 (CT)", "Bachelor of Commerce(with Credits)-Regular-FYUGP-2024-Commerce", 
-        "Bachelor of Commerce", "COM_BCOM(HONOURS)", "Commerce", "FIRST YEAR BACHELOR OF COMMERCE", 
-        "BCom Year I", "SEMESTER II", "JUNAID P", "ജുനൈദ് പി", "", 
-        "2024012600012518", "", "", "WM", "WMO Imam Gazzali Arts and Science College, Wayanad", 
-        "Male", "9544575118", "Socially Economic Backward Class", "", "", "", "WM24COMR037", "", 
-        "Pass", "", "", "0", "321", "NO", "", "280", "280", "41", "B", 
-        "21.00", "21.00", "131.00", "6.24", "5.55", "30/12/2025", "5/08/2026"
-      ],
-      [
-        "80", "April 2025 (CT)", "Bachelor of Commerce(with Credits)-Regular-FYUGP-2024-Commerce", 
-        "Bachelor of Commerce", "COM_BCOM(HONOURS)", "Commerce", "FIRST YEAR BACHELOR OF COMMERCE", 
-        "BCom Year I", "SEMESTER II", "MUHAMMED SWAFWAN NK", "മുഹമ്മദ് സ്വഫ്വാൻ എൻകെ", "", 
-        "2024012600012531", "", "", "WM", "WMO Imam Gazzali Arts and Science College, Wayanad", 
-        "Male", "9778743795", "Socially Economic Backward Class", "", "", "", "WM24COMR060", "", 
-        "Fail", "", "KU2DSCBBA103,KU2DSCCOM105", "2", "303", "NO", "", "239", "239", "64", "F", 
-        "21.00", "13.00", "87.00", "4.14", "4.71", "30/12/2025", "5/08/2026"
-      ]
-    ];
-
-    const ws = XLSX.utils.aoa_to_sheet([headers, ...sampleRows]);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "ResultGazette_Template");
-    XLSX.writeFile(wb, "University_Result_Gazette_Template.xlsx");
-    setStatus("Downloaded sample University Result Gazette template (.xlsx).", "success");
+    downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.adesGazette);
+    setStatus("Downloaded sample University Result Gazette template (.xlsx) with 3 sample rows and Instructions_Guide.", "success");
   };
 
   const handleDownloadPrevReportTemplate = () => {
-    const headers = [
-      "Faculty",
-      "Program Term Name",
-      "Course Code",
-      "Course Name",
-      "Seat Number",
-      "PRN",
-      "ESE - PR Max",
-      "ESE - PR Min",
-      "ESE - PR Obtained",
-      "ESE - TH Max",
-      "ESE - TH Min",
-      "ESE - TH Obtained",
-      "ESE - Max",
-      "ESE - Min",
-      "ESE Overall",
-      "CE - PR Max",
-      "CE - PR Min",
-      "CE - PR Obtained",
-      "CE - TH Max",
-      "CE - TH Min",
-      "CE - TH Obtained",
-      "CE - Max",
-      "CE - Min",
-      "CE Overall Marks",
-      "Overall Maximum",
-      "Overall Minimum",
-      "Course Overall Marks",
-      "Course Pass/Fail",
-      "ADEC Code",
-      "ADEC Name"
-    ];
-
-    const sampleRows = [
-      [
-        "Faculty of Science", "B.Sc. Semester II", "XT9DSCSAM101", "Introduction to Computing",
-        "AA99SCI001", "2099010000000001", 25, 8, 20, 50, 15, 28, 75, 23, 48,
-        25, 0, 18, 0, 0, 0, 25, 0, 18, 100, 35, 66, "Pass", "AA", "Alpha Science College"
-      ],
-      [
-        "Faculty of Commerce", "B.Com. Semester II", "XT9DSCSAM102", "Principles of Accounting",
-        "AA99COM002", "2099010000000002", 0, 0, 0, 75, 23, 18, 75, 23, 18,
-        0, 0, 0, 25, 0, 19, 25, 0, 19, 100, 35, 37, "Fail", "BB", "Beta Commerce College"
-      ]
-    ];
-
-    const wb = XLSX.utils.book_new();
-    const ws = XLSX.utils.aoa_to_sheet([headers, ...sampleRows]);
-    XLSX.utils.book_append_sheet(wb, ws, "PreviousEventMarks");
-    XLSX.writeFile(wb, "Previous_Event_ADES_Baseline_Template.xlsx");
+    downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.adesPrevReport);
+    setStatus("Downloaded Previous Event ADES Baseline template (.xlsx) with 3 sample rows and Instructions_Guide.", "success");
   };
 
-  // Download Heldback Report Template (.xlsx) with standard university APC / Heldback columns and sample rows
+  // Download Heldback Report Template (.xlsx) with 3 sample rows and Instructions_Guide
   const handleDownloadHeldbackTemplate = () => {
-    const headers = [
-      "Seat Number",
-      "PRN",
-      "Reason",
-      "Assessment Type",
-      "College Code",
-      "Student Name",
-      "Paper",
-      "College Name",
-      "Teaching Learning Method",
-      "Assessment Method"
-    ];
-
-    const sampleRows = [
-      [
-        "AA99ARTS001",
-        "2099010000000001",
-        "APC WITHIN CONDONABLE LIMIT",
-        "Heldback at term-level",
-        "AA",
-        "STUDENT ALPHA",
-        "Heldback at term-level",
-        "Alpha Arts and Science College, Sample Town",
-        "Heldback at term-level",
-        "Heldback at term-level"
-      ],
-      [
-        "BB99COMM001",
-        "2099010000000002",
-        "APC WCL",
-        "Heldback at term-level",
-        "BB",
-        "STUDENT BETA",
-        "Heldback at term-level",
-        "Beta Commerce College, Example City",
-        "Heldback at term-level",
-        "Heldback at term-level"
-      ],
-      [
-        "CC99ARTS002",
-        "2099010000000003",
-        "APC WCL",
-        "Heldback at term-level",
-        "CC",
-        "STUDENT GAMMA",
-        "Heldback at term-level",
-        "Gamma Government College, Demo District",
-        "Heldback at term-level",
-        "Heldback at term-level"
-      ],
-      [
-        "DD99COMM002",
-        "2099010000000004",
-        "APC WCL",
-        "Heldback at term-level",
-        "DD",
-        "STUDENT DELTA",
-        "Heldback at term-level",
-        "Delta Science and Arts College, Test Town",
-        "Heldback at term-level",
-        "Heldback at term-level"
-      ]
-    ];
-
-    const aoa = [headers, ...sampleRows];
-    const wb = XLSX.utils.book_new();
-    const ws = XLSX.utils.aoa_to_sheet(aoa);
-    ws["!cols"] = [
-      { wch: 16 }, // Seat Number
-      { wch: 20 }, // PRN
-      { wch: 32 }, // Reason
-      { wch: 24 }, // Assessment Type
-      { wch: 14 }, // College Code
-      { wch: 26 }, // Student Name
-      { wch: 24 }, // Paper
-      { wch: 45 }, // College Name
-      { wch: 24 }, // TLM
-      { wch: 24 }  // AM
-    ];
-
-    XLSX.utils.book_append_sheet(wb, ws, "Heldback_Template");
-    XLSX.writeFile(wb, "heldback_report_template.xlsx");
-    setStatus("Downloaded Heldback Report Template (.xlsx) with standard term-level columns and sample entries.", "success");
+    downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.adesHeldback);
+    setStatus("Downloaded Heldback Report Template (.xlsx) with 3 sample rows and Instructions_Guide.", "success");
   };
 
   // Export Course-Wise Pass Simulation Report (+0 to +10 Moderation)
@@ -7897,6 +7481,29 @@ export default function AdesSupplementaryCalculatorPage() {
                 </div>
               </div>
             )}
+            <button
+              type="button"
+              onClick={() => downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.adesMainMarks)}
+              title="Download guided ADES Marks Source template with 3 sample rows and Instructions_Guide"
+              style={{
+                marginTop: "10px",
+                width: "100%",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: "5px",
+                padding: "6px 10px",
+                fontSize: "11.5px",
+                fontWeight: 600,
+                background: "var(--panel)",
+                color: "var(--ink)",
+                border: "1px solid var(--line)",
+                borderRadius: "6px",
+                cursor: "pointer"
+              }}
+            >
+              <FileDown size={13} color="var(--accent)" /> Main Marks Template (.xlsx)
+            </button>
           </div>
 
           {/* Previous Event(s) Baseline Reports Card for Supplementary & Improvement Carry Forward */}

@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { readSpreadsheetAsAoa, cleanTimeText, normalizeKeyText, cleanDisplayField } from '../utils/excelParser';
 import { sanitizeRowsForCsv } from '../utils/securityGuard';
+import { downloadGuidedExcelTemplate, EXCEL_IMPORT_TEMPLATES } from '../utils/excelTemplateBuilder';
 
 const CourseWiseVenueDatePage = () => {
   const navigate = useNavigate();
@@ -774,14 +775,24 @@ const CourseWiseVenueDatePage = () => {
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px', marginBottom: '24px' }}>
         {/* Source 1: Pre-Exam / Student Data */}
         <div className="card" style={{ padding: '22px', border: '1.5px dashed var(--border)', background: 'var(--panel)', borderRadius: '12px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '12px' }}>
-            <div style={{ background: 'rgba(23,107,135,0.1)', padding: '10px', borderRadius: '8px', color: 'var(--accent)' }}>
-              <FileSpreadsheet size={22} />
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', marginBottom: '12px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <div style={{ background: 'rgba(23,107,135,0.1)', padding: '10px', borderRadius: '8px', color: 'var(--accent)' }}>
+                <FileSpreadsheet size={22} />
+              </div>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700 }}>Source 1: Pre-Exam / Student Data</h3>
+                <span style={{ fontSize: '12px', color: 'var(--muted)' }}>Student candidates, courses, and examination venues (.xlsx, .csv)</span>
+              </div>
             </div>
-            <div>
-              <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700 }}>Source 1: Pre-Exam / Student Data</h3>
-              <span style={{ fontSize: '12px', color: 'var(--muted)' }}>Student candidates, courses, and examination venues (.xlsx, .csv)</span>
-            </div>
+            <button
+              type="button"
+              onClick={() => downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.courseWisePreExam)}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '5px 10px', fontSize: '11.5px', fontWeight: 600, background: 'var(--bg)', color: 'var(--ink)', border: '1px solid var(--line)', borderRadius: '6px', cursor: 'pointer', whiteSpace: 'nowrap' }}
+              title="Download guided Pre-Exam template with 3 sample rows and Instructions_Guide"
+            >
+              <Download size={13} color="var(--accent)" /> Template
+            </button>
           </div>
 
           <label
@@ -811,14 +822,24 @@ const CourseWiseVenueDatePage = () => {
 
         {/* Source 2: Timetable Data */}
         <div className="card" style={{ padding: '22px', border: '1.5px dashed var(--border)', background: 'var(--panel)', borderRadius: '12px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '12px' }}>
-            <div style={{ background: 'rgba(23,107,135,0.1)', padding: '10px', borderRadius: '8px', color: 'var(--accent)' }}>
-              <Calendar size={22} />
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', marginBottom: '12px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <div style={{ background: 'rgba(23,107,135,0.1)', padding: '10px', borderRadius: '8px', color: 'var(--accent)' }}>
+                <Calendar size={22} />
+              </div>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700 }}>Source 2: Examination Timetable</h3>
+                <span style={{ fontSize: '12px', color: 'var(--muted)' }}>Exam dates, session timings, and course codes (.xlsx, .csv)</span>
+              </div>
             </div>
-            <div>
-              <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700 }}>Source 2: Examination Timetable</h3>
-              <span style={{ fontSize: '12px', color: 'var(--muted)' }}>Exam dates, session timings, and course codes (.xlsx, .csv)</span>
-            </div>
+            <button
+              type="button"
+              onClick={() => downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.courseWiseTimetable)}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '5px 10px', fontSize: '11.5px', fontWeight: 600, background: 'var(--bg)', color: 'var(--ink)', border: '1px solid var(--line)', borderRadius: '6px', cursor: 'pointer', whiteSpace: 'nowrap' }}
+              title="Download guided Timetable template with 3 sample rows and Instructions_Guide"
+            >
+              <Download size={13} color="var(--accent)" /> Template
+            </button>
           </div>
 
           <label

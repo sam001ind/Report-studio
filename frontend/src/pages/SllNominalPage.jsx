@@ -23,6 +23,7 @@ import {
   RefreshCw
 } from 'lucide-react';
 import { readSpreadsheetFile } from '../utils/excelParser';
+import { downloadGuidedExcelTemplate, EXCEL_IMPORT_TEMPLATES } from '../utils/excelTemplateBuilder';
 
 const SAMPLE_NOMINAL_DATA = [
   { "Programme": "B.A. English (Private Registration)", "Venue_Code": "101", "Venue_Name": "Alpha Arts and Science College", "Seat_No": "1001", "Student_Name": "Student Alpha", "Course_Code": "ENG1B01", "Course_Title": "Reading Poetry", "Session": "FN" },
@@ -1093,6 +1094,16 @@ const SllNominalPage = () => {
                 style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '11px 20px', fontSize: '14px' }}
               >
                 <Sparkles size={16} /> Load Sample Dataset
+              </button>
+
+              <button
+                type="button"
+                onClick={() => downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.sllNominal)}
+                className="button secondary"
+                title="Download guided SLL Nominal Roll template with 3 sample rows and Instructions_Guide"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '11px 18px', fontSize: '14px' }}
+              >
+                <FileSpreadsheet size={16} color="var(--accent)" /> Template (.xlsx)
               </button>
             </div>
           </div>

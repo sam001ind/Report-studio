@@ -1,4 +1,5 @@
 import * as XLSX from 'xlsx';
+import { buildGuidedExcelWorkbook, EXCEL_IMPORT_TEMPLATES } from './excelTemplateBuilder.js';
 
 export const normalizeKey = (key) => String(key || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
@@ -1129,51 +1130,11 @@ export const buildSimulationExportWorkbook = (courseSimulationData) => {
   return wb;
 };
 
-export const createAbsentTemplateWorkbook = () => {
-  const headers = [
-    'Student Name', 'PRN', 'Seat Number', 'Program Name', 'Program Branch', 'Program Pattern',
-    'Program Part Name', 'Program Term Name', 'Specialization', 'College Code', 'College Name',
-    'Course Code', 'Course Name', 'TLM', 'AM', 'AT', 'Absent Status (categorized as)'
-  ];
-  const sampleRows = [
-    ['STUDENT ALPHA', '2099010000000001', 'AA99ARTS001', 'Bachelor of Arts in Sample Studies', 'Humanities', 'FYUGP-2099', 'BA Year II', 'SEMESTER IV', '', 'AA', 'Alpha Arts College', 'XT9DSCSAM101', 'Introduction to Sample', 'Lec-Lab', 'ESE', 'TH', 'Marked Absent During Mark Entry']
-  ];
-  const wb = XLSX.utils.book_new();
-  const ws = XLSX.utils.aoa_to_sheet([headers, ...sampleRows]);
-  XLSX.utils.book_append_sheet(wb, ws, 'Absent_Template');
-  return wb;
-};
+export const createAbsentTemplateWorkbook = () => buildGuidedExcelWorkbook(EXCEL_IMPORT_TEMPLATES.adesAbsent);
 
-export const createMalpracticeTemplateWorkbook = () => {
-  const headers = [
-    'Student Name', 'PRN', 'Seat Number', 'Program Name', 'Program Branch', 'Program Pattern',
-    'Program Part Name', 'Program Term Name', 'Specialization', 'College Code', 'College Name',
-    'Course Code', 'Center Name', 'Venue Name', 'Course Name', 'TLM', 'AM', 'AT',
-    'Status (e.g., Unresolved, Resolved, SPC, CPC,NP)', 'Description / Remarks', 'UM Marked Date'
-  ];
-  const sampleRows = [
-    ['STUDENT ALPHA', '2099010000000001', 'BB99COMM001', 'Bachelor of Commerce (Sample)', 'Commerce', 'FYUGP-2099', 'BCom Year II', 'SEMESTER IV', '', 'BB', 'Beta Commerce College', 'XT9DSCSAM201', '1', 'Beta Commerce College', 'Sample Studies', 'Lec-Lab', 'ESE', 'TH', 'EHB', 'malpractice sample entry', '01/01/2099']
-  ];
-  const wb = XLSX.utils.book_new();
-  const ws = XLSX.utils.aoa_to_sheet([headers, ...sampleRows]);
-  XLSX.utils.book_append_sheet(wb, ws, 'Malpractice_Template');
-  return wb;
-};
+export const createMalpracticeTemplateWorkbook = () => buildGuidedExcelWorkbook(EXCEL_IMPORT_TEMPLATES.adesMalpractice);
 
-export const createHeldbackTemplateWorkbook = () => {
-  const headers = [
-    'Seat Number', 'PRN', 'Reason', 'Assessment Type', 'College Code', 'Student Name',
-    'Paper', 'College Name', 'Teaching Learning Method', 'Assessment Method'
-  ];
-  const sampleRows = [
-    ['AA99ARTS001', '2099010000000001', 'APC WITHIN CONDONABLE LIMIT', 'Heldback at term-level', 'AA', 'STUDENT ALPHA', 'Heldback at term-level', 'Alpha Arts College', 'Heldback at term-level', 'Heldback at term-level'],
-    ['BB99COMM001', '2099010000000002', 'Paper Heldback', 'TH', 'BB', 'STUDENT BETA', 'XT9DSCSAM201', 'Beta Commerce College', 'Lec', 'ESE']
-  ];
-  const wb = XLSX.utils.book_new();
-  const ws = XLSX.utils.aoa_to_sheet([headers, ...sampleRows]);
-  XLSX.utils.book_append_sheet(wb, ws, 'Heldback_Template');
-  return wb;
-};
+export const createHeldbackTemplateWorkbook = () => buildGuidedExcelWorkbook(EXCEL_IMPORT_TEMPLATES.adesHeldback);
 
 export const parseExceptionFiles = async (fileList, builderFn) => {
   const files = Array.from(fileList || []);

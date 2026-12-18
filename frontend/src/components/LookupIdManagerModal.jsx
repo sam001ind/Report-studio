@@ -31,6 +31,10 @@ import {
   parseUploadedLookupSpreadsheet,
   saveLookupsToStorage
 } from '../data/admissionLookups';
+import {
+  downloadGuidedExcelTemplate,
+  buildMasterLookupTemplateSpec
+} from '../utils/excelTemplateBuilder';
 
 const TAB_ICONS = {
   program: BookOpen,
@@ -648,10 +652,10 @@ export default function LookupIdManagerModal({
               accept=".xlsx,.xls,.csv"
               style={{ display: 'none' }}
             />
-            <a
-              href="/Admission_ID_Upload_Template.xlsx"
-              download="Admission_ID_Upload_Template.xlsx"
-              title="Download pre-formatted Excel template with sample IDs for all master entities"
+            <button
+              type="button"
+              onClick={() => downloadGuidedExcelTemplate(buildMasterLookupTemplateSpec())}
+              title="Download guided Excel template with Instructions_Guide and 3 sample rows for every master entity"
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -663,12 +667,12 @@ export default function LookupIdManagerModal({
                 color: 'var(--ink)',
                 border: '1px solid var(--line)',
                 borderRadius: '6px',
-                textDecoration: 'none'
+                cursor: 'pointer'
               }}
             >
               <FileSpreadsheet size={14} color="var(--accent)" />
               <span>Download Template (.xlsx)</span>
-            </a>
+            </button>
 
             <button
               type="button"
