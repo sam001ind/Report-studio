@@ -114,6 +114,12 @@ import {
   sanitizeSafeHttpUrl,
   validateUploadedFile
 } from '../src/utils/securityGuard.js';
+import {
+  TOOL_CATALOG,
+  ALL_TOOL_KEYS,
+  isToolAllowedForUser,
+  deriveModuleFlagsFromTools
+} from '../src/data/toolCatalog.js';
 
 console.log('=== STARTING AUTOMATED TEST SUITE FOR REPORT STUDIO ENGINES ===\n');
 
@@ -4277,7 +4283,7 @@ test('Intrusion Prevention enforces brute-force lockout, prototype pollution def
   assert.equal(sanitizedAoa[1][1], '-5');
 });
 
-test('Upload Pipeline enforces extension allowlist & 100 MB ceiling inside readSpreadsheetFile', async () => {
+await test('Upload Pipeline enforces extension allowlist & 100 MB ceiling inside readSpreadsheetFile', async () => {
   await assert.rejects(
     () => readSpreadsheetFile({ name: 'malicious.exe', size: 1024, arrayBuffer: async () => new ArrayBuffer(8) }),
     /Blocked unsupported file type/
@@ -4286,6 +4292,38 @@ test('Upload Pipeline enforces extension allowlist & 100 MB ceiling inside readS
     () => readSpreadsheetFile({ name: 'huge.xlsx', size: 150 * 1024 * 1024, arrayBuffer: async () => new ArrayBuffer(8) }),
     /100 MB/
   );
+});
+
+console.log('\n[Test Suite 30: Admin Per-Tool Access Control & Catalog Integrity]');
+
+test('Per-tool visibility & route permission evaluator enforces admin, disabled, and explicit allowlists', () => {
+  assert.equal(TOOL_CATALOG.length, 24);
+  assert.equal(new Set(ALL_TOOL_KEYS).size, 24, 'Every tool key must be unique');
+
+  // 1. Admin sees and accesses all 24 tools
+  assert.equal(
+    ALL_TOOL_KEYS.every((k) => isToolAllowedForUser(k, { is_admin: true, is_active: true }, { allowed_tools: [] })),
+    true
+  );
+
+  // 2. Disabled user (even with admin or tool list) is blocked from everything
+  assert.equal(
+    isToolAllowedForUser('revaluation', { is_admin: true, is_active: false }, { allowed_tools: ['revaluation'] }),
+    false
+  );
+
+  // 3. Explicit tool list grants only selected tools and denies others
+  const staffPerms = { can_access_studio: true, can_access_scheduler: false, allowed_tools: ['revaluation', 'qp-statement'] };
+  const staffProfile = { is_admin: false, is_active: true };
+  assert.equal(isToolAllowedForUser('revaluation', staffProfile, staffPerms), true);
+  assert.equal(isToolAllowedForUser('qp-statement', staffProfile, staffPerms), true);
+  assert.equal(isToolAllowedForUser('ades-result-calculator', staffProfile, staffPerms), false);
+  assert.equal(isToolAllowedForUser('scheduler', staffProfile, staffPerms), false);
+
+  // 4. Derived studio/scheduler flags align with selected tools
+  assert.deepEqual(deriveModuleFlagsFromTools(['scheduler']), { can_access_scheduler: true, can_access_studio: false });
+  assert.deepEqual(deriveModuleFlagsFromTools(['revaluation']), { can_access_scheduler: false, can_access_studio: true });
+  assert.deepEqual(deriveModuleFlagsFromTools([]), { can_access_scheduler: false, can_access_studio: false });
 });
 
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);
