@@ -47,6 +47,8 @@ import {
   LOOKUP_TAB_CONFIG, 
   MAX_PROGRAM_TERMS,
   extractPortalProgramName,
+  parseProgramTermMetadata,
+  suggestNextProgramTerm,
   normalizeProgramEntry,
   buildLookupMaps, 
   normalizeLookupKey, 
@@ -3763,6 +3765,27 @@ test('Master Lookup Definition Tool - includes official Kannur programmes, colle
   assert.equal(
     parsedTermWb.imported.program[0].portalProgramName,
     'Bachelor of Arts in Kannada(with Credits)-Regular-FYUGP-2025-Kannada'
+  );
+  assert.equal(parsedTermWb.imported.program[0].termDetails[2].year, 'Year II');
+  assert.equal(parsedTermWb.imported.program[0].termDetails[2].term, 'SEMESTER III');
+
+  // Verify structured Programme Year, Programme Term, and Programme Term Name on Clinical Psychology
+  const psychMeta = parseProgramTermMetadata(psychProg.name);
+  assert.equal(psychMeta.year, 'Year I');
+  assert.equal(psychMeta.term, 'SEMESTER I');
+  assert.equal(
+    psychMeta.name,
+    'Five Year Integrated Masters Programme in Clinical Psychology(with Credits)-Regular-FYIMP-2025-Clinical Psychology-FYIMP Year I SEMESTER I'
+  );
+  assert.equal(psychProg.termDetails[0].year, 'Year I');
+  assert.equal(psychProg.termDetails[0].term, 'SEMESTER I');
+
+  const nextPsych = suggestNextProgramTerm(psychProg.portalProgramName, psychProg.termDetails);
+  assert.equal(nextPsych.year, 'Year I');
+  assert.equal(nextPsych.term, 'SEMESTER II');
+  assert.equal(
+    nextPsych.name,
+    'Five Year Integrated Masters Programme in Clinical Psychology(with Credits)-Regular-FYIMP-2025-Clinical Psychology-FYIMP Year I SEMESTER II'
   );
 
   const nirmalagiri = COLLEGE_LOOKUP['214'];
