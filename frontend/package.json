@@ -16,7 +16,7 @@
   },
   "build": {
     "appId": "com.reportstudio.app",
-    "productName": "Report Studio",
+    "productName": "OpsGrid Workbench",
     "mac": {
       "category": "public.app-category.productivity",
       "target": [
@@ -25,7 +25,7 @@
       ],
       "protocols": [
         {
-          "name": "Report Studio Protocol",
+          "name": "OpsGrid Workbench Protocol",
           "schemes": [
             "reportstudio"
           ]

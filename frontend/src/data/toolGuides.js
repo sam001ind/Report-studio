@@ -1,6 +1,6 @@
 export const TOOL_GUIDES = {
   'studio': {
-    title: 'Report Studio - Extraction & Generation Guide',
+    title: 'Custom Template Builder - Extraction & Generation Guide',
     icon: 'LayoutTemplate',
     description: 'Build custom data-driven templates and generate hundreds of printable reports in seconds.',
     sections: [

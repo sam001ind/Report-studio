@@ -176,7 +176,7 @@ const AdminDashboard = () => {
             <tr>
               <th style={styles.th}>User Email</th>
               <th style={styles.th}>Role</th>
-              <th style={styles.th}>Report Studio Access</th>
+              <th style={styles.th}>Template Builder Access</th>
               <th style={styles.th}>Timetable Access</th>
             </tr>
           </thead>

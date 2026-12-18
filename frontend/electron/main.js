@@ -117,7 +117,7 @@ function setupApplicationMenu() {
       role: 'help',
       submenu: [
         {
-          label: 'Report Studio Guide',
+          label: 'OpsGrid Workbench Guide',
           click: () => mainWindow?.webContents.send('menu-action', 'open-guide')
         },
         {
@@ -149,7 +149,7 @@ function createWindow() {
     center: true,
     show: false,
     backgroundColor: '#f4f6f5',
-    title: 'Report Studio',
+    title: 'OpsGrid Workbench',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,

@@ -67,8 +67,8 @@ const LandingPage = () => {
 
       <nav style={styles.navbar}>
         <div style={styles.logo}>
-          <div style={styles.logoMark}>RS</div>
-          <span style={styles.logoText}>Report Studio</span>
+          <div style={styles.logoMark}>OG</div>
+          <span style={styles.logoText}>OpsGrid Workbench</span>
         </div>
         <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
           {user?.email && (
@@ -133,13 +133,13 @@ const LandingPage = () => {
       <main style={styles.main}>
         <section style={styles.features}>
           
-          {/* 1. Report Studio */}
+          {/* 1. Custom Template Builder */}
           <div 
             style={{...styles.featureCard, cursor: 'pointer', border: '1px solid var(--accent)'}} 
             onClick={() => navigate('/studio')}
           >
             <div style={styles.featureIcon}><LayoutTemplate size={24} color="var(--accent)" /></div>
-            <h3 style={styles.featureTitle}>Report Studio</h3>
+            <h3 style={styles.featureTitle}>Custom Template Builder</h3>
             <p style={styles.featureText}>Build custom data-driven templates and generate hundreds of printable reports in seconds.</p>
             <div style={styles.cardFooter}>
               <button 
