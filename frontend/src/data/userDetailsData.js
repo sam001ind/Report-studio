@@ -58,6 +58,119 @@ export const toCompactUserTuple = (u = {}) => [
   u.facultyIndex || ''
 ];
 
+const normField = (v) => String(v ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+const userScore = (u) =>
+  (u.facultyIndex ? 4 : 0) +
+  (u.email ? 2 : 0) +
+  (u.mobile ? 2 : 0) +
+  (u.collegeCode ? 1 : 0) +
+  (u.collegeName ? 1 : 0);
+
+/**
+ * Checks if candidate User Detail duplicates an existing record (ignoring ignoreIdx during edits).
+ */
+export const findDuplicateUserDetail = (candidate = {}, list = [], ignoreIdx = -1) => {
+  const c = normalizeUserDetailRecord(candidate);
+  const cFi = normField(c.facultyIndex);
+  const cName = normField(c.name);
+  const cEmail = normField(c.email);
+  const cCode = normField(c.collegeCode);
+  const cMob = normField(c.mobile);
+
+  for (let i = 0; i < list.length; i++) {
+    if (i === ignoreIdx) continue;
+    const e = normalizeUserDetailRecord(list[i]);
+    const eFi = normField(e.facultyIndex);
+    const eName = normField(e.name);
+    const eEmail = normField(e.email);
+    const eCode = normField(e.collegeCode);
+    const eMob = normField(e.mobile);
+
+    if (cFi && eFi && cFi === eFi && cName === eName) {
+      return { record: e, index: i, reason: `Faculty Index "${c.facultyIndex}" (${c.name || e.name})` };
+    }
+    if (cEmail && eEmail && cEmail === eEmail && cName === eName && cCode === eCode) {
+      return { record: e, index: i, reason: `Email "${c.email}" with College "${c.collegeCode || '-'}"` };
+    }
+    if (
+      cMob && eMob && cMob === eMob &&
+      cName && eName && cName === eName &&
+      cCode === eCode &&
+      cFi === eFi
+    ) {
+      return { record: e, index: i, reason: `Mobile "${c.mobile}" (${c.name})` };
+    }
+  }
+  return null;
+};
+
+/**
+ * Deduplicates User Details arrays cleanly, preferring richer records (with Faculty Index populated).
+ */
+export const dedupeUserDetails = (records = []) => {
+  const unique = [];
+  const exactMap = new Map();
+  const fiNameMap = new Map();
+  const emailNameCodeMap = new Map();
+  let removedCount = 0;
+
+  const replaceIfRicher = (idx, nextRec) => {
+    if (idx === undefined || idx < 0 || idx >= unique.length) return;
+    if (userScore(nextRec) > userScore(unique[idx])) {
+      unique[idx] = nextRec;
+    }
+  };
+
+  for (const raw of records || []) {
+    const rec = normalizeUserDetailRecord(raw);
+    const fi = normField(rec.facultyIndex);
+    const name = normField(rec.name);
+    const email = normField(rec.email);
+    const code = normField(rec.collegeCode);
+
+    const exactKey = `${email}|${fi}|${name}|${code}`;
+    if (exactMap.has(exactKey)) {
+      removedCount++;
+      replaceIfRicher(exactMap.get(exactKey), rec);
+      continue;
+    }
+
+    if (fi) {
+      const fiKey = `${fi}|${name}`;
+      if (fiNameMap.has(fiKey)) {
+        removedCount++;
+        replaceIfRicher(fiNameMap.get(fiKey), rec);
+        continue;
+      }
+    }
+
+    if (email && name) {
+      const encKey = `${email}|${name}|${code}`;
+      if (emailNameCodeMap.has(encKey)) {
+        const existingIdx = emailNameCodeMap.get(encKey);
+        const existingFi = normField(unique[existingIdx]?.facultyIndex);
+        if (!fi || !existingFi || fi === existingFi) {
+          removedCount++;
+          replaceIfRicher(existingIdx, rec);
+          if (fi && !existingFi) {
+            fiNameMap.set(`${fi}|${name}`, existingIdx);
+          }
+          continue;
+        }
+      }
+    }
+
+    const newIdx = unique.length;
+    unique.push(rec);
+    exactMap.set(exactKey, newIdx);
+    if (fi) fiNameMap.set(`${fi}|${name}`, newIdx);
+    if (email && name) emailNameCodeMap.set(`${email}|${name}|${code}`, newIdx);
+  }
+
+  return { records: unique, removedCount };
+};
+
 /**
  * Synchronous helper never reads plaintext PII from browser storage.
  * Returns empty unless explicitly populated via authenticated async fetch/decrypt.
@@ -84,7 +197,8 @@ export const loadEncryptedUserDetails = async () => {
 export const saveUserDetailsToStorage = async (records = []) => {
   if (typeof window === 'undefined' || !isSessionVaultUnlocked()) return false;
   try {
-    const compact = (records || []).map(toCompactUserTuple);
+    const clean = dedupeUserDetails(records).records;
+    const compact = clean.map(toCompactUserTuple);
     return await setEncryptedStorageItem(USER_DETAILS_STORAGE_KEY, compact);
   } catch (err) {
     console.error('Failed encrypting user details directory for storage:', err);
@@ -135,8 +249,9 @@ export const fetchUserDetailsFromSupabase = async (supabaseClient, userId = null
     }
 
     if (tableAvailable && collected.length > 0) {
-      await saveUserDetailsToStorage(collected);
-      return { records: collected, source: 'supabase_table' };
+      const clean = dedupeUserDetails(collected).records;
+      await saveUserDetailsToStorage(clean);
+      return { records: clean, source: 'supabase_table' };
     }
 
     // 2. Fallback to authenticated `configs` record (`user_id = activeUserId`)
@@ -176,11 +291,13 @@ export const syncUserDetailsToSupabase = async (supabaseClient, records = [], us
       return { ok: false, source: 'unauthenticated', error: 'Active login required to sync User Details' };
     }
 
+    const cleanRecords = dedupeUserDetails(records).records;
+
     const { data: rpcCount, error: rpcErr } = await supabaseClient.rpc('replace_user_details', {
-      p_rows: (records || []).map(normalizeUserDetailRecord)
+      p_rows: cleanRecords
     });
     if (!rpcErr) {
-      return { ok: true, source: 'supabase_rpc', count: typeof rpcCount === 'number' ? rpcCount : records.length };
+      return { ok: true, source: 'supabase_rpc', count: typeof rpcCount === 'number' ? rpcCount : cleanRecords.length };
     }
 
     // 1. Fallback to dedicated `user_details` table
@@ -197,8 +314,8 @@ export const syncUserDetailsToSupabase = async (supabaseClient, records = [], us
 
       if (!delErr) {
         const batchSize = 500;
-        for (let i = 0; i < records.length; i += batchSize) {
-          const slice = records.slice(i, i + batchSize).map((u) => ({
+        for (let i = 0; i < cleanRecords.length; i += batchSize) {
+          const slice = cleanRecords.slice(i, i + batchSize).map((u) => ({
             college_code: u.collegeCode || '',
             college_name: u.collegeName || '',
             college_district: u.collegeDistrict || '',
@@ -210,7 +327,7 @@ export const syncUserDetailsToSupabase = async (supabaseClient, records = [], us
           const { error: insErr } = await supabaseClient.from('user_details').insert(slice);
           if (insErr) throw insErr;
         }
-        return { ok: true, source: 'supabase_table', count: records.length };
+        return { ok: true, source: 'supabase_table', count: cleanRecords.length };
       }
     }
 
@@ -220,9 +337,9 @@ export const syncUserDetailsToSupabase = async (supabaseClient, records = [], us
       user_id: activeUserId,
       config_data: {
         isUserDirectory: true,
-        rowCount: records.length,
+        rowCount: cleanRecords.length,
         updatedAt: new Date().toISOString(),
-        records: (records || []).map(toCompactUserTuple)
+        records: cleanRecords.map(toCompactUserTuple)
       }
     };
 
@@ -248,7 +365,7 @@ export const syncUserDetailsToSupabase = async (supabaseClient, records = [], us
       if (insErr) throw insErr;
     }
 
-    return { ok: true, source: 'supabase_configs', count: records.length };
+    return { ok: true, source: 'supabase_configs', count: cleanRecords.length };
   } catch (err) {
     return { ok: false, source: 'error', error: err?.message || 'Supabase sync failed' };
   }
