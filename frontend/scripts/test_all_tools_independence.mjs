@@ -584,6 +584,88 @@ test('Builds Atom and ePay Reconciliation Ticket Format workbooks preserving 17-
   assert.equal(epayTxnSheet.A2.t, 's', '17-digit Merchant Order No cell must be text type (@)');
 });
 
+test('Matches real SBI ePay MIS MERCHANT ORDER NO with _CLIENTAPPLICATIONID suffix (e.g. _114) against UPS reference', () => {
+  const realUpsSample = [
+    {
+      TRANSACTIONDATE: '16:43.0',
+      CLIENTAPPLICATIONID: 114,
+      NAME: 'Kannur',
+      TRANSACTIONPURPOSEID: 267,
+      PURPOSENAME: 'Student Exam form Submission',
+      AMOUNT: 1015,
+      CLIENTAPPTRANSCATIONREFERENCENUMBER: '20261216121450118',
+      TRANSCATIONREFERENCENUMBER: 'NA',
+      DESCRIPTION: 'Online Exam Form Submission',
+      OTHERPARAMETERS: 'goLang',
+      REF1: '2026012600469385',
+      UPSSTATUS: 'Failed'
+    },
+    {
+      TRANSACTIONDATE: '31:09.0',
+      CLIENTAPPLICATIONID: 114,
+      NAME: 'Kannur',
+      TRANSACTIONPURPOSEID: 267,
+      PURPOSENAME: 'Student Exam form Submission',
+      AMOUNT: 675,
+      CLIENTAPPTRANSCATIONREFERENCENUMBER: '20261216102914611',
+      TRANSCATIONREFERENCENUMBER: 'NA',
+      UPSSTATUS: 'Failed'
+    }
+  ];
+
+  // Raw SBI ePay MIS download where MERCHANT ORDER NO has "_114" suffix and NO manual helper columns
+  const rawEpaySample = [
+    {
+      'TRANSACTION REQUEST DATE & TIME': '2026-12-16 12:15:10',
+      'TRANSACTION SUCCESS DATE & TIME': '2026-12-16 12:15:36',
+      'PAYOUT DATE & TIME': '2026-12-17 14:30:38',
+      ATRN: '7678596151023',
+      'MERCHANT ORDER NO': '20261216121450118_114',
+      'GATEWAY TRACE NUMBER': '322830818902',
+      'TRANSACTION CURRENCY': 'INR',
+      'MERCHANT ORDER AMOUNT': 1015,
+      STATUS: 'SUCCESS',
+      'STATUS DESCRIPTION': 'Transaction Paid Out',
+      'PAY MODE CODE': 'UPI',
+      'GATEWAY NAME': 'State Bank of India',
+      'CIN NUMBER': '10032442026121600920'
+    },
+    {
+      'TRANSACTION REQUEST DATE & TIME': '2026-12-16 22:29:21',
+      'TRANSACTION SUCCESS DATE & TIME': '2026-12-16 22:30:27',
+      'PAYOUT DATE & TIME': '2026-12-17 14:30:40',
+      ATRN: '6129944603515',
+      'MERCHANT ORDER NO': '20261216102914611_114',
+      'GATEWAY TRACE NUMBER': '100936473141',
+      'TRANSACTION CURRENCY': 'INR',
+      'MERCHANT ORDER AMOUNT': 675,
+      STATUS: 'SUCCESS',
+      'STATUS DESCRIPTION': 'Transaction Paid Out',
+      'PAY MODE CODE': 'UPI',
+      'GATEWAY NAME': 'State Bank of India',
+      'CIN NUMBER': '10032442026121602415'
+    }
+  ];
+
+  const { reconciledRecords, kpiSummary } = reconcilePayments(realUpsSample, rawEpaySample);
+  assert.equal(kpiSummary.total, 2);
+  assert.equal(kpiSummary.actionNeededCount, 2, 'Both _114 SBI ePay rows must match UPS as ACTION_NEEDED');
+  assert.equal(kpiSummary.epayTicketCount, 2);
+  assert.equal(kpiSummary.missingInGatewayCount, 0);
+  assert.equal(kpiSummary.missingInUpsCount, 0);
+
+  assert.equal(reconciledRecords[0].gatewayName, 'SBI ePay');
+  assert.equal(reconciledRecords[0].gatewayTxnId, '7678596151023');
+  assert.equal(reconciledRecords[0].settlementDate, '2026-12-17 14:30:38');
+  assert.equal(reconciledRecords[1].gatewayTxnId, '6129944603515');
+
+  const epayPkg = buildEpayTicketWorkbook(reconciledRecords);
+  assert.equal(epayPkg.rowCount, 2);
+  const upsOut = XLSX.utils.sheet_to_json(epayPkg.wb.Sheets['UPS failed']);
+  assert.equal(upsOut[0].ePay, 'SUCCESS');
+  assert.equal(upsOut[1].CLIENTAPPTRANSCATIONREFERENCENUMBER, '20261216102914611');
+});
+
 // -------------------------------------------------------------
 // 5. Affiliated Programme Engine Test
 // -------------------------------------------------------------

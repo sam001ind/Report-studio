@@ -18,6 +18,21 @@ export const normalizeRef = (val) => {
 };
 
 /**
+ * Extracts the base merchant order/reference number when gateways (notably SBI ePay MIS)
+ * append "_<CLIENTAPPLICATIONID>" suffixes such as "20261216102914611_114" -> "20261216102914611".
+ */
+export const extractBaseMerchantRef = (val) => {
+  if (val === null || val === undefined) return '';
+  const str = String(val).trim().replace(/\.0+$/, '');
+  if (!str) return '';
+  const suffixed = str.match(/^([A-Za-z0-9]{10,})[_\s-]+(\d{1,6})$/);
+  if (suffixed) {
+    return suffixed[1].toUpperCase();
+  }
+  return '';
+};
+
+/**
  * Returns a leading-zero-stripped version ONLY for purely numeric references (>= 6 digits),
  * used as a safe fallback when Excel CSV exports drop leading zeros.
  */
@@ -620,32 +635,38 @@ export const extractGatewayRecord = (row, forcedType = 'auto') => {
     }
   }
 
+  const rawEpayOrderNo = getVal(
+    row,
+    'MERCHANT ORDER NO',
+    'MerchantOrderNo',
+    'Merchant Order Number',
+    'ORDER NO',
+    'ORDER ID',
+    'Order No',
+    'Merchant Txn ID',
+    'Merchant Ref'
+  );
+  const epayNormalizedRef = normalizeRef(rawEpayOrderNo);
+  const epayExplicitStripped = normalizeRef(getVal(row, 'MERCHANT ORDER Number', 'Verifcation', 'Verification'));
+  const epayBaseRef = extractBaseMerchantRef(rawEpayOrderNo) || (epayExplicitStripped && epayExplicitStripped !== epayNormalizedRef ? epayExplicitStripped : '');
+
   return {
     gatewayName: 'SBI_EPAY',
     merchantName: String(getVal(row, 'MERCHANT NAME', 'Merchant Name')).trim(),
     merchantId: String(getVal(row, 'MERCHANT ID', 'Merchant ID', 'MID')).trim(),
     clientCode: '',
-    currency: String(getVal(row, 'CURRENCY', 'Currency')).trim() || 'INR',
-    product: String(getVal(row, 'OTHER DETAILS', 'Purpose', 'Description')).trim(),
+    currency: String(getVal(row, 'TRANSACTION CURRENCY', 'SETTLEMENT CURRENCY', 'CURRENCY', 'Currency')).trim() || 'INR',
+    product: String(getVal(row, 'MERCHANT OTHER DETAILS', 'OTHER DETAILS', 'Purpose', 'Description')).trim(),
     paymentMode: String(getVal(row, 'PAY MODE CODE', 'PayModeCode', 'Pay Mode')).trim(),
     bankName: String(getVal(row, 'GATEWAY NAME', 'GatewayName', 'Bank Name')).trim(),
-    settlementDate: String(getVal(row, 'PAYOUT DATE', 'SETTLEMENT DATE', 'Settlement Date')).trim(),
+    settlementDate: String(
+      getVal(row, 'PAYOUT DATE & TIME', 'FUND RECIEVED DATE & TIME', 'FUND RECEIVED DATE & TIME', 'PAYOUT DATE', 'SETTLEMENT DATE', 'Settlement Date')
+    ).trim(),
     bookingDate: String(
       getVal(row, 'TRANSACTION REQUEST DATE & TIME', 'TRANSACTION BOOKING DATE & TIME', 'Request Date')
     ).trim(),
-    merchantRef: normalizeRef(
-      getVal(
-        row,
-        'MERCHANT ORDER NO',
-        'MerchantOrderNo',
-        'Merchant Order Number',
-        'ORDER NO',
-        'ORDER ID',
-        'Order No',
-        'Merchant Txn ID',
-        'Merchant Ref'
-      )
-    ),
+    merchantRef: epayNormalizedRef,
+    merchantBaseRef: epayBaseRef,
     gatewayTxnId: normalizeRef(
       getVal(row, 'ATRN', 'SBIePay Ref ID', 'SBI ePay Ref ID', 'Gateway Ref', 'Gateway Txn ID')
     ),
@@ -677,7 +698,7 @@ export const extractGatewayRecord = (row, forcedType = 'auto') => {
         'Settlement Date'
       )
     ).trim(),
-    customerName: String(getVal(row, 'BILLING NAME', 'Customer Name', 'Other Details')).trim(),
+    customerName: String(getVal(row, 'BILLING NAME', 'Customer Name', 'MERCHANT OTHER DETAILS', 'Other Details')).trim(),
     customerEmail: String(getVal(row, 'BILLING EMAIL ADDRESS', 'Email', 'Customer Email')).trim(),
     customerPhone: String(getVal(row, 'BILLING MOBILE NUMBER', 'Mobile', 'Phone')).trim(),
     raw: row
@@ -836,6 +857,12 @@ export const reconcilePayments = (
     const numMerchantRef = normalizeNumericRef(gRec.merchantRef);
     addToMultiMap(gatewayByNumericRef, numMerchantRef, indexedRec);
 
+    if (gRec.merchantBaseRef && gRec.merchantBaseRef !== gRec.merchantRef) {
+      addToMultiMap(gatewayByMerchantRef, gRec.merchantBaseRef, indexedRec);
+      const numBaseRef = normalizeNumericRef(gRec.merchantBaseRef);
+      addToMultiMap(gatewayByNumericRef, numBaseRef, indexedRec);
+    }
+
     if (isMeaningfulRef(gRec.gatewayTxnId)) {
       addToMultiMap(gatewayByTxnId, gRec.gatewayTxnId, indexedRec);
     }
@@ -851,20 +878,22 @@ export const reconcilePayments = (
 
   // 2. Iterate UPS Records and Cross-Reference against Gateways
   upsRawRows.forEach((row, idx) => {
-    const upsTxnRef = normalizeRef(
-      getVal(
-        row,
-        'CLIENTAPPTRANSCATIONREFERENCENUMBER',
-        'CLIENTAPPTRANSACTIONREFERENCENUMBER',
-        'ClientAppTranscationReferenceNumber',
-        'ClientAppTransactionReferenceNumber',
-        'Client App Txn Ref',
-        'Merchant Order No',
-        'Merchant Txn ID',
-        'Order Id',
-        'Txn Ref'
-      )
+    const rawUpsTxnRef = getVal(
+      row,
+      'CLIENTAPPTRANSCATIONREFERENCENUMBER',
+      'CLIENTAPPTRANSACTIONREFERENCENUMBER',
+      'ClientAppTranscationReferenceNumber',
+      'ClientAppTransactionReferenceNumber',
+      'Client App Txn Ref',
+      'Merchant Order No',
+      'Merchant Txn ID',
+      'Order Id',
+      'Txn Ref'
     );
+    const upsBaseTxnRef = extractBaseMerchantRef(rawUpsTxnRef);
+    const upsTxnRef = upsBaseTxnRef || normalizeRef(rawUpsTxnRef);
+    const upsFullTxnRef = normalizeRef(rawUpsTxnRef);
+    const upsClientAppId = normalizeRef(getVal(row, 'CLIENTAPPLICATIONID', 'ClientApplicationId'));
     const upsBankRefRaw = getVal(
       row,
       'TRANSCATIONREFERENCENUMBER',
@@ -905,9 +934,19 @@ export const reconcilePayments = (
 
     if (purpose) purposes.add(purpose);
 
-    // Multi-tier O(1) lookup: Primary Merchant Ref -> Numeric Zero-Trimmed Merchant Ref -> Secondary Bank/ATRN Ref
+    // Multi-tier O(1) lookup: Primary Merchant Ref -> Base/Full Ref (strips SBI ePay _CLIENTID suffix) -> Numeric Zero-Trimmed -> Secondary Bank/ATRN Ref
     let candidates = upsTxnRef ? gatewayByMerchantRef.get(upsTxnRef) : null;
     let matchMethod = candidates ? 'Merchant Ref' : '';
+
+    if (!candidates && upsFullTxnRef && upsFullTxnRef !== upsTxnRef) {
+      candidates = gatewayByMerchantRef.get(upsFullTxnRef);
+      if (candidates) matchMethod = 'Full Merchant Order Ref';
+    }
+
+    if (!candidates && upsTxnRef && upsClientAppId) {
+      candidates = gatewayByMerchantRef.get(`${upsTxnRef}${upsClientAppId}`);
+      if (candidates) matchMethod = 'Merchant Order No (_ClientID)';
+    }
 
     if (!candidates && upsTxnRef) {
       const numRef = normalizeNumericRef(upsTxnRef);
@@ -958,6 +997,8 @@ export const reconcilePayments = (
           remarks = 'CRITICAL: Paid in ATOM (OK) with Recon Status RNS (Not Settled) while UPS shows Failed/Pending. Raise ATOM Recon Ticket & sync UPS!';
         } else if (gMatch.gatewayName === 'ATOM' && reconNorm === 'RS') {
           remarks = `CRITICAL: Paid & Settled in ATOM (RS${gMatch.settlementDate ? ' on ' + gMatch.settlementDate : ''}), but marked Failed/Pending in UPS. Fee sync required!`;
+        } else if (gMatch.gatewayName === 'SBI_EPAY') {
+          remarks = `CRITICAL: Paid in SBI ePay (${gMatch.reconStatus || gMatch.gatewayStatus}${gMatch.settlementDate ? ' — Payout: ' + gMatch.settlementDate : ''}) while UPS shows Failed/Pending. Fee sync / ePay ticket required!`;
         } else {
           remarks = 'CRITICAL: Paid in Gateway but marked Failed/Pending in UPS. Fee sync required!';
         }
@@ -1040,12 +1081,14 @@ export const reconcilePayments = (
   allGatewayRecords.forEach((g, idx) => {
     if (!matchedGatewayIndices.has(idx)) {
       const gatewayIsSuccess = isSuccessStatus(g.gatewayStatus);
-      const isDuplicateRefInGateway = g.merchantRef && gatewayByMerchantRef.has(g.merchantRef) &&
-        (gatewayByMerchantRef.get(g.merchantRef) || []).some((cand) => matchedGatewayIndices.has(cand._origIndex));
+      const refCandidates = [g.merchantRef, g.merchantBaseRef].filter(Boolean);
+      const isDuplicateRefInGateway = refCandidates.some((key) =>
+        (gatewayByMerchantRef.get(key) || []).some((cand) => matchedGatewayIndices.has(cand._origIndex))
+      );
 
       results.push({
         id: `gateway_${idx}`,
-        refNo: g.merchantRef || g.gatewayTxnId || '—',
+        refNo: g.merchantBaseRef || g.merchantRef || g.gatewayTxnId || '—',
         upsBankRef: '—',
         prn: 'UNKNOWN (Gateway Only)',
         studentName: g.customerName || g.customerEmail || '—',
@@ -1530,6 +1573,9 @@ export const buildEpayTicketWorkbook = (reconciledRecords = []) => {
   forceTextColumns(wsEpay, [
     'ATRN',
     'MERCHANT ORDER NO',
+    'MERCHANT ORDER Number',
+    'Verifcation',
+    'Verification',
     'GATEWAY TRACE NUMBER',
     'CIN NUMBER',
     'BILLING MOBILE NUMBER'
