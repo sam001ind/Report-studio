@@ -238,7 +238,7 @@ const AdminDashboard = () => {
   const [auditLogs, setAuditLogs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [staffSearch, setStaffSearch] = useState('');
-  const [rpcMissingNotice, setRpcMissingNotice] = useState(false);
+  const [rpcMissingNotice, setRpcMissingNotice] = useState('');
   const [statusBanner, setStatusBanner] = useState(null); // { type: 'success' | 'warning' | 'error', text, pendingEmail? }
 
   // Add / Edit User Modal state
@@ -256,7 +256,7 @@ const AdminDashboard = () => {
 
   const fetchDashboardData = useCallback(async () => {
     setLoading(true);
-    setRpcMissingNotice(false);
+    setRpcMissingNotice('');
 
     let loadedUsers = [];
     let rpcWorked = false;
@@ -267,10 +267,26 @@ const AdminDashboard = () => {
         loadedUsers = rpcUsers;
         rpcWorked = true;
       } else if (rpcErr) {
-        setRpcMissingNotice(true);
+        setRpcMissingNotice(rpcErr.message || 'Admin RPC function not available yet.');
       }
-    } catch {
-      setRpcMissingNotice(true);
+    } catch (err) {
+      setRpcMissingNotice(err?.message || 'Admin RPC function not available yet.');
+    }
+
+    if (!rpcWorked) {
+      try {
+        const { data: staffRows, error: staffErr } = await supabase.from('authorized_staff_access').select('*');
+        if (!staffErr && Array.isArray(staffRows)) {
+          loadedUsers = staffRows.map((r) => ({
+            ...r,
+            is_active: r.is_active !== false,
+            auth_linked: Boolean(r.user_id)
+          }));
+          rpcWorked = true;
+        }
+      } catch {
+        // Fallback below
+      }
     }
 
     if (!rpcWorked) {
@@ -390,7 +406,54 @@ const AdminDashboard = () => {
         p_allowed_tools: normalizedTools
       });
 
-      if (saveErr) throw saveErr;
+      let effectiveSaved = savedRow;
+
+      if (saveErr) {
+        // Fallback: try direct table upsert on authorized_staff_access / existing user_profiles+user_permissions
+        const { data: directRow, error: directErr } = await supabase
+          .from('authorized_staff_access')
+          .upsert({
+            email: cleanEmail,
+            full_name: formName.trim(),
+            is_admin: formIsAdmin,
+            is_active: formIsActive,
+            can_access_studio: flags.can_access_studio,
+            can_access_scheduler: flags.can_access_scheduler,
+            allowed_tools: normalizedTools
+          })
+          .select()
+          .maybeSingle();
+
+        if (!directErr) {
+          effectiveSaved = {
+            ...(directRow || {}),
+            auth_linked: Boolean(directRow?.user_id)
+          };
+        } else {
+          const existingProfile = users.find(
+            (u) => (u.email || '').trim().toLowerCase() === cleanEmail && (u.user_id || u.id)
+          );
+          const existingUid = existingProfile?.user_id || existingProfile?.id;
+          if (!existingUid) {
+            throw saveErr;
+          }
+          const { error: permUpdErr } = await supabase
+            .from('user_permissions')
+            .upsert({
+              user_id: existingUid,
+              can_access_studio: flags.can_access_studio,
+              can_access_scheduler: flags.can_access_scheduler,
+              allowed_tools: normalizedTools
+            });
+          if (permUpdErr) throw saveErr;
+          const { error: profUpdErr } = await supabase
+            .from('user_profiles')
+            .update({ is_admin: formIsAdmin, full_name: formName.trim(), is_active: formIsActive })
+            .eq('id', existingUid);
+          if (profUpdErr) throw saveErr;
+          effectiveSaved = { email: cleanEmail, auth_linked: true };
+        }
+      }
 
       await logSecurityEvent(supabase, {
         eventType: modalState?.mode === 'add' ? 'ADMIN_USER_ADDED' : 'ADMIN_USER_UPDATED',
@@ -407,7 +470,7 @@ const AdminDashboard = () => {
       setModalState(null);
       await fetchDashboardData();
 
-      if (savedRow && !savedRow.auth_linked) {
+      if (effectiveSaved && effectiveSaved.auth_linked === false) {
         setStatusBanner({
           type: 'warning',
           text: `Saved tool permissions for ${cleanEmail}. To let them log in, create their password once in Supabase Authentication → Users.`,
@@ -447,8 +510,14 @@ const AdminDashboard = () => {
     });
 
     if (error) {
-      setStatusBanner({ type: 'error', text: `Failed updating ${emailLower}: ${error.message}` });
-      return;
+      const { error: directErr } = await supabase
+        .from('authorized_staff_access')
+        .update({ is_active: nextActive })
+        .eq('email', emailLower);
+      if (directErr) {
+        setStatusBanner({ type: 'error', text: `Failed updating ${emailLower}: ${error.message}` });
+        return;
+      }
     }
 
     await logSecurityEvent(supabase, {
@@ -475,8 +544,14 @@ const AdminDashboard = () => {
 
     const { error } = await supabase.rpc('admin_delete_staff_access', { p_email: emailLower });
     if (error) {
-      setStatusBanner({ type: 'error', text: `Failed removing ${emailLower}: ${error.message}` });
-      return;
+      const { error: directDelErr } = await supabase
+        .from('authorized_staff_access')
+        .delete()
+        .eq('email', emailLower);
+      if (directDelErr) {
+        setStatusBanner({ type: 'error', text: `Failed removing ${emailLower}: ${error.message}` });
+        return;
+      }
     }
 
     await logSecurityEvent(supabase, {
@@ -546,8 +621,7 @@ const AdminDashboard = () => {
             type="button"
             style={styles.primaryBtn}
             onClick={openAddModal}
-            disabled={rpcMissingNotice}
-            title={rpcMissingNotice ? 'Run 20261218_admin_user_tool_access.sql first' : 'Authorize a new user'}
+            title="Authorize a new user and choose their allowed tools"
           >
             <UserPlus size={15} /> Add User
           </button>
@@ -575,8 +649,11 @@ const AdminDashboard = () => {
         }}>
           <AlertTriangle size={18} style={{ flexShrink: 0 }} />
           <div>
-            <strong>Database Upgrade Needed for Add / Edit &amp; Tool Picker:</strong> Run{' '}
-            <code>supabase/migrations/20261218_admin_user_tool_access.sql</code> in Supabase SQL Editor, then click Refresh.
+            <strong>Supabase Admin Sync Note:</strong> Run{' '}
+            <code>supabase/migrations/20261218_admin_user_tool_access.sql</code> in Supabase SQL Editor and click Refresh.
+            <div style={{ fontSize: '11.5px', opacity: 0.85, marginTop: '3px' }}>
+              Detail: {rpcMissingNotice}
+            </div>
           </div>
         </div>
       )}
@@ -731,7 +808,7 @@ const AdminDashboard = () => {
                     <td style={styles.td}>
                       <button
                         type="button"
-                        disabled={isSelf || rpcMissingNotice}
+                        disabled={isSelf}
                         onClick={() => handleToggleActive(u)}
                         style={{
                           ...styles.pill(u.is_active !== false ? 'green' : 'red'),
@@ -747,7 +824,20 @@ const AdminDashboard = () => {
 
                     <td style={styles.td}>
                       {u.is_admin ? (
-                        <span style={styles.pill('accent')}>All {TOOL_CATALOG.length} Tools (Full Access)</span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                          <span style={styles.pill('accent')}>All {TOOL_CATALOG.length} Tools (Admin)</span>
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(u)}
+                            style={{
+                              ...styles.btn,
+                              padding: '4px 10px',
+                              fontSize: '11.5px'
+                            }}
+                          >
+                            <Sliders size={12} /> Configure
+                          </button>
+                        </div>
                       ) : (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
@@ -756,7 +846,6 @@ const AdminDashboard = () => {
                             </span>
                             <button
                               type="button"
-                              disabled={rpcMissingNotice}
                               onClick={() => openEditModal(u)}
                               style={{
                                 ...styles.btn,
@@ -796,7 +885,6 @@ const AdminDashboard = () => {
                       <div style={{ display: 'inline-flex', gap: '6px' }}>
                         <button
                           type="button"
-                          disabled={rpcMissingNotice}
                           onClick={() => openEditModal(u)}
                           style={{ ...styles.btn, padding: '6px 10px', fontSize: '12px' }}
                           title="Edit user details and tool access"
@@ -806,7 +894,6 @@ const AdminDashboard = () => {
                         {!isSelf && (
                           <button
                             type="button"
-                            disabled={rpcMissingNotice}
                             onClick={() => handleDeleteUser(u)}
                             style={{
                               ...styles.btn,
