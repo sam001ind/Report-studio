@@ -27,6 +27,8 @@ export const SENSITIVE_LOCAL_STORAGE_KEYS = [
   'kannur_user_details_directory',
   'kannur_college_email_directory',
   'reportstudio_college_email_directory',
+  'report_studio_custom_lookups_v2',
+  'report_studio_custom_lookups',
   'admission_lookups_v2',
   'admission_lookups_v1',
   'saved_configs',

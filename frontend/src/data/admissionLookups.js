@@ -1,4 +1,9 @@
 import * as XLSX from 'xlsx';
+import {
+  getEncryptedStorageItem,
+  setEncryptedStorageItem,
+  isSessionVaultUnlocked
+} from '../utils/securityCrypto.js';
 
 // Official Kannur University Lookups & Standard Target Schema
 // Sourced from kreap26vfyfyimp2026updated_working file.xlsx (Kannur IDs sheet)
@@ -8335,89 +8340,93 @@ export function buildLookupMaps(lookupData) {
 const LOOKUP_STORAGE_KEY_V2 = 'report_studio_custom_lookups_v2';
 const LOOKUP_STORAGE_KEY_LEGACY = 'report_studio_custom_lookups';
 
+const mergeWithDefaultLookups = (parsed) => {
+  if (!parsed || typeof parsed !== 'object') return DEFAULT_LOOKUP_DATA;
+
+  let mergedProgram = DEFAULT_LOOKUP_DATA.program;
+  if (Array.isArray(parsed.program) && parsed.program.length > 0) {
+    const defaultByCode = new Map(DEFAULT_LOOKUP_DATA.program.map(p => [String(p.code || '').toLowerCase().trim(), p]));
+    const defaultByName = new Map(DEFAULT_LOOKUP_DATA.program.map(p => [normalizeLookupKey(p.pgmName), p]));
+    const customPrograms = parsed.program.filter(p => {
+      const c = String(p.code || '').toLowerCase().trim();
+      const n = normalizeLookupKey(p.pgmName || p.name);
+      return (!c || !defaultByCode.has(c)) && (!n || !defaultByName.has(n));
+    });
+    mergedProgram = [...DEFAULT_LOOKUP_DATA.program, ...customPrograms];
+  }
+
+  let mergedCollege = DEFAULT_LOOKUP_DATA.college;
+  if (Array.isArray(parsed.college) && parsed.college.length > 0) {
+    const defaultById = new Map(DEFAULT_LOOKUP_DATA.college.map(c => [String(c.id || '').trim(), c]));
+    const defaultByCode = new Map(DEFAULT_LOOKUP_DATA.college.map(c => [String(c.code || '').trim(), c]));
+    const defaultByName = new Map(DEFAULT_LOOKUP_DATA.college.map(c => [normalizeLookupKey(c.name), c]));
+    const customColleges = parsed.college.filter(c => {
+      const id = String(c.id || '').trim();
+      const code = String(c.code || '').trim();
+      const n = normalizeLookupKey(c.name);
+      return (!id || !defaultById.has(id)) && (!code || !defaultByCode.has(code)) && (!n || !defaultByName.has(n));
+    });
+    mergedCollege = [...DEFAULT_LOOKUP_DATA.college, ...customColleges];
+  }
+
+  return {
+    program: mergedProgram,
+    college: mergedCollege,
+    category: Array.isArray(parsed.category) && parsed.category.length > 0 ? parsed.category : DEFAULT_LOOKUP_DATA.category,
+    caste: Array.isArray(parsed.caste) && parsed.caste.length > 0 ? parsed.caste : DEFAULT_LOOKUP_DATA.caste,
+    religion: Array.isArray(parsed.religion) && parsed.religion.length > 0 ? parsed.religion : DEFAULT_LOOKUP_DATA.religion,
+    country: Array.isArray(parsed.country) && parsed.country.length > 0 ? parsed.country : DEFAULT_LOOKUP_DATA.country,
+    state: Array.isArray(parsed.state) && parsed.state.length > 0 ? parsed.state : DEFAULT_LOOKUP_DATA.state,
+    qualification: Array.isArray(parsed.qualification) && parsed.qualification.length > 0 ? parsed.qualification : DEFAULT_LOOKUP_DATA.qualification,
+    stream: Array.isArray(parsed.stream) && parsed.stream.length > 0 ? parsed.stream : DEFAULT_LOOKUP_DATA.stream
+  };
+};
+
 export function loadSavedLookups() {
   if (typeof window === 'undefined') return DEFAULT_LOOKUP_DATA;
   try {
-    let raw = localStorage.getItem(LOOKUP_STORAGE_KEY_V2);
-    let isLegacy = false;
-    if (!raw) {
-      raw = localStorage.getItem(LOOKUP_STORAGE_KEY_LEGACY);
-      isLegacy = true;
-    }
+    const raw = localStorage.getItem(LOOKUP_STORAGE_KEY_V2);
     if (!raw) return DEFAULT_LOOKUP_DATA;
     const parsed = JSON.parse(raw);
-
-    // Merge programmes: Always ensure all official programmes from DEFAULT_LOOKUP_DATA.program are present with their updated workflow IDs and codes
-    let mergedProgram = DEFAULT_LOOKUP_DATA.program;
-    if (Array.isArray(parsed.program) && parsed.program.length > 0) {
-      const defaultByCode = new Map(DEFAULT_LOOKUP_DATA.program.map(p => [String(p.code || '').toLowerCase().trim(), p]));
-      const defaultByName = new Map(DEFAULT_LOOKUP_DATA.program.map(p => [normalizeLookupKey(p.pgmName), p]));
-      
-      // Keep any custom user-added programmes that are not in default master
-      const customPrograms = parsed.program.filter(p => {
-        const c = String(p.code || '').toLowerCase().trim();
-        const n = normalizeLookupKey(p.pgmName || p.name);
-        return (!c || !defaultByCode.has(c)) && (!n || !defaultByName.has(n));
-      });
-
-      // Official 90 programmes always take precedence with their updated workflow IDs and codes
-      mergedProgram = [...DEFAULT_LOOKUP_DATA.program, ...customPrograms];
+    // Reject plaintext legacy overrides; AES-GCM encrypted entries load via loadEncryptedLookups()
+    if (!parsed || parsed.alg === 'AES-256-GCM') {
+      return DEFAULT_LOOKUP_DATA;
     }
-
-    // Merge colleges: Always ensure all official colleges from DEFAULT_LOOKUP_DATA.college are present
-    let mergedCollege = DEFAULT_LOOKUP_DATA.college;
-    if (Array.isArray(parsed.college) && parsed.college.length > 0) {
-      const defaultById = new Map(DEFAULT_LOOKUP_DATA.college.map(c => [String(c.id || "").trim(), c]));
-      const defaultByCode = new Map(DEFAULT_LOOKUP_DATA.college.map(c => [String(c.code || "").trim(), c]));
-      const defaultByName = new Map(DEFAULT_LOOKUP_DATA.college.map(c => [normalizeLookupKey(c.name), c]));
-
-      const customColleges = parsed.college.filter(c => {
-        const id = String(c.id || "").trim();
-        const code = String(c.code || "").trim();
-        const n = normalizeLookupKey(c.name);
-        return (!id || !defaultById.has(id)) && (!code || !defaultByCode.has(code)) && (!n || !defaultByName.has(n));
-      });
-
-      mergedCollege = [...DEFAULT_LOOKUP_DATA.college, ...customColleges];
+    // Migrate legacy plaintext automatically if vault is unlocked and purge plaintext
+    const merged = mergeWithDefaultLookups(parsed);
+    if (isSessionVaultUnlocked()) {
+      saveLookupsToStorage(merged);
+    } else {
+      localStorage.removeItem(LOOKUP_STORAGE_KEY_V2);
+      localStorage.removeItem(LOOKUP_STORAGE_KEY_LEGACY);
     }
-
-    const result = {
-      program: mergedProgram,
-      college: mergedCollege,
-      category: Array.isArray(parsed.category) && parsed.category.length > 0 ? parsed.category : DEFAULT_LOOKUP_DATA.category,
-      caste: Array.isArray(parsed.caste) && parsed.caste.length > 0 ? parsed.caste : DEFAULT_LOOKUP_DATA.caste,
-      religion: Array.isArray(parsed.religion) && parsed.religion.length > 0 ? parsed.religion : DEFAULT_LOOKUP_DATA.religion,
-      country: Array.isArray(parsed.country) && parsed.country.length > 0 ? parsed.country : DEFAULT_LOOKUP_DATA.country,
-      state: Array.isArray(parsed.state) && parsed.state.length > 0 ? parsed.state : DEFAULT_LOOKUP_DATA.state,
-      qualification: Array.isArray(parsed.qualification) && parsed.qualification.length > 0 ? parsed.qualification : DEFAULT_LOOKUP_DATA.qualification,
-      stream: Array.isArray(parsed.stream) && parsed.stream.length > 0 ? parsed.stream : DEFAULT_LOOKUP_DATA.stream
-    };
-
-    // If legacy storage or outdated programme list (< 90) or outdated college list (< 101), migrate in-place immediately
-    if (
-      isLegacy ||
-      (Array.isArray(parsed.program) && parsed.program.length < DEFAULT_LOOKUP_DATA.program.length) ||
-      (Array.isArray(parsed.college) && parsed.college.length < DEFAULT_LOOKUP_DATA.college.length)
-    ) {
-      saveLookupsToStorage(result);
-    }
-
-    return result;
-  } catch (err) {
-    console.warn('Failed to parse saved lookups from localStorage:', err);
+    return merged;
+  } catch {
     return DEFAULT_LOOKUP_DATA;
   }
 }
 
-export function saveLookupsToStorage(lookupData) {
-  if (typeof window === 'undefined') return false;
+export async function loadEncryptedLookups() {
+  if (typeof window === 'undefined' || !isSessionVaultUnlocked()) return DEFAULT_LOOKUP_DATA;
   try {
-    const serialized = JSON.stringify(lookupData);
-    localStorage.setItem(LOOKUP_STORAGE_KEY_V2, serialized);
-    localStorage.setItem(LOOKUP_STORAGE_KEY_LEGACY, serialized);
+    const decrypted = await getEncryptedStorageItem(LOOKUP_STORAGE_KEY_V2);
+    if (decrypted && typeof decrypted === 'object') {
+      return mergeWithDefaultLookups(decrypted);
+    }
+  } catch {
+    // fallback
+  }
+  return DEFAULT_LOOKUP_DATA;
+}
+
+export function saveLookupsToStorage(lookupData) {
+  if (typeof window === 'undefined' || !isSessionVaultUnlocked()) return false;
+  try {
+    localStorage.removeItem(LOOKUP_STORAGE_KEY_LEGACY);
+    setEncryptedStorageItem(LOOKUP_STORAGE_KEY_V2, lookupData);
     return true;
   } catch (err) {
-    console.error('Failed to save lookups to localStorage:', err);
+    console.error('Failed to encrypt and save lookups to storage:', err);
     return false;
   }
 }
