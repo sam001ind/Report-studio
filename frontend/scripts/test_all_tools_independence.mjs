@@ -76,6 +76,13 @@ import {
   resolveCollegeEmail
 } from '../src/utils/confisectionHelpers.js';
 import {
+  buildGuidedExcelWorkbook,
+  buildMasterLookupTemplateSpec,
+  buildLookupTabTemplateSpec,
+  buildAdesModerationTemplateSpec,
+  EXCEL_IMPORT_TEMPLATES
+} from '../src/utils/excelTemplateBuilder.js';
+import {
   buildSchedulerExportData,
   checkGroupDayFeasibility,
   consolidateSchedulerRows,
@@ -4489,6 +4496,46 @@ test('Per-tool visibility & route permission evaluator enforces admin, disabled,
   assert.deepEqual(deriveModuleFlagsFromTools(['scheduler']), { can_access_scheduler: true, can_access_studio: false });
   assert.deepEqual(deriveModuleFlagsFromTools(['revaluation']), { can_access_scheduler: false, can_access_studio: true });
   assert.deepEqual(deriveModuleFlagsFromTools([]), { can_access_scheduler: false, can_access_studio: false });
+});
+
+console.log('\n[Test Suite 31: Guided Excel Import Templates Integrity]');
+
+test('Every Excel import template includes Instructions_Guide explanations and at least 3 sample data rows per sheet', () => {
+  const allSpecs = [
+    ...Object.entries(EXCEL_IMPORT_TEMPLATES).map(([key, spec]) => ({ key, spec })),
+    { key: 'masterLookupFull', spec: buildMasterLookupTemplateSpec(10) },
+    { key: 'tabCaste', spec: buildLookupTabTemplateSpec('caste', 10) },
+    { key: 'tabUserDetails', spec: buildLookupTabTemplateSpec('user_details', 10) },
+    { key: 'adesModerationFallback', spec: buildAdesModerationTemplateSpec([], {}) }
+  ];
+
+  assert.ok(allSpecs.length >= 25, 'All app import templates must be registered');
+
+  for (const { key, spec } of allSpecs) {
+    const wb = buildGuidedExcelWorkbook(spec);
+    assert.ok(wb.SheetNames.includes('Instructions_Guide'), `${key}: missing Instructions_Guide sheet`);
+    assert.equal(wb.SheetNames[wb.SheetNames.length - 1], 'Instructions_Guide', `${key}: Instructions_Guide should be last sheet`);
+
+    const dataSheets = wb.SheetNames.filter(n => n !== 'Instructions_Guide');
+    assert.ok(dataSheets.length >= 1, `${key}: must have at least 1 data sheet`);
+
+    for (const ds of dataSheets) {
+      const aoa = XLSX.utils.sheet_to_json(wb.Sheets[ds], { header: 1, defval: '' });
+      assert.ok(aoa.length >= 4, `${key} (${ds}): expected header + at least 3 sample rows, got ${aoa.length}`);
+    }
+
+    const guideAoa = XLSX.utils.sheet_to_json(wb.Sheets.Instructions_Guide, { header: 1, defval: '' });
+    assert.ok(guideAoa.length >= 5, `${key}: Instructions_Guide must explain every column`);
+  }
+
+  // Round-trip check: Master Lookup template parses cleanly through parseUploadedLookupSpreadsheet
+  const masterWb = buildGuidedExcelWorkbook(buildMasterLookupTemplateSpec(10));
+  const parsedMaster = parseUploadedLookupSpreadsheet(masterWb, 'program');
+  assert.equal(parsedMaster.imported.program.length, 3);
+  assert.equal(parsedMaster.imported.college.length, 3);
+  assert.equal(parsedMaster.imported.category.length, 3);
+  assert.equal(parsedMaster.imported.caste.length, 3);
+  assert.ok(parsedMaster.imported.program.some(p => p.pgmName === 'FYUGP BA Functional English' && p.admissionYear === '2024'));
 });
 
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);

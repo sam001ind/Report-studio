@@ -1,6 +1,7 @@
 import { useState, useMemo, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import * as XLSX from 'xlsx';
+import { downloadGuidedExcelTemplate, EXCEL_IMPORT_TEMPLATES } from '../utils/excelTemplateBuilder';
 import Papa from 'papaparse';
 import JSZip from 'jszip';
 import { 
@@ -1831,10 +1832,20 @@ const DataComparisonPage = () => {
               <p style={{ color: 'var(--muted)', fontSize: '11.5px', margin: '0 0 12px 0' }}>
                 Select multiple files at once or drop a ZIP archive of spreadsheets
               </p>
-              <label className="button" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer', padding: '7px 16px', fontSize: '12.5px' }}>
-                <Plus size={14} /> Browse File(s) A
-                <input type="file" accept=".xlsx, .xls, .csv, .zip" multiple onChange={handleUploadA} style={{ display: 'none' }} />
-              </label>
+              <div style={{ display: 'flex', justifyContent: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <label className="button" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer', padding: '7px 16px', fontSize: '12.5px' }}>
+                  <Plus size={14} /> Browse File(s) A
+                  <input type="file" accept=".xlsx, .xls, .csv, .zip" multiple onChange={handleUploadA} style={{ display: 'none' }} />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.dataComparison)}
+                  title="Download guided comparison workbook containing Dataset_A, Dataset_B (3 sample rows each) and Instructions_Guide"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', padding: '7px 12px', fontSize: '12px', fontWeight: 600, background: 'var(--panel)', color: 'var(--ink)', border: '1px solid var(--line)', borderRadius: '6px', cursor: 'pointer' }}
+                >
+                  <FileSpreadsheet size={13} color="var(--accent)" /> Template A &amp; B (.xlsx)
+                </button>
+              </div>
             </div>
 
             {/* Uploaded Files Chips for Dataset A */}
@@ -1991,10 +2002,20 @@ const DataComparisonPage = () => {
               <p style={{ color: 'var(--muted)', fontSize: '11.5px', margin: '0 0 12px 0' }}>
                 Select multiple files at once or drop a ZIP archive of spreadsheets
               </p>
-              <label className="button" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer', padding: '7px 16px', fontSize: '12.5px' }}>
-                <Plus size={14} /> Browse File(s) B
-                <input type="file" accept=".xlsx, .xls, .csv, .zip" multiple onChange={handleUploadB} style={{ display: 'none' }} />
-              </label>
+              <div style={{ display: 'flex', justifyContent: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <label className="button" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer', padding: '7px 16px', fontSize: '12.5px' }}>
+                  <Plus size={14} /> Browse File(s) B
+                  <input type="file" accept=".xlsx, .xls, .csv, .zip" multiple onChange={handleUploadB} style={{ display: 'none' }} />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.dataComparison)}
+                  title="Download guided comparison workbook containing Dataset_A, Dataset_B (3 sample rows each) and Instructions_Guide"
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', padding: '7px 12px', fontSize: '12px', fontWeight: 600, background: 'var(--panel)', color: 'var(--ink)', border: '1px solid var(--line)', borderRadius: '6px', cursor: 'pointer' }}
+                >
+                  <FileSpreadsheet size={13} color="var(--accent)" /> Template A &amp; B (.xlsx)
+                </button>
+              </div>
             </div>
 
             {/* Uploaded Files Chips for Dataset B */}

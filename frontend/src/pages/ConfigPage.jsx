@@ -5,6 +5,7 @@ import { readSpreadsheetFile } from '../utils/excelParser';
 import { autoDetectDatasetColumns, suggestArchetype, TEMPLATE_ARCHETYPES } from '../utils/templateEngine';
 import { getEncryptedStorageItem, setEncryptedStorageItem } from '../utils/securityCrypto';
 import { neutralizeFormulaCell } from '../utils/securityGuard';
+import { downloadGuidedExcelTemplate, EXCEL_IMPORT_TEMPLATES } from '../utils/excelTemplateBuilder';
 import { 
   Sparkles, 
   FileText, 
@@ -438,9 +439,17 @@ const ConfigPage = ({ _onDataLoaded, dataset = { columns: [], rows: [] }, setDat
         >
           <UploadCloud size={44} color="var(--accent)" style={{ margin: '0 auto 12px', opacity: 0.8 }} />
           <h3 style={{ margin: '0 0 6px 0', fontSize: '17px' }}>{uploadStatus}</h3>
-          <p style={{ color: 'var(--muted)', fontSize: '13.5px', margin: 0 }}>
+          <p style={{ color: 'var(--muted)', fontSize: '13.5px', margin: '0 0 12px 0' }}>
             Supports binary <code>.xlsx</code>, <code>.xls</code>, <code>.csv</code>, <code>.tsv</code>, or <code>.zip</code> multi-sheet archives.
           </p>
+          <button
+            type="button"
+            onClick={(e) => { e.stopPropagation(); downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.configUniversal); }}
+            title="Download guided Excel pipeline template with 3 sample rows and Instructions_Guide"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '6px 14px', fontSize: '12.5px', fontWeight: 600, background: 'var(--bg)', color: 'var(--ink)', border: '1px solid var(--line)', borderRadius: '6px', cursor: 'pointer' }}
+          >
+            <FileText size={14} color="var(--accent)" /> Download Input Template (.xlsx)
+          </button>
           <input 
             type="file" 
             id="fileInput" 
