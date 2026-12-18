@@ -45,6 +45,9 @@ import {
 import { 
   DEFAULT_LOOKUP_DATA, 
   LOOKUP_TAB_CONFIG, 
+  MAX_PROGRAM_TERMS,
+  extractPortalProgramName,
+  normalizeProgramEntry,
   buildLookupMaps, 
   normalizeLookupKey, 
   parseUploadedLookupSpreadsheet,
@@ -3701,6 +3704,66 @@ test('Master Lookup Definition Tool - includes official Kannur programmes, colle
 
   const kasargod = COLLEGE_LOOKUP['358'];
   assert.ok(kasargod, 'College 358 (Govt College Kasargod) must resolve');
+
+  // Verify Kannur Admission Portal vs Our Portal Programme Name vs 1..10 Terms
+  assert.equal(MAX_PROGRAM_TERMS, 10);
+  const kannadaProg = KANNUR_PROGRAMMES.find(p => p.pgmName === 'FYUGP BA Kannada');
+  assert.ok(kannadaProg, 'FYUGP BA Kannada must exist');
+  assert.equal(
+    kannadaProg.portalProgramName,
+    'Bachelor of Arts in Kannada(with Credits)-Regular-FYUGP-2025-Kannada'
+  );
+  assert.equal(
+    kannadaProg.terms[0],
+    'Bachelor of Arts in Kannada(with Credits)-Regular-FYUGP-2025-Kannada-BA Year I SEMESTER I'
+  );
+  assert.equal(
+    extractPortalProgramName('Bachelor of Arts in Kannada(with Credits)-Regular-FYUGP-2025-Kannada-BA Year I SEMESTER I'),
+    'Bachelor of Arts in Kannada(with Credits)-Regular-FYUGP-2025-Kannada'
+  );
+
+  const twelveTerms = Array.from({ length: 12 }, (_, i) => `Bachelor of Arts in Kannada(with Credits)-Regular-FYUGP-2025-Kannada-BA SEMESTER ${i + 1}`);
+  const normalizedMultiTerm = normalizeProgramEntry({
+    pgmName: 'FYUGP BA Kannada',
+    code: 'UCAKANGS25',
+    workflowId: '82',
+    portalProgramName: 'Bachelor of Arts in Kannada(with Credits)-Regular-FYUGP-2025-Kannada',
+    terms: [twelveTerms[0], ...twelveTerms] // includes duplicate Term 1 + 12 total inputs
+  });
+  assert.equal(normalizedMultiTerm.terms.length, 10, 'Programme terms are capped cleanly at 10 unique terms');
+
+  const multiTermMaps = buildLookupMaps({ ...DEFAULT_LOOKUP_DATA, program: [normalizedMultiTerm] });
+  assert.equal(
+    multiTermMaps.programByName['bachelor of arts in kannada(with credits)-regular-fyugp-2025-kannada']?.code,
+    'UCAKANGS25'
+  );
+  assert.equal(
+    multiTermMaps.programByName[twelveTerms[4].toLowerCase()]?.name,
+    twelveTerms[4],
+    'Term 5 resolves cleanly with matched term preserved'
+  );
+
+  const termSheet = XLSX.utils.aoa_to_sheet([
+    ['Programme Name (Reference)', 'ProgramCode', 'workFlowId', 'Portal Program Name', 'Program Name', 'Programme Term 2', 'Programme Term 3'],
+    [
+      'FYUGP BA Kannada',
+      'UCAKANGS25',
+      '82',
+      'Bachelor of Arts in Kannada(with Credits)-Regular-FYUGP-2025-Kannada',
+      'Bachelor of Arts in Kannada(with Credits)-Regular-FYUGP-2025-Kannada-BA Year I SEMESTER I',
+      'Bachelor of Arts in Kannada(with Credits)-Regular-FYUGP-2025-Kannada-BA Year I SEMESTER II',
+      'Bachelor of Arts in Kannada(with Credits)-Regular-FYUGP-2025-Kannada-BA Year II SEMESTER III'
+    ]
+  ]);
+  const termWb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(termWb, termSheet, 'Programmes');
+  const parsedTermWb = parseUploadedLookupSpreadsheet(termWb, 'program');
+  assert.equal(parsedTermWb.imported.program.length, 1);
+  assert.equal(parsedTermWb.imported.program[0].terms.length, 3);
+  assert.equal(
+    parsedTermWb.imported.program[0].portalProgramName,
+    'Bachelor of Arts in Kannada(with Credits)-Regular-FYUGP-2025-Kannada'
+  );
 
   const nirmalagiri = COLLEGE_LOOKUP['214'];
   assert.ok(nirmalagiri, 'College 214 (Nirmalagiri College) must resolve');
