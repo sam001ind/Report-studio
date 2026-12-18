@@ -254,7 +254,7 @@ export const AuthProvider = ({ children }) => {
       });
       return {
         data: null,
-        error: new Error('This account is not authorized to access Report Studio.'),
+        error: new Error('This account is not authorized to access OpsGrid Workbench.'),
         lockoutSeconds: failState.remainingSeconds
       };
     }

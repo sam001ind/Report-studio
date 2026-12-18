@@ -4092,7 +4092,7 @@ export default function MasterLookupDefinitionPage() {
               </div>
 
               <div>
-                <strong style={{ fontSize: '13px', display: 'block', marginBottom: '4px' }}>4. Live Synchronization Across Report Studio</strong>
+                <strong style={{ fontSize: '13px', display: 'block', marginBottom: '4px' }}>4. Live Synchronization Across OpsGrid Workbench</strong>
                 <p style={{ margin: 0, color: 'var(--muted)' }}>
                   Any updates, additions, or spreadsheet imports saved here are stored in persistent browser storage (<code>localStorage</code>). When you run <strong>Admission Import</strong> or <strong>Admission Report Maker - Row Wise</strong>, they instantly utilize your latest definitions!
                 </p>

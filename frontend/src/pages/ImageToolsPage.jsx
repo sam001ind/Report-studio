@@ -93,7 +93,7 @@ export default function ImageToolsPage() {
   const [blurH, setBlurH] = useState(100);
   const [blurAmount, setBlurAmount] = useState(16);
 
-  const [htmlCode, setHtmlCode] = useState('<div style="width:600px;height:350px;background:#176b87;color:#fff;display:flex;align-items:center;justify-content:center;font-family:sans-serif;border-radius:12px;"><h2>Report Studio Image</h2></div>');
+  const [htmlCode, setHtmlCode] = useState('<div style="width:600px;height:350px;background:#176b87;color:#fff;display:flex;align-items:center;justify-content:center;font-family:sans-serif;border-radius:12px;"><h2>OpsGrid Workbench Image</h2></div>');
   const [htmlW, setHtmlW] = useState(600);
   const [htmlH, setHtmlH] = useState(350);
 

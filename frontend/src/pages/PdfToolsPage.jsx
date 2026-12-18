@@ -136,7 +136,7 @@ export default function PdfToolsPage() {
   const [cropMarginLeft] = useState(30);
   const [cropMarginRight] = useState(30);
 
-  const [htmlCode, setHtmlCode] = useState('<div style="font-family: Arial; padding: 24px;"><h1>Official Report</h1><p>Generated via Report Studio PDF Engine.</p></div>');
+  const [htmlCode, setHtmlCode] = useState('<div style="font-family: Arial; padding: 24px;"><h1>Official Report</h1><p>Generated via OpsGrid Workbench PDF Engine.</p></div>');
 
   const [formFieldName, setFormFieldName] = useState('candidate_name');
   const [formFieldValue, setFormFieldValue] = useState('John Doe');
@@ -737,7 +737,7 @@ export default function PdfToolsPage() {
       const buffer = await file.arrayBuffer();
       const pdfDoc = await PDFDocument.load(buffer, { ignoreEncryption: true });
       pdfDoc.setTitle(file.name.replace('.pdf', ''));
-      pdfDoc.setProducer('Report Studio PDF Engine');
+      pdfDoc.setProducer('OpsGrid Workbench PDF Engine');
       const pdfBytes = await pdfDoc.save({ useObjectStreams: false });
       downloadBlob(new Blob([pdfBytes], { type: 'application/pdf' }), `${file.name.replace('.pdf', '')}_repaired.pdf`);
       setStatus('Successfully repaired and reconstructed PDF!', 'success');

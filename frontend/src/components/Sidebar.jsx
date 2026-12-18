@@ -23,10 +23,10 @@ const Sidebar = ({ activePage, setActivePage, stats }) => {
       </div>
 
       <div style={{ ...styles.brand, justifyContent: isOpen ? 'flex-start' : 'center' }}>
-        <div style={styles.brandMark}>RS</div>
+        <div style={styles.brandMark}>OG</div>
         {isOpen && (
           <div>
-            <h1 style={styles.brandTitle}>Report Studio</h1>
+            <h1 style={styles.brandTitle}>OpsGrid Workbench</h1>
             <p style={styles.brandSub}>React + Python Generator</p>
           </div>
         )}

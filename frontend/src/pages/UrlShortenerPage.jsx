@@ -504,7 +504,7 @@ const UrlShortenerPage = () => {
                 </label>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
                   {[
-                    { id: 'inapp', label: 'Report Studio Domain', desc: 'Direct /s/ alias' },
+                    { id: 'inapp', label: 'OpsGrid Workbench Domain', desc: 'Direct /s/ alias' },
                     { id: 'tinyurl', label: 'TinyURL', desc: 'tinyurl.com' },
                     { id: 'cleanuri', label: 'CleanURI', desc: 'cleanuri.com' }
                   ].map(p => (
@@ -689,7 +689,7 @@ const UrlShortenerPage = () => {
                     onChange={(e) => setBulkProvider(e.target.value)}
                     style={{ width: '100%', padding: '9px 12px', fontSize: '13.5px' }}
                   >
-                    <option value="inapp">Report Studio Domain (/s/)</option>
+                    <option value="inapp">OpsGrid Workbench Domain (/s/)</option>
                     <option value="tinyurl">TinyURL</option>
                   </select>
                 </div>

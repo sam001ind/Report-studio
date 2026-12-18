@@ -123,7 +123,7 @@ const LibraryPage = ({ onLoadConfig, onLoadTemplate }) => {
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px' }}>
           <div>
             <h3 style={{ margin: '0 0 6px 0', display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--accent)', fontSize: '16px' }}>
-              <TableProperties size={20} /> Custom Tabular Data & Report Studio
+              <TableProperties size={20} /> Custom Tabular Data &amp; Template Builder
             </h3>
             <p style={{ margin: 0, color: 'var(--muted)', fontSize: '13px', maxWidth: '750px', lineHeight: '1.4' }}>
               Upload any spreadsheet format (.xlsx, .csv, .tsv) to customize table column headers, institutional titles, page orientation, logo, styling, and multi-format exports (.pdf, .xlsx, .csv, .zip).
