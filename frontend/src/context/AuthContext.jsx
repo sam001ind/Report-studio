@@ -15,6 +15,14 @@ const AuthContext = createContext(null);
 
 export const useAuth = () => useContext(AuthContext);
 
+export const AUTHORIZED_USER_EMAILS = new Set([
+  'abhijiththirutheri@gmail.com',
+  'safeedasaneer@gmail.com'
+]);
+
+export const isAuthorizedEmail = (email) =>
+  AUTHORIZED_USER_EMAILS.has(String(email || '').trim().toLowerCase());
+
 export const SENSITIVE_LOCAL_STORAGE_KEYS = [
   'kannur_user_details_directory',
   'kannur_college_email_directory',
@@ -42,7 +50,18 @@ export const AuthProvider = ({ children }) => {
   const activeUserRef = useRef(null);
 
   const loadUserMetadata = useCallback(async (currentUser) => {
-    if (!currentUser) {
+    if (!currentUser || !isAuthorizedEmail(currentUser.email)) {
+      if (currentUser) {
+        logSecurityEvent(supabase, {
+          eventType: 'UNAUTHORIZED_ACCOUNT_BLOCKED',
+          userId: currentUser.id,
+          email: currentUser.email,
+          severity: 'high',
+          detail: 'Session rejected: account not in authorized email allowlist'
+        });
+        supabase.auth.signOut().catch(() => {});
+      }
+      setUser(null);
       setProfile(null);
       setPermissions(null);
       setVaultReady(false);
@@ -53,7 +72,8 @@ export const AuthProvider = ({ children }) => {
     await unlockSessionVault(currentUser.id);
     setVaultReady(true);
 
-    const isDefaultAdmin = (currentUser.email || '').toLowerCase() === 'admin@reportstudio.com';
+    const cleanEmail = (currentUser.email || '').trim().toLowerCase();
+    const isDefaultAdmin = isAuthorizedEmail(cleanEmail);
 
     let profData = null;
     let permData = null;
@@ -208,7 +228,7 @@ export const AuthProvider = ({ children }) => {
   }, [user, performSignOut]);
 
   const signIn = async (email, password) => {
-    const cleanEmail = String(email || '').trim();
+    const cleanEmail = String(email || '').trim().toLowerCase();
     const throttle = checkLoginThrottle(cleanEmail);
     if (!throttle.allowed) {
       await logSecurityEvent(supabase, {
@@ -221,6 +241,21 @@ export const AuthProvider = ({ children }) => {
         data: null,
         error: new Error(`Too many failed login attempts. Try again in ${throttle.remainingSeconds} seconds.`),
         lockoutSeconds: throttle.remainingSeconds
+      };
+    }
+
+    if (!isAuthorizedEmail(cleanEmail)) {
+      const failState = recordFailedLogin(cleanEmail);
+      await logSecurityEvent(supabase, {
+        eventType: 'UNAUTHORIZED_ACCOUNT_BLOCKED',
+        email: cleanEmail,
+        severity: 'high',
+        detail: 'Sign-in rejected: account is not authorized'
+      });
+      return {
+        data: null,
+        error: new Error('This account is not authorized to access Report Studio.'),
+        lockoutSeconds: failState.remainingSeconds
       };
     }
 
