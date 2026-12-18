@@ -7,6 +7,7 @@ import { readSpreadsheetFile } from '../utils/excelParser';
 import { extractPrnSeatRowsFromAoa, mergeRevaluationDatasets } from '../utils/revaluationHelpers';
 import { forceTextColumns } from '../utils/paymentReconciliationHelpers';
 import { loadSavedUserDetails, fetchUserDetailsFromSupabase } from '../data/userDetailsData';
+import { neutralizeFormulaCell } from '../utils/securityGuard';
 
 const RevaluationPage = () => {
   const navigate = useNavigate();
@@ -234,7 +235,7 @@ const RevaluationPage = () => {
     if (filteredRows.length === 0) return;
     const header = mergedCols.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',');
     const csvRows = filteredRows.map((row) =>
-      mergedCols.map((col) => `"${String(row[col] ?? '').replace(/"/g, '""')}"`).join(',')
+      mergedCols.map((col) => `"${String(neutralizeFormulaCell(row[col])).replace(/"/g, '""')}"`).join(',')
     );
     const blob = new Blob(['\uFEFF' + header + '\n' + csvRows.join('\n')], {
       type: 'text/csv;charset=utf-8;'

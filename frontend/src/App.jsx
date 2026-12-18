@@ -5,6 +5,7 @@ import ErrorBoundary from './components/ErrorBoundary';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { startSupabaseKeepAlive } from './utils/supabaseKeepAlive';
+import { enforceFrameProtection } from './utils/securityGuard';
 
 // Code-split heavy tool pages on demand to keep initial load lightweight and buttery smooth
 const StudioLayout = lazy(() => import('./pages/StudioLayout'));
@@ -115,8 +116,72 @@ const ProtectedRoute = ({ children, requiredPermission }) => {
   return children;
 };
 
+const IdleWarningBanner = () => {
+  const { user, idleWarningSeconds, resetIdleTimer, signOut } = useAuth() || {};
+  if (!user || idleWarningSeconds === null) return null;
+  return (
+    <div style={{
+      position: 'fixed',
+      bottom: '20px',
+      right: '20px',
+      zIndex: 99999,
+      background: 'var(--panel)',
+      border: '1px solid #f59e0b',
+      borderRadius: '12px',
+      padding: '14px 16px',
+      boxShadow: '0 12px 32px rgba(0,0,0,0.28)',
+      display: 'flex',
+      alignItems: 'center',
+      gap: '12px',
+      maxWidth: '380px',
+      color: 'var(--ink)',
+      fontSize: '12.5px'
+    }}>
+      <div style={{ flex: 1 }}>
+        <strong style={{ color: '#d97706', display: 'block', marginBottom: '2px' }}>
+          Inactivity Auto-Lock ({idleWarningSeconds}s)
+        </strong>
+        Session will lock and wipe encrypted local caches soon.
+      </div>
+      <button
+        type="button"
+        onClick={resetIdleTimer}
+        style={{
+          padding: '6px 10px',
+          borderRadius: '7px',
+          border: 'none',
+          background: 'var(--accent)',
+          color: 'white',
+          fontWeight: 700,
+          fontSize: '11.5px',
+          cursor: 'pointer'
+        }}
+      >
+        Keep Active
+      </button>
+      <button
+        type="button"
+        onClick={() => signOut()}
+        style={{
+          padding: '6px 10px',
+          borderRadius: '7px',
+          border: '1px solid var(--line)',
+          background: 'var(--bg)',
+          color: 'var(--ink)',
+          fontWeight: 600,
+          fontSize: '11.5px',
+          cursor: 'pointer'
+        }}
+      >
+        Lock
+      </button>
+    </div>
+  );
+};
+
 function App() {
   useEffect(() => {
+    enforceFrameProtection();
     const isElectron = !!(window.electronAPI?.isDesktop || /Electron/i.test(navigator.userAgent));
     const isMac = (window.electronAPI?.platform === 'darwin') || /Mac/i.test(navigator.userAgent) || /Mac/i.test(navigator.platform);
     if (isElectron && isMac) {
@@ -131,6 +196,7 @@ function App() {
     <ErrorBoundary>
       <ThemeProvider>
       <AuthProvider>
+        <IdleWarningBanner />
         <Router>
           <Suspense fallback={<LoadingFallback />}>
             <Routes>

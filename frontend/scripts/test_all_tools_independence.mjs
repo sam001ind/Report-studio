@@ -95,6 +95,22 @@ import {
   extractSubjectFromCourseCode,
   groupCoursesBySubject
 } from '../src/utils/adesSimulationHelpers.js';
+import {
+  deriveAesGcmKey,
+  encryptJsonAesGcm,
+  decryptJsonAesGcm
+} from '../src/utils/securityCrypto.js';
+import {
+  checkLoginThrottle,
+  recordFailedLogin,
+  clearLoginFailures,
+  stripUnsafeObjectKeys,
+  sanitizeSpreadsheetRows,
+  safeJsonParse,
+  neutralizeFormulaCell,
+  sanitizeSafeHttpUrl,
+  validateUploadedFile
+} from '../src/utils/securityGuard.js';
 
 console.log('=== STARTING AUTOMATED TEST SUITE FOR REPORT STUDIO ENGINES ===\n');
 
@@ -4086,6 +4102,79 @@ test('Subject extraction and grouping from FYUGP course codes (e.g. KU5DSCAAM301
   assert.equal(grouped[0].courses.length, 2);
   assert.equal(grouped[1].subjectCode, 'ENG');
   assert.equal(grouped[1].courses.length, 1);
+});
+
+console.log('\n[Test Suite 29: Security Encryption & Intrusion Prevention]');
+
+await test('AES-256-GCM encrypts/decrypts JSON with AAD binding and rejects tampering or wrong key', async () => {
+  const key = await deriveAesGcmKey({
+    secretMaterial: 'staff-user-id:ephemeral-seed-1',
+    salt: 'rs-vault-staff-user-id',
+    extractable: false
+  });
+  const wrongKey = await deriveAesGcmKey({
+    secretMaterial: 'attacker-user-id:other-seed',
+    salt: 'rs-vault-attacker',
+    extractable: false
+  });
+
+  const payload = [{ collegeCode: 'TST', email: 'faculty@example.edu', mobile: '9000000001' }];
+  const envelope = await encryptJsonAesGcm(payload, key, 'user1:kannur_user_details_directory');
+  assert.equal(envelope.alg, 'AES-256-GCM');
+  assert.ok(envelope.iv && envelope.ct);
+
+  const decrypted = await decryptJsonAesGcm(envelope, key, 'user1:kannur_user_details_directory');
+  assert.deepEqual(decrypted, payload);
+
+  await assert.rejects(() => decryptJsonAesGcm(envelope, wrongKey, 'user1:kannur_user_details_directory'));
+  await assert.rejects(() => decryptJsonAesGcm(envelope, key, 'user1:wrong_aad'));
+});
+
+test('Intrusion Prevention enforces brute-force lockout, prototype pollution defense, formula neutralization, and safe redirects', () => {
+  // 1. Brute-force throttling & progressive lockout
+  const testEmail = 'intruder@example.edu';
+  clearLoginFailures(testEmail);
+  assert.equal(checkLoginThrottle(testEmail, 1000).allowed, true);
+  assert.equal(recordFailedLogin(testEmail, 1000).locked, false);
+  assert.equal(recordFailedLogin(testEmail, 2000).locked, false);
+  const third = recordFailedLogin(testEmail, 3000);
+  assert.equal(third.locked, true);
+  assert.equal(third.remainingSeconds, 15);
+  assert.equal(checkLoginThrottle(testEmail, 4000).allowed, false);
+
+  recordFailedLogin(testEmail, 20000);
+  const fifth = recordFailedLogin(testEmail, 21000);
+  assert.equal(fifth.locked, true);
+  assert.equal(fifth.remainingSeconds, 120);
+  clearLoginFailures(testEmail);
+  assert.equal(checkLoginThrottle(testEmail, 22000).allowed, true);
+
+  // 2. Prototype pollution stripping
+  const polluted = safeJsonParse('{"safe":"ok","__proto__":{"polluted":"yes"},"constructor":{"x":1},"nested":{"prototype":"bad","val":42}}');
+  assert.equal(polluted.safe, 'ok');
+  assert.equal(Object.prototype.hasOwnProperty.call(polluted, '__proto__'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(polluted, 'constructor'), false);
+  assert.equal(polluted.nested.val, 42);
+  assert.equal(Object.prototype.hasOwnProperty.call(polluted.nested, 'prototype'), false);
+
+  const rawExcelRow = JSON.parse('{"Name":"Alice","__proto__":{"admin":true}}');
+  const cleanRows = sanitizeSpreadsheetRows([stripUnsafeObjectKeys(rawExcelRow)]);
+  assert.equal(Object.prototype.hasOwnProperty.call(cleanRows[0], '__proto__'), false);
+  assert.equal(cleanRows[0].Name, 'Alice');
+
+  // 3. CSV / Excel formula injection neutralization (CWE-1236)
+  assert.equal(neutralizeFormulaCell('=CMD|"/C calc"!A0'), '\'=CMD|"/C calc"!A0');
+  assert.equal(neutralizeFormulaCell('+cmd|calc'), '\'+cmd|calc');
+  assert.equal(neutralizeFormulaCell('@SUM(1+1)'), '\'@SUM(1+1)');
+  assert.equal(neutralizeFormulaCell(45), 45);
+  assert.equal(neutralizeFormulaCell('-12'), '-12');
+
+  // 4. Open redirect & XSS scheme blocking + Upload check
+  assert.equal(sanitizeSafeHttpUrl('https://kannuruniversity.ac.in/results'), 'https://kannuruniversity.ac.in/results');
+  assert.equal(sanitizeSafeHttpUrl('javascript:alert(document.cookie)'), null);
+  assert.equal(sanitizeSafeHttpUrl('data:text/html,<script>alert(1)</script>'), null);
+  assert.equal(validateUploadedFile({ name: 'report.xlsx', size: 1024 }).valid, true);
+  assert.equal(validateUploadedFile({ name: 'payload.exe', size: 1024 }).valid, false);
 });
 
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);
