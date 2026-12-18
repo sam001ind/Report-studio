@@ -1,5 +1,7 @@
-import { useState, useMemo, useCallback } from 'react';
+import { useState, useMemo, useCallback, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { supabase } from '../supabaseClient';
+import { useAuth } from '../context/AuthContext';
 import * as XLSX from 'xlsx';
 import {
   ArrowLeft,
@@ -22,7 +24,13 @@ import {
   FileText
 } from 'lucide-react';
 import { readSpreadsheetAsAoa, normalizeKeyText, cleanDisplayField } from '../utils/excelParser';
-import { DEFAULT_COLLEGE_EMAILS } from '../utils/venueEmailHelpers';
+import {
+  DEFAULT_COLLEGE_EMAILS,
+  collegeEmailsToLookupMap,
+  fetchCollegeEmailsFromSupabase,
+  saveCollegeEmailsToStorage,
+  syncCollegeEmailsToSupabase
+} from '../utils/venueEmailHelpers';
 
 export { DEFAULT_COLLEGE_EMAILS };
 
@@ -31,92 +39,92 @@ export const SAMPLE_EXAM_SCHEDULE_ROWS = [
   {
     'Exam Date': '15/11/2026',
     'Venue Code': '201',
-    'Venue Name': 'Govt. Brennen College, Thalassery',
+    'Venue Name': 'Sample Venue Alpha',
     'Course Code': 'KU4DSCHIS101',
     'Course Name': 'Early Indian History and Culture',
     'Student Count': 45,
     'Session': '09:30 AM - 12:30 PM',
-    'College Email': 'brennencollege@gmail.com'
+    'College Email': 'principal.alpha@example.edu'
   },
   {
     'Exam Date': '15/11/2026',
     'Venue Code': '209',
-    'Venue Name': 'Payyannur College, Payyannur',
+    'Venue Name': 'Sample Venue Beta',
     'Course Code': 'KU4DSCHIS101',
     'Course Name': 'Early Indian History and Culture',
     'Student Count': 38,
     'Session': '09:30 AM - 12:30 PM',
-    'College Email': 'payyannurcollege@gmail.com'
+    'College Email': 'principal.beta@example.edu'
   },
   {
     'Exam Date': '15/11/2026',
     'Venue Code': '201',
-    'Venue Name': 'Govt. Brennen College, Thalassery',
+    'Venue Name': 'Sample Venue Alpha',
     'Course Code': 'KU4DSCENG101',
     'Course Name': 'Introduction to Literary Studies',
     'Student Count': 52,
     'Session': '01:30 PM - 04:30 PM',
-    'College Email': 'brennencollege@gmail.com'
+    'College Email': 'principal.alpha@example.edu'
   },
   {
     'Exam Date': '17/11/2026',
     'Venue Code': '212',
-    'Venue Name': 'Sree Narayana College, Kannur',
+    'Venue Name': 'Sample Venue Gamma',
     'Course Code': 'KU4DSCCOM101',
     'Course Name': 'Financial Accounting Fundamentals',
     'Student Count': 64,
     'Session': '09:30 AM - 12:30 PM',
-    'College Email': 'sncollegekannur@gmail.com'
+    'College Email': 'principal.gamma@example.edu'
   },
   {
     'Exam Date': '17/11/2026',
     'Venue Code': '201',
-    'Venue Name': 'Govt. Brennen College, Thalassery',
+    'Venue Name': 'Sample Venue Alpha',
     'Course Code': 'KU4DSCCOM101',
     'Course Name': 'Financial Accounting Fundamentals',
     'Student Count': 48,
     'Session': '09:30 AM - 12:30 PM',
-    'College Email': 'brennencollege@gmail.com'
+    'College Email': 'principal.alpha@example.edu'
   },
   {
     'Exam Date': '19/11/2026',
     'Venue Code': '435',
-    'Venue Name': 'Department of Anthropology',
+    'Venue Name': 'Sample Department One',
     'Course Code': 'PFPSYGS25',
     'Course Name': 'Clinical Psychology (FYIMP)',
     'Student Count': 30,
     'Session': '09:30 AM - 12:30 PM',
-    'College Email': 'anthropology@kannuruniv.ac.in'
+    'College Email': 'dept.one@example.edu'
   },
   {
     'Exam Date': '19/11/2026',
     'Venue Code': '432',
-    'Venue Name': 'School of Behavioural Sciences, Mangattuparamba',
+    'Venue Name': 'Sample Department Two',
     'Course Code': 'PFCOMGS25',
     'Course Name': 'Commerce (FYIMP)',
     'Student Count': 35,
     'Session': '09:30 AM - 12:30 PM',
-    'College Email': 'behaviouralsciences@kannuruniv.ac.in'
+    'College Email': 'dept.two@example.edu'
   },
   {
     'Exam Date': '22/11/2026',
     'Venue Code': '200',
-    'Venue Name': 'Govt. College Mananthavady',
+    'Venue Name': 'Sample Venue Delta',
     'Course Code': 'KU4MINPOL101',
     'Course Name': 'Principles of Political Theory',
     'Student Count': 27,
     'Session': '09:30 AM - 12:30 PM',
-    'College Email': 'gcmananthavady@gmail.com'
+    'College Email': 'principal.delta@example.edu'
   },
   {
     'Exam Date': '22/11/2026',
     'Venue Code': '209',
-    'Venue Name': 'Payyannur College, Payyannur',
+    'Venue Name': 'Sample Venue Beta',
     'Course Code': 'KU4MINPOL101',
     'Course Name': 'Principles of Political Theory',
     'Student Count': 41,
     'Session': '09:30 AM - 12:30 PM',
-    'College Email': 'payyannurcollege@gmail.com'
+    'College Email': 'principal.beta@example.edu'
   }
 ];
 
@@ -326,23 +334,20 @@ const VenueDateCourseEmailPage = () => {
   const [directoryFile, setDirectoryFile] = useState(null);
   const [directoryRows, setDirectoryRows] = useState([]);
 
-  // In-Memory & LocalStorage College Email Directory Map
-  const [collegeEmailMap, setCollegeEmailMap] = useState(() => {
-    try {
-      const saved = localStorage.getItem('reportstudio_college_email_directory');
-      if (saved) {
-        return JSON.parse(saved);
+  const { user, vaultReady } = useAuth() || {};
+  // In-Memory & Encrypted Vault College Email Directory Map
+  const [collegeEmailMap, setCollegeEmailMap] = useState({});
+
+  useEffect(() => {
+    let active = true;
+    if (!user?.id || !vaultReady) return () => { active = false; };
+    fetchCollegeEmailsFromSupabase(supabase, user.id).then(({ records }) => {
+      if (active && Array.isArray(records) && records.length > 0) {
+        setCollegeEmailMap(collegeEmailsToLookupMap(records));
       }
-    } catch {
-      // fallback
-    }
-    const initialMap = {};
-    DEFAULT_COLLEGE_EMAILS.forEach(c => {
-      initialMap[c.code.toLowerCase().trim()] = { code: c.code, name: c.name, email: c.email };
-      initialMap[c.name.toLowerCase().trim()] = { code: c.code, name: c.name, email: c.email };
     });
-    return initialMap;
-  });
+    return () => { active = false; };
+  }, [user?.id, vaultReady]);
 
   // UI States
   const [isProcessing, setIsProcessing] = useState(false);
@@ -370,14 +375,22 @@ const VenueDateCourseEmailPage = () => {
   const [editingEmailKey, setEditingEmailKey] = useState(null);
   const [editingEmailVal, setEditingEmailVal] = useState('');
 
-  // Persist Email Directory Changes
+  // Persist Email Directory Changes (encrypted session storage + authenticated Supabase sync)
   const saveEmailDirectory = (newMap) => {
     setCollegeEmailMap(newMap);
-    try {
-      localStorage.setItem('reportstudio_college_email_directory', JSON.stringify(newMap));
-    } catch {
-      // ignore
-    }
+    const unique = new Map();
+    Object.values(newMap || {}).forEach((entry) => {
+      if (entry && entry.email) {
+        unique.set(`${entry.code || ''}_${entry.email}`, {
+          code: entry.code || '',
+          name: entry.name || '',
+          email: entry.email
+        });
+      }
+    });
+    const list = Array.from(unique.values());
+    saveCollegeEmailsToStorage(list);
+    syncCollegeEmailsToSupabase(supabase, list, user?.id).catch(() => {});
   };
 
   // Helper to resolve email for a venue
@@ -815,10 +828,23 @@ const VenueDateCourseEmailPage = () => {
     URL.revokeObjectURL(url);
   };
 
+  const collegeEmailList = useMemo(() => {
+    const unique = new Map();
+    Object.values(collegeEmailMap || {}).forEach((c) => {
+      if (c && c.email) {
+        unique.set(`${c.code || ''}_${c.email}`, c);
+      }
+    });
+    return Array.from(unique.values());
+  }, [collegeEmailMap]);
+
   // Download Blank / Sample College Email Directory Template (.xlsx)
   const handleDownloadDirectoryTemplate = () => {
     const wb = XLSX.utils.book_new();
-    const rows = DEFAULT_COLLEGE_EMAILS.map(c => ({
+    const sourceList = collegeEmailList.length > 0
+      ? collegeEmailList
+      : [{ code: 'SC1', name: 'Sample College Alpha', email: 'principal.alpha@example.edu' }];
+    const rows = sourceList.map(c => ({
       'College Code': c.code,
       'College Name': c.name,
       'Email ID': c.email
@@ -1721,8 +1747,14 @@ const VenueDateCourseEmailPage = () => {
                   </tr>
                 </thead>
                 <tbody>
-                  {DEFAULT_COLLEGE_EMAILS.map((c, idx) => {
-                    const currentEmail = collegeEmailMap[c.code.toLowerCase()]?.email || c.email;
+                  {collegeEmailList.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} style={{ padding: '18px', textAlign: 'center', color: 'var(--muted)' }}>
+                        No College Emails loaded yet. Upload a directory spreadsheet or seed Supabase `master_college_emails`.
+                      </td>
+                    </tr>
+                  ) : collegeEmailList.map((c, idx) => {
+                    const currentEmail = collegeEmailMap[(c.code || '').toLowerCase()]?.email || c.email;
                     return (
                       <tr key={idx} style={{ borderBottom: '1px solid var(--line)' }}>
                         <td style={{ padding: '8px', textAlign: 'center', fontFamily: 'monospace', fontWeight: 700 }}>{c.code}</td>

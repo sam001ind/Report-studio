@@ -39,6 +39,7 @@ import {
   LOOKUP_TAB_CONFIG,
   DEFAULT_LOOKUP_DATA,
   loadSavedLookups,
+  loadEncryptedLookups,
   saveLookupsToStorage,
   parseUploadedLookupSpreadsheet,
   buildLookupMaps,
@@ -53,7 +54,11 @@ import {
 } from '../data/userDetailsData';
 import { supabase } from '../supabaseClient';
 import { useAuth } from '../context/AuthContext';
-import { DEFAULT_COLLEGE_EMAILS } from '../utils/venueEmailHelpers';
+import {
+  fetchCollegeEmailsFromSupabase,
+  saveCollegeEmailsToStorage,
+  syncCollegeEmailsToSupabase
+} from '../utils/venueEmailHelpers';
 import { resolveCollegeEmail } from '../utils/confisectionHelpers';
 
 const TAB_ICONS = {
@@ -82,35 +87,25 @@ export default function MasterLookupDefinitionPage() {
   const [showResetConfirmModal, setShowResetConfirmModal] = useState(false);
   const [copiedKey, setCopiedKey] = useState(null);
 
-  // College Email Directory (persisted to localStorage)
-  const [emailDirectory, setEmailDirectory] = useState(() => {
-    if (typeof window === 'undefined') return DEFAULT_COLLEGE_EMAILS;
-    try {
-      const saved = localStorage.getItem('kannur_college_email_directory');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+  // College Email Directory (fetched after login from Supabase; cached strictly with AES-256-GCM)
+  const [emailDirectory, setEmailDirectory] = useState([]);
+
+  useEffect(() => {
+    let active = true;
+    if (!user?.id || !vaultReady) return () => { active = false; };
+    fetchCollegeEmailsFromSupabase(supabase, user.id).then(({ records }) => {
+      if (active && Array.isArray(records) && records.length > 0) {
+        setEmailDirectory(records);
       }
-    } catch (e) {
-      console.warn('Failed reading college email directory from storage:', e);
-    }
-    return DEFAULT_COLLEGE_EMAILS;
-  });
+    });
+    return () => { active = false; };
+  }, [user?.id, vaultReady]);
 
   const saveCollegeEmailDirectory = useCallback((updatedList) => {
     setEmailDirectory(updatedList);
-    try {
-      localStorage.setItem('kannur_college_email_directory', JSON.stringify(updatedList));
-      const mapObj = {};
-      updatedList.forEach(item => {
-        if (item.code) mapObj[item.code.toLowerCase()] = item.email;
-        if (item.name) mapObj[item.name.toLowerCase()] = item.email;
-      });
-      localStorage.setItem('reportstudio_college_email_directory', JSON.stringify(mapObj));
-    } catch (e) {
-      console.error('Failed saving college email directory to storage:', e);
-    }
-  }, []);
+    saveCollegeEmailsToStorage(updatedList);
+    syncCollegeEmailsToSupabase(supabase, updatedList, user?.id).catch(() => {});
+  }, [user?.id]);
 
   // Email Directory UI State
   const [emailSearch, setEmailSearch] = useState('');
@@ -222,13 +217,20 @@ export default function MasterLookupDefinitionPage() {
 
   const fileInputRef = useRef(null);
 
-  // Load from localStorage on mount
+  // Hydrate encrypted lookup overrides when session vault is unlocked
   useEffect(() => {
-    const saved = loadSavedLookups();
-    setLookups(saved);
-  }, []);
+    let active = true;
+    if (!vaultReady) {
+      setLookups(loadSavedLookups());
+      return;
+    }
+    loadEncryptedLookups().then((saved) => {
+      if (active && saved) setLookups(saved);
+    });
+    return () => { active = false; };
+  }, [vaultReady]);
 
-  // Sync state changes to storage
+  // Sync state changes to encrypted storage
   const updateLookups = useCallback((newLookups) => {
     setLookups(newLookups);
     saveLookupsToStorage(newLookups);
@@ -748,13 +750,20 @@ export default function MasterLookupDefinitionPage() {
     }
   };
 
-  // Reset College Email Directory to official defaults
-  const handleResetEmailDirectory = () => {
-    if (window.confirm('Reset College Email Directory to the 94 official Kannur University defaults? Any custom added emails will be replaced.')) {
-      saveCollegeEmailDirectory(DEFAULT_COLLEGE_EMAILS);
+  // Reload College Email Directory from authenticated Supabase
+  const handleResetEmailDirectory = async () => {
+    const { records, source } = await fetchCollegeEmailsFromSupabase(supabase, user?.id);
+    if (records.length > 0) {
+      setEmailDirectory(records);
+      saveCollegeEmailsToStorage(records);
       setStatusAlert({
         type: 'success',
-        message: 'Reset College Email Directory to the 94 official Kannur University verified defaults.'
+        message: `Loaded ${records.length} College Email Directory records from authenticated storage (${source}).`
+      });
+    } else {
+      setStatusAlert({
+        type: 'info',
+        message: 'No College Email Directory found in Supabase yet. Import your directory Excel to sync securely.'
       });
     }
   };
@@ -1489,9 +1498,9 @@ export default function MasterLookupDefinitionPage() {
     // Sheet 2: College Email Directory Template
     const emailTemplateHeaders = ['Sl No', 'College Code', 'College / Venue Name', 'Official Email ID'];
     const emailSampleRows = [
-      ['1', 'GB', 'Government Brennen College, Thalassery, Kannur', 'principal_gbc@kannuruniv.ac.in'],
-      ['2', 'GK', 'Govt College Kasargod, Kasargod, Kasargod', 'principal_gck@kannuruniv.ac.in'],
-      ['3', 'ST', 'Sir Syed Institute for Technical Studies, Taliparamba, Kannur', 'principal_ssitt@kannuruniv.ac.in']
+      ['1', 'SC1', 'Sample Center One', 'principal.one@example.edu'],
+      ['2', 'SC2', 'Sample Center Two', 'principal.two@example.edu'],
+      ['3', 'SC3', 'Sample Center Three', 'principal.three@example.edu']
     ];
     const wsEmail = XLSX.utils.aoa_to_sheet([emailTemplateHeaders, ...emailSampleRows]);
     wsEmail['!cols'] = [{ wch: 8 }, { wch: 15 }, { wch: 60 }, { wch: 40 }];
@@ -4222,7 +4231,7 @@ export default function MasterLookupDefinitionPage() {
                   type="email"
                   value={emailForm.email}
                   onChange={(e) => setEmailForm({ ...emailForm, email: e.target.value })}
-                  placeholder="e.g. principal_gbc@kannuruniv.ac.in"
+                  placeholder="e.g. principal@example.edu"
                   style={{
                     width: '100%',
                     padding: '8px 10px',
