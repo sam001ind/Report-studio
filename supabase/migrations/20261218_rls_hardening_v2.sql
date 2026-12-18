@@ -69,8 +69,8 @@ BEGIN
       ON public.configs
       FOR ALL
       TO authenticated
-      USING (auth.uid() = user_id AND public.is_authorized_operator())
-      WITH CHECK (auth.uid() = user_id AND public.is_authorized_operator());
+      USING (auth.uid()::text = user_id::text AND public.is_authorized_operator())
+      WITH CHECK (auth.uid()::text = user_id::text AND public.is_authorized_operator());
   END IF;
 
   IF to_regclass('public.templates') IS NOT NULL THEN
@@ -89,8 +89,8 @@ BEGIN
       ON public.templates
       FOR ALL
       TO authenticated
-      USING (auth.uid() = user_id AND public.is_authorized_operator())
-      WITH CHECK (auth.uid() = user_id AND public.is_authorized_operator());
+      USING (auth.uid()::text = user_id::text AND public.is_authorized_operator())
+      WITH CHECK (auth.uid()::text = user_id::text AND public.is_authorized_operator());
   END IF;
 END $$;
 
