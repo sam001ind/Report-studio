@@ -1,0 +1,474 @@
+/**
+ * Kannur University FYUGP Credit, Degree Exit (3-Year / 4-Year) & 4th-Year Progression Audit Engine
+ *
+ * Implements:
+ * - 3-Year UG Degree Exit (After Semester 6): 133 cr min (max extra 180 cr)
+ *   - General Foundation (39 cr / 13 courses @ 3 cr): AEC (12), MDC (9 incl. 1 KKS), VAC (9), SEC (9)
+ *   - Internship (2 cr, 50 marks, mandatory by end of Sem 5, e.g. KU5INTERN301 / KUSINTERN301)
+ *   - Discipline-Specific Pathway (92 cr / 23 courses @ 4 cr):
+ *     Single Major, Major with Minor / Vocational Minor, Major with Multiple Disciplines,
+ *     Double Major (68 + 54), Multidisciplinary / Interdisciplinary (94 cr incl. internship)
+ * - 4-Year UG Degree Exit (After Semester 8): 177 cr min (133 Sem 1-6 + 44 Sem 7-8; max extra 240 cr),
+ *   8-year max duration from admission, Fast-track exit in N-1 (7) semesters.
+ * - 4th-Year Entry Conditions (Progression to Semester 7):
+ *   A. 4-Year UG Honours: Clause 10.3.1 (133 cr Sem 1-6) + Clause 14.4 Double Major restriction
+ *      (choose Major A or Major B; if Major B, +14 cr at Level 300-399 in Major B during 4th year).
+ *   B. 4-Year UG Honours with Research: 133 cr + Clause 3.10 (>=75% / CGPA >= 7.5 across Sem 1-6)
+ *      + Clause 3.9 (Research dept / >=2 PhD faculty) + Clause 3.11 (PhD mentor).
+ */
+
+export const FYUGP_RULES = {
+  EXIT_3YR_MIN_CREDITS: 133,
+  EXIT_3YR_MAX_CREDITS: 180,
+  EXIT_4YR_MIN_CREDITS: 177,
+  EXIT_4YR_SEM78_CREDITS: 44,
+  EXIT_4YR_MAX_CREDITS: 240,
+  MAX_YEARS_DURATION: 8,
+  FAST_TRACK_SEMESTERS: 7,
+  FOUNDATION_TOTAL_CREDITS: 39,
+  FOUNDATION_BREAKDOWN: {
+    AEC: 12,
+    MDC: 9,
+    VAC: 9,
+    SEC: 9
+  },
+  INTERNSHIP_CREDITS: 2,
+  INTERNSHIP_MAX_MARKS: 50,
+  DISCIPLINE_3YR_MIN_CREDITS: 92,
+  MULTIDISC_MIN_CREDITS_WITH_INTERNSHIP: 94,
+  MAJOR_MIN_CREDITS: 68,
+  MAJOR_LEVEL_300_PLUS_MIN_COURSES: 10,
+  SINGLE_MAJOR_OTHER_DISCIPLINES_CREDITS: 24,
+  MINOR_MIN_CREDITS: 24,
+  MULTI_DISC_EACH_MINOR_CREDITS: 12,
+  DOUBLE_MAJOR_B_MIN_CREDITS: 54,
+  DOUBLE_MAJOR_B_HONOURS_BRIDGE_CREDITS: 14,
+  RESEARCH_MIN_PERCENT: 75,
+  RESEARCH_MIN_CGPA: 7.5
+};
+
+const FOUNDATION_CATS = new Set(['AEC', 'MDC', 'VAC', 'SEC']);
+
+const parseSemesterNumberFromText = (text = '') => {
+  const s = String(text || '').toUpperCase();
+  const romanMatch = s.match(/SEMESTER\s*[-:]?\s*(VIII|VII|VI|IV|V|III|II|I)\b/);
+  if (romanMatch) {
+    const map = { I: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6, VII: 7, VIII: 8 };
+    return map[romanMatch[1]] || 0;
+  }
+  const numMatch = s.match(/SEM(?:ESTER)?\s*[-:]?\s*([1-8])\b/);
+  if (numMatch) return parseInt(numMatch[1], 10) || 0;
+  return 0;
+};
+
+/**
+ * Classifies a Kannur University FYUGP course into category, discipline/subject code,
+ * level (100/200/300/400), semester number, KKS flag, and standard credit value.
+ */
+export const classifyFyugpCourse = (course = {}) => {
+  const code = String(course.courseCode || '').trim().toUpperCase();
+  const name = String(course.courseName || '').trim();
+  const nameUpper = name.toUpperCase();
+  const termName = String(course.programTermName || '');
+
+  // 1. Internship detection (e.g. KU5INTERN301, KUSINTERN301, or course name INTERNSHIP)
+  const isInternship =
+    /^KU[1-8S]INT(?:ERN)?\d*/.test(code) ||
+    /INTERN/.test(code) ||
+    /\bINTERNSHIP\b/.test(nameUpper);
+
+  if (isInternship) {
+    const semDigit = code.match(/^KU([1-8])/);
+    const semester = (semDigit ? parseInt(semDigit[1], 10) : 0) || parseSemesterNumberFromText(termName) || 5;
+    const lvlMatch = code.match(/(\d{3})$/);
+    return {
+      category: 'INT',
+      group: 'internship',
+      subjectCode: 'INTERN',
+      semester,
+      level: lvlMatch ? parseInt(lvlMatch[1], 10) : 301,
+      credits: FYUGP_RULES.INTERNSHIP_CREDITS,
+      isKks: false,
+      isInternship: true,
+      isFoundation: false,
+      isDiscipline: false,
+      isLevel300Plus: true,
+      isLevel300To399: true
+    };
+  }
+
+  // 2. Standard Kannur FYUGP pattern: KU<sem><CAT><SUBJ><LEVEL> (e.g. KU5DSCFTY301, KU1AECENG101)
+  const stdMatch = code.match(/^KU([1-8S])(AEC|MDC|VAC|SEC|DSC|DSE|CAP|PRO|RES|PRJ|DIS)([A-Z0-9]{2,4})(\d{3})/);
+  let semester;
+  let category;
+  let subjectCode;
+  let level;
+
+  if (stdMatch) {
+    semester = stdMatch[1] === 'S' ? parseSemesterNumberFromText(termName) : parseInt(stdMatch[1], 10);
+    category = stdMatch[2];
+    subjectCode = stdMatch[3];
+    level = parseInt(stdMatch[4], 10);
+  } else {
+    semester = parseSemesterNumberFromText(termName);
+    const catFallback = code.match(/(AEC|MDC|VAC|SEC|DSC|DSE|CAP|PRO|RES|PRJ|DIS)/);
+    category = catFallback ? catFallback[1] : 'DSC';
+    const subjFallback = code.match(/(?:AEC|MDC|VAC|SEC|DSC|DSE|CAP|PRO|RES|PRJ|DIS)([A-Z]{2,4})/);
+    subjectCode = subjFallback ? subjFallback[1] : 'GEN';
+    const lvlFallback = code.match(/(\d{3})[A-Z]?$/);
+    level = lvlFallback ? parseInt(lvlFallback[1], 10) : 100;
+  }
+
+  if (!semester) {
+    semester = parseSemesterNumberFromText(termName);
+  }
+
+  const isFoundation = FOUNDATION_CATS.has(category);
+  const isKks =
+    category === 'MDC' &&
+    (subjectCode === 'KKS' ||
+      /KERALA\s*KNOWLEDGE|\bKKS\b/.test(nameUpper) ||
+      /KKS/.test(code));
+
+  // Standard FYUGP credit assignment: Foundation (AEC/MDC/VAC/SEC) = 3 cr; Discipline/Capstone/Research = 4 cr
+  const credits = isFoundation ? 3 : 4;
+
+  return {
+    category,
+    group: isFoundation ? 'foundation' : 'discipline',
+    subjectCode,
+    semester,
+    level,
+    credits,
+    isKks,
+    isInternship: false,
+    isFoundation,
+    isDiscipline: !isFoundation,
+    isLevel300Plus: level >= 300,
+    isLevel300To399: level >= 300 && level <= 399
+  };
+};
+
+const parseNumericVal = (v) => {
+  if (v === null || v === undefined || v === '') return NaN;
+  const n = Number(String(v).trim());
+  return Number.isFinite(n) && n >= 0 ? n : NaN;
+};
+
+/**
+ * Estimates obtained & max marks for a course across its distinct assessment components (CE/ESE, TH/PR).
+ */
+const computeCourseMarksSummary = (course, classified) => {
+  const entries = Array.isArray(course.entries) ? course.entries : [];
+  if (entries.length === 0) return { obtained: 0, max: 0, hasMarks: false };
+
+  const compMap = new Map();
+  for (let i = 0; i < entries.length; i++) {
+    const en = entries[i];
+    const compKey = `${(en.teachingLearningMethod || '').toUpperCase()}|${(en.assessmentType || '').toUpperCase()}|${(en.assessmentMethod || '').toUpperCase()}`;
+    const markVal = parseNumericVal(en.marks);
+    const amMax = parseNumericVal(en.amMaxMarks);
+    const atMax = parseNumericVal(en.atMaxMarks);
+    const maxVal = Number.isFinite(atMax) && atMax > 0
+      ? atMax
+      : (Number.isFinite(amMax) && amMax > 0 ? amMax : (classified.isInternship ? FYUGP_RULES.INTERNSHIP_MAX_MARKS : NaN));
+
+    if (!Number.isFinite(markVal)) continue;
+    compMap.set(compKey, {
+      obtained: markVal,
+      max: Number.isFinite(maxVal) ? maxVal : 0
+    });
+  }
+
+  let obtained = 0;
+  let max = 0;
+  for (const c of compMap.values()) {
+    obtained += c.obtained;
+    max += c.max;
+  }
+
+  return { obtained, max, hasMarks: max > 0 };
+};
+
+const inferAdmissionYearFromPrn = (prn = '') => {
+  const m = String(prn || '').trim().match(/^(20[1-3]\d)/);
+  return m ? parseInt(m[1], 10) : null;
+};
+
+/**
+ * Evaluates a single aggregated student object against Kannur University FYUGP
+ * 3-Year Exit, 4-Year Exit, 4-Year Honours Entry (Clauses 10.3.1 & 14.4),
+ * and 4-Year Honours with Research Entry (Clauses 3.9, 3.10, 3.11).
+ */
+export const evaluateStudentFyugpEligibility = (student = {}) => {
+  const courses = Array.isArray(student.courses) ? student.courses : [];
+  const seenCourseCodes = new Set();
+
+  const foundationCredits = { AEC: 0, MDC: 0, VAC: 0, SEC: 0 };
+  const foundationCounts = { AEC: 0, MDC: 0, VAC: 0, SEC: 0 };
+  let hasKks = false;
+  let internshipCredits = 0;
+  let internshipCompletedBySem5 = false;
+  let internshipCount = 0;
+
+  let sem1to6Credits = 0;
+  let sem7to8Credits = 0;
+  let totalCredits = 0;
+  let totalDisciplineCredits = 0;
+  let totalDisciplineCourses = 0;
+
+  let sem1to6Obtained = 0;
+  let sem1to6Max = 0;
+  const semestersPresent = new Set();
+
+  // Discipline breakdown (DSC/DSE/etc. grouped by 3-letter subjectCode)
+  const discMap = new Map();
+
+  for (let i = 0; i < courses.length; i++) {
+    const course = courses[i];
+    const dedupeKey = `${(course.courseCode || course.courseName || '').toUpperCase()}||${(course.programTermName || '').toUpperCase()}`;
+    if (seenCourseCodes.has(dedupeKey)) continue;
+    seenCourseCodes.add(dedupeKey);
+
+    const info = classifyFyugpCourse(course);
+    if (info.semester > 0) semestersPresent.add(info.semester);
+
+    totalCredits += info.credits;
+    if (info.semester >= 7) {
+      sem7to8Credits += info.credits;
+    } else {
+      sem1to6Credits += info.credits;
+    }
+
+    const markInfo = computeCourseMarksSummary(course, info);
+    if (markInfo.hasMarks && info.semester <= 6) {
+      sem1to6Obtained += markInfo.obtained;
+      sem1to6Max += markInfo.max;
+    }
+
+    if (info.isInternship) {
+      internshipCredits += info.credits;
+      internshipCount += 1;
+      if (info.semester === 0 || info.semester <= 5) {
+        internshipCompletedBySem5 = true;
+      }
+      continue;
+    }
+
+    if (info.isFoundation) {
+      foundationCredits[info.category] = (foundationCredits[info.category] || 0) + info.credits;
+      foundationCounts[info.category] = (foundationCounts[info.category] || 0) + 1;
+      if (info.isKks) hasKks = true;
+      continue;
+    }
+
+    totalDisciplineCredits += info.credits;
+    totalDisciplineCourses += 1;
+    let dRec = discMap.get(info.subjectCode);
+    if (!dRec) {
+      dRec = {
+        subjectCode: info.subjectCode,
+        credits: 0,
+        coursesCount: 0,
+        level300PlusCount: 0,
+        level300To399Credits: 0
+      };
+      discMap.set(info.subjectCode, dRec);
+    }
+    dRec.credits += info.credits;
+    dRec.coursesCount += 1;
+    if (info.isLevel300Plus) dRec.level300PlusCount += 1;
+    if (info.isLevel300To399) dRec.level300To399Credits += info.credits;
+  }
+
+  const foundationTotal =
+    foundationCredits.AEC + foundationCredits.MDC + foundationCredits.VAC + foundationCredits.SEC;
+
+  const disciplines = Array.from(discMap.values()).sort(
+    (a, b) => b.credits - a.credits || b.coursesCount - a.coursesCount || a.subjectCode.localeCompare(b.subjectCode)
+  );
+
+  const majorA = disciplines[0] || { subjectCode: '-', credits: 0, coursesCount: 0, level300PlusCount: 0, level300To399Credits: 0 };
+  const majorB = disciplines[1] || { subjectCode: '-', credits: 0, coursesCount: 0, level300PlusCount: 0, level300To399Credits: 0 };
+  const thirdDisc = disciplines[2] || { subjectCode: '-', credits: 0, coursesCount: 0, level300PlusCount: 0, level300To399Credits: 0 };
+  const otherDisciplinesCredits = Math.max(0, totalDisciplineCredits - majorA.credits);
+
+  // Evaluate 5 Official 3-Year Discipline Pathways
+  const pathways = {
+    singleMajor: {
+      label: 'Single Major',
+      met:
+        majorA.credits >= FYUGP_RULES.MAJOR_MIN_CREDITS &&
+        majorA.level300PlusCount >= FYUGP_RULES.MAJOR_LEVEL_300_PLUS_MIN_COURSES &&
+        otherDisciplinesCredits >= FYUGP_RULES.SINGLE_MAJOR_OTHER_DISCIPLINES_CREDITS,
+      detail: `Major (${majorA.subjectCode}): ${majorA.credits}/68 cr, L300+: ${majorA.level300PlusCount}/10, Other: ${otherDisciplinesCredits}/24 cr`
+    },
+    majorWithMinor: {
+      label: 'Major with Minor / Vocational Minor',
+      met:
+        majorA.credits >= FYUGP_RULES.MAJOR_MIN_CREDITS &&
+        majorB.credits >= FYUGP_RULES.MINOR_MIN_CREDITS,
+      detail: `Major (${majorA.subjectCode}): ${majorA.credits}/68 cr + Minor (${majorB.subjectCode}): ${majorB.credits}/24 cr`
+    },
+    majorWithMultipleDisciplines: {
+      label: 'Major with Multiple Disciplines',
+      met:
+        majorA.credits >= FYUGP_RULES.MAJOR_MIN_CREDITS &&
+        majorB.credits >= FYUGP_RULES.MULTI_DISC_EACH_MINOR_CREDITS &&
+        thirdDisc.credits >= FYUGP_RULES.MULTI_DISC_EACH_MINOR_CREDITS,
+      detail: `Major (${majorA.subjectCode}): ${majorA.credits}/68 cr + 2 Disciplines (${majorB.subjectCode}: ${majorB.credits}/12, ${thirdDisc.subjectCode}: ${thirdDisc.credits}/12)`
+    },
+    doubleMajor: {
+      label: 'Double Major',
+      met:
+        majorA.credits >= FYUGP_RULES.MAJOR_MIN_CREDITS &&
+        majorB.credits >= FYUGP_RULES.DOUBLE_MAJOR_B_MIN_CREDITS,
+      detail: `Major A (${majorA.subjectCode}): ${majorA.credits}/68 cr + Major B (${majorB.subjectCode}): ${majorB.credits}/54 cr`
+    },
+    multidisciplinary: {
+      label: 'Multidisciplinary / Interdisciplinary',
+      met:
+        totalDisciplineCredits + internshipCredits >= FYUGP_RULES.MULTIDISC_MIN_CREDITS_WITH_INTERNSHIP &&
+        disciplines.length >= 2,
+      detail: `Combined Discipline + Internship: ${totalDisciplineCredits + internshipCredits}/94 cr across ${disciplines.length} discipline(s)`
+    }
+  };
+
+  const matchedPathways = Object.values(pathways)
+    .filter((p) => p.met)
+    .map((p) => p.label);
+
+  let detectedPathway = matchedPathways[0] || 'In Progress';
+  if (matchedPathways.length === 0 && majorA.credits > 0) {
+    if (majorB.credits >= 36) detectedPathway = 'Double Major (In Progress)';
+    else if (majorB.credits >= 12 && thirdDisc.credits >= 12) detectedPathway = 'Major with Multiple Disciplines (In Progress)';
+    else if (majorB.credits >= 12) detectedPathway = 'Major with Minor (In Progress)';
+    else detectedPathway = 'Single Major (In Progress)';
+  }
+
+  // 1. 3-Year UG Degree Exit Check (After Semester 6)
+  const exit3YrDeficits = [];
+  if (sem1to6Credits < FYUGP_RULES.EXIT_3YR_MIN_CREDITS) {
+    exit3YrDeficits.push(`Total Sem 1–6 credits: ${sem1to6Credits}/${FYUGP_RULES.EXIT_3YR_MIN_CREDITS} cr`);
+  }
+  if (foundationCredits.AEC < FYUGP_RULES.FOUNDATION_BREAKDOWN.AEC) {
+    exit3YrDeficits.push(`AEC: ${foundationCredits.AEC}/${FYUGP_RULES.FOUNDATION_BREAKDOWN.AEC} cr`);
+  }
+  if (foundationCredits.MDC < FYUGP_RULES.FOUNDATION_BREAKDOWN.MDC) {
+    exit3YrDeficits.push(`MDC: ${foundationCredits.MDC}/${FYUGP_RULES.FOUNDATION_BREAKDOWN.MDC} cr`);
+  }
+  if (!hasKks) {
+    exit3YrDeficits.push('Missing mandatory Kerala Knowledge System (MDC)');
+  }
+  if (foundationCredits.VAC < FYUGP_RULES.FOUNDATION_BREAKDOWN.VAC) {
+    exit3YrDeficits.push(`VAC: ${foundationCredits.VAC}/${FYUGP_RULES.FOUNDATION_BREAKDOWN.VAC} cr`);
+  }
+  if (foundationCredits.SEC < FYUGP_RULES.FOUNDATION_BREAKDOWN.SEC) {
+    exit3YrDeficits.push(`SEC: ${foundationCredits.SEC}/${FYUGP_RULES.FOUNDATION_BREAKDOWN.SEC} cr`);
+  }
+  if (internshipCredits < FYUGP_RULES.INTERNSHIP_CREDITS) {
+    exit3YrDeficits.push(`Internship: ${internshipCredits}/${FYUGP_RULES.INTERNSHIP_CREDITS} cr (mandatory by Sem 5)`);
+  }
+  if (totalDisciplineCredits < FYUGP_RULES.DISCIPLINE_3YR_MIN_CREDITS) {
+    exit3YrDeficits.push(`Discipline Pathway: ${totalDisciplineCredits}/${FYUGP_RULES.DISCIPLINE_3YR_MIN_CREDITS} cr`);
+  } else if (matchedPathways.length === 0) {
+    exit3YrDeficits.push('No complete 3-Year Discipline Pathway satisfied yet');
+  }
+
+  const exit3YrExceedsMax = sem1to6Credits > FYUGP_RULES.EXIT_3YR_MAX_CREDITS;
+  const exit3YrEligible = exit3YrDeficits.length === 0 && !exit3YrExceedsMax;
+
+  // 2. 4-Year UG Degree Exit Check (After Semester 8)
+  const exit4YrDeficits = [];
+  if (totalCredits < FYUGP_RULES.EXIT_4YR_MIN_CREDITS) {
+    exit4YrDeficits.push(`Total credits: ${totalCredits}/${FYUGP_RULES.EXIT_4YR_MIN_CREDITS} cr`);
+  }
+  if (sem1to6Credits < FYUGP_RULES.EXIT_3YR_MIN_CREDITS) {
+    exit4YrDeficits.push(`Sem 1–6 prerequisite: ${sem1to6Credits}/${FYUGP_RULES.EXIT_3YR_MIN_CREDITS} cr`);
+  }
+  if (sem7to8Credits < FYUGP_RULES.EXIT_4YR_SEM78_CREDITS && totalCredits < FYUGP_RULES.EXIT_4YR_MIN_CREDITS) {
+    exit4YrDeficits.push(`Sem 7–8 credits: ${sem7to8Credits}/${FYUGP_RULES.EXIT_4YR_SEM78_CREDITS} cr`);
+  }
+  const exit4YrExceedsMax = totalCredits > FYUGP_RULES.EXIT_4YR_MAX_CREDITS;
+  const exit4YrEligible = exit3YrEligible && totalCredits >= FYUGP_RULES.EXIT_4YR_MIN_CREDITS && !exit4YrExceedsMax;
+
+  const admissionYear = inferAdmissionYearFromPrn(student.prn);
+  const maxCompletionYear = admissionYear ? admissionYear + FYUGP_RULES.MAX_YEARS_DURATION : null;
+  const maxSemesterReached = semestersPresent.size > 0 ? Math.max(...Array.from(semestersPresent)) : 0;
+  const fastTrackEligible = exit4YrEligible && maxSemesterReached > 0 && maxSemesterReached <= FYUGP_RULES.FAST_TRACK_SEMESTERS;
+
+  // 3. 4th-Year Entry A: 4-Year UG Honours (Clauses 10.3.1 & 14.4)
+  const clause10_3_1Met =
+    sem1to6Credits >= FYUGP_RULES.EXIT_3YR_MIN_CREDITS &&
+    foundationTotal >= FYUGP_RULES.FOUNDATION_TOTAL_CREDITS &&
+    totalDisciplineCredits + internshipCredits >= FYUGP_RULES.MULTIDISC_MIN_CREDITS_WITH_INTERNSHIP &&
+    internshipCredits >= FYUGP_RULES.INTERNSHIP_CREDITS;
+
+  const isDoubleMajor = pathways.doubleMajor.met;
+  const doubleMajorClause14_4Note = isDoubleMajor
+    ? `Clause 14.4: Double Major (${majorA.subjectCode} + ${majorB.subjectCode}) does not extend to 4th year. Choose ${majorA.subjectCode} for Honours directly, or choose ${majorB.subjectCode} and earn +${FYUGP_RULES.DOUBLE_MAJOR_B_HONOURS_BRIDGE_CREDITS} bridge credits at Level 300–399 in ${majorB.subjectCode} during 4th year.`
+    : '';
+
+  // 4. 4th-Year Entry B: 4-Year UG Honours with Research (Clauses 3.9, 3.10, 3.11)
+  const cumulativePercent = sem1to6Max > 0 ? Number(((sem1to6Obtained / sem1to6Max) * 100).toFixed(2)) : null;
+  const estimatedCgpa = cumulativePercent !== null ? Number((cumulativePercent / 10).toFixed(2)) : null;
+  const clause3_10Met = cumulativePercent !== null && cumulativePercent >= FYUGP_RULES.RESEARCH_MIN_PERCENT;
+  const honoursWithResearchAcademicEligible = clause10_3_1Met && clause3_10Met;
+
+  return {
+    totalCredits,
+    sem1to6Credits,
+    sem7to8Credits,
+    foundationTotal,
+    foundationCredits,
+    foundationCounts,
+    hasKks,
+    internshipCredits,
+    internshipCount,
+    internshipCompletedBySem5,
+    totalDisciplineCredits,
+    totalDisciplineCourses,
+    disciplines,
+    majorA,
+    majorB,
+    thirdDisc,
+    otherDisciplinesCredits,
+    pathways,
+    matchedPathways,
+    detectedPathway,
+    isDoubleMajor,
+    cumulativePercent,
+    estimatedCgpa,
+    sem1to6Obtained,
+    sem1to6Max,
+    admissionYear,
+    maxCompletionYear,
+    maxSemesterReached,
+    exit3Yr: {
+      eligible: exit3YrEligible,
+      exceedsMax: exit3YrExceedsMax,
+      creditsRemaining: Math.max(0, FYUGP_RULES.EXIT_3YR_MIN_CREDITS - sem1to6Credits),
+      deficits: exit3YrDeficits
+    },
+    exit4Yr: {
+      eligible: exit4YrEligible,
+      exceedsMax: exit4YrExceedsMax,
+      creditsRemaining: Math.max(0, FYUGP_RULES.EXIT_4YR_MIN_CREDITS - totalCredits),
+      fastTrackEligible,
+      deficits: exit4YrDeficits
+    },
+    honoursEntry: {
+      eligible: clause10_3_1Met,
+      clause10_3_1Met,
+      doubleMajorRestriction: isDoubleMajor,
+      clause14_4Note: doubleMajorClause14_4Note
+    },
+    honoursResearchEntry: {
+      eligible: honoursWithResearchAcademicEligible,
+      clause10_3_1Met,
+      clause3_10Met,
+      clause3_9Note: 'Clause 3.9: Offering department must be a recognized research department or have ≥ 2 PhD faculty (subject to seat capacity).',
+      clause3_11Note: 'Clause 3.11: Student must be mentored by a faculty member holding a PhD.'
+    }
+  };
+};

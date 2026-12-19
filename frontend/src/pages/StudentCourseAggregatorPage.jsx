@@ -62,6 +62,10 @@ import {
   buildStudentCourseBackupBlob,
   parseStudentCourseBackupBytes
 } from '../utils/studentCourseStorage';
+import {
+  evaluateStudentFyugpEligibility,
+  FYUGP_RULES
+} from '../utils/fyugpAuditHelpers';
 
 const styles = {
   page: {
@@ -222,6 +226,7 @@ const StudentCourseAggregatorPage = () => {
   const [filterFaculty, setFilterFaculty] = useState('ALL');
   const [filterUserType, setFilterUserType] = useState('ALL');
   const [filterImportType, setFilterImportType] = useState('ALL');
+  const [filterEligibility, setFilterEligibility] = useState('ALL');
   const [multiTermOnly, setMultiTermOnly] = useState(false);
   const [multiSeatOnly, setMultiSeatOnly] = useState(false);
 
@@ -731,6 +736,34 @@ const StudentCourseAggregatorPage = () => {
     [entryScopedRaw, groupMode]
   );
 
+  const { fyugpAuditMap, fyugpSummaryStats } = useMemo(() => {
+    const map = new Map();
+    const stats = {
+      exit3Eligible: 0,
+      exit3Deficit: 0,
+      honoursEligible: 0,
+      researchEligible: 0,
+      exit4Eligible: 0,
+      doubleMajor: 0,
+      missingIntern: 0,
+      missingKks: 0
+    };
+    for (let i = 0; i < allStudents.length; i++) {
+      const st = allStudents[i];
+      const audit = evaluateStudentFyugpEligibility(st);
+      map.set(st.studentKey, audit);
+      if (audit.exit3Yr.eligible) stats.exit3Eligible += 1;
+      else stats.exit3Deficit += 1;
+      if (audit.honoursEntry.eligible) stats.honoursEligible += 1;
+      if (audit.honoursResearchEntry.eligible) stats.researchEligible += 1;
+      if (audit.exit4Yr.eligible) stats.exit4Eligible += 1;
+      if (audit.isDoubleMajor) stats.doubleMajor += 1;
+      if (audit.internshipCredits < FYUGP_RULES.INTERNSHIP_CREDITS) stats.missingIntern += 1;
+      if (!audit.hasKks) stats.missingKks += 1;
+    }
+    return { fyugpAuditMap: map, fyugpSummaryStats: stats };
+  }, [allStudents]);
+
   const filteredStudents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = allStudents.filter((st) => {
@@ -740,6 +773,18 @@ const StudentCourseAggregatorPage = () => {
       if (filterTerm !== 'ALL' && !st.programTerms.includes(filterTerm)) return false;
       if (multiTermOnly && st.totalTerms < 2) return false;
       if (multiSeatOnly && st.seatNumbers.length < 2) return false;
+      if (filterEligibility !== 'ALL') {
+        const audit = fyugpAuditMap.get(st.studentKey);
+        if (!audit) return false;
+        if (filterEligibility === 'exit3_eligible' && !audit.exit3Yr.eligible) return false;
+        if (filterEligibility === 'exit3_deficit' && audit.exit3Yr.eligible) return false;
+        if (filterEligibility === 'honours_eligible' && !audit.honoursEntry.eligible) return false;
+        if (filterEligibility === 'research_eligible' && !audit.honoursResearchEntry.eligible) return false;
+        if (filterEligibility === 'exit4_eligible' && !audit.exit4Yr.eligible) return false;
+        if (filterEligibility === 'double_major' && !audit.isDoubleMajor) return false;
+        if (filterEligibility === 'missing_intern' && audit.internshipCredits >= FYUGP_RULES.INTERNSHIP_CREDITS) return false;
+        if (filterEligibility === 'missing_kks' && audit.hasKks) return false;
+      }
       if (!q) return true;
       if (st.prn.toLowerCase().includes(q)) return true;
       if (st.seatNumbers.some((s) => s.toLowerCase().includes(q))) return true;
@@ -765,12 +810,24 @@ const StudentCourseAggregatorPage = () => {
     if (sortBy === 'courses_desc') {
       return [...list].sort((a, b) => (b.totalCourses !== a.totalCourses ? b.totalCourses - a.totalCourses : b.totalTerms - a.totalTerms));
     }
+    if (sortBy === 'credits_desc') {
+      return [...list].sort((a, b) => {
+        const ca = fyugpAuditMap.get(a.studentKey)?.totalCredits || 0;
+        const cb = fyugpAuditMap.get(b.studentKey)?.totalCredits || 0;
+        return cb !== ca ? cb - ca : b.totalCourses - a.totalCourses;
+      });
+    }
     return list;
-  }, [allStudents, filterSemester, filterTerm, multiTermOnly, multiSeatOnly, searchQuery, sortBy]);
+  }, [allStudents, fyugpAuditMap, filterSemester, filterTerm, filterEligibility, multiTermOnly, multiSeatOnly, searchQuery, sortBy]);
 
   const selectedStudent = useMemo(
     () => (selectedStudentKey ? allStudents.find((s) => s.studentKey === selectedStudentKey) || null : null),
     [allStudents, selectedStudentKey]
+  );
+
+  const selectedStudentAudit = useMemo(
+    () => (selectedStudent ? fyugpAuditMap.get(selectedStudent.studentKey) || evaluateStudentFyugpEligibility(selectedStudent) : null),
+    [selectedStudent, fyugpAuditMap]
   );
 
   const totalPages = Math.max(1, Math.ceil(filteredStudents.length / pageSize));
@@ -877,7 +934,7 @@ const StudentCourseAggregatorPage = () => {
   };
 
   const handleExportWorkbook = (targetStudents = filteredStudents, targetEntries = entryScopedRaw, filePrefix = 'Student_Aggregated_Courses') => {
-    const wb = buildAggregatedStudentWorkbook(targetStudents, targetEntries);
+    const wb = buildAggregatedStudentWorkbook(targetStudents, targetEntries, { includeFyugpAudit: true });
     const stamp = new Date().toISOString().slice(0, 10);
     XLSX.writeFile(wb, `${filePrefix}_${stamp}.xlsx`);
   };
@@ -1528,12 +1585,30 @@ const StudentCourseAggregatorPage = () => {
               </select>
 
               <select
+                value={filterEligibility}
+                onChange={(e) => { setFilterEligibility(e.target.value); setPage(1); }}
+                style={styles.input}
+                aria-label="Filter by FYUGP Exit and 4th-Year Eligibility"
+              >
+                <option value="ALL">FYUGP Audit: All ({allStudents.length.toLocaleString()})</option>
+                <option value="exit3_eligible">3-Yr UG Exit Eligible ({fyugpSummaryStats.exit3Eligible.toLocaleString()})</option>
+                <option value="exit3_deficit">3-Yr Exit In Progress / Deficit ({fyugpSummaryStats.exit3Deficit.toLocaleString()})</option>
+                <option value="honours_eligible">4-Yr Honours Entry Cl. 10.3.1 ({fyugpSummaryStats.honoursEligible.toLocaleString()})</option>
+                <option value="research_eligible">4-Yr Honours w/ Research ≥75% ({fyugpSummaryStats.researchEligible.toLocaleString()})</option>
+                <option value="exit4_eligible">4-Yr UG Exit Eligible 177 cr ({fyugpSummaryStats.exit4Eligible.toLocaleString()})</option>
+                <option value="double_major">Double Major Pathway ({fyugpSummaryStats.doubleMajor.toLocaleString()})</option>
+                <option value="missing_intern">Missing Internship 2 cr ({fyugpSummaryStats.missingIntern.toLocaleString()})</option>
+                <option value="missing_kks">Missing Mandatory KKS MDC ({fyugpSummaryStats.missingKks.toLocaleString()})</option>
+              </select>
+
+              <select
                 value={sortBy}
                 onChange={(e) => { setSortBy(e.target.value); setPage(1); }}
                 style={styles.input}
                 aria-label="Sort students"
               >
                 <option value="terms_desc">Sort: Multi-Term First</option>
+                <option value="credits_desc">Sort: Highest Credits First</option>
                 <option value="prn">Sort: PRN Ascending</option>
                 <option value="courses_desc">Sort: Most Courses First</option>
               </select>
@@ -1783,6 +1858,7 @@ const StudentCourseAggregatorPage = () => {
             {pagedStudents.map((st) => {
               const isExpanded = Boolean(expandedCards[st.studentKey]);
               const isSelected = selectedKeySet.has(st.studentKey);
+              const audit = fyugpAuditMap.get(st.studentKey);
               return (
                 <article
                   key={st.studentKey}
@@ -1900,6 +1976,119 @@ const StudentCourseAggregatorPage = () => {
                       </button>
                     </div>
                   </div>
+
+                  {/* Compact FYUGP Credit & Eligibility Strip */}
+                  {audit && (
+                    <div style={{
+                      padding: '9px 18px',
+                      borderBottom: '1px solid var(--line)',
+                      backgroundColor: 'var(--bg)',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      flexWrap: 'wrap',
+                      gap: '8px',
+                      fontSize: '11.5px'
+                    }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <span style={{
+                          padding: '3px 9px',
+                          borderRadius: '999px',
+                          backgroundColor: audit.exit3Yr.eligible ? 'rgba(16, 185, 129, 0.14)' : 'rgba(99, 102, 241, 0.12)',
+                          color: audit.exit3Yr.eligible ? '#059669' : '#4f46e5',
+                          fontWeight: 800
+                        }}>
+                          {audit.totalCredits} / {FYUGP_RULES.EXIT_3YR_MIN_CREDITS} cr
+                        </span>
+                        <span style={{ color: 'var(--muted)', fontWeight: 600 }}>
+                          Pathway: <strong style={{ color: 'var(--ink)' }}>{audit.detectedPathway}</strong>
+                        </span>
+                        <span style={{ color: 'var(--muted)' }}>
+                          Foundation: <strong>{audit.foundationTotal}/39</strong> (AEC {audit.foundationCredits.AEC}/12 · MDC {audit.foundationCredits.MDC}/9 · VAC {audit.foundationCredits.VAC}/9 · SEC {audit.foundationCredits.SEC}/9)
+                        </span>
+                        <span style={{ color: 'var(--muted)' }}>
+                          Discipline: <strong>{audit.totalDisciplineCredits}/92</strong>
+                        </span>
+                        <span style={{
+                          padding: '2px 7px',
+                          borderRadius: '6px',
+                          backgroundColor: audit.internshipCredits >= 2 ? 'rgba(16, 185, 129, 0.12)' : 'rgba(245, 158, 11, 0.12)',
+                          color: audit.internshipCredits >= 2 ? '#059669' : '#b45309',
+                          fontWeight: 700
+                        }}>
+                          Intern {audit.internshipCredits >= 2 ? '✓ 2 cr' : '✗ 0/2'}
+                        </span>
+                        <span style={{
+                          padding: '2px 7px',
+                          borderRadius: '6px',
+                          backgroundColor: audit.hasKks ? 'rgba(16, 185, 129, 0.12)' : 'rgba(245, 158, 11, 0.12)',
+                          color: audit.hasKks ? '#059669' : '#b45309',
+                          fontWeight: 700
+                        }}>
+                          KKS {audit.hasKks ? '✓' : '✗'}
+                        </span>
+                        {audit.cumulativePercent !== null && (
+                          <span style={{
+                            padding: '2px 7px',
+                            borderRadius: '6px',
+                            backgroundColor: audit.honoursResearchEntry.clause3_10Met ? 'rgba(16, 185, 129, 0.12)' : 'var(--surface-subtle)',
+                            color: audit.honoursResearchEntry.clause3_10Met ? '#059669' : 'var(--ink)',
+                            fontWeight: 700
+                          }}>
+                            Sem 1–6: {audit.cumulativePercent}% (CGPA ~{audit.estimatedCgpa})
+                          </span>
+                        )}
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                        <span style={{
+                          padding: '3px 9px',
+                          borderRadius: '999px',
+                          fontWeight: 700,
+                          backgroundColor: audit.exit3Yr.eligible ? 'rgba(16, 185, 129, 0.14)' : 'rgba(100, 116, 139, 0.12)',
+                          color: audit.exit3Yr.eligible ? '#059669' : 'var(--muted)'
+                        }}>
+                          3-Yr Exit: {audit.exit3Yr.eligible ? 'Eligible' : `${audit.exit3Yr.creditsRemaining} cr left`}
+                        </span>
+                        {audit.honoursEntry.eligible && (
+                          <span style={{
+                            padding: '3px 9px',
+                            borderRadius: '999px',
+                            fontWeight: 700,
+                            backgroundColor: 'rgba(2, 132, 199, 0.14)',
+                            color: '#0284c7'
+                          }}>
+                            4-Yr Honours ✓
+                          </span>
+                        )}
+                        {audit.honoursResearchEntry.eligible && (
+                          <span style={{
+                            padding: '3px 9px',
+                            borderRadius: '999px',
+                            fontWeight: 700,
+                            backgroundColor: 'rgba(124, 58, 237, 0.14)',
+                            color: '#7c3aed'
+                          }}>
+                            Honours w/ Research ✓
+                          </span>
+                        )}
+                        {audit.isDoubleMajor && (
+                          <span
+                            title={audit.honoursEntry.clause14_4Note}
+                            style={{
+                              padding: '3px 9px',
+                              borderRadius: '999px',
+                              fontWeight: 700,
+                              backgroundColor: 'rgba(217, 119, 6, 0.14)',
+                              color: '#b45309'
+                            }}
+                          >
+                            Double Major (Cl. 14.4)
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  )}
 
                   {/* Terms & Selected Courses Grid */}
                   <div style={{ padding: '14px 18px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
@@ -2067,6 +2256,7 @@ const StudentCourseAggregatorPage = () => {
                   <th style={{ padding: '11px 14px', borderBottom: '1px solid var(--line)' }}>Faculty</th>
                   <th style={{ padding: '11px 14px', borderBottom: '1px solid var(--line)' }}>Terms</th>
                   <th style={{ padding: '11px 14px', borderBottom: '1px solid var(--line)' }}>Courses</th>
+                  <th style={{ padding: '11px 14px', borderBottom: '1px solid var(--line)' }}>FYUGP Credits &amp; Exit</th>
                   <th style={{ padding: '11px 14px', borderBottom: '1px solid var(--line)' }}>Aggregated Selected Courses (All Terms)</th>
                   <th style={{ padding: '11px 14px', borderBottom: '1px solid var(--line)', textAlign: 'right' }}>Action</th>
                 </tr>
@@ -2074,6 +2264,7 @@ const StudentCourseAggregatorPage = () => {
               <tbody>
                 {pagedStudents.map((st) => {
                   const isSelected = selectedKeySet.has(st.studentKey);
+                  const audit = fyugpAuditMap.get(st.studentKey);
                   return (
                     <tr key={st.studentKey} style={{ backgroundColor: isSelected ? 'var(--accent-soft)' : 'transparent' }}>
                       <td style={{ padding: '11px 12px', borderBottom: '1px solid var(--line)' }}>
@@ -2118,6 +2309,35 @@ const StudentCourseAggregatorPage = () => {
                         }}>
                           {st.totalCourses}
                         </span>
+                      </td>
+                      <td style={{ padding: '11px 14px', borderBottom: '1px solid var(--line)', minWidth: '185px' }}>
+                        {audit ? (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', fontSize: '11px' }}>
+                            <div style={{ fontWeight: 800, color: audit.exit3Yr.eligible ? '#059669' : 'var(--ink)' }}>
+                              {audit.totalCredits} cr &bull; {audit.exit3Yr.eligible ? '3-Yr Exit ✓' : `${audit.exit3Yr.creditsRemaining} cr to 133`}
+                            </div>
+                            <div style={{ color: 'var(--muted)' }}>
+                              {audit.detectedPathway}
+                            </div>
+                            <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+                              {audit.honoursEntry.eligible && (
+                                <span style={{ padding: '1px 6px', borderRadius: '4px', backgroundColor: 'rgba(2, 132, 199, 0.12)', color: '#0284c7', fontWeight: 700 }}>
+                                  Honours
+                                </span>
+                              )}
+                              {audit.honoursResearchEntry.eligible && (
+                                <span style={{ padding: '1px 6px', borderRadius: '4px', backgroundColor: 'rgba(124, 58, 237, 0.12)', color: '#7c3aed', fontWeight: 700 }}>
+                                  Research ≥75%
+                                </span>
+                              )}
+                              {audit.exit4Yr.eligible && (
+                                <span style={{ padding: '1px 6px', borderRadius: '4px', backgroundColor: 'rgba(16, 185, 129, 0.12)', color: '#059669', fontWeight: 700 }}>
+                                  4-Yr Exit ✓
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        ) : '-'}
                       </td>
                       <td style={{ padding: '11px 14px', borderBottom: '1px solid var(--line)', maxWidth: '520px' }}>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
@@ -2488,6 +2708,167 @@ const StudentCourseAggregatorPage = () => {
             </div>
 
             <div style={{ padding: '18px 20px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '16px', flex: 1 }}>
+              {/* Full Kannur University FYUGP Degree Exit & 4th-Year Progression Audit */}
+              {selectedStudentAudit && (
+                <div style={{
+                  border: '1px solid var(--line)',
+                  borderRadius: '12px',
+                  padding: '14px 16px',
+                  backgroundColor: 'var(--bg)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '12px'
+                }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                    <div>
+                      <div style={{ fontSize: '13.5px', fontWeight: 800, color: 'var(--ink)' }}>
+                        FYUGP Degree Exit &amp; 4th-Year Progression Audit
+                      </div>
+                      <div style={{ fontSize: '11.5px', color: 'var(--muted)', marginTop: '2px' }}>
+                        Pathway: <strong>{selectedStudentAudit.detectedPathway}</strong>
+                        {selectedStudentAudit.admissionYear ? ` · Admission: ${selectedStudentAudit.admissionYear} (Max 8-Yr Limit: ${selectedStudentAudit.maxCompletionYear})` : ''}
+                        {selectedStudentAudit.cumulativePercent !== null ? ` · Sem 1–6 Score: ${selectedStudentAudit.cumulativePercent}% (Est. CGPA ${selectedStudentAudit.estimatedCgpa})` : ''}
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                      <span style={{
+                        padding: '4px 10px',
+                        borderRadius: '999px',
+                        fontSize: '11.5px',
+                        fontWeight: 800,
+                        backgroundColor: selectedStudentAudit.exit3Yr.eligible ? 'rgba(16, 185, 129, 0.15)' : 'rgba(245, 158, 11, 0.14)',
+                        color: selectedStudentAudit.exit3Yr.eligible ? '#059669' : '#b45309'
+                      }}>
+                        3-Yr Exit: {selectedStudentAudit.exit3Yr.eligible ? 'ELIGIBLE' : `${selectedStudentAudit.sem1to6Credits}/133 cr`}
+                      </span>
+                      <span style={{
+                        padding: '4px 10px',
+                        borderRadius: '999px',
+                        fontSize: '11.5px',
+                        fontWeight: 800,
+                        backgroundColor: selectedStudentAudit.exit4Yr.eligible ? 'rgba(16, 185, 129, 0.15)' : 'rgba(100, 116, 139, 0.14)',
+                        color: selectedStudentAudit.exit4Yr.eligible ? '#059669' : 'var(--muted)'
+                      }}>
+                        4-Yr Exit: {selectedStudentAudit.exit4Yr.eligible ? (selectedStudentAudit.exit4Yr.fastTrackEligible ? 'ELIGIBLE (Fast-Track 7 Sem)' : 'ELIGIBLE') : `${selectedStudentAudit.totalCredits}/177 cr`}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Credit Breakdown Grid */}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '10px', fontSize: '11.5px' }}>
+                    <div style={{ backgroundColor: 'var(--panel)', border: '1px solid var(--line)', borderRadius: '10px', padding: '10px 12px' }}>
+                      <div style={{ fontWeight: 800, marginBottom: '6px', color: 'var(--ink)' }}>
+                        General Foundation ({selectedStudentAudit.foundationTotal} / 39 cr)
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px', color: 'var(--muted)' }}>
+                        <span>AEC: <strong style={{ color: selectedStudentAudit.foundationCredits.AEC >= 12 ? '#059669' : 'var(--ink)' }}>{selectedStudentAudit.foundationCredits.AEC}/12 cr</strong></span>
+                        <span>MDC: <strong style={{ color: selectedStudentAudit.foundationCredits.MDC >= 9 ? '#059669' : 'var(--ink)' }}>{selectedStudentAudit.foundationCredits.MDC}/9 cr</strong></span>
+                        <span>VAC: <strong style={{ color: selectedStudentAudit.foundationCredits.VAC >= 9 ? '#059669' : 'var(--ink)' }}>{selectedStudentAudit.foundationCredits.VAC}/9 cr</strong></span>
+                        <span>SEC: <strong style={{ color: selectedStudentAudit.foundationCredits.SEC >= 9 ? '#059669' : 'var(--ink)' }}>{selectedStudentAudit.foundationCredits.SEC}/9 cr</strong></span>
+                      </div>
+                      <div style={{ marginTop: '6px', fontWeight: 700, color: selectedStudentAudit.hasKks ? '#059669' : '#b45309' }}>
+                        Mandatory Kerala Knowledge System (MDC): {selectedStudentAudit.hasKks ? 'Completed ✓' : 'Not Detected'}
+                      </div>
+                    </div>
+
+                    <div style={{ backgroundColor: 'var(--panel)', border: '1px solid var(--line)', borderRadius: '10px', padding: '10px 12px' }}>
+                      <div style={{ fontWeight: 800, marginBottom: '6px', color: 'var(--ink)' }}>
+                        Internship &amp; Credit Caps
+                      </div>
+                      <div style={{ color: selectedStudentAudit.internshipCredits >= 2 ? '#059669' : '#b45309', fontWeight: 700 }}>
+                        Internship (2 cr / 50 marks, by Sem 5): {selectedStudentAudit.internshipCredits >= 2 ? `Completed (${selectedStudentAudit.internshipCredits} cr) ✓` : 'Pending (0/2 cr)'}
+                      </div>
+                      <div style={{ marginTop: '5px', color: 'var(--muted)' }}>
+                        Sem 1–6: <strong>{selectedStudentAudit.sem1to6Credits} cr</strong> (Min 133 · Max 180)
+                      </div>
+                      <div style={{ color: 'var(--muted)' }}>
+                        Sem 7–8: <strong>{selectedStudentAudit.sem7to8Credits} cr</strong> (Min 44 · Total Min 177 · Max 240)
+                      </div>
+                    </div>
+
+                    <div style={{ backgroundColor: 'var(--panel)', border: '1px solid var(--line)', borderRadius: '10px', padding: '10px 12px' }}>
+                      <div style={{ fontWeight: 800, marginBottom: '6px', color: 'var(--ink)' }}>
+                        Discipline Pathway ({selectedStudentAudit.totalDisciplineCredits} / 92 cr)
+                      </div>
+                      <div style={{ color: 'var(--muted)', display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                        {Object.values(selectedStudentAudit.pathways).map((pw) => (
+                          <div key={pw.label} style={{ color: pw.met ? '#059669' : 'var(--muted)', fontWeight: pw.met ? 700 : 500 }}>
+                            {pw.met ? '✓' : '·'} {pw.label}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 4th-Year Progression Gates (Honours & Honours with Research) */}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '10px', fontSize: '11.5px' }}>
+                    <div style={{
+                      backgroundColor: 'var(--panel)',
+                      border: `1px solid ${selectedStudentAudit.honoursEntry.eligible ? '#0284c7' : 'var(--line)'}`,
+                      borderRadius: '10px',
+                      padding: '10px 12px'
+                    }}>
+                      <div style={{ fontWeight: 800, color: selectedStudentAudit.honoursEntry.eligible ? '#0284c7' : 'var(--ink)', marginBottom: '4px' }}>
+                        4th-Year Entry A: UG Honours — {selectedStudentAudit.honoursEntry.eligible ? 'ELIGIBLE' : 'NOT YET ELIGIBLE'}
+                      </div>
+                      <div style={{ color: 'var(--muted)', lineHeight: 1.45 }}>
+                        <strong>Clause 10.3.1:</strong> {selectedStudentAudit.honoursEntry.clause10_3_1Met ? 'Satisfied ✓' : 'Requires all 133 Sem 1–6 credits (39 Foundation + 94 Discipline & 2 cr Internship).'}
+                      </div>
+                      {selectedStudentAudit.honoursEntry.doubleMajorRestriction && (
+                        <div style={{
+                          marginTop: '6px',
+                          padding: '6px 8px',
+                          borderRadius: '7px',
+                          backgroundColor: 'rgba(245, 158, 11, 0.12)',
+                          color: '#b45309',
+                          fontWeight: 600,
+                          lineHeight: 1.4
+                        }}>
+                          {selectedStudentAudit.honoursEntry.clause14_4Note}
+                        </div>
+                      )}
+                    </div>
+
+                    <div style={{
+                      backgroundColor: 'var(--panel)',
+                      border: `1px solid ${selectedStudentAudit.honoursResearchEntry.eligible ? '#7c3aed' : 'var(--line)'}`,
+                      borderRadius: '10px',
+                      padding: '10px 12px'
+                    }}>
+                      <div style={{ fontWeight: 800, color: selectedStudentAudit.honoursResearchEntry.eligible ? '#7c3aed' : 'var(--ink)', marginBottom: '4px' }}>
+                        4th-Year Entry B: UG Honours with Research — {selectedStudentAudit.honoursResearchEntry.eligible ? 'ACADEMICALLY ELIGIBLE' : 'NOT YET ELIGIBLE'}
+                      </div>
+                      <div style={{ color: 'var(--muted)', lineHeight: 1.45 }}>
+                        <div>
+                          <strong>Clause 3.10 (≥ 75% / CGPA ≥ 7.5):</strong>{' '}
+                          {selectedStudentAudit.cumulativePercent === null
+                            ? 'Marks not available yet'
+                            : selectedStudentAudit.honoursResearchEntry.clause3_10Met
+                              ? `Met (${selectedStudentAudit.cumulativePercent}% / CGPA ${selectedStudentAudit.estimatedCgpa}) ✓`
+                              : `Below threshold (${selectedStudentAudit.cumulativePercent}% / CGPA ${selectedStudentAudit.estimatedCgpa})`}
+                        </div>
+                        <div style={{ marginTop: '3px' }}>{selectedStudentAudit.honoursResearchEntry.clause3_9Note}</div>
+                        <div>{selectedStudentAudit.honoursResearchEntry.clause3_11Note}</div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Deficits List if any */}
+                  {selectedStudentAudit.exit3Yr.deficits.length > 0 && (
+                    <div style={{
+                      padding: '8px 11px',
+                      borderRadius: '8px',
+                      backgroundColor: 'rgba(245, 158, 11, 0.1)',
+                      border: '1px solid rgba(245, 158, 11, 0.28)',
+                      fontSize: '11.5px',
+                      color: '#b45309'
+                    }}>
+                      <strong>Remaining for 3-Year UG Exit (133 cr):</strong> {selectedStudentAudit.exit3Yr.deficits.join(' · ')}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {selectedStudent.termsBreakdown.map((term) => (
                 <div key={term.programTermName} style={{ border: '1px solid var(--line)', borderRadius: '12px', overflow: 'hidden' }}>
                   <div style={{

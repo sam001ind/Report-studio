@@ -5172,6 +5172,170 @@ await test('Streaming OOXML .xlsx parser extracts multi-sheet workbooks & full 1
   assert.equal(res.entries[1].sourceFile, 'large_export.xlsx (Arts)');
 });
 
+console.log('\n--- Test Suite 33: Kannur University FYUGP Credit, Degree Exit & 4th-Year Progression Audit ---');
+await test('FYUGP course classifier accurately parses DSC/DSE, Foundation (AEC/MDC/KKS/VAC/SEC), and Internship', async () => {
+  const { classifyFyugpCourse } = await import('../src/utils/fyugpAuditHelpers.js');
+
+  const dsc = classifyFyugpCourse({ courseCode: 'KU5DSCFTY301', courseName: 'Food Technology Core', programTermName: 'BSc Sem V' });
+  assert.equal(dsc.category, 'DSC');
+  assert.equal(dsc.subjectCode, 'FTY');
+  assert.equal(dsc.semester, 5);
+  assert.equal(dsc.level, 301);
+  assert.equal(dsc.credits, 4);
+  assert.equal(dsc.isLevel300Plus, true);
+
+  const intern1 = classifyFyugpCourse({ courseCode: 'KU5INTERN301', courseName: 'INTERNSHIP', programTermName: 'BSc Sem V' });
+  assert.equal(intern1.isInternship, true);
+  assert.equal(intern1.credits, 2);
+  assert.equal(intern1.semester, 5);
+
+  const intern2 = classifyFyugpCourse({ courseCode: 'KUSINTERN301', courseName: 'Internship', programTermName: 'BCom Sem V' });
+  assert.equal(intern2.isInternship, true);
+  assert.equal(intern2.credits, 2);
+
+  const kks = classifyFyugpCourse({ courseCode: 'KU1MDCKKS101', courseName: 'Kerala Knowledge System', programTermName: 'BA Sem I' });
+  assert.equal(kks.category, 'MDC');
+  assert.equal(kks.isFoundation, true);
+  assert.equal(kks.isKks, true);
+  assert.equal(kks.credits, 3);
+
+  const aec = classifyFyugpCourse({ courseCode: 'KU1AECENG101', courseName: 'Communicative English', programTermName: 'BA Sem I' });
+  assert.equal(aec.category, 'AEC');
+  assert.equal(aec.isFoundation, true);
+  assert.equal(aec.credits, 3);
+});
+
+await test('FYUGP evaluator validates 3-Yr Exit (133 cr), 4-Yr Exit (177 cr + Fast-Track), Honours Cl. 10.3.1/14.4, Research Cl. 3.10, and 4-sheet Excel export', async () => {
+  const { evaluateStudentFyugpEligibility } = await import('../src/utils/fyugpAuditHelpers.js');
+
+  const makeCourse = (courseCode, courseName, sem, marks = 80, maxMarks = 100) => ({
+    courseCode,
+    courseName,
+    programTermName: `BSc Year ${Math.ceil(sem / 2)} SEMESTER ${['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'][sem]}`,
+    entries: [{ teachingLearningMethod: 'TH', assessmentType: 'ESE', assessmentMethod: 'WR', marks: String(marks), atMaxMarks: String(maxMarks) }]
+  });
+
+  // 1. Complete 3-Year Single Major student (133 cr: 39 Foundation incl. KKS + 2 Internship + 68 Major w/ 10 L300+ + 24 Other) with 80% score
+  const courses3Yr = [
+    // Foundation: 4 AEC (12), 3 MDC incl. KKS (9), 3 VAC (9), 3 SEC (9) = 39 cr
+    makeCourse('KU1AECENG101', 'AEC 1', 1),
+    makeCourse('KU1AECMAL102', 'AEC 2', 1),
+    makeCourse('KU2AECENG103', 'AEC 3', 2),
+    makeCourse('KU2AECMAL104', 'AEC 4', 2),
+    makeCourse('KU1MDCKKS101', 'Kerala Knowledge System', 1),
+    makeCourse('KU2MDCHIS102', 'MDC 2', 2),
+    makeCourse('KU3MDCECO201', 'MDC 3', 3),
+    makeCourse('KU3VACCOM201', 'VAC 1', 3),
+    makeCourse('KU4VACCOM202', 'VAC 2', 4),
+    makeCourse('KU4VACCOM203', 'VAC 3', 4),
+    makeCourse('KU4SECCOM201', 'SEC 1', 4),
+    makeCourse('KU5SECCOM301', 'SEC 2', 5),
+    makeCourse('KU6SECCOM302', 'SEC 3', 6),
+    // Internship (2 cr, 50 marks)
+    makeCourse('KU5INTERN301', 'INTERNSHIP', 5, 42, 50),
+    // Major COM: 17 courses (68 cr), 10 at Level 300+
+    makeCourse('KU1DSCCOM101', 'Major 1', 1),
+    makeCourse('KU1DSCCOM102', 'Major 2', 1),
+    makeCourse('KU2DSCCOM103', 'Major 3', 2),
+    makeCourse('KU2DSCCOM104', 'Major 4', 2),
+    makeCourse('KU3DSCCOM201', 'Major 5', 3),
+    makeCourse('KU3DSCCOM202', 'Major 6', 3),
+    makeCourse('KU4DSCCOM203', 'Major 7', 4),
+    makeCourse('KU4DSCCOM301', 'Major 8', 4),
+    makeCourse('KU5DSCCOM302', 'Major 9', 5),
+    makeCourse('KU5DSCCOM303', 'Major 10', 5),
+    makeCourse('KU5DSCCOM304', 'Major 11', 5),
+    makeCourse('KU5DSECOM305', 'Major 12', 5),
+    makeCourse('KU6DSCCOM306', 'Major 13', 6),
+    makeCourse('KU6DSCCOM307', 'Major 14', 6),
+    makeCourse('KU6DSCCOM308', 'Major 15', 6),
+    makeCourse('KU6DSECOM309', 'Major 16', 6),
+    makeCourse('KU6DSECOM310', 'Major 17', 6),
+    // Other discipline ECO: 6 courses (24 cr)
+    makeCourse('KU1DSCECO101', 'Minor 1', 1),
+    makeCourse('KU2DSCECO102', 'Minor 2', 2),
+    makeCourse('KU3DSCECO201', 'Minor 3', 3),
+    makeCourse('KU3DSCECO202', 'Minor 4', 3),
+    makeCourse('KU4DSCECO203', 'Minor 5', 4),
+    makeCourse('KU5DSCECO301', 'Minor 6', 5)
+  ];
+
+  const audit3Yr = evaluateStudentFyugpEligibility({ prn: '2024012600001001', courses: courses3Yr });
+  assert.equal(audit3Yr.totalCredits, 133);
+  assert.equal(audit3Yr.foundationTotal, 39);
+  assert.equal(audit3Yr.hasKks, true);
+  assert.equal(audit3Yr.internshipCredits, 2);
+  assert.equal(audit3Yr.totalDisciplineCredits, 92);
+  assert.equal(audit3Yr.pathways.singleMajor.met, true);
+  assert.equal(audit3Yr.exit3Yr.eligible, true);
+  assert.equal(audit3Yr.honoursEntry.eligible, true);
+  assert.equal(audit3Yr.honoursResearchEntry.eligible, true);
+  assert.equal(audit3Yr.honoursResearchEntry.clause3_10Met, true);
+  assert.equal(audit3Yr.maxCompletionYear, 2032);
+
+  // 2. 4-Year Exit (177 cr = 133 + 44 cr completed in Sem 7 => Fast-Track Eligible)
+  const sem7Courses = Array.from({ length: 11 }, (_, idx) =>
+    makeCourse(`KU7DSCCOM${401 + idx}`, `Honours ${idx + 1}`, 7, 82, 100)
+  );
+  const audit4Yr = evaluateStudentFyugpEligibility({
+    prn: '2024012600001001',
+    courses: [...courses3Yr, ...sem7Courses]
+  });
+  assert.equal(audit4Yr.totalCredits, 177);
+  assert.equal(audit4Yr.exit4Yr.eligible, true);
+  assert.equal(audit4Yr.exit4Yr.fastTrackEligible, true);
+
+  // 3. Double Major (68 cr Major A + 54+ cr Major B) triggers Clause 14.4 restriction with +14 bridge credits note
+  const extraMajorB = Array.from({ length: 8 }, (_, idx) =>
+    makeCourse(`KU6DSCECO${310 + idx}`, `Major B Extra ${idx + 1}`, 6, 70, 100)
+  );
+  const auditDoubleMajor = evaluateStudentFyugpEligibility({
+    prn: '2024012600002002',
+    courses: [...courses3Yr, ...extraMajorB]
+  });
+  assert.equal(auditDoubleMajor.isDoubleMajor, true);
+  assert.equal(auditDoubleMajor.honoursEntry.doubleMajorRestriction, true);
+  assert.ok(auditDoubleMajor.honoursEntry.clause14_4Note.includes('Clause 14.4'));
+  assert.ok(auditDoubleMajor.honoursEntry.clause14_4Note.includes('+14 bridge credits'));
+
+  // 4. Deficit case: missing KKS, missing Internship, and < 75% score (65%)
+  const deficitCourses = courses3Yr
+    .filter((c) => c.courseCode !== 'KU1MDCKKS101' && c.courseCode !== 'KU5INTERN301')
+    .map((c) => ({ ...c, entries: [{ ...c.entries[0], marks: '65', atMaxMarks: '100' }] }));
+  const auditDeficit = evaluateStudentFyugpEligibility({ prn: '2024012600003003', courses: deficitCourses });
+  assert.equal(auditDeficit.exit3Yr.eligible, false);
+  assert.equal(auditDeficit.hasKks, false);
+  assert.equal(auditDeficit.internshipCredits, 0);
+  assert.equal(auditDeficit.honoursResearchEntry.clause3_10Met, false);
+  assert.equal(auditDeficit.honoursResearchEntry.eligible, false);
+
+  // 5. Excel export with includeFyugpAudit: true appends 4th sheet FYUGP_Eligibility_Audit
+  const mockStudentObj = {
+    prn: '2024012600001001',
+    seatNumber: '2400101',
+    seatNumbers: ['2400101'],
+    faculties: ['Commerce'],
+    totalTerms: 6,
+    totalCourses: courses3Yr.length,
+    totalEntries: courses3Yr.length,
+    programTerms: ['BCom Sem I'],
+    termsBreakdown: [{ programTermName: 'BCom Sem I', semesterBadge: 'Sem I', seatNumbers: ['2400101'], faculties: ['Commerce'], courses: courses3Yr }],
+    courses: courses3Yr
+  };
+  const wbWithAudit = buildAggregatedStudentWorkbook([mockStudentObj], [], { includeFyugpAudit: true });
+  assert.deepEqual(wbWithAudit.SheetNames, [
+    'Student_Courses_Summary',
+    'Term_Wise_Breakdown',
+    'Full_Consolidated_Records',
+    'FYUGP_Eligibility_Audit'
+  ]);
+  const auditSheetRows = XLSX.utils.sheet_to_json(wbWithAudit.Sheets.FYUGP_Eligibility_Audit);
+  assert.equal(auditSheetRows.length, 1);
+  assert.equal(auditSheetRows[0]['Total Credits'], 133);
+  assert.equal(auditSheetRows[0]['3-Yr UG Exit (133 cr)'], 'Eligible');
+  assert.equal(auditSheetRows[0]['4-Yr Honours Entry (Cl. 10.3.1)'], 'Eligible');
+});
+
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);
 
 
