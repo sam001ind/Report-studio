@@ -2,8 +2,8 @@ import {
   getEncryptedStorageItem,
   setEncryptedStorageItem,
   isSessionVaultUnlocked,
-  encryptSessionPayload,
-  decryptSessionPayload
+  encryptPersistentPayload,
+  decryptPersistentPayload
 } from './securityCrypto.js';
 import {
   normalizeStudentCourseEntry,
@@ -936,7 +936,7 @@ export const saveEntriesToIndexedDb = async (entries = [], userId = null, onProg
   for (let i = 0; i < chunkCount; i++) {
     const slice = list.slice(i * IDB_CHUNK_SIZE, (i + 1) * IDB_CHUNK_SIZE).map(toCompactCourseTuple);
     const key = `chunk_${String(i).padStart(5, '0')}`;
-    const envelope = await encryptSessionPayload(key, slice);
+    const envelope = await encryptPersistentPayload(key, slice);
     if (!envelope) {
       return { ok: false, error: 'Failed encrypting IndexedDB backup chunk.' };
     }
@@ -975,6 +975,97 @@ export const saveEntriesToIndexedDb = async (entries = [], userId = null, onProg
 };
 
 /**
+ * Incrementally encrypts and appends newly uploaded rows as tail chunk(s) in IndexedDB
+ * without re-encrypting existing 500k+ records. Falls back to full write when needed.
+ */
+export const appendEntriesToIndexedDb = async (
+  addedEntries = [],
+  allEntries = [],
+  userId = null,
+  onProgress = null
+) => {
+  if (!isSessionVaultUnlocked()) {
+    return { ok: false, error: 'Session vault is locked.' };
+  }
+  const addedList = Array.isArray(addedEntries) ? addedEntries : [];
+  const allList = Array.isArray(allEntries) ? allEntries : [];
+  if (addedList.length === 0) {
+    const existingMeta = await getIndexedDbBackupMeta(userId);
+    if (existingMeta && existingMeta.count === allList.length) {
+      return { ok: true, count: allList.length, savedAt: existingMeta.savedAt || '' };
+    }
+  }
+
+  try {
+    const db = await openStudentCourseIdb();
+    let meta = null;
+    try {
+      meta = await new Promise((resolve, reject) => {
+        const tx = db.transaction(STUDENT_COURSE_IDB_STORE, 'readonly');
+        const req = tx.objectStore(STUDENT_COURSE_IDB_STORE).get('__meta__');
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => reject(req.error);
+      });
+    } finally {
+      db.close();
+    }
+
+    const expectedPrevCount = allList.length - addedList.length;
+    const canIncrementalAppend =
+      meta &&
+      (!userId || !meta.userId || meta.userId === userId) &&
+      Number(meta.count || 0) === expectedPrevCount &&
+      Number(meta.chunkCount || 0) > 0 &&
+      addedList.length > 0;
+
+    if (!canIncrementalAppend) {
+      return saveEntriesToIndexedDb(allList, userId, onProgress);
+    }
+
+    const startChunkIdx = Number(meta.chunkCount || 0);
+    const addedChunks = Math.ceil(addedList.length / IDB_CHUNK_SIZE);
+    const encryptedAdditions = [];
+
+    for (let c = 0; c < addedChunks; c++) {
+      const slice = addedList.slice(c * IDB_CHUNK_SIZE, (c + 1) * IDB_CHUNK_SIZE).map(toCompactCourseTuple);
+      const key = `chunk_${String(startChunkIdx + c).padStart(5, '0')}`;
+      const envelope = await encryptPersistentPayload(key, slice);
+      if (!envelope) {
+        return saveEntriesToIndexedDb(allList, userId, onProgress);
+      }
+      encryptedAdditions.push({ key, envelope });
+      if (typeof onProgress === 'function') {
+        onProgress({ done: Math.min((c + 1) * IDB_CHUNK_SIZE, addedList.length), total: addedList.length });
+      }
+    }
+
+    const savedAt = new Date().toISOString();
+    const updatedMeta = {
+      key: '__meta__',
+      userId: userId || meta.userId || '',
+      count: allList.length,
+      chunkCount: startChunkIdx + addedChunks,
+      savedAt
+    };
+
+    const writeDb = await openStudentCourseIdb();
+    try {
+      await idbTxRun(writeDb, 'readwrite', (store) => {
+        store.put(updatedMeta);
+        for (const rec of encryptedAdditions) {
+          store.put(rec);
+        }
+      });
+    } finally {
+      writeDb.close();
+    }
+    return { ok: true, count: allList.length, savedAt, incremental: true };
+  } catch {
+    return saveEntriesToIndexedDb(allList, userId, onProgress);
+  }
+};
+
+/**
  * Loads & decrypts large datasets from browser IndexedDB in ~1 second (0 network requests).
  */
 export const loadEntriesFromIndexedDb = async (userId = null, onProgress = null) => {
@@ -1002,20 +1093,29 @@ export const loadEntriesFromIndexedDb = async (userId = null, onProgress = null)
 
     const total = Number(meta.count || 0);
     const out = [];
+    let skippedChunks = 0;
     for (let i = 0; i < chunks.length; i++) {
       const rec = chunks[i];
-      const tuples = await decryptSessionPayload(rec.key, rec.envelope);
-      if (Array.isArray(tuples)) {
-        for (let t = 0; t < tuples.length; t++) {
-          out.push(fromCompactCourseTuple(tuples[t]));
-        }
+      let tuples = null;
+      try {
+        tuples = await decryptPersistentPayload(rec.key, rec.envelope);
+      } catch {
+        tuples = null;
+      }
+      if (!Array.isArray(tuples)) {
+        skippedChunks += 1;
+        continue;
+      }
+      for (let t = 0; t < tuples.length; t++) {
+        out.push(fromCompactCourseTuple(tuples[t]));
       }
       if (typeof onProgress === 'function') {
         onProgress({ done: out.length, total: Math.max(total, out.length) });
       }
     }
 
-    return { ok: true, entries: out, count: out.length, savedAt: meta.savedAt || '' };
+    const deduped = dedupeEntriesFast(out);
+    return { ok: true, entries: deduped, count: deduped.length, savedAt: meta.savedAt || '', skippedChunks };
   } catch (err) {
     return { ok: false, entries: [], error: err?.message || 'Failed reading IndexedDB backup.' };
   }
