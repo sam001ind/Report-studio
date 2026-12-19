@@ -97,6 +97,7 @@ import {
   STUDENT_COURSE_SOURCE_HEADERS,
   parseStudentCourseAoA,
   extractStudentCoursesFromWorkbook,
+  streamExtractStudentCoursesFromXlsxBuffer,
   mergeStudentCourseEntries,
   aggregateCoursesByStudent,
   buildAggregatedStudentWorkbook,
@@ -5145,6 +5146,30 @@ await test('Default PRN grouping unifies students across Semester III Seat Numbe
   assert.equal(String(termRows[1]['Seat Number']), '2500888');
   assert.equal(String(termRows[0].Faculty), '22COM0153');
   assert.equal(String(termRows[1].Faculty), '22ENG0102');
+});
+
+await test('Streaming OOXML .xlsx parser extracts multi-sheet workbooks & full 16-digit PRNs cleanly', async () => {
+  const wb = XLSX.utils.book_new();
+  const s1 = XLSX.utils.aoa_to_sheet([
+    ['Faculty', 'Program Term Name', 'Course Code', 'Course Name', 'Seat Number', 'PRN', 'Marks'],
+    ['Faculty of Science', 'BSc Chemistry Year III SEMESTER V', 'KU5DSCCHE301', 'Organic & Analytical Chemistry', 'SN24CHER028', 2024012600097305, 45]
+  ]);
+  const s2 = XLSX.utils.aoa_to_sheet([
+    ['Faculty', 'Program Term Name', 'Course Code', 'Course Name', 'Seat Number', 'PRN', 'Marks'],
+    ['Faculty of Arts', 'BA English Year III SEMESTER V', 'KU5DSCENG301', 'Modernism & Drama', 'PP24ENGR040', '2024012600072048', 48]
+  ]);
+  XLSX.utils.book_append_sheet(wb, s1, 'Science');
+  XLSX.utils.book_append_sheet(wb, s2, 'Arts');
+
+  const xlsxBuf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+  const res = await streamExtractStudentCoursesFromXlsxBuffer(xlsxBuf, 'large_export.xlsx');
+  assert.equal(res.sheetsProcessed, 2);
+  assert.equal(res.entries.length, 2);
+  assert.equal(res.entries[0].prn, '2024012600097305');
+  assert.equal(res.entries[0].courseName, 'Organic & Analytical Chemistry');
+  assert.equal(res.entries[0].sourceFile, 'large_export.xlsx (Science)');
+  assert.equal(res.entries[1].prn, '2024012600072048');
+  assert.equal(res.entries[1].sourceFile, 'large_export.xlsx (Arts)');
 });
 
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);

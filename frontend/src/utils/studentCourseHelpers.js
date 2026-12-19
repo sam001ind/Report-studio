@@ -1,4 +1,5 @@
 import * as XLSX from 'xlsx';
+import JSZip from 'jszip';
 
 export const STUDENT_COURSE_SOURCE_HEADERS = [
   'Faculty',
@@ -460,6 +461,372 @@ export const extractStudentCoursesFromWorkbook = (workbook, fileName = '') => {
   }
 
   return { entries: allEntries, sheetsProcessed };
+};
+
+const XML_ENTITY_MAP = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'"
+};
+
+const decodeXmlEntities = (str) => {
+  if (!str || str.indexOf('&') === -1) return str || '';
+  return str.replace(/&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos);/g, (_, tok) => {
+    if (tok[0] === '#') {
+      const code = tok[1] === 'x' || tok[1] === 'X'
+        ? parseInt(tok.slice(2), 16)
+        : parseInt(tok.slice(1), 10);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : '';
+    }
+    return XML_ENTITY_MAP[tok] ?? '';
+  });
+};
+
+const colLettersToIndex = (cellRef) => {
+  if (!cellRef) return -1;
+  let col = 0;
+  for (let i = 0; i < cellRef.length; i++) {
+    const ch = cellRef.charCodeAt(i);
+    if (ch >= 65 && ch <= 90) {
+      col = col * 26 + (ch - 64);
+    } else if (ch >= 97 && ch <= 122) {
+      col = col * 26 + (ch - 96);
+    } else {
+      break;
+    }
+  }
+  return col - 1;
+};
+
+const extractXmlTextTags = (xmlFrag) => {
+  if (!xmlFrag) return '';
+  let out = '';
+  const re = /<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g;
+  let m;
+  while ((m = re.exec(xmlFrag)) !== null) {
+    out += decodeXmlEntities(m[1]);
+  }
+  return out;
+};
+
+const parseXmlRowCells = (rowInnerXml, sharedStrings) => {
+  const row = [];
+  let autoCol = 0;
+  const cellRe = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
+  let m;
+  while ((m = cellRe.exec(rowInnerXml)) !== null) {
+    const attrs = m[1] || '';
+    const inner = m[2] || '';
+    const refMatch = /\br="([A-Za-z]+\d+)"/.exec(attrs);
+    const colIdx = refMatch ? colLettersToIndex(refMatch[1]) : autoCol;
+    autoCol = colIdx + 1;
+    if (colIdx < 0) continue;
+
+    let val = '';
+    if (inner) {
+      const typeMatch = /\bt="([^"]+)"/.exec(attrs);
+      const cellType = typeMatch ? typeMatch[1] : '';
+      if (cellType === 'inlineStr') {
+        val = extractXmlTextTags(inner);
+      } else if (cellType === 's') {
+        const vMatch = /<v>([\s\S]*?)<\/v>/.exec(inner);
+        if (vMatch) {
+          const sIdx = parseInt(vMatch[1].trim(), 10);
+          val = Number.isFinite(sIdx) && sharedStrings[sIdx] !== undefined ? sharedStrings[sIdx] : '';
+        }
+      } else {
+        const vMatch = /<v>([\s\S]*?)<\/v>/.exec(inner);
+        if (vMatch) {
+          val = decodeXmlEntities(vMatch[1]);
+        } else if (inner.indexOf('<t') !== -1) {
+          val = extractXmlTextTags(inner);
+        }
+      }
+    }
+    row[colIdx] = val;
+  }
+  return row;
+};
+
+const streamReadSharedStrings = async (zipEntry) => {
+  if (!zipEntry) return [];
+  const sharedStrings = [];
+  const dec = new TextDecoder('utf-8');
+  let carry = '';
+
+  const flushCarry = (isFinal = false) => {
+    let searchFrom = 0;
+    while (true) {
+      const start = carry.indexOf('<si', searchFrom);
+      if (start === -1) break;
+      const end = carry.indexOf('</si>', start);
+      if (end === -1) break;
+      const siBody = carry.slice(start, end);
+      sharedStrings.push(extractXmlTextTags(siBody));
+      searchFrom = end + 5;
+    }
+    carry = isFinal ? '' : carry.slice(searchFrom);
+  };
+
+  await new Promise((resolve, reject) => {
+    const stream = zipEntry.internalStream('uint8array');
+    stream.on('data', (chunk) => {
+      carry += dec.decode(chunk, { stream: true });
+      flushCarry(false);
+    });
+    stream.on('end', () => {
+      carry += dec.decode();
+      flushCarry(true);
+      resolve();
+    });
+    stream.on('error', reject);
+    stream.resume();
+  });
+
+  return sharedStrings;
+};
+
+const resolveXlsxSheetTargets = async (zip) => {
+  const wbEntry = zip.file('xl/workbook.xml');
+  const relsEntry = zip.file('xl/_rels/workbook.xml.rels');
+
+  if (wbEntry && relsEntry) {
+    const [wbXml, relsXml] = await Promise.all([wbEntry.async('string'), relsEntry.async('string')]);
+    const relMap = new Map();
+    const relRe = /<Relationship\b([^>]*?)\/?>/g;
+    let rm;
+    while ((rm = relRe.exec(relsXml)) !== null) {
+      const attrs = rm[1];
+      const idM = /\bId="([^"]+)"/.exec(attrs);
+      const tgtM = /\bTarget="([^"]+)"/.exec(attrs);
+      if (idM && tgtM) {
+        let target = tgtM[1].replace(/^\/+/, '');
+        if (!target.startsWith('xl/')) target = `xl/${target}`;
+        relMap.set(idM[1], target);
+      }
+    }
+
+    const sheets = [];
+    const sheetRe = /<sheet\b([^>]*?)\/?>/g;
+    let sm;
+    while ((sm = sheetRe.exec(wbXml)) !== null) {
+      const attrs = sm[1];
+      const nameM = /\bname="([^"]+)"/.exec(attrs);
+      const ridM = /\br:id="([^"]+)"/.exec(attrs);
+      if (nameM && ridM) {
+        const path = relMap.get(ridM[1]);
+        if (path && zip.file(path)) {
+          sheets.push({ name: decodeXmlEntities(nameM[1]), path });
+        }
+      }
+    }
+    if (sheets.length > 0) return sheets;
+  }
+
+  return Object.keys(zip.files)
+    .filter((p) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(p))
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+    .map((path, idx) => ({ name: `Sheet${idx + 1}`, path }));
+};
+
+/**
+ * Memory-efficient streaming OOXML (.xlsx) parser using JSZip internalStream.
+ * Avoids decompressing 300 MB+ sheet XMLs or allocating millions of SheetJS cell objects in RAM.
+ */
+export const streamExtractStudentCoursesFromXlsxBuffer = async (
+  buffer,
+  fileName = '',
+  onProgress = null
+) => {
+  const zip = await JSZip.loadAsync(buffer);
+  const allSheets = await resolveXlsxSheetTargets(zip);
+  const candidateSheets = allSheets.filter(
+    (s) => s.name !== 'Instructions_Guide' && !s.name.startsWith('Combined All Files (')
+  );
+  if (candidateSheets.length === 0) {
+    return { entries: [], sheetsProcessed: 0, fallbackRecommended: true };
+  }
+
+  const sharedStrings = await streamReadSharedStrings(zip.file('xl/sharedStrings.xml'));
+  const useSheetSuffix = candidateSheets.length > 1;
+  const internPool = new Map();
+  const intern = (val) => {
+    const s = cleanStudentField(val);
+    if (!s) return '';
+    const existing = internPool.get(s);
+    if (existing !== undefined) return existing;
+    if (internPool.size < 25000) {
+      internPool.set(s, s);
+    }
+    return s;
+  };
+
+  const allEntries = [];
+  let sheetsProcessed = 0;
+  let hasMerges = false;
+
+  for (const sheet of candidateSheets) {
+    const zipEntry = zip.file(sheet.path);
+    if (!zipEntry) continue;
+
+    const sourceLabel = intern(useSheetSuffix && fileName ? `${fileName} (${sheet.name})` : (fileName || sheet.name));
+    const dec = new TextDecoder('utf-8');
+    let carry = '';
+    let headerFound = false;
+    let colMap = null;
+    const headerProbeRows = [];
+    let sheetEntriesCount = 0;
+
+    const emitDataRow = (cells) => {
+      const prn = colMap.prn !== -1 ? cleanStudentField(cells[colMap.prn]) : '';
+      const seatNumber = colMap.seatNumber !== -1 ? cleanStudentField(cells[colMap.seatNumber]) : '';
+      if (!prn && !seatNumber) return;
+
+      const courseCode = colMap.courseCode !== -1 ? intern(cells[colMap.courseCode]) : '';
+      const courseName = colMap.courseName !== -1 ? intern(cells[colMap.courseName]) : '';
+      const programTermName = colMap.programTermName !== -1 ? intern(cells[colMap.programTermName]) : '';
+      if (!courseCode && !courseName && !programTermName) return;
+
+      const entry = {
+        faculty: colMap.faculty !== -1 ? intern(cells[colMap.faculty]) : '',
+        programTermName,
+        bundleNumber: colMap.bundleNumber !== -1 ? cleanStudentField(cells[colMap.bundleNumber]) : '',
+        courseCode,
+        courseName,
+        section: colMap.section !== -1 ? intern(cells[colMap.section]) : '',
+        seatNumber,
+        marks: colMap.marks !== -1 ? cleanStudentField(cells[colMap.marks]) : '',
+        remark: colMap.remark !== -1 ? intern(cells[colMap.remark]) : '',
+        prn,
+        amMaxMarks: colMap.amMaxMarks !== -1 ? intern(cells[colMap.amMaxMarks]) : '',
+        atMaxMarks: colMap.atMaxMarks !== -1 ? intern(cells[colMap.atMaxMarks]) : '',
+        teachingLearningMethod: colMap.teachingLearningMethod !== -1 ? intern(cells[colMap.teachingLearningMethod]) : '',
+        assessmentType: colMap.assessmentType !== -1 ? intern(cells[colMap.assessmentType]) : '',
+        assessmentMethod: colMap.assessmentMethod !== -1 ? intern(cells[colMap.assessmentMethod]) : '',
+        userName: colMap.userName !== -1 ? intern(cells[colMap.userName]) : '',
+        importedOn: colMap.importedOn !== -1 ? intern(cells[colMap.importedOn]) : '',
+        userType: colMap.userType !== -1 ? intern(cells[colMap.userType]) : '',
+        importType: colMap.importType !== -1 ? intern(cells[colMap.importType]) : '',
+        adecName: colMap.adecName !== -1 ? intern(cells[colMap.adecName]) : '',
+        sourceFile: sourceLabel,
+        entrySignature: ''
+      };
+      entry.entrySignature = buildEntrySignature(entry);
+      allEntries.push(entry);
+      sheetEntriesCount += 1;
+    };
+
+    const resolveHeaderFromProbe = () => {
+      let bestIdx = -1;
+      let bestMap = null;
+      let bestScore = 0;
+      for (let i = 0; i < headerProbeRows.length; i++) {
+        const candidateMap = detectStudentCourseColumns(headerProbeRows[i]);
+        const hasStudentKey = candidateMap.prn !== -1 || candidateMap.seatNumber !== -1;
+        const hasCourseKey = candidateMap.courseCode !== -1 || candidateMap.courseName !== -1;
+        if (!hasStudentKey || !hasCourseKey) continue;
+        const score = Object.values(candidateMap).filter((idx) => idx !== -1).length;
+        if (score > bestScore) {
+          bestScore = score;
+          bestIdx = i;
+          bestMap = candidateMap;
+        }
+      }
+      if (bestIdx !== -1 && bestMap && bestScore >= 3) {
+        colMap = bestMap;
+        headerFound = true;
+        for (let r = bestIdx + 1; r < headerProbeRows.length; r++) {
+          emitDataRow(headerProbeRows[r]);
+        }
+        headerProbeRows.length = 0;
+      }
+    };
+
+    const processRowXml = (rowInnerXml) => {
+      const cells = parseXmlRowCells(rowInnerXml, sharedStrings);
+      if (cells.length === 0) return;
+
+      if (!headerFound) {
+        headerProbeRows.push(cells);
+        const quickMap = detectStudentCourseColumns(cells);
+        const quickScore = Object.values(quickMap).filter((idx) => idx !== -1).length;
+        const hasKeys = (quickMap.prn !== -1 || quickMap.seatNumber !== -1) &&
+          (quickMap.courseCode !== -1 || quickMap.courseName !== -1);
+        if ((hasKeys && quickScore >= 6) || headerProbeRows.length >= 20) {
+          resolveHeaderFromProbe();
+        }
+        return;
+      }
+
+      emitDataRow(cells);
+    };
+
+    const flushCarry = (isFinal = false) => {
+      if (carry.indexOf('<mergeCells') !== -1) {
+        hasMerges = true;
+      }
+      let pos = 0;
+      while (true) {
+        const rowStart = carry.indexOf('<row', pos);
+        if (rowStart === -1) break;
+        const openEnd = carry.indexOf('>', rowStart);
+        if (openEnd === -1) break;
+        if (carry[openEnd - 1] === '/') {
+          pos = openEnd + 1;
+          continue;
+        }
+        const rowEnd = carry.indexOf('</row>', openEnd);
+        if (rowEnd === -1) break;
+        processRowXml(carry.slice(openEnd + 1, rowEnd));
+        pos = rowEnd + 6;
+      }
+      if (pos > 0) {
+        carry = carry.slice(pos);
+      } else if (!isFinal && carry.length > 262144 && carry.indexOf('<row') === -1) {
+        // Discard non-row preamble/trailer (styles, sheetViews, etc.) to keep buffer tiny
+        carry = carry.slice(-1024);
+      }
+      if (isFinal) {
+        if (!headerFound && headerProbeRows.length > 0) {
+          resolveHeaderFromProbe();
+        }
+        carry = '';
+      }
+    };
+
+    let chunkCounter = 0;
+    await new Promise((resolve, reject) => {
+      const stream = zipEntry.internalStream('uint8array');
+      stream.on('data', (chunk) => {
+        carry += dec.decode(chunk, { stream: true });
+        flushCarry(false);
+        chunkCounter += 1;
+        if (typeof onProgress === 'function' && chunkCounter % 64 === 0) {
+          onProgress({ parsedRows: allEntries.length, sheetName: sheet.name });
+        }
+      });
+      stream.on('end', () => {
+        carry += dec.decode();
+        flushCarry(true);
+        resolve();
+      });
+      stream.on('error', reject);
+      stream.resume();
+    });
+
+    if (sheetEntriesCount > 0) {
+      sheetsProcessed += 1;
+    }
+  }
+
+  return {
+    entries: allEntries,
+    sheetsProcessed,
+    hasMerges,
+    fallbackRecommended: allEntries.length === 0
+  };
 };
 
 const ensureNormalizedEntry = (raw) => {
