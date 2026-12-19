@@ -720,7 +720,7 @@ export const evaluateStudentFyugpEligibility = (student = {}, customSubjectMap =
     } else if (majorB.credits >= 36 || (majorB.credits >= 28 && majorB.credits >= majorA.credits * 0.7)) {
       currentPathwayKey = 'doubleMajor';
       detectedPathway = 'Double Major (In Progress)';
-    } else if (disciplines.length >= 3 && majorB.credits >= 8 && thirdDisc.credits >= 8) {
+    } else if (disciplines.length >= 3 && majorB.credits >= 12 && thirdDisc.credits >= 12) {
       currentPathwayKey = 'majorWithMultipleDisciplines';
       detectedPathway = 'Major with Multiple Disciplines (In Progress)';
     } else if (majorB.credits >= 12) {
