@@ -1,1 +1,0 @@
-import{ot as e}from"./index-CeM8u3_i.js";var t=e(`chevron-left`,[[`path`,{d:`m15 18-6-6 6-6`,key:`1wnfg3`}]]);export{t};
