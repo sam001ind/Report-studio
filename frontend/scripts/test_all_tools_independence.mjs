@@ -5500,6 +5500,76 @@ await test('Subject Identification Master supports add/update/dedupe/Excel parse
   }
 });
 
+await test('Seat Number decoder (SS24BOTR010) resolves College Email Directory, admission year, programme, and detects College Transfers & Programme Changes', async () => {
+  const { parseSeatNumber, analyzeStudentTransfers, evaluateStudentFyugpEligibility } = await import('../src/utils/fyugpAuditHelpers.js');
+
+  const collegeMap = {
+    SS: 'Sir Syed College, Taliparamba',
+    PP: 'Payyanur College, Payyanur',
+    SN: 'Sree Narayana College, Kannur'
+  };
+
+  const s1 = parseSeatNumber('SS24BOTR010', collegeMap);
+  assert.equal(s1.parsed, true);
+  assert.equal(s1.collegeCode, 'SS');
+  assert.equal(s1.collegeName, 'Sir Syed College, Taliparamba');
+  assert.equal(s1.admissionYear, 2024);
+  assert.equal(s1.programmeCode, 'BOT');
+  assert.equal(s1.programmeName, 'Botany');
+  assert.equal(s1.modeCode, 'R');
+  assert.equal(s1.rollNo, '010');
+
+  // Case 1: College Transfer (SS -> PP, same Botany programme)
+  const collegeTransferStudent = {
+    prn: '2024012600010101',
+    seatNumbers: ['SS24BOTR010', 'PP24BOTR014'],
+    faculties: ['Science'],
+    totalTerms: 2,
+    totalCourses: 1,
+    totalEntries: 1,
+    programTerms: ['BSc Botany Year I SEMESTER I', 'BSc Botany Year II SEMESTER III'],
+    termsBreakdown: [
+      { semesterBadge: 'Sem I', programTermName: 'BSc Botany Year I SEMESTER I', seatNumbers: ['SS24BOTR010'], courses: [] },
+      { semesterBadge: 'Sem III', programTermName: 'BSc Botany Year II SEMESTER III', seatNumbers: ['PP24BOTR014'], courses: [] }
+    ],
+    courses: [{ courseCode: 'KU1DSCBOT101', courseName: 'Botany I', entries: [] }]
+  };
+  const t1 = analyzeStudentTransfers(collegeTransferStudent, collegeMap);
+  assert.equal(t1.hasCollegeTransfer, true);
+  assert.equal(t1.hasProgrammeChange, false);
+  assert.equal(t1.currentCollegeCode, 'PP');
+  assert.equal(t1.currentCollegeName, 'Payyanur College, Payyanur');
+  assert.ok(t1.collegeTransferPath.includes('SS (Sir Syed College, Taliparamba)'));
+  assert.ok(t1.collegeTransferPath.includes('PP (Payyanur College, Payyanur)'));
+
+  // Case 2: Programme Change within same college (SN24CHER028 -> SN24MBGR035)
+  const progChangeStudent = {
+    prn: '2024012600097305',
+    seatNumbers: ['SN24CHER028', 'SN24MBGR035'],
+    programTerms: ['BSc Chemistry Year I SEMESTER I', 'BSc Microbiology Year II SEMESTER III'],
+    termsBreakdown: [
+      { semesterBadge: 'Sem I', programTermName: 'BSc Chemistry Year I SEMESTER I', seatNumbers: ['SN24CHER028'], courses: [] },
+      { semesterBadge: 'Sem III', programTermName: 'BSc Microbiology Year II SEMESTER III', seatNumbers: ['SN24MBGR035'], courses: [] }
+    ],
+    courses: [{ courseCode: 'KU3DSCMBG201', courseName: 'Microbiology', entries: [] }]
+  };
+  const t2 = analyzeStudentTransfers(progChangeStudent, collegeMap);
+  assert.equal(t2.hasCollegeTransfer, false);
+  assert.equal(t2.hasProgrammeChange, true);
+  assert.ok(t2.programmeChangePath.includes('CHE (Chemistry)'));
+  assert.ok(t2.programmeChangePath.includes('MBG (Microbiology)'));
+
+  // Verify Excel audit export includes College & Transfer columns
+  const auditCheck = evaluateStudentFyugpEligibility(collegeTransferStudent, null, collegeMap);
+  assert.equal(auditCheck.transferInfo.hasCollegeTransfer, true);
+  const wb = buildAggregatedStudentWorkbook([collegeTransferStudent], [], { includeFyugpAudit: true, collegeMap });
+  const rows = XLSX.utils.sheet_to_json(wb.Sheets.FYUGP_Eligibility_Audit);
+  assert.equal(rows[0]['College Code'], 'PP');
+  assert.equal(rows[0]['College Name'], 'Payyanur College, Payyanur');
+  assert.equal(rows[0]['College Transfer'], 'Yes');
+  assert.equal(rows[0]['Programme Change'], 'No');
+});
+
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);
 
 

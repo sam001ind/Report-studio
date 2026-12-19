@@ -27,10 +27,19 @@ import {
   Plus,
   CheckSquare,
   Square,
-  Database
+  Database,
+  Building2,
+  ArrowRightLeft,
+  SlidersHorizontal
 } from 'lucide-react';
+import { supabase } from '../supabaseClient';
 import { useAuth } from '../context/AuthContext';
 import ThemeToggle from '../components/ThemeToggle';
+import { loadSavedLookups } from '../data/admissionLookups';
+import {
+  loadEncryptedCollegeEmails,
+  fetchCollegeEmailsFromSupabase
+} from '../utils/venueEmailHelpers';
 import { parseAdmissionWideWorkbookBuffer } from '../utils/excelParser';
 import { downloadGuidedExcelTemplate, EXCEL_IMPORT_TEMPLATES } from '../utils/excelTemplateBuilder';
 import {
@@ -248,11 +257,61 @@ const StudentCourseAggregatorPage = () => {
   const [filterUserType, setFilterUserType] = useState('ALL');
   const [filterImportType, setFilterImportType] = useState('ALL');
   const [filterProgrammeTag, setFilterProgrammeTag] = useState('ALL');
+  const [filterTransfer, setFilterTransfer] = useState('ALL'); // 'ALL' | 'college_transfer' | 'programme_change' | 'any_transfer'
+  const [filterCollege, setFilterCollege] = useState('ALL');
   const [filterEligibility, setFilterEligibility] = useState('ALL');
   const [filterMajorSubject, setFilterMajorSubject] = useState('ALL');
   const [filterMinorSubject, setFilterMinorSubject] = useState('ALL');
+  const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
   const [multiTermOnly, setMultiTermOnly] = useState(false);
   const [multiSeatOnly, setMultiSeatOnly] = useState(false);
+
+  // Live College Code -> College Name map from College Email Directory + College Master
+  const [collegeNameMap, setCollegeNameMap] = useState(() => {
+    const map = {};
+    try {
+      const lookups = loadSavedLookups();
+      const colleges = Array.isArray(lookups?.college) ? lookups.college : [];
+      for (let i = 0; i < colleges.length; i++) {
+        const c = colleges[i];
+        const code = String(c?.code || '').trim().toUpperCase();
+        const name = String(c?.name || '').trim();
+        if (code && name && !map[code]) map[code] = name;
+      }
+    } catch {
+      // ignore
+    }
+    return map;
+  });
+
+  useEffect(() => {
+    let active = true;
+    const applyEmailRecords = (records = []) => {
+      if (!active || !Array.isArray(records) || records.length === 0) return;
+      setCollegeNameMap((prev) => {
+        const next = { ...prev };
+        for (let i = 0; i < records.length; i++) {
+          const rec = records[i];
+          const code = String(rec?.code || '').trim().toUpperCase();
+          const name = String(rec?.name || '').trim();
+          if (code && name) next[code] = name;
+        }
+        return next;
+      });
+    };
+
+    if (!vaultReady) return () => { active = false; };
+    loadEncryptedCollegeEmails().then((cached) => {
+      if (cached && cached.length > 0) {
+        applyEmailRecords(cached);
+      } else if (user?.id) {
+        fetchCollegeEmailsFromSupabase(supabase, user.id)
+          .then(({ records }) => applyEmailRecords(records))
+          .catch(() => {});
+      }
+    });
+    return () => { active = false; };
+  }, [user?.id, vaultReady]);
 
   // Live Subject Identification Master synced from Programme & College Master Definitions
   const [subjectCodeMap, setSubjectCodeMap] = useState(() =>
@@ -782,11 +841,21 @@ const StudentCourseAggregatorPage = () => {
     [entryScopedRaw, groupMode]
   );
 
-  const { fyugpAuditMap, fyugpSummaryStats, programmeTagCounts, majorSubjectOptions, minorSubjectOptions } = useMemo(() => {
+  const {
+    fyugpAuditMap,
+    fyugpSummaryStats,
+    transferStats,
+    collegeOptions,
+    programmeTagCounts,
+    majorSubjectOptions,
+    minorSubjectOptions
+  } = useMemo(() => {
     const map = new Map();
     const majorCounts = new Map();
     const minorCounts = new Map();
+    const collegeCounts = new Map();
     const tagCounts = { FYUGP: 0, FYIMP: 0, SLL: 0, Other: 0 };
+    const tStats = { collegeTransfers: 0, programmeChanges: 0, anyTransfer: 0 };
     const stats = {
       exit3Eligible: 0,
       exit3Deficit: 0,
@@ -799,7 +868,7 @@ const StudentCourseAggregatorPage = () => {
     };
     for (let i = 0; i < allStudents.length; i++) {
       const st = allStudents[i];
-      const audit = evaluateStudentFyugpEligibility(st, subjectCodeMap);
+      const audit = evaluateStudentFyugpEligibility(st, subjectCodeMap, collegeNameMap);
       map.set(st.studentKey, audit);
       if (tagCounts[audit.programmeTag] !== undefined) tagCounts[audit.programmeTag] += 1;
       else tagCounts.Other += 1;
@@ -811,6 +880,20 @@ const StudentCourseAggregatorPage = () => {
       if (audit.isDoubleMajor) stats.doubleMajor += 1;
       if (audit.internshipCredits < FYUGP_RULES.INTERNSHIP_CREDITS) stats.missingIntern += 1;
       if (!audit.hasKks) stats.missingKks += 1;
+
+      const tInfo = audit.transferInfo;
+      if (tInfo) {
+        if (tInfo.hasCollegeTransfer) tStats.collegeTransfers += 1;
+        if (tInfo.hasProgrammeChange) tStats.programmeChanges += 1;
+        if (tInfo.hasAnyTransfer) tStats.anyTransfer += 1;
+        for (let c = 0; c < tInfo.distinctColleges.length; c++) {
+          const col = tInfo.distinctColleges[c];
+          if (!col?.code) continue;
+          const rec = collegeCounts.get(col.code) || { code: col.code, name: col.name, label: col.label, count: 0 };
+          rec.count += 1;
+          collegeCounts.set(col.code, rec);
+        }
+      }
 
       if (audit.detectedMajor && audit.detectedMajor.subjectCode && audit.detectedMajor.subjectCode !== '-') {
         const key = audit.detectedMajor.subjectCode;
@@ -837,11 +920,13 @@ const StudentCourseAggregatorPage = () => {
     return {
       fyugpAuditMap: map,
       fyugpSummaryStats: stats,
+      transferStats: tStats,
+      collegeOptions: Array.from(collegeCounts.values()).sort(sortByCount),
       programmeTagCounts: tagCounts,
       majorSubjectOptions: Array.from(majorCounts.values()).sort(sortByCount),
       minorSubjectOptions: Array.from(minorCounts.values()).sort(sortByCount)
     };
-  }, [allStudents, subjectCodeMap]);
+  }, [allStudents, subjectCodeMap, collegeNameMap]);
 
   const filteredStudents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -852,10 +937,26 @@ const StudentCourseAggregatorPage = () => {
       if (filterTerm !== 'ALL' && !st.programTerms.includes(filterTerm)) return false;
       if (multiTermOnly && st.totalTerms < 2) return false;
       if (multiSeatOnly && st.seatNumbers.length < 2) return false;
-      if (filterProgrammeTag !== 'ALL' || filterEligibility !== 'ALL' || filterMajorSubject !== 'ALL' || filterMinorSubject !== 'ALL') {
+      if (
+        filterProgrammeTag !== 'ALL' ||
+        filterTransfer !== 'ALL' ||
+        filterCollege !== 'ALL' ||
+        filterEligibility !== 'ALL' ||
+        filterMajorSubject !== 'ALL' ||
+        filterMinorSubject !== 'ALL'
+      ) {
         const audit = fyugpAuditMap.get(st.studentKey);
         if (!audit) return false;
         if (filterProgrammeTag !== 'ALL' && audit.programmeTag !== filterProgrammeTag) return false;
+        if (filterTransfer === 'college_transfer' && !audit.transferInfo?.hasCollegeTransfer) return false;
+        if (filterTransfer === 'programme_change' && !audit.transferInfo?.hasProgrammeChange) return false;
+        if (filterTransfer === 'any_transfer' && !audit.transferInfo?.hasAnyTransfer) return false;
+        if (
+          filterCollege !== 'ALL' &&
+          !audit.transferInfo?.distinctColleges?.some((c) => c.code === filterCollege)
+        ) {
+          return false;
+        }
         if (filterEligibility === 'exit3_eligible' && !audit.exit3Yr.eligible) return false;
         if (filterEligibility === 'exit3_deficit' && audit.exit3Yr.eligible) return false;
         if (filterEligibility === 'honours_eligible' && !audit.honoursEntry.eligible) return false;
@@ -882,6 +983,9 @@ const StudentCourseAggregatorPage = () => {
       if (st.seatNumbers.some((s) => s.toLowerCase().includes(q))) return true;
       if (st.faculties.some((f) => f.toLowerCase().includes(q))) return true;
       if (st.adecNames.some((a) => a.toLowerCase().includes(q))) return true;
+      const qAudit = fyugpAuditMap.get(st.studentKey);
+      if (qAudit?.transferInfo?.distinctColleges?.some((c) => c.label.toLowerCase().includes(q))) return true;
+      if (qAudit?.detectedMajor?.subjectLabel?.toLowerCase().includes(q)) return true;
       return st.courses.some(
         (c) =>
           c.courseCode.toLowerCase().includes(q) ||
@@ -910,7 +1014,7 @@ const StudentCourseAggregatorPage = () => {
       });
     }
     return list;
-  }, [allStudents, fyugpAuditMap, filterSemester, filterTerm, filterProgrammeTag, filterEligibility, filterMajorSubject, filterMinorSubject, multiTermOnly, multiSeatOnly, searchQuery, sortBy]);
+  }, [allStudents, fyugpAuditMap, filterSemester, filterTerm, filterProgrammeTag, filterTransfer, filterCollege, filterEligibility, filterMajorSubject, filterMinorSubject, multiTermOnly, multiSeatOnly, searchQuery, sortBy]);
 
   const selectedStudent = useMemo(
     () => (selectedStudentKey ? allStudents.find((s) => s.studentKey === selectedStudentKey) || null : null),
@@ -918,8 +1022,8 @@ const StudentCourseAggregatorPage = () => {
   );
 
   const selectedStudentAudit = useMemo(
-    () => (selectedStudent ? fyugpAuditMap.get(selectedStudent.studentKey) || evaluateStudentFyugpEligibility(selectedStudent, subjectCodeMap) : null),
-    [selectedStudent, fyugpAuditMap, subjectCodeMap]
+    () => (selectedStudent ? fyugpAuditMap.get(selectedStudent.studentKey) || evaluateStudentFyugpEligibility(selectedStudent, subjectCodeMap, collegeNameMap) : null),
+    [selectedStudent, fyugpAuditMap, subjectCodeMap, collegeNameMap]
   );
 
   const totalPages = Math.max(1, Math.ceil(filteredStudents.length / pageSize));
@@ -1026,7 +1130,11 @@ const StudentCourseAggregatorPage = () => {
   };
 
   const handleExportWorkbook = (targetStudents = filteredStudents, targetEntries = entryScopedRaw, filePrefix = 'Student_Aggregated_Courses') => {
-    const wb = buildAggregatedStudentWorkbook(targetStudents, targetEntries, { includeFyugpAudit: true });
+    const wb = buildAggregatedStudentWorkbook(targetStudents, targetEntries, {
+      includeFyugpAudit: true,
+      collegeMap: collegeNameMap,
+      subjectMap: subjectCodeMap
+    });
     const stamp = new Date().toISOString().slice(0, 10);
     XLSX.writeFile(wb, `${filePrefix}_${stamp}.xlsx`);
   };
@@ -1338,13 +1446,24 @@ const StudentCourseAggregatorPage = () => {
 
         {/* KPI Cards */}
         <section style={styles.kpiGrid}>
-          <div style={styles.kpiCard}>
+          <div
+            onClick={() => { setFilterTransfer('ALL'); setFilterEligibility('ALL'); setFilterProgrammeTag('ALL'); setFilterCollege('ALL'); setPage(1); }}
+            style={{
+              ...styles.kpiCard,
+              cursor: 'pointer',
+              borderColor: filterTransfer === 'ALL' && filterEligibility === 'ALL' ? 'var(--accent)' : 'var(--line)'
+            }}
+            title="Click to show all students"
+          >
             <div>
               <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--muted)', letterSpacing: '0.04em' }}>
-                Students Indexed ({groupMode === 'prn_only' ? 'Unique PRN' : 'PRN + Seat Split'})
+                Students Indexed
               </div>
               <div style={{ fontSize: '25px', fontWeight: 800, marginTop: '4px' }}>
                 {allStudents.length.toLocaleString()}
+              </div>
+              <div style={{ fontSize: '11px', color: 'var(--muted)', marginTop: '2px' }}>
+                {collegeOptions.length} College{collegeOptions.length === 1 ? '' : 's'} · {termStats.length} Terms
               </div>
             </div>
             <div style={{ padding: '10px', borderRadius: '11px', backgroundColor: 'rgba(99, 102, 241, 0.12)', color: '#6366f1' }}>
@@ -1352,44 +1471,97 @@ const StudentCourseAggregatorPage = () => {
             </div>
           </div>
 
+          <div
+            onClick={() => { setFilterTransfer(filterTransfer === 'college_transfer' ? 'ALL' : 'college_transfer'); setPage(1); }}
+            style={{
+              ...styles.kpiCard,
+              cursor: 'pointer',
+              borderColor: filterTransfer === 'college_transfer' ? '#d97706' : 'var(--line)',
+              backgroundColor: filterTransfer === 'college_transfer' ? 'rgba(245, 158, 11, 0.08)' : 'var(--panel)'
+            }}
+            title="Click to filter students with College Transfers (Seat Number college code changed)"
+          >
+            <div>
+              <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--muted)', letterSpacing: '0.04em' }}>
+                College Transfers
+              </div>
+              <div style={{ fontSize: '25px', fontWeight: 800, marginTop: '4px', color: transferStats.collegeTransfers > 0 ? '#b45309' : 'var(--ink)' }}>
+                {transferStats.collegeTransfers.toLocaleString()}
+              </div>
+              <div style={{ fontSize: '11px', color: 'var(--muted)', marginTop: '2px' }}>
+                Detected via Seat Code (e.g. SS → PP)
+              </div>
+            </div>
+            <div style={{ padding: '10px', borderRadius: '11px', backgroundColor: 'rgba(245, 158, 11, 0.14)', color: '#d97706' }}>
+              <Building2 size={20} />
+            </div>
+          </div>
+
+          <div
+            onClick={() => { setFilterTransfer(filterTransfer === 'programme_change' ? 'ALL' : 'programme_change'); setPage(1); }}
+            style={{
+              ...styles.kpiCard,
+              cursor: 'pointer',
+              borderColor: filterTransfer === 'programme_change' ? '#be123c' : 'var(--line)',
+              backgroundColor: filterTransfer === 'programme_change' ? 'rgba(225, 29, 72, 0.08)' : 'var(--panel)'
+            }}
+            title="Click to filter students with Programme Changes (Seat Number subject code changed)"
+          >
+            <div>
+              <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--muted)', letterSpacing: '0.04em' }}>
+                Programme Changes
+              </div>
+              <div style={{ fontSize: '25px', fontWeight: 800, marginTop: '4px', color: transferStats.programmeChanges > 0 ? '#be123c' : 'var(--ink)' }}>
+                {transferStats.programmeChanges.toLocaleString()}
+              </div>
+              <div style={{ fontSize: '11px', color: 'var(--muted)', marginTop: '2px' }}>
+                Detected via Seat Subject (e.g. CHE → MBG)
+              </div>
+            </div>
+            <div style={{ padding: '10px', borderRadius: '11px', backgroundColor: 'rgba(225, 29, 72, 0.12)', color: '#be123c' }}>
+              <ArrowRightLeft size={20} />
+            </div>
+          </div>
+
+          <div
+            onClick={() => { setFilterEligibility(filterEligibility === 'exit3_eligible' ? 'ALL' : 'exit3_eligible'); setPage(1); }}
+            style={{
+              ...styles.kpiCard,
+              cursor: 'pointer',
+              borderColor: filterEligibility === 'exit3_eligible' ? '#059669' : 'var(--line)',
+              backgroundColor: filterEligibility === 'exit3_eligible' ? 'rgba(16, 185, 129, 0.08)' : 'var(--panel)'
+            }}
+            title="Click to filter students eligible for 3-Year UG Exit (133 cr)"
+          >
+            <div>
+              <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--muted)', letterSpacing: '0.04em' }}>
+                3-Yr Exit / Honours Ready
+              </div>
+              <div style={{ fontSize: '25px', fontWeight: 800, marginTop: '4px', color: '#059669' }}>
+                {fyugpSummaryStats.exit3Eligible.toLocaleString()}
+              </div>
+              <div style={{ fontSize: '11px', color: 'var(--muted)', marginTop: '2px' }}>
+                Research ≥75%: {fyugpSummaryStats.researchEligible.toLocaleString()}
+              </div>
+            </div>
+            <div style={{ padding: '10px', borderRadius: '11px', backgroundColor: 'rgba(16, 185, 129, 0.12)', color: '#059669' }}>
+              <GraduationCap size={20} />
+            </div>
+          </div>
+
           <div style={styles.kpiCard}>
             <div>
               <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--muted)', letterSpacing: '0.04em' }}>
-                Course Selections
+                Courses &amp; Vault Entries
               </div>
               <div style={{ fontSize: '25px', fontWeight: 800, marginTop: '4px' }}>
                 {totalUniqueSelections.toLocaleString()}
               </div>
-            </div>
-            <div style={{ padding: '10px', borderRadius: '11px', backgroundColor: 'rgba(16, 185, 129, 0.12)', color: '#059669' }}>
-              <BookOpen size={20} />
-            </div>
-          </div>
-
-          <div style={styles.kpiCard}>
-            <div>
-              <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--muted)', letterSpacing: '0.04em' }}>
-                Saved Programme Terms
-              </div>
-              <div style={{ fontSize: '25px', fontWeight: 800, marginTop: '4px' }}>
-                {termStats.length}
+              <div style={{ fontSize: '11px', color: 'var(--muted)', marginTop: '2px' }}>
+                {rawEntries.length.toLocaleString()} raw rows in Local Vault
               </div>
             </div>
             <div style={{ padding: '10px', borderRadius: '11px', backgroundColor: 'rgba(2, 132, 199, 0.12)', color: '#0284c7' }}>
-              <Layers size={20} />
-            </div>
-          </div>
-
-          <div style={styles.kpiCard}>
-            <div>
-              <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--muted)', letterSpacing: '0.04em' }}>
-                Saved Local Entries
-              </div>
-              <div style={{ fontSize: '25px', fontWeight: 800, marginTop: '4px' }}>
-                {rawEntries.length.toLocaleString()}
-              </div>
-            </div>
-            <div style={{ padding: '10px', borderRadius: '11px', backgroundColor: 'rgba(217, 119, 6, 0.12)', color: '#d97706' }}>
               <Database size={20} />
             </div>
           </div>
@@ -1625,17 +1797,114 @@ const StudentCourseAggregatorPage = () => {
           </section>
         )}
 
-        {/* Filter & Controls Toolbar */}
+        {/* Simplified, High-Signal Filter & Controls Toolbar */}
         {rawEntries.length > 0 && (
-          <section style={{ ...styles.card, padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
-              <div style={{ position: 'relative', flex: '1 1 260px' }}>
+          <section style={{ ...styles.card, padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '11px' }}>
+            {/* Row 1: One-Click Transfer & Stream Lens Pills */}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+                {[
+                  { key: 'ALL', label: `All (${allStudents.length.toLocaleString()})`, activeColor: 'var(--accent)' },
+                  { key: 'college_transfer', label: `College Transfers (${transferStats.collegeTransfers.toLocaleString()})`, activeColor: '#d97706' },
+                  { key: 'programme_change', label: `Programme Changes (${transferStats.programmeChanges.toLocaleString()})`, activeColor: '#be123c' },
+                  { key: 'any_transfer', label: `Any Transfer (${transferStats.anyTransfer.toLocaleString()})`, activeColor: '#7c3aed' }
+                ].map((tab) => {
+                  const active = filterTransfer === tab.key;
+                  return (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      onClick={() => { setFilterTransfer(tab.key); setPage(1); }}
+                      style={{
+                        ...styles.btn,
+                        padding: '5px 11px',
+                        fontSize: '12px',
+                        borderRadius: '999px',
+                        backgroundColor: active ? tab.activeColor : 'var(--bg)',
+                        color: active ? '#ffffff' : 'var(--ink)',
+                        borderColor: active ? tab.activeColor : 'var(--line)'
+                      }}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+
+                <span style={{ width: '1px', height: '18px', backgroundColor: 'var(--line)', margin: '0 4px' }} />
+
+                {['FYUGP', 'FYIMP', 'SLL'].map((streamKey) => {
+                  const active = filterProgrammeTag === streamKey;
+                  const sSty = getProgrammeTagStyle(streamKey);
+                  return (
+                    <button
+                      key={streamKey}
+                      type="button"
+                      onClick={() => { setFilterProgrammeTag(active ? 'ALL' : streamKey); setPage(1); }}
+                      style={{
+                        ...styles.btn,
+                        padding: '4px 10px',
+                        fontSize: '11.5px',
+                        borderRadius: '999px',
+                        backgroundColor: active ? sSty.color : sSty.bg,
+                        color: active ? '#ffffff' : sSty.color,
+                        borderColor: active ? sSty.color : sSty.border
+                      }}
+                    >
+                      {streamKey} ({(programmeTagCounts[streamKey] || 0).toLocaleString()})
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                <button
+                  type="button"
+                  onClick={() => navigate('/master-definitions?tab=subject_codes')}
+                  style={{ ...styles.btn, padding: '5px 10px', fontSize: '11.5px' }}
+                  title="Manage Subject Codes (BOT → Botany) and College Directory in Master Definitions"
+                >
+                  <BookOpen size={13} /> Subject Master
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('cards')}
+                  style={{
+                    ...styles.btn,
+                    padding: '5px 10px',
+                    fontSize: '11.5px',
+                    backgroundColor: viewMode === 'cards' ? 'var(--accent-soft)' : 'var(--bg)',
+                    borderColor: viewMode === 'cards' ? 'var(--accent)' : 'var(--line)',
+                    color: viewMode === 'cards' ? 'var(--accent-glow, var(--accent))' : 'var(--ink)'
+                  }}
+                >
+                  <LayoutGrid size={13} /> Cards
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('table')}
+                  style={{
+                    ...styles.btn,
+                    padding: '5px 10px',
+                    fontSize: '11.5px',
+                    backgroundColor: viewMode === 'table' ? 'var(--accent-soft)' : 'var(--bg)',
+                    borderColor: viewMode === 'table' ? 'var(--accent)' : 'var(--line)',
+                    color: viewMode === 'table' ? 'var(--accent-glow, var(--accent))' : 'var(--ink)'
+                  }}
+                >
+                  <TableIcon size={13} /> Table
+                </button>
+              </div>
+            </div>
+
+            {/* Row 2: Clean Primary Search + College / Major / Minor / FYUGP Filters */}
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+              <div style={{ position: 'relative', flex: '1 1 250px' }}>
                 <Search size={14} style={{ position: 'absolute', left: '11px', top: '50%', transform: 'translateY(-50%)', color: 'var(--muted)' }} />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => { setSearchQuery(e.target.value); setPage(1); }}
-                  placeholder="Search by PRN, Seat Number, Course Code, Course Name, Bundle #, ADEC..."
+                  placeholder="Search PRN, Seat No (e.g. SS24BOTR010), College, Major, Course..."
                   style={{ ...styles.input, width: '100%', paddingLeft: '34px' }}
                 />
                 {searchQuery && (
@@ -1650,71 +1919,26 @@ const StudentCourseAggregatorPage = () => {
               </div>
 
               <select
-                value={filterFaculty}
-                onChange={(e) => { setFilterFaculty(e.target.value); setPage(1); }}
-                style={styles.input}
+                value={filterCollege}
+                onChange={(e) => { setFilterCollege(e.target.value); setPage(1); }}
+                style={{ ...styles.input, maxWidth: '250px' }}
+                aria-label="Filter by College Code"
               >
-                <option value="ALL">All Faculties ({facultyOptions.length})</option>
-                {facultyOptions.map((f) => <option key={f} value={f}>{f}</option>)}
-              </select>
-
-              <select
-                value={filterUserType}
-                onChange={(e) => { setFilterUserType(e.target.value); setPage(1); }}
-                style={styles.input}
-              >
-                <option value="ALL">All User Types</option>
-                {userTypeOptions.map((ut) => <option key={ut} value={ut}>{ut}</option>)}
-              </select>
-
-              <select
-                value={filterImportType}
-                onChange={(e) => { setFilterImportType(e.target.value); setPage(1); }}
-                style={styles.input}
-              >
-                <option value="ALL">All Import Types</option>
-                {importTypeOptions.map((it) => <option key={it} value={it}>{it}</option>)}
-              </select>
-
-              <select
-                value={filterProgrammeTag}
-                onChange={(e) => { setFilterProgrammeTag(e.target.value); setPage(1); }}
-                style={styles.input}
-                aria-label="Filter by Programme Stream (FYUGP, FYIMP, SLL)"
-              >
-                <option value="ALL">All Streams ({allStudents.length.toLocaleString()})</option>
-                <option value="FYUGP">FYUGP ({programmeTagCounts.FYUGP.toLocaleString()})</option>
-                <option value="FYIMP">FYIMP ({programmeTagCounts.FYIMP.toLocaleString()})</option>
-                <option value="SLL">SLL ({programmeTagCounts.SLL.toLocaleString()})</option>
-                {programmeTagCounts.Other > 0 && (
-                  <option value="Other">Other ({programmeTagCounts.Other.toLocaleString()})</option>
-                )}
-              </select>
-
-              <select
-                value={filterEligibility}
-                onChange={(e) => { setFilterEligibility(e.target.value); setPage(1); }}
-                style={styles.input}
-                aria-label="Filter by FYUGP Exit and 4th-Year Eligibility"
-              >
-                <option value="ALL">FYUGP Audit: All ({allStudents.length.toLocaleString()})</option>
-                <option value="exit3_eligible">3-Yr UG Exit Eligible ({fyugpSummaryStats.exit3Eligible.toLocaleString()})</option>
-                <option value="exit3_deficit">3-Yr Exit In Progress / Deficit ({fyugpSummaryStats.exit3Deficit.toLocaleString()})</option>
-                <option value="honours_eligible">4-Yr Honours Entry Cl. 10.3.1 ({fyugpSummaryStats.honoursEligible.toLocaleString()})</option>
-                <option value="research_eligible">4-Yr Honours w/ Research ≥75% ({fyugpSummaryStats.researchEligible.toLocaleString()})</option>
-                <option value="exit4_eligible">4-Yr UG Exit Eligible 177 cr ({fyugpSummaryStats.exit4Eligible.toLocaleString()})</option>
-                <option value="double_major">Double Major Pathway ({fyugpSummaryStats.doubleMajor.toLocaleString()})</option>
-                <option value="missing_intern">Missing Internship 2 cr ({fyugpSummaryStats.missingIntern.toLocaleString()})</option>
-                <option value="missing_kks">Missing Mandatory KKS MDC ({fyugpSummaryStats.missingKks.toLocaleString()})</option>
+                <option value="ALL">All Colleges ({collegeOptions.length})</option>
+                {collegeOptions.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.label} ({c.count.toLocaleString()})
+                  </option>
+                ))}
               </select>
 
               <select
                 value={filterMajorSubject}
                 onChange={(e) => { setFilterMajorSubject(e.target.value); setPage(1); }}
-                style={styles.input}
+                style={{ ...styles.input, maxWidth: '215px' }}
                 aria-label="Filter by DSC Major Subject"
               >
-                <option value="ALL">All DSC Majors ({majorSubjectOptions.length})</option>
+                <option value="ALL">All Majors ({majorSubjectOptions.length})</option>
                 {majorSubjectOptions.map((m) => (
                   <option key={m.code} value={m.code}>
                     Major: {m.label} ({m.count.toLocaleString()})
@@ -1725,10 +1949,10 @@ const StudentCourseAggregatorPage = () => {
               <select
                 value={filterMinorSubject}
                 onChange={(e) => { setFilterMinorSubject(e.target.value); setPage(1); }}
-                style={styles.input}
+                style={{ ...styles.input, maxWidth: '215px' }}
                 aria-label="Filter by DSC Minor Subject"
               >
-                <option value="ALL">All DSC Minors ({minorSubjectOptions.length})</option>
+                <option value="ALL">All Minors ({minorSubjectOptions.length})</option>
                 {minorSubjectOptions.map((m) => (
                   <option key={m.code} value={m.code}>
                     Minor: {m.label} ({m.count.toLocaleString()})
@@ -1736,152 +1960,174 @@ const StudentCourseAggregatorPage = () => {
                 ))}
               </select>
 
+              <select
+                value={filterEligibility}
+                onChange={(e) => { setFilterEligibility(e.target.value); setPage(1); }}
+                style={{ ...styles.input, maxWidth: '215px' }}
+                aria-label="Filter by FYUGP Exit and 4th-Year Eligibility"
+              >
+                <option value="ALL">FYUGP Audit: All</option>
+                <option value="exit3_eligible">3-Yr Exit Eligible ({fyugpSummaryStats.exit3Eligible.toLocaleString()})</option>
+                <option value="exit3_deficit">3-Yr Exit Deficit ({fyugpSummaryStats.exit3Deficit.toLocaleString()})</option>
+                <option value="honours_eligible">4-Yr Honours Cl. 10.3.1 ({fyugpSummaryStats.honoursEligible.toLocaleString()})</option>
+                <option value="research_eligible">Honours w/ Research ≥75% ({fyugpSummaryStats.researchEligible.toLocaleString()})</option>
+                <option value="exit4_eligible">4-Yr Exit 177 cr ({fyugpSummaryStats.exit4Eligible.toLocaleString()})</option>
+                <option value="double_major">Double Major ({fyugpSummaryStats.doubleMajor.toLocaleString()})</option>
+                <option value="missing_intern">Missing Internship ({fyugpSummaryStats.missingIntern.toLocaleString()})</option>
+                <option value="missing_kks">Missing KKS MDC ({fyugpSummaryStats.missingKks.toLocaleString()})</option>
+              </select>
+
               <button
                 type="button"
-                onClick={() => navigate('/master-definitions?tab=subject_codes')}
-                style={{ ...styles.btn, padding: '7px 11px', fontSize: '12px' }}
-                title="Add or edit Subject Code mappings (e.g. BOT → Botany) in Programme & College Master Definitions"
+                onClick={() => setShowAdvancedFilters((v) => !v)}
+                style={{
+                  ...styles.btn,
+                  padding: '8px 11px',
+                  fontSize: '12px',
+                  backgroundColor: showAdvancedFilters ? 'var(--accent-soft)' : 'var(--bg)',
+                  borderColor: showAdvancedFilters ? 'var(--accent)' : 'var(--line)',
+                  color: showAdvancedFilters ? 'var(--accent-glow, var(--accent))' : 'var(--ink)'
+                }}
               >
-                <BookOpen size={13} /> Subject Master
+                <SlidersHorizontal size={13} /> {showAdvancedFilters ? 'Hide Options' : 'More'}
               </button>
-
-              <select
-                value={sortBy}
-                onChange={(e) => { setSortBy(e.target.value); setPage(1); }}
-                style={styles.input}
-                aria-label="Sort students"
-              >
-                <option value="terms_desc">Sort: Multi-Term First</option>
-                <option value="credits_desc">Sort: Highest Credits First</option>
-                <option value="prn">Sort: PRN Ascending</option>
-                <option value="courses_desc">Sort: Most Courses First</option>
-              </select>
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', paddingTop: '8px', borderTop: '1px solid var(--line)' }}>
-              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-                <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--muted)' }}>Group Student By:</span>
-                <button
-                  type="button"
-                  onClick={() => { setGroupMode('prn_only'); setSelectedKeys([]); setPage(1); }}
-                  style={{
-                    ...styles.btn,
-                    padding: '5px 11px',
-                    fontSize: '12px',
-                    backgroundColor: groupMode === 'prn_only' ? 'var(--accent)' : 'var(--bg)',
-                    color: groupMode === 'prn_only' ? '#ffffff' : 'var(--ink)',
-                    borderColor: groupMode === 'prn_only' ? 'var(--accent)' : 'var(--line)'
-                  }}
-                  title="Groups by unique PRN across all semesters even if Seat Number or College/Programme changed"
-                >
-                  Unique PRN (Merges Seat Changes)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setGroupMode('prn_seat'); setSelectedKeys([]); setPage(1); }}
-                  style={{
-                    ...styles.btn,
-                    padding: '5px 11px',
-                    fontSize: '12px',
-                    backgroundColor: groupMode === 'prn_seat' ? 'var(--accent)' : 'var(--bg)',
-                    color: groupMode === 'prn_seat' ? '#ffffff' : 'var(--ink)',
-                    borderColor: groupMode === 'prn_seat' ? 'var(--accent)' : 'var(--line)'
-                  }}
-                  title="Splits into separate rows whenever a student has multiple Seat Numbers"
-                >
-                  Split by PRN + Seat Pair
-                </button>
-
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 600, marginLeft: '6px', cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={multiTermOnly}
-                    onChange={(e) => { setMultiTermOnly(e.target.checked); setPage(1); }}
-                  />
-                  Multi-Term Only (2+ Terms)
-                </label>
-
-                <label
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 600, marginLeft: '4px', cursor: 'pointer' }}
-                  title="Show only students whose Seat Number changed (e.g. college or programme transfer in Semester III)"
-                >
-                  <input
-                    type="checkbox"
-                    checked={multiSeatOnly}
-                    onChange={(e) => { setMultiSeatOnly(e.target.checked); setPage(1); }}
-                  />
-                  Seat Changed (2+ Seats)
-                </label>
-              </div>
-
-              <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-                <button type="button" style={{ ...styles.btn, padding: '5px 10px', fontSize: '12px' }} onClick={toggleSelectPage}>
-                  {allPageSelected ? <CheckSquare size={13} color="var(--accent)" /> : <Square size={13} />}
-                  {allPageSelected ? `Unselect Page (${pagedStudents.length})` : `Select Page (${pagedStudents.length})`}
-                </button>
-
-                {filteredStudents.length > 0 && selectedKeys.length < filteredStudents.length && (
-                  <button
-                    type="button"
-                    style={{ ...styles.btn, padding: '5px 10px', fontSize: '12px' }}
-                    onClick={() => setSelectedKeys(filteredStudents.map((s) => s.studentKey))}
+            {/* Row 3: Collapsible Advanced Filters & Bulk Controls */}
+            {showAdvancedFilters && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', paddingTop: '10px', borderTop: '1px dashed var(--line)' }}>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                  <select
+                    value={filterFaculty}
+                    onChange={(e) => { setFilterFaculty(e.target.value); setPage(1); }}
+                    style={styles.input}
                   >
-                    Select All Filtered ({filteredStudents.length})
-                  </button>
-                )}
+                    <option value="ALL">All Faculties ({facultyOptions.length})</option>
+                    {facultyOptions.map((f) => <option key={f} value={f}>{f}</option>)}
+                  </select>
 
-                {filteredStudents.length > 0 && (
-                  confirmFilteredDelete ? (
-                    <div style={{ display: 'inline-flex', gap: '5px', alignItems: 'center' }}>
-                      <button type="button" style={{ ...styles.dangerBtn, padding: '5px 10px', fontSize: '11.5px' }} onClick={handleBulkDeleteFiltered}>
-                        Confirm Delete {filteredStudents.length}
-                      </button>
-                      <button type="button" style={{ ...styles.btn, padding: '5px 9px', fontSize: '11.5px' }} onClick={() => setConfirmFilteredDelete(false)}>
-                        Cancel
-                      </button>
-                    </div>
-                  ) : (
+                  <select
+                    value={filterUserType}
+                    onChange={(e) => { setFilterUserType(e.target.value); setPage(1); }}
+                    style={styles.input}
+                  >
+                    <option value="ALL">All User Types</option>
+                    {userTypeOptions.map((ut) => <option key={ut} value={ut}>{ut}</option>)}
+                  </select>
+
+                  <select
+                    value={filterImportType}
+                    onChange={(e) => { setFilterImportType(e.target.value); setPage(1); }}
+                    style={styles.input}
+                  >
+                    <option value="ALL">All Import Types</option>
+                    {importTypeOptions.map((it) => <option key={it} value={it}>{it}</option>)}
+                  </select>
+
+                  <select
+                    value={sortBy}
+                    onChange={(e) => { setSortBy(e.target.value); setPage(1); }}
+                    style={styles.input}
+                    aria-label="Sort students"
+                  >
+                    <option value="terms_desc">Sort: Multi-Term First</option>
+                    <option value="credits_desc">Sort: Highest Credits First</option>
+                    <option value="prn">Sort: PRN Ascending</option>
+                    <option value="courses_desc">Sort: Most Courses First</option>
+                  </select>
+
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 600, marginLeft: '4px', cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={multiTermOnly}
+                      onChange={(e) => { setMultiTermOnly(e.target.checked); setPage(1); }}
+                    />
+                    Multi-Term (2+)
+                  </label>
+
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={multiSeatOnly}
+                      onChange={(e) => { setMultiSeatOnly(e.target.checked); setPage(1); }}
+                    />
+                    2+ Seats
+                  </label>
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                    <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--muted)' }}>Group By:</span>
                     <button
                       type="button"
-                      style={{ ...styles.btn, padding: '5px 10px', fontSize: '12px', color: '#dc2626' }}
-                      onClick={() => setConfirmFilteredDelete(true)}
-                      title="Bulk delete all currently filtered students from Local Vault"
+                      onClick={() => { setGroupMode('prn_only'); setSelectedKeys([]); setPage(1); }}
+                      style={{
+                        ...styles.btn,
+                        padding: '5px 11px',
+                        fontSize: '12px',
+                        backgroundColor: groupMode === 'prn_only' ? 'var(--accent)' : 'var(--bg)',
+                        color: groupMode === 'prn_only' ? '#ffffff' : 'var(--ink)',
+                        borderColor: groupMode === 'prn_only' ? 'var(--accent)' : 'var(--line)'
+                      }}
                     >
-                      <Trash2 size={12} /> Delete Filtered ({filteredStudents.length})
+                      Unique PRN (Merges Transfers)
                     </button>
-                  )
-                )}
+                    <button
+                      type="button"
+                      onClick={() => { setGroupMode('prn_seat'); setSelectedKeys([]); setPage(1); }}
+                      style={{
+                        ...styles.btn,
+                        padding: '5px 11px',
+                        fontSize: '12px',
+                        backgroundColor: groupMode === 'prn_seat' ? 'var(--accent)' : 'var(--bg)',
+                        color: groupMode === 'prn_seat' ? '#ffffff' : 'var(--ink)',
+                        borderColor: groupMode === 'prn_seat' ? 'var(--accent)' : 'var(--line)'
+                      }}
+                    >
+                      Split by PRN + Seat
+                    </button>
+                  </div>
 
-                <button
-                  type="button"
-                  onClick={() => setViewMode('cards')}
-                  style={{
-                    ...styles.btn,
-                    padding: '5px 10px',
-                    fontSize: '12px',
-                    backgroundColor: viewMode === 'cards' ? 'var(--accent-soft)' : 'var(--bg)',
-                    borderColor: viewMode === 'cards' ? 'var(--accent)' : 'var(--line)',
-                    color: viewMode === 'cards' ? 'var(--accent-glow, var(--accent))' : 'var(--ink)'
-                  }}
-                >
-                  <LayoutGrid size={13} /> Cards
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setViewMode('table')}
-                  style={{
-                    ...styles.btn,
-                    padding: '5px 10px',
-                    fontSize: '12px',
-                    backgroundColor: viewMode === 'table' ? 'var(--accent-soft)' : 'var(--bg)',
-                    borderColor: viewMode === 'table' ? 'var(--accent)' : 'var(--line)',
-                    color: viewMode === 'table' ? 'var(--accent-glow, var(--accent))' : 'var(--ink)'
-                  }}
-                >
-                  <TableIcon size={13} /> Table
-                </button>
+                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                    <button type="button" style={{ ...styles.btn, padding: '5px 10px', fontSize: '12px' }} onClick={toggleSelectPage}>
+                      {allPageSelected ? <CheckSquare size={13} color="var(--accent)" /> : <Square size={13} />}
+                      {allPageSelected ? `Unselect Page (${pagedStudents.length})` : `Select Page (${pagedStudents.length})`}
+                    </button>
+
+                    {filteredStudents.length > 0 && selectedKeys.length < filteredStudents.length && (
+                      <button
+                        type="button"
+                        style={{ ...styles.btn, padding: '5px 10px', fontSize: '12px' }}
+                        onClick={() => setSelectedKeys(filteredStudents.map((s) => s.studentKey))}
+                      >
+                        Select All Filtered ({filteredStudents.length})
+                      </button>
+                    )}
+
+                    {filteredStudents.length > 0 && (
+                      confirmFilteredDelete ? (
+                        <div style={{ display: 'inline-flex', gap: '5px', alignItems: 'center' }}>
+                          <button type="button" style={{ ...styles.dangerBtn, padding: '5px 10px', fontSize: '11.5px' }} onClick={handleBulkDeleteFiltered}>
+                            Confirm Delete {filteredStudents.length}
+                          </button>
+                          <button type="button" style={{ ...styles.btn, padding: '5px 9px', fontSize: '11.5px' }} onClick={() => setConfirmFilteredDelete(false)}>
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          style={{ ...styles.btn, padding: '5px 10px', fontSize: '12px', color: '#dc2626' }}
+                          onClick={() => setConfirmFilteredDelete(true)}
+                        >
+                          <Trash2 size={12} /> Delete Filtered ({filteredStudents.length})
+                        </button>
+                      )
+                    )}
+                  </div>
+                </div>
               </div>
-            </div>
+            )}
           </section>
         )}
 
@@ -2078,9 +2324,54 @@ const StudentCourseAggregatorPage = () => {
                         fontWeight: 700,
                         fontSize: '12.5px'
                       }}>
-                        {st.seatNumbers.length > 1 ? 'Seats' : 'Seat No'}: {st.seatNumbers.join(' → ') || 'N/A'}
+                        {st.seatNumbers.length > 1 ? 'Seats' : 'Seat'}: {st.seatNumbers.join(' → ') || 'N/A'}
                       </div>
-                      {st.seatNumbers.length > 1 && (
+                      {audit?.transferInfo?.currentCollegeLabel && (
+                        <span
+                          title={`College decoded from Seat Number (${audit.transferInfo.currentSeat?.raw || ''}) via College Email Directory`}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '5px',
+                            padding: '5px 10px',
+                            borderRadius: '999px',
+                            backgroundColor: 'rgba(15, 118, 110, 0.11)',
+                            border: '1px solid rgba(15, 118, 110, 0.28)',
+                            color: '#0f766e',
+                            fontSize: '11.5px',
+                            fontWeight: 700
+                          }}
+                        >
+                          <Building2 size={12} /> {audit.transferInfo.currentCollegeLabel}
+                        </span>
+                      )}
+                      {audit?.transferInfo?.hasCollegeTransfer && (
+                        <span style={{
+                          padding: '4px 10px',
+                          borderRadius: '999px',
+                          backgroundColor: 'rgba(245, 158, 11, 0.16)',
+                          border: '1px solid rgba(245, 158, 11, 0.38)',
+                          color: '#b45309',
+                          fontSize: '11.5px',
+                          fontWeight: 800
+                        }}>
+                          College Transfer
+                        </span>
+                      )}
+                      {audit?.transferInfo?.hasProgrammeChange && (
+                        <span style={{
+                          padding: '4px 10px',
+                          borderRadius: '999px',
+                          backgroundColor: 'rgba(225, 29, 72, 0.14)',
+                          border: '1px solid rgba(225, 29, 72, 0.34)',
+                          color: '#be123c',
+                          fontSize: '11.5px',
+                          fontWeight: 800
+                        }}>
+                          Programme Change
+                        </span>
+                      )}
+                      {st.seatNumbers.length > 1 && !audit?.transferInfo?.hasAnyTransfer && (
                         <span style={{
                           padding: '4px 10px',
                           borderRadius: '999px',
@@ -2144,6 +2435,35 @@ const StudentCourseAggregatorPage = () => {
                       </button>
                     </div>
                   </div>
+
+                  {/* Highlighted College Transfer / Programme Change Strip */}
+                  {audit?.transferInfo?.hasAnyTransfer && (
+                    <div style={{
+                      padding: '8px 18px',
+                      borderBottom: '1px solid rgba(245, 158, 11, 0.28)',
+                      backgroundColor: 'rgba(245, 158, 11, 0.08)',
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      alignItems: 'center',
+                      gap: '12px',
+                      fontSize: '12px'
+                    }}>
+                      {audit.transferInfo.hasCollegeTransfer && (
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: '#92400e', fontWeight: 700 }}>
+                          <Building2 size={14} color="#d97706" />
+                          <span>College Transfer:</span>
+                          <span style={{ color: 'var(--ink)' }}>{audit.transferInfo.collegeTransferPath}</span>
+                        </span>
+                      )}
+                      {audit.transferInfo.hasProgrammeChange && (
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: '#9f1239', fontWeight: 700 }}>
+                          <ArrowRightLeft size={14} color="#be123c" />
+                          <span>Programme Change:</span>
+                          <span style={{ color: 'var(--ink)' }}>{audit.transferInfo.programmeChangePath}</span>
+                        </span>
+                      )}
+                    </div>
+                  )}
 
                   {/* Compact FYUGP Credit, Major/Minor & Eligibility Strip */}
                   {audit && (
@@ -2540,7 +2860,7 @@ const StudentCourseAggregatorPage = () => {
                     </button>
                   </th>
                   <th style={{ padding: '11px 14px', borderBottom: '1px solid var(--line)' }}>PRN</th>
-                  <th style={{ padding: '11px 14px', borderBottom: '1px solid var(--line)' }}>Seat Number</th>
+                  <th style={{ padding: '11px 14px', borderBottom: '1px solid var(--line)' }}>Seat &amp; College</th>
                   <th style={{ padding: '11px 14px', borderBottom: '1px solid var(--line)' }}>Faculty</th>
                   <th style={{ padding: '11px 14px', borderBottom: '1px solid var(--line)' }}>Terms</th>
                   <th style={{ padding: '11px 14px', borderBottom: '1px solid var(--line)' }}>Courses</th>
@@ -2587,8 +2907,25 @@ const StudentCourseAggregatorPage = () => {
                           );
                         })()}
                       </td>
-                      <td style={{ padding: '11px 14px', borderBottom: '1px solid var(--line)', fontWeight: 600 }}>
-                        {st.seatNumbers.join(', ') || '-'}
+                      <td style={{ padding: '11px 14px', borderBottom: '1px solid var(--line)', minWidth: '210px' }}>
+                        <div style={{ fontWeight: 700, fontFamily: 'monospace', fontSize: '12px' }}>
+                          {st.seatNumbers.join(' → ') || '-'}
+                        </div>
+                        {audit?.transferInfo?.currentCollegeLabel && (
+                          <div style={{ fontSize: '11px', color: '#0f766e', fontWeight: 600, marginTop: '2px' }}>
+                            {audit.transferInfo.currentCollegeLabel}
+                          </div>
+                        )}
+                        {audit?.transferInfo?.hasCollegeTransfer && (
+                          <div style={{ fontSize: '10.5px', color: '#b45309', fontWeight: 700, marginTop: '2px' }}>
+                            College Transfer: {audit.transferInfo.collegeTransferPath}
+                          </div>
+                        )}
+                        {audit?.transferInfo?.hasProgrammeChange && (
+                          <div style={{ fontSize: '10.5px', color: '#be123c', fontWeight: 700, marginTop: '2px' }}>
+                            Programme Change: {audit.transferInfo.programmeChangePath}
+                          </div>
+                        )}
                       </td>
                       <td style={{ padding: '11px 14px', borderBottom: '1px solid var(--line)', color: 'var(--muted)' }}>
                         {st.faculties.join(', ') || '-'}
@@ -3044,6 +3381,83 @@ const StudentCourseAggregatorPage = () => {
             </div>
 
             <div style={{ padding: '18px 20px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '16px', flex: 1 }}>
+              {/* College, Seat Number Decoding & Transfer Timeline */}
+              {selectedStudentAudit?.transferInfo?.distinctSeats?.length > 0 && (
+                <div style={{
+                  border: selectedStudentAudit.transferInfo.hasAnyTransfer
+                    ? '1px solid rgba(245, 158, 11, 0.45)'
+                    : '1px solid var(--line)',
+                  borderRadius: '12px',
+                  padding: '13px 16px',
+                  backgroundColor: selectedStudentAudit.transferInfo.hasAnyTransfer
+                    ? 'rgba(245, 158, 11, 0.06)'
+                    : 'var(--bg)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '10px'
+                }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                    <div>
+                      <div style={{ fontSize: '13px', fontWeight: 800, color: 'var(--ink)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <Building2 size={15} color="#0f766e" /> College &amp; Seat Transfer Profile
+                      </div>
+                      <div style={{ fontSize: '11px', color: 'var(--muted)', marginTop: '2px' }}>
+                        Seat format: <code>College</code> + <code>Year</code> + <code>Subject</code> + <code>Mode</code> + <code>Roll</code> (e.g. <code>SS24BOTR010</code> → College <strong>SS</strong>, Year <strong>2024</strong>, Programme <strong>Botany</strong>)
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                      {selectedStudentAudit.transferInfo.hasCollegeTransfer && (
+                        <span style={{ padding: '3px 9px', borderRadius: '999px', backgroundColor: 'rgba(245, 158, 11, 0.16)', color: '#b45309', fontSize: '11px', fontWeight: 800 }}>
+                          College Transfer: {selectedStudentAudit.transferInfo.collegeTransferPath}
+                        </span>
+                      )}
+                      {selectedStudentAudit.transferInfo.hasProgrammeChange && (
+                        <span style={{ padding: '3px 9px', borderRadius: '999px', backgroundColor: 'rgba(225, 29, 72, 0.14)', color: '#be123c', fontSize: '11px', fontWeight: 800 }}>
+                          Programme Change: {selectedStudentAudit.transferInfo.programmeChangePath}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                    {selectedStudentAudit.transferInfo.distinctSeats.map((s, idx) => (
+                      <div
+                        key={`${s.raw}_${idx}`}
+                        style={{
+                          padding: '8px 11px',
+                          borderRadius: '9px',
+                          backgroundColor: 'var(--panel)',
+                          border: '1px solid var(--line)',
+                          fontSize: '11.5px',
+                          minWidth: '220px'
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '3px' }}>
+                          <code style={{ fontWeight: 800, color: 'var(--accent)', fontSize: '12px' }}>{s.raw}</code>
+                          {s.semesterBadge && (
+                            <span style={{ padding: '1px 6px', borderRadius: '999px', backgroundColor: 'var(--surface-subtle)', color: 'var(--muted)', fontSize: '10px', fontWeight: 700 }}>
+                              {s.semesterBadge}
+                            </span>
+                          )}
+                        </div>
+                        {s.parsed ? (
+                          <div style={{ color: 'var(--muted)', lineHeight: 1.45 }}>
+                            <div>College: <strong style={{ color: 'var(--ink)' }}>{s.collegeLabel}</strong></div>
+                            <div>
+                              Programme: <strong style={{ color: 'var(--ink)' }}>{s.programmeLabel}</strong>
+                              {s.admissionYear ? ` · Batch ${s.admissionYear}` : ''}
+                              {s.modeLabel ? ` · ${s.modeLabel}` : ''}
+                            </div>
+                          </div>
+                        ) : (
+                          <div style={{ color: 'var(--muted)' }}>Legacy / non-standard seat format</div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Full Kannur University FYUGP Degree Exit & 4th-Year Progression Audit */}
               {selectedStudentAudit && (
                 <div style={{

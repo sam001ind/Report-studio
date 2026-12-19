@@ -79,6 +79,193 @@ export const formatKannurSubjectLabel = (subjectCode = '', customSubjectMap = nu
   return name ? `${code} - ${name}` : code;
 };
 
+const SEAT_MODE_LABELS = {
+  R: 'Regular',
+  S: 'Supplementary / SLL',
+  P: 'Private',
+  I: 'Improvement',
+  L: 'Lateral'
+};
+
+/**
+ * Decodes a Kannur University Seat Number such as "SS24BOTR010":
+ * - SS  -> College Code (resolved via College Email Directory / Master)
+ * - 24  -> Admission Year (2024)
+ * - BOT -> Programme / Subject Code (resolved via Subject Identification Master -> Botany)
+ * - R   -> Mode (Regular)
+ * - 010 -> Serial / Roll Number
+ */
+export const parseSeatNumber = (seatNumber = '', collegeMap = null, customSubjectMap = null) => {
+  const raw = String(seatNumber || '').trim().toUpperCase().replace(/\s+/g, '');
+  if (!raw) return null;
+
+  const fullMatch = raw.match(/^([A-Z]{2,4})(\d{2})([A-Z]{2,5})([A-Z])(\d{2,5})$/);
+  const shortMatch = !fullMatch ? raw.match(/^([A-Z]{2,4})(\d{2})([A-Z]{2,5})(\d{2,5})$/) : null;
+
+  if (!fullMatch && !shortMatch) {
+    return {
+      raw,
+      parsed: false,
+      collegeCode: '',
+      collegeName: '',
+      collegeLabel: '',
+      admissionYear: null,
+      programmeCode: '',
+      programmeName: '',
+      programmeLabel: '',
+      modeCode: '',
+      modeLabel: '',
+      rollNo: ''
+    };
+  }
+
+  const collegeCode = fullMatch ? fullMatch[1] : shortMatch[1];
+  const yrTwo = parseInt(fullMatch ? fullMatch[2] : shortMatch[2], 10);
+  const admissionYear = Number.isFinite(yrTwo) ? 2000 + yrTwo : null;
+  const programmeCode = fullMatch ? fullMatch[3] : shortMatch[3];
+  const modeCode = fullMatch ? fullMatch[4] : '';
+  const rollNo = fullMatch ? fullMatch[5] : shortMatch[4];
+
+  const collegeName =
+    (collegeMap && (collegeMap[collegeCode] || collegeMap[collegeCode.toLowerCase()])) || '';
+  const collegeLabel = collegeName ? `${collegeCode} – ${collegeName}` : collegeCode;
+  const programmeName = resolveKannurSubjectName(programmeCode, customSubjectMap);
+  const programmeLabel = formatKannurSubjectLabel(programmeCode, customSubjectMap);
+
+  return {
+    raw,
+    parsed: true,
+    collegeCode,
+    collegeName,
+    collegeLabel,
+    admissionYear,
+    programmeCode,
+    programmeName,
+    programmeLabel,
+    modeCode,
+    modeLabel: SEAT_MODE_LABELS[modeCode] || modeCode,
+    rollNo
+  };
+};
+
+/**
+ * Analyzes a student's chronological seat numbers across Programme Terms to detect:
+ * - Current & initial College (decoded from Seat Number prefix + College Email Directory)
+ * - College Transfers (different College Codes across terms)
+ * - Programme Changes (different Subject/Programme codes in Seat Numbers across terms)
+ */
+export const analyzeStudentTransfers = (student = {}, collegeMap = null, customSubjectMap = null) => {
+  const seatTimeline = [];
+  const seenSeatKeys = new Set();
+
+  const terms = Array.isArray(student.termsBreakdown) ? student.termsBreakdown : [];
+  for (let i = 0; i < terms.length; i++) {
+    const tb = terms[i];
+    const tbSeats = Array.isArray(tb.seatNumbers) ? tb.seatNumbers : [];
+    for (let j = 0; j < tbSeats.length; j++) {
+      const sRaw = String(tbSeats[j] || '').trim().toUpperCase();
+      if (!sRaw) continue;
+      const key = `${sRaw}||${tb.semesterBadge || ''}`;
+      if (seenSeatKeys.has(key)) continue;
+      seenSeatKeys.add(key);
+      const parsed = parseSeatNumber(sRaw, collegeMap, customSubjectMap);
+      if (parsed) {
+        seatTimeline.push({
+          ...parsed,
+          semesterBadge: tb.semesterBadge || '',
+          programTermName: tb.programTermName || ''
+        });
+      }
+    }
+  }
+
+  // Fallback to student.seatNumbers if termsBreakdown did not populate seatNumbers
+  if (seatTimeline.length === 0) {
+    const fallbackSeats = Array.isArray(student.seatNumbers)
+      ? student.seatNumbers
+      : (student.seatNumber ? [student.seatNumber] : []);
+    for (let i = 0; i < fallbackSeats.length; i++) {
+      const parsed = parseSeatNumber(fallbackSeats[i], collegeMap, customSubjectMap);
+      if (parsed) {
+        seatTimeline.push({ ...parsed, semesterBadge: '', programTermName: '' });
+      }
+    }
+  }
+
+  // Collapse consecutive identical seats for clean display while keeping earliest/latest semester context
+  const distinctSeats = [];
+  const seenSeatRaw = new Set();
+  for (let i = 0; i < seatTimeline.length; i++) {
+    const item = seatTimeline[i];
+    if (seenSeatRaw.has(item.raw)) continue;
+    seenSeatRaw.add(item.raw);
+    distinctSeats.push(item);
+  }
+
+  const collegeMapOrdered = new Map();
+  const progMapOrdered = new Map();
+  let admissionYearFromSeat = null;
+
+  for (let i = 0; i < distinctSeats.length; i++) {
+    const item = distinctSeats[i];
+    if (!item.parsed) continue;
+    if (!admissionYearFromSeat && item.admissionYear) {
+      admissionYearFromSeat = item.admissionYear;
+    }
+    if (item.collegeCode && !collegeMapOrdered.has(item.collegeCode)) {
+      collegeMapOrdered.set(item.collegeCode, {
+        code: item.collegeCode,
+        name: item.collegeName,
+        label: item.collegeLabel
+      });
+    }
+    if (item.programmeCode && !progMapOrdered.has(item.programmeCode)) {
+      progMapOrdered.set(item.programmeCode, {
+        code: item.programmeCode,
+        name: item.programmeName,
+        label: item.programmeLabel
+      });
+    }
+  }
+
+  const distinctColleges = Array.from(collegeMapOrdered.values());
+  const distinctSeatProgrammes = Array.from(progMapOrdered.values());
+  const parsedSeats = distinctSeats.filter((s) => s.parsed);
+  const initialSeat = parsedSeats[0] || distinctSeats[0] || null;
+  const currentSeat = parsedSeats[parsedSeats.length - 1] || distinctSeats[distinctSeats.length - 1] || null;
+
+  const hasCollegeTransfer = distinctColleges.length >= 2;
+  const hasProgrammeChange = distinctSeatProgrammes.length >= 2;
+  const hasAnyTransfer = hasCollegeTransfer || hasProgrammeChange;
+
+  const collegeTransferPath = hasCollegeTransfer
+    ? distinctColleges.map((c) => (c.name ? `${c.code} (${c.name})` : c.code)).join(' → ')
+    : '';
+  const programmeChangePath = hasProgrammeChange
+    ? distinctSeatProgrammes.map((p) => (p.name ? `${p.code} (${p.name})` : p.code)).join(' → ')
+    : '';
+
+  return {
+    seatTimeline,
+    distinctSeats,
+    initialSeat,
+    currentSeat,
+    currentCollegeCode: currentSeat?.collegeCode || '',
+    currentCollegeName: currentSeat?.collegeName || '',
+    currentCollegeLabel: currentSeat?.collegeLabel || '',
+    currentSeatProgrammeCode: currentSeat?.programmeCode || '',
+    currentSeatProgrammeLabel: currentSeat?.programmeLabel || '',
+    admissionYearFromSeat,
+    distinctColleges,
+    distinctSeatProgrammes,
+    hasCollegeTransfer,
+    collegeTransferPath,
+    hasProgrammeChange,
+    programmeChangePath,
+    hasAnyTransfer
+  };
+};
+
 /**
  * Detects Kannur University Programme Stream (FYUGP, FYIMP, SLL, or Other)
  * and optional scheme/admission year directly from the Program Term Name string.
@@ -298,7 +485,7 @@ const inferAdmissionYearFromPrn = (prn = '') => {
  * 3-Year Exit, 4-Year Exit, 4-Year Honours Entry (Clauses 10.3.1 & 14.4),
  * and 4-Year Honours with Research Entry (Clauses 3.9, 3.10, 3.11).
  */
-export const evaluateStudentFyugpEligibility = (student = {}, customSubjectMap = null) => {
+export const evaluateStudentFyugpEligibility = (student = {}, customSubjectMap = null, customCollegeMap = null) => {
   const courses = Array.isArray(student.courses) ? student.courses : [];
   const seenCourseCodes = new Set();
 
@@ -525,7 +712,11 @@ export const evaluateStudentFyugpEligibility = (student = {}, customSubjectMap =
     ? student.programTerms
     : courses.map((c) => c.programTermName).filter(Boolean);
   const streamInfo = detectStudentProgrammeStream(termNames);
-  const admissionYear = inferAdmissionYearFromPrn(student.prn) || streamInfo.admissionYearFromTerm;
+  const transferInfo = analyzeStudentTransfers(student, customCollegeMap, customSubjectMap);
+  const admissionYear =
+    inferAdmissionYearFromPrn(student.prn) ||
+    transferInfo.admissionYearFromSeat ||
+    streamInfo.admissionYearFromTerm;
   const maxCompletionYear = admissionYear ? admissionYear + FYUGP_RULES.MAX_YEARS_DURATION : null;
   const maxSemesterReached = semestersPresent.size > 0 ? Math.max(...Array.from(semestersPresent)) : 0;
   const fastTrackEligible = exit4YrEligible && maxSemesterReached > 0 && maxSemesterReached <= FYUGP_RULES.FAST_TRACK_SEMESTERS;
@@ -596,6 +787,7 @@ export const evaluateStudentFyugpEligibility = (student = {}, customSubjectMap =
   return {
     programmeTag: streamInfo.primaryTag,
     programmeTags: streamInfo.tags,
+    transferInfo,
     totalCredits,
     sem1to6Credits,
     sem7to8Credits,

@@ -1181,7 +1181,7 @@ const forceTextColumnsOnSheet = (ws, textColIndices = []) => {
 export const buildAggregatedStudentWorkbook = (
   students = [],
   rawEntries = [],
-  { includeFyugpAudit = false } = {}
+  { includeFyugpAudit = false, collegeMap = null, subjectMap = null } = {}
 ) => {
   const wb = XLSX.utils.book_new();
 
@@ -1315,12 +1315,20 @@ export const buildAggregatedStudentWorkbook = (
 
   if (includeFyugpAudit) {
     const auditRows = students.map((st, idx) => {
-      const audit = evaluateStudentFyugpEligibility(st);
+      const audit = evaluateStudentFyugpEligibility(st, subjectMap, collegeMap);
+      const tInfo = audit.transferInfo || {};
       return {
         'Sl No': idx + 1,
         PRN: st.prn,
         'Seat Numbers': st.seatNumbers.join(', ') || st.seatNumber,
         'Programme Stream': audit.programmeTag,
+        'College Code': tInfo.currentCollegeCode || '-',
+        'College Name': tInfo.currentCollegeName || '-',
+        'Seat Programme': tInfo.currentSeatProgrammeLabel || '-',
+        'College Transfer': tInfo.hasCollegeTransfer ? 'Yes' : 'No',
+        'College Transfer Path': tInfo.collegeTransferPath || '-',
+        'Programme Change': tInfo.hasProgrammeChange ? 'Yes' : 'No',
+        'Programme Change Path': tInfo.programmeChangePath || '-',
         'Detected Pathway': audit.detectedPathway,
         'Total Credits': audit.totalCredits,
         'Sem 1-6 Credits': audit.sem1to6Credits,
@@ -1380,6 +1388,13 @@ export const buildAggregatedStudentWorkbook = (
               PRN: '',
               'Seat Numbers': '',
               'Programme Stream': '',
+              'College Code': '',
+              'College Name': '',
+              'Seat Programme': '',
+              'College Transfer': '',
+              'College Transfer Path': '',
+              'Programme Change': '',
+              'Programme Change Path': '',
               'Detected Pathway': '',
               'Total Credits': '',
               'Sem 1-6 Credits': '',
@@ -1414,7 +1429,9 @@ export const buildAggregatedStudentWorkbook = (
           ]
     );
     auditWs['!cols'] = [
-      { wch: 7 }, { wch: 20 }, { wch: 18 }, { wch: 28 }, { wch: 13 },
+      { wch: 7 }, { wch: 20 }, { wch: 22 }, { wch: 15 },
+      { wch: 13 }, { wch: 36 }, { wch: 24 }, { wch: 16 }, { wch: 44 }, { wch: 17 }, { wch: 38 },
+      { wch: 28 }, { wch: 13 },
       { wch: 14 }, { wch: 14 }, { wch: 18 }, { wch: 10 }, { wch: 10 },
       { wch: 10 }, { wch: 10 }, { wch: 10 }, { wch: 14 }, { wch: 18 },
       { wch: 26 }, { wch: 14 }, { wch: 18 }, { wch: 26 }, { wch: 18 },
