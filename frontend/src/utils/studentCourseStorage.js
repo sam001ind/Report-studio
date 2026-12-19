@@ -284,7 +284,8 @@ export const upsertStudentCoursesInSupabase = async (
   addedEntries = [],
   allEntries = [],
   userId = null,
-  userEmail = ''
+  userEmail = '',
+  onProgress = null
 ) => {
   const cleanAll = mergeStudentCourseEntries([], allEntries).entries;
   const cleanAdded = mergeStudentCourseEntries([], addedEntries).entries;
@@ -310,14 +311,29 @@ export const upsertStudentCoursesInSupabase = async (
       .limit(1);
 
     if (!probeErr) {
+      const batches = [];
       for (let i = 0; i < cleanAdded.length; i += DB_BATCH_SIZE) {
-        const slice = cleanAdded
-          .slice(i, i + DB_BATCH_SIZE)
-          .map((entry) => rowToDbPayload(entry, activeEmail));
-        const { error: insErr } = await supabaseClient
-          .from('student_course_selections')
-          .upsert(slice, { onConflict: 'entry_signature' });
-        if (insErr) throw insErr;
+        batches.push(
+          cleanAdded.slice(i, i + DB_BATCH_SIZE).map((entry) => rowToDbPayload(entry, activeEmail))
+        );
+      }
+
+      const CONCURRENCY = 4;
+      let doneRows = 0;
+      for (let i = 0; i < batches.length; i += CONCURRENCY) {
+        const windowBatches = batches.slice(i, i + CONCURRENCY);
+        await Promise.all(
+          windowBatches.map(async (slice) => {
+            const { error: insErr } = await supabaseClient
+              .from('student_course_selections')
+              .upsert(slice, { onConflict: 'entry_signature' });
+            if (insErr) throw insErr;
+            doneRows += slice.length;
+          })
+        );
+        if (typeof onProgress === 'function') {
+          onProgress({ done: Math.min(doneRows, cleanAdded.length), total: cleanAdded.length });
+        }
       }
       return { ok: true, source: 'supabase_table', count: cleanAll.length };
     }
@@ -341,7 +357,7 @@ export const deleteStudentCoursesFromSupabase = async (
   signaturesToDelete = [],
   remainingEntries = [],
   userId = null,
-  { clearAll = false } = {}
+  { clearAll = false, onProgress = null } = {}
 ) => {
   const cleanRemaining = clearAll ? [] : mergeStudentCourseEntries([], remainingEntries).entries;
   await saveEncryptedStudentCourses(cleanRemaining);
@@ -370,13 +386,27 @@ export const deleteStudentCoursesFromSupabase = async (
         if (delAllErr) throw delAllErr;
       } else {
         const sigs = Array.from(new Set(signaturesToDelete.filter(Boolean)));
+        const CONCURRENCY = 4;
+        const batches = [];
         for (let i = 0; i < sigs.length; i += DELETE_BATCH_SIZE) {
-          const batch = sigs.slice(i, i + DELETE_BATCH_SIZE);
-          const { error: delErr } = await supabaseClient
-            .from('student_course_selections')
-            .delete()
-            .in('entry_signature', batch);
-          if (delErr) throw delErr;
+          batches.push(sigs.slice(i, i + DELETE_BATCH_SIZE));
+        }
+        let done = 0;
+        for (let i = 0; i < batches.length; i += CONCURRENCY) {
+          const windowBatches = batches.slice(i, i + CONCURRENCY);
+          await Promise.all(
+            windowBatches.map(async (batch) => {
+              const { error: delErr } = await supabaseClient
+                .from('student_course_selections')
+                .delete()
+                .in('entry_signature', batch);
+              if (delErr) throw delErr;
+              done += batch.length;
+            })
+          );
+          if (typeof onProgress === 'function') {
+            onProgress({ done: Math.min(done, sigs.length), total: sigs.length });
+          }
         }
       }
       return { ok: true, source: 'supabase_table', count: cleanRemaining.length };
