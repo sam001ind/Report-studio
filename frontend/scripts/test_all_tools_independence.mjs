@@ -110,6 +110,12 @@ import {
   analyzeStudentCourseQuality
 } from '../src/utils/studentCourseHelpers.js';
 import {
+  buildKeysetIdShards,
+  fetchStudentCoursesFromSupabase,
+  isMissingTableError,
+  isTransientNetworkError
+} from '../src/utils/studentCourseStorage.js';
+import {
   buildSchedulerExportData,
   checkGroupDayFeasibility,
   consolidateSchedulerRows,
@@ -4827,6 +4833,101 @@ await test('Student Course Aggregator: multi-sheet source naming & removeEntries
   assert.equal(delRes.removedCount, 2);
   assert.equal(delRes.remaining.length, 1);
   assert.equal(delRes.remaining[0].sourceFile, 'multi_upload.xlsx (ChemistrySheet)');
+});
+
+await test('Parallel keyset cursor fetch & transient Failed to fetch auto-retry in studentCourseStorage', async () => {
+  // 1. Verify shard partitioning math
+  const smallShards = buildKeysetIdShards(1, 500, 4);
+  assert.deepEqual(smallShards, [{ startId: 1, endId: null }]);
+
+  const multiShards = buildKeysetIdShards(1, 4500, 4);
+  assert.equal(multiShards.length, 4);
+  assert.equal(multiShards[0].startId, 1);
+  assert.equal(multiShards[multiShards.length - 1].endId, null);
+  for (let i = 0; i < multiShards.length - 1; i++) {
+    assert.equal(multiShards[i].endId + 1, multiShards[i + 1].startId);
+  }
+
+  // 2. Verify error classification avoids treating transient network drops as missing tables
+  assert.equal(isMissingTableError({ code: '42P01', message: 'relation does not exist' }), true);
+  assert.equal(isMissingTableError({ message: 'TypeError: Failed to fetch' }), false);
+  assert.equal(isTransientNetworkError(new TypeError('Failed to fetch')), true);
+  assert.equal(isTransientNetworkError({ status: 503, message: 'Service Unavailable' }), true);
+  assert.equal(isTransientNetworkError({ code: '42P01', message: 'relation does not exist' }), false);
+
+  // 3. Mock Supabase dataset of 3,250 sparse ID rows & inject one transient network failure
+  const dbRows = Array.from({ length: 3250 }, (_, i) => ({
+    id: 100 + i * 2, // span 100 .. 6598 (> 4 shards)
+    entry_signature: `sig_${i}`,
+    prn: `20250126${String(i).padStart(8, '0')}`,
+    seat_number: `S${i}`,
+    faculty: '22COM0101',
+    program_term_name: 'FYUGP Year I SEMESTER I',
+    course_code: 'KU1DSCCOM101',
+    course_name: 'Commerce Basics',
+    marks: '45',
+    source_file: 'batch_fast.xlsx'
+  }));
+
+  let injectedFailures = 0;
+  const createMockQuery = () => {
+    const state = {
+      gtId: null,
+      lteId: null,
+      asc: true,
+      limitCount: 1000,
+      head: false,
+      countMode: null
+    };
+    const q = {
+      select: (_cols, opts = {}) => {
+        state.head = Boolean(opts.head);
+        state.countMode = opts.count || null;
+        return q;
+      },
+      gt: (_col, val) => { state.gtId = Number(val); return q; },
+      lte: (_col, val) => { state.lteId = Number(val); return q; },
+      order: (_col, { ascending = true } = {}) => { state.asc = ascending; return q; },
+      limit: (n) => { state.limitCount = n; return q; },
+      then: (resolve) => {
+        // Inject one transient network error mid-fetch to exercise auto-retry
+        if (state.gtId !== null && injectedFailures === 0) {
+          injectedFailures += 1;
+          return resolve({ data: null, error: new TypeError('Failed to fetch') });
+        }
+        if (state.head && state.countMode === 'estimated') {
+          return resolve({ count: dbRows.length, error: null });
+        }
+        let filtered = dbRows.filter((r) => {
+          if (state.gtId !== null && !(r.id > state.gtId)) return false;
+          if (state.lteId !== null && !(r.id <= state.lteId)) return false;
+          return true;
+        });
+        filtered = state.asc ? filtered : [...filtered].reverse();
+        return resolve({ data: filtered.slice(0, state.limitCount), error: null });
+      }
+    };
+    return q;
+  };
+
+  const mockSupabase = {
+    auth: {
+      getSession: async () => ({ data: { session: { user: { id: 'user-1', email: 'test@example.com' } } } })
+    },
+    from: (tableName) => {
+      assert.equal(tableName, 'student_course_selections', 'Must NOT fall back to configs on transient network error');
+      return createMockQuery();
+    }
+  };
+
+  const progressUpdates = [];
+  const res = await fetchStudentCoursesFromSupabase(mockSupabase, 'user-1', (p) => progressUpdates.push(p));
+  assert.equal(res.source, 'supabase_table');
+  assert.equal(res.entries.length, 3250);
+  assert.equal(res.entries[0].prn, '2025012600000000');
+  assert.equal(res.entries[3249].prn, '2025012600003249');
+  assert.equal(injectedFailures, 1, 'Transient network failure should have occurred once and retried cleanly');
+  assert.ok(progressUpdates.length > 0 && progressUpdates[progressUpdates.length - 1].done === 3250);
 });
 
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);

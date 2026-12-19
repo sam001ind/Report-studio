@@ -199,6 +199,7 @@ const StudentCourseAggregatorPage = () => {
   const hasLocalMutationRef = useRef(false);
   const mutationQueueRef = useRef(Promise.resolve());
   const [loadingInitial, setLoadingInitial] = useState(true);
+  const [fetchProgress, setFetchProgress] = useState(null); // { done, total } | null
   const [isProcessing, setIsProcessing] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncProgress, setSyncProgress] = useState(null); // { done, total } | null
@@ -258,7 +259,10 @@ const StudentCourseAggregatorPage = () => {
 
   const loadSavedEntries = useCallback(async (force = false) => {
     setLoadingInitial(true);
-    const res = await fetchStudentCoursesFromSupabase(supabase, user?.id);
+    setFetchProgress(null);
+    const res = await fetchStudentCoursesFromSupabase(supabase, user?.id, (prog) => {
+      setFetchProgress(prog);
+    });
     if (force || !hasLocalMutationRef.current) {
       const loaded = res.entries || [];
       rawEntriesRef.current = loaded;
@@ -267,7 +271,14 @@ const StudentCourseAggregatorPage = () => {
       if (loaded.length > 0) {
         setShowDropzone(false);
       }
+      if (res.error) {
+        setBanner({
+          type: 'error',
+          text: `Could not reach Supabase (${res.error}). Loaded ${loaded.length.toLocaleString()} cached records locally.`
+        });
+      }
     }
+    setFetchProgress(null);
     setLoadingInitial(false);
   }, [user?.id]);
 
@@ -775,6 +786,13 @@ const StudentCourseAggregatorPage = () => {
   };
 
   const storagePillInfo = useMemo(() => {
+    if (loadingInitial) {
+      const progLabel =
+        fetchProgress && fetchProgress.total > 0
+          ? `Fetching DB (${fetchProgress.done.toLocaleString()} / ~${fetchProgress.total.toLocaleString()})...`
+          : 'Fetching DB...';
+      return { label: progLabel, tone: '#0284c7', bg: 'rgba(2, 132, 199, 0.12)', isCloud: true };
+    }
     if (isSyncing) {
       const progLabel =
         syncProgress && syncProgress.total > 0
@@ -792,7 +810,7 @@ const StudentCourseAggregatorPage = () => {
       return { label: 'AES-256 Vault Active', tone: '#0284c7', bg: 'rgba(2, 132, 199, 0.12)', isCloud: false };
     }
     return { label: 'Ready to Sync', tone: 'var(--muted)', bg: 'var(--surface-subtle)', isCloud: false };
-  }, [isSyncing, syncProgress, syncSource]);
+  }, [loadingInitial, fetchProgress, isSyncing, syncProgress, syncSource]);
 
   const allPageSelected = pagedStudents.length > 0 && pagedStudents.every((s) => selectedKeySet.has(s.studentKey));
 
@@ -1596,7 +1614,17 @@ const StudentCourseAggregatorPage = () => {
         {/* Main Display */}
         {loadingInitial ? (
           <div style={{ ...styles.card, textAlign: 'center', padding: '48px', color: 'var(--muted)' }}>
-            Loading saved student course selections from Supabase...
+            <div style={{ fontWeight: 700, color: 'var(--ink)', marginBottom: '6px' }}>
+              Loading saved student course selections from Supabase...
+            </div>
+            {fetchProgress && fetchProgress.total > 0 ? (
+              <div style={{ fontSize: '13px' }}>
+                Fetched <strong>{fetchProgress.done.toLocaleString()}</strong> / ~
+                <strong>{fetchProgress.total.toLocaleString()}</strong> records (parallel keyset cursor sync)
+              </div>
+            ) : (
+              <div style={{ fontSize: '13px' }}>Initializing parallel cursor streams...</div>
+            )}
           </div>
         ) : rawEntries.length === 0 ? (
           <div style={{ ...styles.card, textAlign: 'center', padding: '44px 24px', color: 'var(--muted)' }}>
