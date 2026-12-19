@@ -313,6 +313,7 @@ export const mergeStudentCourseEntries = (existingEntries = [], incomingEntries 
     merged.push(item);
   }
 
+  const addedEntries = [];
   let addedCount = 0;
   let duplicateCount = 0;
 
@@ -326,14 +327,75 @@ export const mergeStudentCourseEntries = (existingEntries = [], incomingEntries 
     sigSet.add(sig);
     item.entrySignature = sig;
     merged.push(item);
+    addedEntries.push(item);
     addedCount += 1;
   }
 
   return {
     entries: merged,
+    addedEntries,
     addedCount,
     duplicateCount
   };
+};
+
+/**
+ * Parses tab-separated (copied directly from Excel) or CSV text into normalized entries.
+ * Automatically detects header rows OR treats 20-column headerless paste using STUDENT_COURSE_SOURCE_HEADERS.
+ */
+export const parseDelimitedCourseText = (rawText = '', sourceLabel = 'Bulk Paste') => {
+  const lines = String(rawText || '')
+    .split(/\r?\n/)
+    .map((line) => line.replace(/\r/g, ''))
+    .filter((line) => line.trim() !== '');
+
+  if (lines.length === 0) return [];
+
+  const usesTabs = lines.some((l) => l.includes('\t'));
+  const aoa = usesTabs
+    ? lines.map((l) => l.split('\t'))
+    : XLSX.utils.sheet_to_json(XLSX.read(rawText, { type: 'string' }).Sheets.Sheet1 || {}, {
+        header: 1,
+        defval: '',
+        raw: false
+      });
+
+  if (!Array.isArray(aoa) || aoa.length === 0) return [];
+
+  const parsedWithHeader = parseStudentCourseAoA(aoa, sourceLabel);
+  if (parsedWithHeader.entries.length > 0) {
+    return parsedWithHeader.entries;
+  }
+
+  // Fallback: assume exact 20-column source order without header row
+  const prefixed = [STUDENT_COURSE_SOURCE_HEADERS, ...aoa];
+  return parseStudentCourseAoA(prefixed, sourceLabel).entries;
+};
+
+/**
+ * Removes entries whose signature appears in signaturesToRemove (Set or Array).
+ */
+export const removeEntriesBySignatures = (entries = [], signaturesToRemove) => {
+  const removeSet =
+    signaturesToRemove instanceof Set
+      ? signaturesToRemove
+      : new Set(Array.isArray(signaturesToRemove) ? signaturesToRemove : []);
+
+  const remaining = [];
+  let removedCount = 0;
+
+  for (let i = 0; i < entries.length; i++) {
+    const item = normalizeStudentCourseEntry(entries[i]);
+    const sig = item.entrySignature || buildEntrySignature(item);
+    if (removeSet.has(sig)) {
+      removedCount += 1;
+      continue;
+    }
+    item.entrySignature = sig;
+    remaining.push(item);
+  }
+
+  return { remaining, removedCount };
 };
 
 /**
