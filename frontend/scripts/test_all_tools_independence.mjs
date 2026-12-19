@@ -94,6 +94,16 @@ import {
   bulkSetToolsCategoryInConfig
 } from '../src/utils/categoryConfig.js';
 import {
+  STUDENT_COURSE_SOURCE_HEADERS,
+  parseStudentCourseAoA,
+  extractStudentCoursesFromWorkbook,
+  mergeStudentCourseEntries,
+  aggregateCoursesByStudent,
+  buildAggregatedStudentWorkbook,
+  toCompactCourseTuple,
+  fromCompactCourseTuple
+} from '../src/utils/studentCourseHelpers.js';
+import {
   buildSchedulerExportData,
   checkGroupDayFeasibility,
   consolidateSchedulerRows,
@@ -4480,10 +4490,10 @@ await test('Upload Pipeline enforces extension allowlist & 100 MB ceiling inside
 console.log('\n[Test Suite 30: Admin Per-Tool Access Control & Catalog Integrity]');
 
 test('Per-tool visibility & route permission evaluator enforces admin, disabled, and explicit allowlists', () => {
-  assert.equal(TOOL_CATALOG.length, 24);
-  assert.equal(new Set(ALL_TOOL_KEYS).size, 24, 'Every tool key must be unique');
+  assert.equal(TOOL_CATALOG.length, 25);
+  assert.equal(new Set(ALL_TOOL_KEYS).size, 25, 'Every tool key must be unique');
 
-  // 1. Admin sees and accesses all 24 tools
+  // 1. Admin sees and accesses all 25 tools
   assert.equal(
     ALL_TOOL_KEYS.every((k) => isToolAllowedForUser(k, { is_admin: true, is_active: true }, { allowed_tools: [] })),
     true
@@ -4630,6 +4640,103 @@ test('Add, rename, reorder, reassign tools, remove category with fallback, and s
   assert.notEqual(dirty.categories[0].id, 'all');
   assert.equal(dirty.toolCategoryOverrides.revaluation, undefined);
   assert.equal(dirty.toolCategoryOverrides.merger, 'alpha');
+});
+
+console.log('\n[Test Suite 33: Student Course Selection & Mark Aggregator]');
+
+test('Parses exact 20 source headers, merges multiple programme terms without duplicates, aggregates by PRN & Seat Number, and exports 3-sheet workbook', () => {
+  // 1. Round-trip guided template extraction
+  const tplWb = buildGuidedExcelWorkbook(EXCEL_IMPORT_TEMPLATES.studentCourseSelections);
+  const tplParsed = extractStudentCoursesFromWorkbook(tplWb, 'Student_Course_Marks_Upload_Template.xlsx');
+  assert.equal(tplParsed.entries.length, 3);
+  assert.equal(tplParsed.sheetsProcessed, 1);
+
+  // 2. Multi-term AoA parsing with title banner row + exact 20 source headers
+  const term1Aoa = [
+    ['University Examination ADES Mark Upload Export'],
+    STUDENT_COURSE_SOURCE_HEADERS,
+    [
+      '22COM0153', 'FYUGP Year I SEMESTER I', 'B101', 'KU1DSCCOM101', 'Management Principles', 'A',
+      '2500101', '42', 'Entered', '2025012600001001', '50', '50', 'Theory', 'ESE', 'Written',
+      'eval1', '2026-12-10', 'evaluator', 'imported', 'ADEC_01'
+    ],
+    [
+      '22COM0153', 'FYUGP Year I SEMESTER I', 'B102', 'KU1AECENG101', 'English Communication', 'A',
+      '2500101', '35', 'Entered', '2025012600001001', '50', '50', 'Theory', 'ESE', 'Written',
+      'eval1', '2026-12-10', 'evaluator', 'imported', 'ADEC_01'
+    ]
+  ];
+
+  const term2Aoa = [
+    STUDENT_COURSE_SOURCE_HEADERS,
+    [
+      '22COM0153', 'FYUGP Year I SEMESTER II', 'B204', 'KU2DSCCOM102', 'Corporate Accounting', 'A',
+      '2500101', '46', 'Verified', '2025012600001001', '50', '50', 'Theory', 'ESE', 'Written',
+      'mod1', '2026-12-15', 'moderator', 'modified', 'ADEC_01'
+    ],
+    // Same PRN, different Seat Number in Term 2 for PRN-only grouping check
+    [
+      '22ENG0101', 'FYUGP Year I SEMESTER II', 'B210', 'KU2DSCENG102', 'Literary Criticism', 'B',
+      '2500999', '39', 'Entered', '2025012600001002', '50', '50', 'Theory', 'ESE', 'Written',
+      'exm1', '2026-12-16', 'examiner', 'imported', 'ADEC_02'
+    ]
+  ];
+
+  const p1 = parseStudentCourseAoA(term1Aoa, 'term1.xlsx');
+  const p2 = parseStudentCourseAoA(term2Aoa, 'term2.xlsx');
+  assert.equal(p1.entries.length, 2);
+  assert.equal(p2.entries.length, 2);
+
+  // Merge Term 1, then Term 2, then re-upload Term 1 (must deduplicate cleanly)
+  const m1 = mergeStudentCourseEntries([], p1.entries);
+  const m2 = mergeStudentCourseEntries(m1.entries, p2.entries);
+  const m3 = mergeStudentCourseEntries(m2.entries, p1.entries);
+  assert.equal(m2.addedCount, 2);
+  assert.equal(m3.addedCount, 0);
+  assert.equal(m3.duplicateCount, 2);
+  assert.equal(m3.entries.length, 4);
+
+  // Tuple round-trip fidelity
+  const roundTripped = m3.entries.map(e => fromCompactCourseTuple(toCompactCourseTuple(e)));
+  assert.equal(roundTripped[0].prn, '2025012600001001');
+  assert.equal(roundTripped[2].userType, 'moderator');
+
+  // Aggregate by PRN + Seat Number pair
+  const studentsByPair = aggregateCoursesByStudent(roundTripped, 'prn_seat');
+  assert.equal(studentsByPair.length, 2);
+  const firstStudent = studentsByPair.find(s => s.prn === '2025012600001001');
+  assert.ok(firstStudent);
+  assert.equal(firstStudent.seatNumber, '2500101');
+  assert.equal(firstStudent.totalTerms, 2);
+  assert.equal(firstStudent.totalCourses, 3);
+  assert.equal(firstStudent.termsBreakdown[0].courses.length, 2);
+  assert.equal(firstStudent.termsBreakdown[1].courses.length, 1);
+
+  // PRN-only mode combines multiple Seat Numbers under same PRN
+  const extraSeatRow = parseStudentCourseAoA([
+    STUDENT_COURSE_SOURCE_HEADERS,
+    [
+      '22ENG0101', 'FYUGP Year I SEMESTER I', 'B110', 'KU1DSCENG101', 'Drama & Poetry', 'B',
+      '2400888', '41', 'Entered', '2025012600001002', '50', '50', 'Theory', 'ESE', 'Written',
+      'exm1', '2026-12-10', 'examiner', 'imported', 'ADEC_02'
+    ]
+  ], 'eng_term1.xlsx').entries;
+  const combined = mergeStudentCourseEntries(roundTripped, extraSeatRow).entries;
+  const byPairAfter = aggregateCoursesByStudent(combined, 'prn_seat');
+  const byPrnOnly = aggregateCoursesByStudent(combined, 'prn_only');
+  assert.equal(byPairAfter.length, 3);
+  assert.equal(byPrnOnly.length, 2);
+  const mergedEng = byPrnOnly.find(s => s.prn === '2025012600001002');
+  assert.deepEqual(mergedEng.seatNumbers.sort(), ['2400888', '2500999']);
+  assert.equal(mergedEng.totalCourses, 2);
+
+  // 3. Export workbook verification
+  const outWb = buildAggregatedStudentWorkbook(byPrnOnly, combined);
+  assert.deepEqual(outWb.SheetNames, ['Student_Courses_Summary', 'Term_Wise_Breakdown', 'Full_Consolidated_Records']);
+  const summaryJson = XLSX.utils.sheet_to_json(outWb.Sheets.Student_Courses_Summary);
+  assert.equal(summaryJson.length, 2);
+  assert.equal(String(summaryJson[0].PRN), '2025012600001001');
+  assert.equal(summaryJson[0]['Unique Courses Count'], 3);
 });
 
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);

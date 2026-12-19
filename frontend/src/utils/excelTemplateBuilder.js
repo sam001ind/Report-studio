@@ -954,6 +954,108 @@ export const EXCEL_IMPORT_TEMPLATES = {
         ]
       }
     ]
+  },
+
+  studentCourseSelections: {
+    filename: 'Student_Course_Marks_Upload_Template.xlsx',
+    title: 'Student Course Selection & Mark Aggregator — Source Template',
+    overview:
+      'Exact 20-column ADES mark/course selection export format. Upload multiple Programme Term files simultaneously or incrementally; courses and marks are saved and aggregated against each student PRN and Seat Number.',
+    sheets: [
+      {
+        name: 'Student_Course_Data',
+        columns: [
+          { header: 'Faculty', required: 'Recommended', format: 'Text', description: 'Faculty or College identifier / B_Faculty code.', width: 20 },
+          { header: 'Program Term Name', required: 'Yes', format: 'Text', description: 'Full Programme Term Name (e.g. FYUGP Year I SEMESTER I). Multiple terms combine automatically per student.', width: 48 },
+          { header: 'Bundle Number', required: 'Optional', format: 'Text (@)', description: 'Evaluation packet/bundle identifier.', width: 14, asText: true },
+          { header: 'Course Code', required: 'Yes', format: 'Text Code (@)', description: 'Unique course code selected/attempted by the student.', width: 16, asText: true },
+          { header: 'Course Name', required: 'Recommended', format: 'Text', description: 'Title of the selected course.', width: 32 },
+          { header: 'Section', required: 'Optional', format: 'Text', description: 'Section code if applicable.', width: 10 },
+          { header: 'Seat Number', required: 'Yes', format: 'Text (@)', description: 'Student exam Seat Number / Register Number.', width: 16, asText: true },
+          { header: 'Marks', required: 'Optional', format: 'Number / Text', description: 'Awarded mark or AB/status value.', width: 10 },
+          { header: 'Remark', required: 'Optional', format: 'Text', description: 'Evaluation remark (Pass, Absent, etc.).', width: 14 },
+          { header: 'PRN', required: 'Yes', format: 'Text (@)', description: '12–16 digit Permanent Registration Number (keep as text).', width: 20, asText: true },
+          { header: 'AM Max Marks', required: 'Optional', format: 'Number', description: 'Assessment Method maximum marks.', width: 14 },
+          { header: 'AT Max Marks', required: 'Optional', format: 'Number', description: 'Assessment Type maximum marks.', width: 14 },
+          { header: 'Teaching Learning Method', required: 'Optional', format: 'Text', description: 'e.g. Theory (TH) / Practical (PR).', width: 22 },
+          { header: 'Assessment Type', required: 'Optional', format: 'Text', description: 'e.g. End Semester Exam (ESE) / Continuous Evaluation (CE).', width: 18 },
+          { header: 'Assessment Method', required: 'Optional', format: 'Text', description: 'Written, Viva, Practical, Project, etc.', width: 18 },
+          { header: 'User Name', required: 'Optional', format: 'Text', description: 'Evaluator / operator username.', width: 20 },
+          { header: 'Imported on', required: 'Optional', format: 'Date/Time Text', description: 'Import date stamp from portal.', width: 18 },
+          { header: 'User type ( examiner/moderator/evaluator)', required: 'Optional', format: 'Text', description: 'Role of uploaded mark entry: examiner, moderator, or evaluator.', width: 26 },
+          { header: 'Import type ( modified / imported)', required: 'Optional', format: 'Text', description: 'Indicates imported vs modified upload type.', width: 24 },
+          { header: 'ADEC Name', required: 'Optional', format: 'Text', description: 'Assessment / ADES center or camp name.', width: 22 }
+        ],
+        rows: [
+          [
+            '22COM0153',
+            'Bachelor of Commerce(with Credits)-Regular-FYUGP-2025-Commerce-BCom Year I SEMESTER I',
+            'BND101',
+            'KU1DSCCOM101',
+            'Principles of Management',
+            'A',
+            '2500101',
+            42,
+            'Entered',
+            '2025012600001001',
+            50,
+            50,
+            'Theory',
+            'ESE',
+            'Written Exam',
+            'eval_user_01',
+            '2026-12-10 11:20',
+            'evaluator',
+            'imported',
+            'ADEC_KANNUR_01'
+          ],
+          [
+            '22COM0153',
+            'Bachelor of Commerce(with Credits)-Regular-FYUGP-2025-Commerce-BCom Year I SEMESTER II',
+            'BND204',
+            'KU2DSCCOM102',
+            'Financial Accounting Standards',
+            'A',
+            '2500101',
+            46,
+            'Verified',
+            '2025012600001001',
+            50,
+            50,
+            'Theory',
+            'ESE',
+            'Written Exam',
+            'mod_user_02',
+            '2026-12-15 15:05',
+            'moderator',
+            'modified',
+            'ADEC_KANNUR_01'
+          ],
+          [
+            '22ENG0101',
+            'Bachelor of Arts in English(with Credits)-Regular-FYUGP-2025-English-BA Year I SEMESTER I',
+            'BND118',
+            'KU1DSCENG101',
+            'Foundations of Literary Studies',
+            'B',
+            '2500102',
+            38,
+            'Entered',
+            '2025012600001002',
+            50,
+            50,
+            'Theory',
+            'ESE',
+            'Written Exam',
+            'examiner_03',
+            '2026-12-11 09:45',
+            'examiner',
+            'imported',
+            'ADEC_THALASSERY'
+          ]
+        ]
+      }
+    ]
   }
 };
 
