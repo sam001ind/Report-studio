@@ -35,6 +35,7 @@ import { parseAdmissionWideWorkbookBuffer } from '../utils/excelParser';
 import { downloadGuidedExcelTemplate, EXCEL_IMPORT_TEMPLATES } from '../utils/excelTemplateBuilder';
 import {
   extractStudentCoursesFromWorkbook,
+  streamExtractStudentCoursesFromXlsxBuffer,
   mergeStudentCourseEntries,
   aggregateCoursesByStudent,
   buildAggregatedStudentWorkbook,
@@ -476,10 +477,31 @@ const StudentCourseAggregatorPage = () => {
             return;
           }
           let buf = await file.arrayBuffer();
-          let parsedWb = await parseAdmissionWideWorkbookBuffer(buf, file.name, { includeCombinedSheet: false });
-          buf = null; // Release raw ArrayBuffer immediately before extraction
-          const { entries } = extractStudentCoursesFromWorkbook(parsedWb.workbook, file.name);
-          parsedWb = null; // Release SheetJS workbook immediately for GC
+          let entries = [];
+          const isXlsxFile = /\.(xlsx|xlsm)$/i.test(file.name);
+
+          if (isXlsxFile) {
+            try {
+              const streamRes = await streamExtractStudentCoursesFromXlsxBuffer(buf, file.name);
+              const shouldFallbackToSheetJs =
+                streamRes.fallbackRecommended || (streamRes.hasMerges && file.size < 4 * 1024 * 1024);
+              if (!shouldFallbackToSheetJs) {
+                entries = streamRes.entries;
+              }
+            } catch {
+              entries = [];
+            }
+          }
+
+          if (entries.length === 0) {
+            let parsedWb = await parseAdmissionWideWorkbookBuffer(buf, file.name, { includeCombinedSheet: false });
+            buf = null;
+            entries = extractStudentCoursesFromWorkbook(parsedWb.workbook, file.name).entries;
+            parsedWb = null;
+          } else {
+            buf = null;
+          }
+
           if (entries.length > 0) {
             processedFiles += 1;
             for (let k = 0; k < entries.length; k++) {
