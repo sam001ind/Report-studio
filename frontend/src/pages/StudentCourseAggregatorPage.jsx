@@ -49,7 +49,9 @@ import {
   parseDelimitedCourseText,
   removeEntriesBySignatures,
   normalizeStudentCourseEntry,
-  buildEntrySignature
+  buildEntrySignature,
+  analyzeStudentCourseQuality,
+  isScientificOrMaskedId
 } from '../utils/studentCourseHelpers';
 import {
   STUDENT_COURSE_SQL_SETUP,
@@ -542,6 +544,23 @@ const StudentCourseAggregatorPage = () => {
     [allStudents]
   );
 
+  const dataQuality = useMemo(
+    () => analyzeStudentCourseQuality(rawEntries),
+    [rawEntries]
+  );
+
+  const handlePurgeTruncatedIds = async () => {
+    const sigs = rawEntries
+      .filter((e) => isScientificOrMaskedId(e.prn) || isScientificOrMaskedId(e.seatNumber))
+      .map((e) => e.entrySignature);
+    if (sigs.length === 0) return;
+    await applyBulkDeleteSignatures(
+      sigs,
+      'Purged truncated scientific-notation PRN/Seat rows. Please re-upload your Excel (.xlsx/.xls) file.'
+    );
+    setShowDropzone(true);
+  };
+
   // Bulk selection helpers
   const selectedKeySet = useMemo(() => new Set(selectedKeys), [selectedKeys]);
   const selectedStudentObjects = useMemo(
@@ -765,6 +784,35 @@ const StudentCourseAggregatorPage = () => {
             </span>
             <button type="button" style={{ ...styles.btn, padding: '5px 10px', fontSize: '11.5px' }} onClick={() => setShowSqlModal(true)}>
               View / Copy Supabase SQL
+            </button>
+          </div>
+        )}
+
+        {/* Scientific / Truncated ID Diagnostic Banner */}
+        {dataQuality.truncatedIdCount > 0 && (
+          <div style={{
+            padding: '12px 15px',
+            borderRadius: '11px',
+            border: '1px solid rgba(245, 158, 11, 0.4)',
+            backgroundColor: 'rgba(245, 158, 11, 0.12)',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '12px',
+            flexWrap: 'wrap',
+            fontSize: '12.5px',
+            color: '#b45309'
+          }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', flex: '1 1 360px' }}>
+              <AlertCircle size={17} style={{ flexShrink: 0 }} />
+              <span>
+                <strong>{dataQuality.truncatedIdCount.toLocaleString()}</strong> entries have scientific-notation or masked PRN/Seat values (e.g.{' '}
+                <code>{dataQuality.sampleTruncatedId}</code>), which merges many students into one profile. Click{' '}
+                <strong>Purge Truncated Rows</strong> and re-upload your original <code>.xlsx</code> / <code>.xls</code> file so full 16-digit PRNs extract cleanly.
+              </span>
+            </span>
+            <button type="button" style={{ ...styles.dangerBtn, padding: '6px 12px', fontSize: '12px' }} onClick={handlePurgeTruncatedIds}>
+              <Trash2 size={13} /> Purge Truncated Rows &amp; Re-Upload
             </button>
           </div>
         )}
