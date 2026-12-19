@@ -43,6 +43,8 @@ import {
   aggregateCoursesByStudent,
   buildAggregatedStudentWorkbook,
   extractSemesterBadge,
+  extractCompactProgrammeLabel,
+  extractDistinctTermBadge,
   getProgramTermSortWeight,
   parseDelimitedCourseText,
   removeEntriesBySignatures,
@@ -192,6 +194,7 @@ const StudentCourseAggregatorPage = () => {
   const [loadingInitial, setLoadingInitial] = useState(true);
   const [isProcessing, setIsProcessing] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
+  const [syncProgress, setSyncProgress] = useState(null); // { done, total } | null
   const [syncSource, setSyncSource] = useState('idle'); // 'supabase_table' | 'supabase_configs' | 'encrypted_cache' | 'idle'
   const [isDragOver, setIsDragOver] = useState(false);
   const [showDropzone, setShowDropzone] = useState(true);
@@ -203,11 +206,17 @@ const StudentCourseAggregatorPage = () => {
   const [groupMode, setGroupMode] = useState('prn_seat'); // 'prn_seat' | 'prn_only'
   const [viewMode, setViewMode] = useState('cards'); // 'cards' | 'table'
   const [searchQuery, setSearchQuery] = useState('');
+  const [filterSemester, setFilterSemester] = useState('ALL');
   const [filterTerm, setFilterTerm] = useState('ALL');
   const [filterFaculty, setFilterFaculty] = useState('ALL');
   const [filterUserType, setFilterUserType] = useState('ALL');
   const [filterImportType, setFilterImportType] = useState('ALL');
   const [multiTermOnly, setMultiTermOnly] = useState(false);
+
+  // Programme Terms Manager Modal
+  const [termsModalOpen, setTermsModalOpen] = useState(false);
+  const [termModalSearch, setTermModalSearch] = useState('');
+  const [selectedTermsForDelete, setSelectedTermsForDelete] = useState([]);
 
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
@@ -246,16 +255,19 @@ const StudentCourseAggregatorPage = () => {
     const mergedRes = mergeStudentCourseEntries(rawEntries, incomingEntries);
     setRawEntries(mergedRes.entries);
     setIsSyncing(true);
+    setSyncProgress({ done: 0, total: mergedRes.addedEntries.length });
 
     const syncRes = await upsertStudentCoursesInSupabase(
       supabase,
       mergedRes.addedEntries,
       mergedRes.entries,
       user?.id,
-      user?.email
+      user?.email,
+      (prog) => setSyncProgress(prog)
     );
 
     setIsSyncing(false);
+    setSyncProgress(null);
 
     const detail = `${summaryPrefix}: added ${mergedRes.addedCount.toLocaleString()} new entries, skipped ${mergedRes.duplicateCount.toLocaleString()} duplicates.`;
     if (syncRes.ok) {
@@ -288,16 +300,18 @@ const StudentCourseAggregatorPage = () => {
     setConfirmClearAll(false);
     setConfirmDeleteTerm(null);
     setIsSyncing(true);
+    setSyncProgress(clearAll ? null : { done: 0, total: signaturesToDelete.length });
 
     const syncRes = await deleteStudentCoursesFromSupabase(
       supabase,
       signaturesToDelete,
       delResult.remaining,
       user?.id,
-      { clearAll }
+      { clearAll, onProgress: (prog) => setSyncProgress(prog) }
     );
 
     setIsSyncing(false);
+    setSyncProgress(null);
 
     if (syncRes.ok) {
       setSyncSource(syncRes.source);
@@ -315,6 +329,7 @@ const StudentCourseAggregatorPage = () => {
 
     if (delResult.remaining.length === 0) {
       setFilterTerm('ALL');
+      setFilterSemester('ALL');
       setShowDropzone(true);
     }
     setPage(1);
@@ -411,6 +426,18 @@ const StudentCourseAggregatorPage = () => {
     await applyBulkDeleteSignatures(sigs, `Deleted Programme Term "${termName}".`);
   };
 
+  const handleBulkRemoveSelectedTerms = async () => {
+    if (selectedTermsForDelete.length === 0) return;
+    const termSet = new Set(selectedTermsForDelete);
+    const sigs = rawEntries
+      .filter((e) => termSet.has(e.programTermName || 'Unspecified Programme Term'))
+      .map((e) => e.entrySignature);
+    if (termSet.has(filterTerm)) setFilterTerm('ALL');
+    setSelectedTermsForDelete([]);
+    setTermsModalOpen(false);
+    await applyBulkDeleteSignatures(sigs, `Bulk deleted ${termSet.size} Programme Term(s).`);
+  };
+
   // Derived filter option lists
   const termStats = useMemo(() => {
     const map = new Map();
@@ -422,11 +449,24 @@ const StudentCourseAggregatorPage = () => {
       .map(([name, count]) => ({
         name,
         badge: extractSemesterBadge(name),
+        programmeShort: extractCompactProgrammeLabel(name),
+        shortLabel: extractDistinctTermBadge(name),
         count,
         weight: getProgramTermSortWeight(name)
       }))
       .sort((a, b) => (a.weight !== b.weight ? a.weight - b.weight : a.name.localeCompare(b.name)));
   }, [rawEntries]);
+
+  const semesterStats = useMemo(() => {
+    const map = new Map();
+    for (const t of termStats) {
+      const existing = map.get(t.badge) || { badge: t.badge, termCount: 0, rowCount: 0, weight: t.weight };
+      existing.termCount += 1;
+      existing.rowCount += t.count;
+      map.set(t.badge, existing);
+    }
+    return Array.from(map.values()).sort((a, b) => (a.weight !== b.weight ? a.weight - b.weight : a.badge.localeCompare(b.badge)));
+  }, [termStats]);
 
   const facultyOptions = useMemo(
     () => Array.from(new Set(rawEntries.map((e) => e.faculty).filter(Boolean))).sort(),
@@ -460,6 +500,9 @@ const StudentCourseAggregatorPage = () => {
   const filteredStudents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return allStudents.filter((st) => {
+      if (filterSemester !== 'ALL' && !st.termsBreakdown.some((tb) => tb.semesterBadge === filterSemester)) {
+        return false;
+      }
       if (filterTerm !== 'ALL' && !st.programTerms.includes(filterTerm)) return false;
       if (multiTermOnly && st.totalTerms < 2) return false;
       if (!q) return true;
@@ -480,7 +523,7 @@ const StudentCourseAggregatorPage = () => {
           )
       );
     });
-  }, [allStudents, filterTerm, multiTermOnly, searchQuery]);
+  }, [allStudents, filterSemester, filterTerm, multiTermOnly, searchQuery]);
 
   const selectedStudent = useMemo(
     () => (selectedStudentKey ? allStudents.find((s) => s.studentKey === selectedStudentKey) || null : null),
@@ -584,7 +627,13 @@ const StudentCourseAggregatorPage = () => {
   };
 
   const storagePillInfo = useMemo(() => {
-    if (isSyncing) return { label: 'Saving to Supabase...', tone: '#d97706', bg: 'rgba(245, 158, 11, 0.12)', isCloud: true };
+    if (isSyncing) {
+      const progLabel =
+        syncProgress && syncProgress.total > 0
+          ? `Saving to Supabase (${syncProgress.done.toLocaleString()} / ${syncProgress.total.toLocaleString()})...`
+          : 'Saving to Supabase...';
+      return { label: progLabel, tone: '#d97706', bg: 'rgba(245, 158, 11, 0.12)', isCloud: true };
+    }
     if (syncSource === 'supabase_table') {
       return { label: 'Supabase Table Synced', tone: '#059669', bg: 'rgba(16, 185, 129, 0.12)', isCloud: true };
     }
@@ -595,7 +644,7 @@ const StudentCourseAggregatorPage = () => {
       return { label: 'AES-256 Vault Active', tone: '#0284c7', bg: 'rgba(2, 132, 199, 0.12)', isCloud: false };
     }
     return { label: 'Ready to Sync', tone: 'var(--muted)', bg: 'var(--surface-subtle)', isCloud: false };
-  }, [isSyncing, syncSource]);
+  }, [isSyncing, syncProgress, syncSource]);
 
   const allPageSelected = pagedStudents.length > 0 && pagedStudents.every((s) => selectedKeySet.has(s.studentKey));
 
@@ -876,19 +925,28 @@ const StudentCourseAggregatorPage = () => {
           </div>
         </section>
 
-        {/* Saved Programme Terms Pills */}
+        {/* Saved Programme Terms & Semesters Strip (Clean, compact even with 50+ terms) */}
         {termStats.length > 0 && (
           <section style={{ ...styles.card, padding: '14px 16px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '10px' }}>
-              <div style={{ fontSize: '12.5px', fontWeight: 700 }}>
-                Saved Programme Terms ({termStats.length})
-                <span style={{ fontWeight: 500, color: 'var(--muted)', marginLeft: '8px', fontSize: '11.5px' }}>
-                  Filter by term or delete an entire Programme Term batch from Supabase
-                </span>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '12px' }}>
+              <div>
+                <div style={{ fontSize: '12.5px', fontWeight: 700 }}>
+                  Saved Programme Terms ({termStats.length}) &bull; {semesterStats.length} Semester Group{semesterStats.length === 1 ? '' : 's'}
+                </div>
+                <div style={{ fontSize: '11.5px', color: 'var(--muted)', marginTop: '2px' }}>
+                  Filter by semester or individual programme, or open Term Manager to inspect &amp; bulk-delete batches.
+                </div>
               </div>
 
-              <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                <button type="button" style={{ ...styles.btn, padding: '5px 10px', fontSize: '11.5px' }} onClick={loadSavedEntries}>
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  style={{ ...styles.btn, padding: '6px 11px', fontSize: '12px' }}
+                  onClick={() => setTermsModalOpen(true)}
+                >
+                  <Layers size={13} /> Manage / Delete Terms ({termStats.length})
+                </button>
+                <button type="button" style={{ ...styles.btn, padding: '6px 11px', fontSize: '12px' }} onClick={loadSavedEntries}>
                   <RefreshCw size={12} /> Reload from Supabase
                 </button>
                 {confirmClearAll ? (
@@ -913,7 +971,7 @@ const StudentCourseAggregatorPage = () => {
                   <button
                     type="button"
                     onClick={() => setConfirmClearAll(true)}
-                    style={{ ...styles.btn, padding: '5px 10px', fontSize: '11.5px', color: '#dc2626' }}
+                    style={{ ...styles.btn, padding: '6px 11px', fontSize: '12px', color: '#dc2626' }}
                   >
                     <Trash2 size={12} /> Clear All Saved
                   </button>
@@ -921,97 +979,74 @@ const StudentCourseAggregatorPage = () => {
               </div>
             </div>
 
-            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
               <button
                 type="button"
-                onClick={() => { setFilterTerm('ALL'); setPage(1); }}
+                onClick={() => { setFilterSemester('ALL'); setFilterTerm('ALL'); setPage(1); }}
                 style={{
                   ...styles.btn,
                   padding: '5px 11px',
                   fontSize: '12px',
                   borderRadius: '999px',
-                  backgroundColor: filterTerm === 'ALL' ? 'var(--accent)' : 'var(--bg)',
-                  color: filterTerm === 'ALL' ? '#ffffff' : 'var(--ink)',
-                  borderColor: filterTerm === 'ALL' ? 'var(--accent)' : 'var(--line)'
+                  backgroundColor: filterSemester === 'ALL' && filterTerm === 'ALL' ? 'var(--accent)' : 'var(--bg)',
+                  color: filterSemester === 'ALL' && filterTerm === 'ALL' ? '#ffffff' : 'var(--ink)',
+                  borderColor: filterSemester === 'ALL' && filterTerm === 'ALL' ? 'var(--accent)' : 'var(--line)'
                 }}
               >
-                All Terms ({rawEntries.length.toLocaleString()})
+                All Semesters ({rawEntries.length.toLocaleString()})
               </button>
 
-              {termStats.map((t) => {
-                const active = filterTerm === t.name;
-                const isConfirming = confirmDeleteTerm === t.name;
+              {semesterStats.map((sem) => {
+                const active = filterSemester === sem.badge && filterTerm === 'ALL';
                 return (
-                  <div
-                    key={t.name}
+                  <button
+                    key={sem.badge}
+                    type="button"
+                    onClick={() => {
+                      setFilterSemester(active ? 'ALL' : sem.badge);
+                      setFilterTerm('ALL');
+                      setPage(1);
+                    }}
                     style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '4px',
-                      padding: '4px 8px 4px 11px',
+                      ...styles.btn,
+                      padding: '5px 11px',
+                      fontSize: '12px',
                       borderRadius: '999px',
-                      border: `1px solid ${active ? 'var(--accent)' : 'var(--line)'}`,
-                      backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg)',
-                      fontSize: '11.5px',
-                      fontWeight: 600
+                      backgroundColor: active ? 'var(--accent)' : 'var(--bg)',
+                      color: active ? '#ffffff' : 'var(--ink)',
+                      borderColor: active ? 'var(--accent)' : 'var(--line)'
                     }}
                   >
-                    <button
-                      type="button"
-                      onClick={() => { setFilterTerm(active ? 'ALL' : t.name); setPage(1); }}
-                      style={{
-                        background: 'none',
-                        border: 'none',
-                        padding: 0,
-                        cursor: 'pointer',
-                        color: active ? 'var(--accent-glow, var(--accent))' : 'var(--ink)',
-                        fontWeight: 700,
-                        fontSize: '11.5px'
-                      }}
-                      title={t.name}
-                    >
-                      {t.badge} ({t.count.toLocaleString()})
-                    </button>
-
-                    {isConfirming ? (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveTerm(t.name)}
-                          style={{
-                            border: 'none',
-                            borderRadius: '999px',
-                            padding: '2px 7px',
-                            fontSize: '10px',
-                            fontWeight: 700,
-                            backgroundColor: '#dc2626',
-                            color: '#ffffff',
-                            cursor: 'pointer'
-                          }}
-                        >
-                          Remove
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteTerm(null)}
-                          style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--muted)', padding: '2px' }}
-                        >
-                          <X size={11} />
-                        </button>
-                      </>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteTerm(t.name)}
-                        title={`Delete all entries for "${t.name}"`}
-                        style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--muted)', padding: '2px', display: 'flex' }}
-                      >
-                        <X size={12} />
-                      </button>
-                    )}
-                  </div>
+                    {sem.badge} &bull; {sem.termCount} {sem.termCount === 1 ? 'programme' : 'programmes'} ({sem.rowCount.toLocaleString()})
+                  </button>
                 );
               })}
+
+              <select
+                value={filterTerm}
+                onChange={(e) => {
+                  setFilterTerm(e.target.value);
+                  setFilterSemester('ALL');
+                  setPage(1);
+                }}
+                aria-label="Filter by specific Programme Term Name"
+                style={{
+                  ...styles.input,
+                  marginLeft: 'auto',
+                  minWidth: '280px',
+                  maxWidth: '460px',
+                  padding: '6px 10px',
+                  fontSize: '12px',
+                  fontWeight: 600
+                }}
+              >
+                <option value="ALL">Specific Programme Term: All ({termStats.length})</option>
+                {termStats.map((t) => (
+                  <option key={t.name} value={t.name}>
+                    {t.shortLabel} ({t.count.toLocaleString()} entries)
+                  </option>
+                ))}
+              </select>
             </div>
           </section>
         )}
@@ -2183,6 +2218,203 @@ const StudentCourseAggregatorPage = () => {
                   Done
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Manage & Bulk Delete Programme Terms Modal */}
+      {termsModalOpen && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(7, 12, 20, 0.68)',
+            backdropFilter: 'blur(4px)',
+            zIndex: 3500,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px'
+          }}
+          onClick={() => setTermsModalOpen(false)}
+        >
+          <div
+            style={{
+              backgroundColor: 'var(--panel)',
+              border: '1px solid var(--line)',
+              borderRadius: '16px',
+              width: '920px',
+              maxWidth: '96vw',
+              maxHeight: '90vh',
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+              boxShadow: '0 24px 60px rgba(0,0,0,0.35)'
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{
+              padding: '15px 20px',
+              borderBottom: '1px solid var(--line)',
+              backgroundColor: 'var(--surface-subtle, var(--bg))',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '12px'
+            }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800 }}>
+                  Saved Programme Terms ({termStats.length})
+                </h3>
+                <p style={{ margin: '2px 0 0 0', fontSize: '12px', color: 'var(--muted)' }}>
+                  Every distinct Programme Term uploaded so far. Filter students by any programme or select multiple terms to bulk-delete.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTermsModalOpen(false)}
+                style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer', padding: '4px' }}
+              >
+                <X size={19} />
+              </button>
+            </div>
+
+            <div style={{ padding: '12px 20px', borderBottom: '1px solid var(--line)', display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
+              <div style={{ position: 'relative', flex: '1 1 240px' }}>
+                <Search size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--muted)' }} />
+                <input
+                  type="text"
+                  value={termModalSearch}
+                  onChange={(e) => setTermModalSearch(e.target.value)}
+                  placeholder="Search programme or semester..."
+                  style={{ ...styles.input, width: '100%', paddingLeft: '32px' }}
+                />
+              </div>
+
+              {selectedTermsForDelete.length > 0 && (
+                <button type="button" style={styles.dangerBtn} onClick={handleBulkRemoveSelectedTerms}>
+                  <Trash2 size={13} /> Bulk Delete {selectedTermsForDelete.length} Selected Term(s)
+                </button>
+              )}
+            </div>
+
+            <div style={{ padding: '14px 20px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '8px', flex: 1 }}>
+              {termStats
+                .filter((t) => {
+                  const q = termModalSearch.trim().toLowerCase();
+                  if (!q) return true;
+                  return t.name.toLowerCase().includes(q) || t.shortLabel.toLowerCase().includes(q);
+                })
+                .map((t) => {
+                  const checked = selectedTermsForDelete.includes(t.name);
+                  const isConfirming = confirmDeleteTerm === t.name;
+                  return (
+                    <div
+                      key={t.name}
+                      style={{
+                        border: `1px solid ${checked ? 'var(--accent)' : 'var(--line)'}`,
+                        backgroundColor: checked ? 'var(--accent-soft)' : 'var(--bg)',
+                        borderRadius: '10px',
+                        padding: '10px 12px',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: '12px',
+                        flexWrap: 'wrap'
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flex: '1 1 340px' }}>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSelectedTermsForDelete((prev) =>
+                              prev.includes(t.name) ? prev.filter((x) => x !== t.name) : [...prev, t.name]
+                            )
+                          }
+                          style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', display: 'flex', color: checked ? 'var(--accent)' : 'var(--muted)' }}
+                        >
+                          {checked ? <CheckSquare size={17} /> : <Square size={17} />}
+                        </button>
+                        <div>
+                          <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--ink)' }}>
+                            {t.programmeShort}{' '}
+                            <span style={{
+                              marginLeft: '6px',
+                              padding: '2px 7px',
+                              borderRadius: '999px',
+                              fontSize: '10.5px',
+                              backgroundColor: 'var(--accent-soft)',
+                              color: 'var(--accent-glow, var(--accent))'
+                            }}>
+                              {t.badge}
+                            </span>
+                          </div>
+                          <div style={{ fontSize: '11px', color: 'var(--muted)', marginTop: '2px' }}>
+                            {t.name} &bull; <strong>{t.count.toLocaleString()}</strong> entries
+                          </div>
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                        <button
+                          type="button"
+                          style={{ ...styles.btn, padding: '5px 10px', fontSize: '11.5px' }}
+                          onClick={() => {
+                            setFilterTerm(t.name);
+                            setFilterSemester('ALL');
+                            setPage(1);
+                            setTermsModalOpen(false);
+                          }}
+                        >
+                          Filter View
+                        </button>
+                        {isConfirming ? (
+                          <>
+                            <button
+                              type="button"
+                              style={{ ...styles.dangerBtn, padding: '5px 10px', fontSize: '11.5px' }}
+                              onClick={() => handleRemoveTerm(t.name)}
+                            >
+                              Confirm Delete
+                            </button>
+                            <button
+                              type="button"
+                              style={{ ...styles.btn, padding: '5px 9px', fontSize: '11.5px' }}
+                              onClick={() => setConfirmDeleteTerm(null)}
+                            >
+                              Cancel
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            style={{ ...styles.btn, padding: '5px 10px', fontSize: '11.5px', color: '#dc2626' }}
+                            onClick={() => setConfirmDeleteTerm(t.name)}
+                          >
+                            <Trash2 size={12} /> Delete
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
+
+            <div style={{
+              padding: '12px 20px',
+              borderTop: '1px solid var(--line)',
+              backgroundColor: 'var(--surface-subtle, var(--bg))',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center'
+            }}>
+              <span style={{ fontSize: '12px', color: 'var(--muted)' }}>
+                Total Entries Saved: <strong>{rawEntries.length.toLocaleString()}</strong>
+              </span>
+              <button type="button" style={styles.primaryBtn} onClick={() => setTermsModalOpen(false)}>
+                Done
+              </button>
             </div>
           </div>
         </div>
