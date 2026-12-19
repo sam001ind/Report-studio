@@ -556,5 +556,24 @@ export const TOOL_GUIDES = {
         content: 'Exports: (1) Confi_Master_Schedule (with College Emails), (2) Venue_Email_Dispatch, (3) Daily_Press_Print_Order, (4) Venue_Packing_Slips, and (5) Course_Master_Summary.'
       }
     ]
+  },
+  'student-course-aggregator': {
+    title: 'Student Course Selection & Mark Aggregator - Logic & Guide',
+    icon: 'GraduationCap',
+    description: 'Save and aggregate student course selections, marks, bundle numbers, and evaluation entries across multiple Programme Terms on a single page keyed by PRN & Seat Number.',
+    sections: [
+      {
+        heading: '1. Exact 20-Column Source Support',
+        content: 'Reads Faculty, Program Term Name, Bundle Number, Course Code, Course Name, Section, Seat Number, Marks, Remark, PRN, AM Max Marks, AT Max Marks, Teaching Learning Method, Assessment Type, Assessment Method, User Name, Imported on, User type (examiner/moderator/evaluator), Import type (modified/imported), and ADEC Name from Excel, CSV, or ZIP files.'
+      },
+      {
+        heading: '2. Multi-Term Incremental Persistence & Deduplication',
+        content: 'Upload Programme Term files all together or add new terms later. Records are deduplicated deterministically and saved securely against PRN and Seat Number in Supabase & AES-256-GCM session cache.'
+      },
+      {
+        heading: '3. Single-Page Profile & 3-Sheet Excel Export',
+        content: 'Inspect every student’s term-by-term selected courses and evaluation history in Cards or Summary Table views, open full per-student transcripts, and export Student_Courses_Summary, Term_Wise_Breakdown, and Full_Consolidated_Records workbooks.'
+      }
+    ]
   }
 };

@@ -17,7 +17,8 @@ import {
   Mail,
   SlidersHorizontal,
   ShieldCheck,
-  TrendingUp
+  TrendingUp,
+  GraduationCap
 } from 'lucide-react';
 import { DEFAULT_CATEGORY_LIST, hexToTintRgba } from '../utils/categoryConfig.js';
 
@@ -303,6 +304,18 @@ export const TOOL_CATALOG = [
     guideKey: 'confisection-exam-report',
     accentOverride: '#e11d48',
     keywords: 'confisection qp email college dispatch circular'
+  },
+  {
+    key: 'student-course-aggregator',
+    route: '/student-course-aggregator',
+    requiredPermission: 'can_access_studio',
+    category: 'exams',
+    title: 'Student Course Selection & Mark Aggregator',
+    description: 'Save & aggregate student course selections and marks across multiple Programme Terms against PRN and Seat Number in a unified view.',
+    icon: GraduationCap,
+    guideKey: 'student-course-aggregator',
+    accentOverride: '#0d9488',
+    keywords: 'student course selection prn seat number programme term adec bundle marks aggregator'
   }
 ];
 
