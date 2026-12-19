@@ -1,7 +1,9 @@
 import {
   getEncryptedStorageItem,
   setEncryptedStorageItem,
-  isSessionVaultUnlocked
+  isSessionVaultUnlocked,
+  encryptSessionPayload,
+  decryptSessionPayload
 } from './securityCrypto.js';
 import {
   normalizeStudentCourseEntry,
@@ -11,8 +13,12 @@ import {
 } from './studentCourseHelpers.js';
 
 export const STUDENT_COURSE_STORAGE_KEY = 'opsgrid_student_course_selections_v1';
+export const STUDENT_COURSE_MODE_KEY = 'opsgrid_student_course_mode_v1';
 const STUDENT_COURSE_CONFIG_MANIFEST = 'opsgrid_student_course_selections_v1_manifest';
 const STUDENT_COURSE_CONFIG_CHUNK_PREFIX = 'opsgrid_student_course_selections_v1_chunk_';
+const STUDENT_COURSE_IDB_NAME = 'opsgrid_student_course_idb_v1';
+const STUDENT_COURSE_IDB_STORE = 'vault_chunks';
+const IDB_CHUNK_SIZE = 5000;
 const CONFIG_CHUNK_SIZE = 1500;
 const DB_BATCH_SIZE = 350;
 const DELETE_BATCH_SIZE = 200;
@@ -819,4 +825,269 @@ export const deleteStudentCoursesBySourceFilesFromSupabase = async (
       error: err?.message || 'Failed deleting uploaded sheet data from Supabase.'
     };
   }
+};
+
+export const getStudentCourseStorageMode = () => {
+  try {
+    if (typeof window === 'undefined' || typeof localStorage === 'undefined') return 'cloud';
+    const raw = localStorage.getItem(STUDENT_COURSE_MODE_KEY);
+    return raw === 'local' ? 'local' : 'cloud';
+  } catch {
+    return 'cloud';
+  }
+};
+
+export const setStudentCourseStorageMode = (mode = 'cloud') => {
+  const clean = mode === 'local' ? 'local' : 'cloud';
+  try {
+    if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+      localStorage.setItem(STUDENT_COURSE_MODE_KEY, clean);
+    }
+  } catch {
+    // ignore
+  }
+  return clean;
+};
+
+const openStudentCourseIdb = () =>
+  new Promise((resolve, reject) => {
+    if (typeof window === 'undefined' || typeof window.indexedDB === 'undefined') {
+      reject(new Error('IndexedDB unavailable'));
+      return;
+    }
+    const req = window.indexedDB.open(STUDENT_COURSE_IDB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(STUDENT_COURSE_IDB_STORE)) {
+        db.createObjectStore(STUDENT_COURSE_IDB_STORE, { keyPath: 'key' });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error || new Error('Failed opening IndexedDB'));
+  });
+
+const idbTxRun = (db, mode, fn) =>
+  new Promise((resolve, reject) => {
+    const tx = db.transaction(STUDENT_COURSE_IDB_STORE, mode);
+    const store = tx.objectStore(STUDENT_COURSE_IDB_STORE);
+    let resultVal;
+    const ret = fn(store, (v) => { resultVal = v; });
+    tx.oncomplete = () => resolve(resultVal !== undefined ? resultVal : ret);
+    tx.onerror = () => reject(tx.error || new Error('IndexedDB transaction failed'));
+    tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+  });
+
+const idbReq = (req) =>
+  new Promise((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error || new Error('IndexedDB request failed'));
+  });
+
+export const getIndexedDbBackupMeta = async (userId = null) => {
+  try {
+    const db = await openStudentCourseIdb();
+    try {
+      const meta = await new Promise((resolve, reject) => {
+        const tx = db.transaction(STUDENT_COURSE_IDB_STORE, 'readonly');
+        const req = tx.objectStore(STUDENT_COURSE_IDB_STORE).get('__meta__');
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => reject(req.error);
+      });
+      if (!meta || (userId && meta.userId && meta.userId !== userId)) return null;
+      return {
+        count: Number(meta.count || 0),
+        chunkCount: Number(meta.chunkCount || 0),
+        savedAt: meta.savedAt || ''
+      };
+    } finally {
+      db.close();
+    }
+  } catch {
+    return null;
+  }
+};
+
+export const clearIndexedDbBackup = async () => {
+  try {
+    const db = await openStudentCourseIdb();
+    try {
+      await idbTxRun(db, 'readwrite', (store) => store.clear());
+      return true;
+    } finally {
+      db.close();
+    }
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Encrypts & persists large datasets (500k+ entries) cleanly in browser IndexedDB for instant local reloads.
+ */
+export const saveEntriesToIndexedDb = async (entries = [], userId = null, onProgress = null) => {
+  if (!isSessionVaultUnlocked()) {
+    return { ok: false, error: 'Session vault is locked.' };
+  }
+  const list = Array.isArray(entries) ? entries : [];
+  const totalCount = list.length;
+  const chunkCount = Math.ceil(totalCount / IDB_CHUNK_SIZE);
+  const encryptedRecords = [];
+
+  for (let i = 0; i < chunkCount; i++) {
+    const slice = list.slice(i * IDB_CHUNK_SIZE, (i + 1) * IDB_CHUNK_SIZE).map(toCompactCourseTuple);
+    const key = `chunk_${String(i).padStart(5, '0')}`;
+    const envelope = await encryptSessionPayload(key, slice);
+    if (!envelope) {
+      return { ok: false, error: 'Failed encrypting IndexedDB backup chunk.' };
+    }
+    encryptedRecords.push({ key, envelope });
+    if (typeof onProgress === 'function') {
+      onProgress({ done: Math.min((i + 1) * IDB_CHUNK_SIZE, totalCount), total: totalCount });
+    }
+  }
+
+  const savedAt = new Date().toISOString();
+  const metaRecord = {
+    key: '__meta__',
+    userId: userId || '',
+    count: totalCount,
+    chunkCount,
+    savedAt
+  };
+
+  try {
+    const db = await openStudentCourseIdb();
+    try {
+      await idbTxRun(db, 'readwrite', (store) => {
+        store.clear();
+        store.put(metaRecord);
+        for (const rec of encryptedRecords) {
+          store.put(rec);
+        }
+      });
+    } finally {
+      db.close();
+    }
+    return { ok: true, count: totalCount, savedAt };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Failed writing IndexedDB backup.' };
+  }
+};
+
+/**
+ * Loads & decrypts large datasets from browser IndexedDB in ~1 second (0 network requests).
+ */
+export const loadEntriesFromIndexedDb = async (userId = null, onProgress = null) => {
+  if (!isSessionVaultUnlocked()) {
+    return { ok: false, entries: [], error: 'Session vault is locked.' };
+  }
+  try {
+    const db = await openStudentCourseIdb();
+    let allRecords = [];
+    try {
+      const tx = db.transaction(STUDENT_COURSE_IDB_STORE, 'readonly');
+      allRecords = await idbReq(tx.objectStore(STUDENT_COURSE_IDB_STORE).getAll());
+    } finally {
+      db.close();
+    }
+
+    const meta = allRecords.find((r) => r.key === '__meta__');
+    if (!meta || (userId && meta.userId && meta.userId !== userId)) {
+      return { ok: true, entries: [], count: 0, savedAt: '' };
+    }
+
+    const chunks = allRecords
+      .filter((r) => String(r.key || '').startsWith('chunk_'))
+      .sort((a, b) => String(a.key).localeCompare(String(b.key)));
+
+    const total = Number(meta.count || 0);
+    const out = [];
+    for (let i = 0; i < chunks.length; i++) {
+      const rec = chunks[i];
+      const tuples = await decryptSessionPayload(rec.key, rec.envelope);
+      if (Array.isArray(tuples)) {
+        for (let t = 0; t < tuples.length; t++) {
+          out.push(fromCompactCourseTuple(tuples[t]));
+        }
+      }
+      if (typeof onProgress === 'function') {
+        onProgress({ done: out.length, total: Math.max(total, out.length) });
+      }
+    }
+
+    return { ok: true, entries: out, count: out.length, savedAt: meta.savedAt || '' };
+  } catch (err) {
+    return { ok: false, entries: [], error: err?.message || 'Failed reading IndexedDB backup.' };
+  }
+};
+
+export const STUDENT_COURSE_BACKUP_FORMAT = 'rs_student_course_backup_v1';
+
+export const buildStudentCourseBackupBlob = async (entries = []) => {
+  const list = Array.isArray(entries) ? entries : [];
+  const payload = {
+    v: 1,
+    format: STUDENT_COURSE_BACKUP_FORMAT,
+    savedAt: new Date().toISOString(),
+    count: list.length,
+    records: list.map(toCompactCourseTuple)
+  };
+  const jsonStr = JSON.stringify(payload);
+
+  if (typeof CompressionStream !== 'undefined') {
+    const rawBlob = new Blob([jsonStr], { type: 'application/json' });
+    const compressedStream = rawBlob.stream().pipeThrough(new CompressionStream('gzip'));
+    const gzBuffer = await new Response(compressedStream).arrayBuffer();
+    return {
+      blob: new Blob([gzBuffer], { type: 'application/gzip' }),
+      extension: 'rsbackup.json.gz',
+      compressed: true,
+      count: list.length
+    };
+  }
+
+  return {
+    blob: new Blob([jsonStr], { type: 'application/json' }),
+    extension: 'rsbackup.json',
+    compressed: false,
+    count: list.length
+  };
+};
+
+export const parseStudentCourseBackupBytes = async (input) => {
+  let jsonText;
+  if (typeof input === 'string') {
+    jsonText = input;
+  } else {
+    const bytes =
+      input instanceof Uint8Array
+        ? input
+        : new Uint8Array(input instanceof ArrayBuffer ? input : await input.arrayBuffer());
+    const isGzip = bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
+    if (isGzip) {
+      if (typeof DecompressionStream === 'undefined') {
+        throw new Error('Gzip backup decompression is unavailable in this browser.');
+      }
+      const ds = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+      jsonText = await new Response(ds).text();
+    } else {
+      jsonText = new TextDecoder().decode(bytes);
+    }
+  }
+
+  const parsed = JSON.parse(jsonText);
+  if (!parsed || parsed.format !== STUDENT_COURSE_BACKUP_FORMAT || !Array.isArray(parsed.records)) {
+    throw new Error('Invalid Student Course local backup file format.');
+  }
+
+  const rawEntries = new Array(parsed.records.length);
+  for (let i = 0; i < parsed.records.length; i++) {
+    rawEntries[i] = fromCompactCourseTuple(parsed.records[i]);
+  }
+  const entries = dedupeEntriesFast(rawEntries);
+  return {
+    entries,
+    count: entries.length,
+    savedAt: parsed.savedAt || ''
+  };
 };

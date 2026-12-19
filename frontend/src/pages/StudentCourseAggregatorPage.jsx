@@ -59,7 +59,14 @@ import {
   fetchStudentCoursesFromSupabase,
   upsertStudentCoursesInSupabase,
   deleteStudentCoursesFromSupabase,
-  deleteStudentCoursesBySourceFilesFromSupabase
+  deleteStudentCoursesBySourceFilesFromSupabase,
+  getStudentCourseStorageMode,
+  setStudentCourseStorageMode,
+  saveEntriesToIndexedDb,
+  loadEntriesFromIndexedDb,
+  getIndexedDbBackupMeta,
+  buildStudentCourseBackupBlob,
+  parseStudentCourseBackupBytes
 } from '../utils/studentCourseStorage';
 
 const styles = {
@@ -193,7 +200,10 @@ const StudentCourseAggregatorPage = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
   const fileInputRef = useRef(null);
+  const backupFileInputRef = useRef(null);
 
+  const [storageMode, setStorageMode] = useState(() => getStudentCourseStorageMode()); // 'cloud' | 'local'
+  const [idbBackupMeta, setIdbBackupMeta] = useState(null);
   const [rawEntries, setRawEntries] = useState([]);
   const rawEntriesRef = useRef([]);
   const hasLocalMutationRef = useRef(false);
@@ -257,9 +267,40 @@ const StudentCourseAggregatorPage = () => {
     setRawEntries(nextEntries);
   };
 
-  const loadSavedEntries = useCallback(async (force = false) => {
+  const syncIndexedDbSnapshot = useCallback(async (entriesList) => {
+    const res = await saveEntriesToIndexedDb(entriesList, user?.id);
+    if (res?.ok) {
+      setIdbBackupMeta({ count: res.count, savedAt: res.savedAt });
+    }
+    return res;
+  }, [user?.id]);
+
+  const loadSavedEntries = useCallback(async (force = false, explicitMode = null) => {
+    const activeMode = explicitMode || storageMode;
     setLoadingInitial(true);
     setFetchProgress(null);
+
+    if (activeMode === 'local') {
+      const idbRes = await loadEntriesFromIndexedDb(user?.id, (prog) => {
+        setFetchProgress(prog);
+      });
+      if (force || !hasLocalMutationRef.current) {
+        const loaded = idbRes.entries || [];
+        rawEntriesRef.current = loaded;
+        setRawEntries(loaded);
+        setSyncSource('local_indexeddb');
+        if (loaded.length > 0) {
+          setIdbBackupMeta({ count: loaded.length, savedAt: idbRes.savedAt || '' });
+          setShowDropzone(false);
+        } else {
+          setShowDropzone(true);
+        }
+      }
+      setFetchProgress(null);
+      setLoadingInitial(false);
+      return;
+    }
+
     const res = await fetchStudentCoursesFromSupabase(supabase, user?.id, (prog) => {
       setFetchProgress(prog);
     });
@@ -270,6 +311,10 @@ const StudentCourseAggregatorPage = () => {
       setSyncSource(res.source || 'idle');
       if (loaded.length > 0) {
         setShowDropzone(false);
+        syncIndexedDbSnapshot(loaded);
+      } else {
+        const meta = await getIndexedDbBackupMeta(user?.id);
+        setIdbBackupMeta(meta);
       }
       if (res.error) {
         setBanner({
@@ -280,11 +325,97 @@ const StudentCourseAggregatorPage = () => {
     }
     setFetchProgress(null);
     setLoadingInitial(false);
-  }, [user?.id]);
+  }, [storageMode, user?.id, syncIndexedDbSnapshot]);
 
   useEffect(() => {
     loadSavedEntries(false);
   }, [loadSavedEntries]);
+
+  const handleToggleStorageMode = async (nextMode) => {
+    const cleanMode = nextMode === 'local' ? 'local' : 'cloud';
+    setStudentCourseStorageMode(cleanMode);
+    setStorageMode(cleanMode);
+
+    if (cleanMode === 'local') {
+      if (rawEntriesRef.current.length > 0) {
+        setIsSyncing(true);
+        const snapRes = await syncIndexedDbSnapshot(rawEntriesRef.current);
+        setIsSyncing(false);
+        setSyncSource('local_indexeddb');
+        setBanner({
+          type: snapRes?.ok ? 'success' : 'info',
+          text: snapRes?.ok
+            ? `Switched to Local Backup Mode (Fast Testing): ${snapRes.count.toLocaleString()} entries stored in encrypted IndexedDB. Page reloads and edits now run locally without Supabase.`
+            : 'Switched to Local Backup Mode (Fast Testing). Supabase calls are paused for local testing.'
+        });
+      } else {
+        await loadSavedEntries(true, 'local');
+      }
+      return;
+    }
+
+    await loadSavedEntries(true, 'cloud');
+  };
+
+  const handleDownloadLocalBackupFile = async () => {
+    if (rawEntriesRef.current.length === 0) return;
+    setIsProcessing(true);
+    try {
+      await syncIndexedDbSnapshot(rawEntriesRef.current);
+      const { blob, extension, count } = await buildStudentCourseBackupBlob(rawEntriesRef.current);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `student_courses_backup_${count}_rows.${extension}`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setBanner({
+        type: 'success',
+        text: `Downloaded fast local backup (${count.toLocaleString()} rows) and updated IndexedDB cache.`
+      });
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err?.message || 'Failed creating local backup snapshot.'
+      });
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  const handleLoadBackupFile = async (file) => {
+    if (!file) return;
+    setIsProcessing(true);
+    setBanner(null);
+    try {
+      const parsed = await parseStudentCourseBackupBytes(file);
+      hasLocalMutationRef.current = true;
+      commitEntriesState(parsed.entries);
+      setFilterSemester('ALL');
+      setFilterTerm('ALL');
+      setFilterSourceFile('ALL');
+      setPage(1);
+      setShowDropzone(false);
+      setStudentCourseStorageMode('local');
+      setStorageMode('local');
+      setSyncSource('local_indexeddb');
+      await syncIndexedDbSnapshot(parsed.entries);
+      setBanner({
+        type: 'success',
+        text: `Loaded ${parsed.count.toLocaleString()} entries from local backup "${file.name}" into Local Backup Mode (Supabase skipped).`
+      });
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err?.message || 'Failed reading local backup file.'
+      });
+    } finally {
+      setIsProcessing(false);
+      if (backupFileInputRef.current) backupFileInputRef.current.value = '';
+    }
+  };
 
   const runSerializedMutation = (taskFn) => {
     const next = mutationQueueRef.current.then(taskFn, taskFn);
@@ -304,6 +435,20 @@ const StudentCourseAggregatorPage = () => {
       setIsSyncing(true);
       setSyncProgress({ done: 0, total: mergedRes.addedEntries.length });
 
+      if (storageMode === 'local') {
+        const snapRes = await syncIndexedDbSnapshot(mergedRes.entries);
+        setIsSyncing(false);
+        setSyncProgress(null);
+        setSyncSource('local_indexeddb');
+        const detail = `${summaryPrefix}: added ${mergedRes.addedCount.toLocaleString()} new entries, skipped ${mergedRes.duplicateCount.toLocaleString()} duplicates.`;
+        setBanner({
+          type: snapRes?.ok ? 'success' : 'info',
+          text: `${detail} Combined total: ${mergedRes.entries.length.toLocaleString()} entries saved in Local Backup (Supabase skipped).`
+        });
+        setShowDropzone(false);
+        return;
+      }
+
       const syncRes = await upsertStudentCoursesInSupabase(
         supabase,
         mergedRes.addedEntries,
@@ -315,6 +460,7 @@ const StudentCourseAggregatorPage = () => {
 
       setIsSyncing(false);
       setSyncProgress(null);
+      syncIndexedDbSnapshot(mergedRes.entries);
 
       const detail = `${summaryPrefix}: added ${mergedRes.addedCount.toLocaleString()} new entries, skipped ${mergedRes.duplicateCount.toLocaleString()} duplicates.`;
       if (syncRes.ok) {
@@ -351,6 +497,25 @@ const StudentCourseAggregatorPage = () => {
       setIsSyncing(true);
       setSyncProgress(clearAll ? null : { done: 0, total: signaturesToDelete.length });
 
+      if (storageMode === 'local') {
+        await syncIndexedDbSnapshot(delResult.remaining);
+        setIsSyncing(false);
+        setSyncProgress(null);
+        setSyncSource('local_indexeddb');
+        setBanner({
+          type: 'success',
+          text: `${summaryText} Removed ${delResult.removedCount.toLocaleString()} entries from Local Backup (${delResult.remaining.length.toLocaleString()} remaining).`
+        });
+        if (delResult.remaining.length === 0) {
+          setFilterTerm('ALL');
+          setFilterSemester('ALL');
+          setFilterSourceFile('ALL');
+          setShowDropzone(true);
+        }
+        setPage(1);
+        return;
+      }
+
       const syncRes = await deleteStudentCoursesFromSupabase(
         supabase,
         signaturesToDelete,
@@ -361,6 +526,7 @@ const StudentCourseAggregatorPage = () => {
 
       setIsSyncing(false);
       setSyncProgress(null);
+      syncIndexedDbSnapshot(delResult.remaining);
 
       if (syncRes.ok) {
         setSyncSource(syncRes.source);
@@ -399,6 +565,10 @@ const StudentCourseAggregatorPage = () => {
 
       for (const file of files) {
         try {
+          if (/\.(rsbackup\.json(\.gz)?|json\.gz)$/i.test(file.name)) {
+            await handleLoadBackupFile(file);
+            return;
+          }
           const buf = await file.arrayBuffer();
           const { workbook } = await parseAdmissionWideWorkbookBuffer(buf, file.name);
           const { entries } = extractStudentCoursesFromWorkbook(workbook, file.name);
@@ -506,6 +676,26 @@ const StudentCourseAggregatorPage = () => {
       }
       setIsSyncing(true);
 
+      const label = targets.length === 1 ? `sheet "${targets[0]}"` : `${targets.length} uploaded sheets`;
+      if (storageMode === 'local') {
+        await syncIndexedDbSnapshot(delResult.remaining);
+        setIsSyncing(false);
+        setSyncProgress(null);
+        setSyncSource('local_indexeddb');
+        setBanner({
+          type: 'success',
+          text: `Removed ${label} from Local Backup (${delResult.removedCount.toLocaleString()} entries deleted, ${delResult.remaining.length.toLocaleString()} remaining).`
+        });
+        if (delResult.remaining.length === 0) {
+          setFilterTerm('ALL');
+          setFilterSemester('ALL');
+          setFilterSourceFile('ALL');
+          setShowDropzone(true);
+        }
+        setPage(1);
+        return;
+      }
+
       const syncRes = await deleteStudentCoursesBySourceFilesFromSupabase(
         supabase,
         targets,
@@ -516,8 +706,8 @@ const StudentCourseAggregatorPage = () => {
 
       setIsSyncing(false);
       setSyncProgress(null);
+      syncIndexedDbSnapshot(delResult.remaining);
 
-      const label = targets.length === 1 ? `sheet "${targets[0]}"` : `${targets.length} uploaded sheets`;
       if (syncRes.ok) {
         setSyncSource(syncRes.source);
         setBanner({
@@ -789,16 +979,23 @@ const StudentCourseAggregatorPage = () => {
     if (loadingInitial) {
       const progLabel =
         fetchProgress && fetchProgress.total > 0
-          ? `Fetching DB (${fetchProgress.done.toLocaleString()} / ~${fetchProgress.total.toLocaleString()})...`
-          : 'Fetching DB...';
-      return { label: progLabel, tone: '#0284c7', bg: 'rgba(2, 132, 199, 0.12)', isCloud: true };
+          ? `${storageMode === 'local' ? 'Loading Local Backup' : 'Fetching DB'} (${fetchProgress.done.toLocaleString()} / ~${fetchProgress.total.toLocaleString()})...`
+          : storageMode === 'local'
+            ? 'Loading Local Backup...'
+            : 'Fetching DB...';
+      return { label: progLabel, tone: '#0284c7', bg: 'rgba(2, 132, 199, 0.12)', isCloud: storageMode !== 'local' };
     }
     if (isSyncing) {
       const progLabel =
         syncProgress && syncProgress.total > 0
-          ? `Saving to Supabase (${syncProgress.done.toLocaleString()} / ${syncProgress.total.toLocaleString()})...`
-          : 'Saving to Supabase...';
-      return { label: progLabel, tone: '#d97706', bg: 'rgba(245, 158, 11, 0.12)', isCloud: true };
+          ? `${storageMode === 'local' ? 'Saving Local Backup' : 'Saving to Supabase'} (${syncProgress.done.toLocaleString()} / ${syncProgress.total.toLocaleString()})...`
+          : storageMode === 'local'
+            ? 'Saving Local Backup...'
+            : 'Saving to Supabase...';
+      return { label: progLabel, tone: '#d97706', bg: 'rgba(245, 158, 11, 0.12)', isCloud: storageMode !== 'local' };
+    }
+    if (storageMode === 'local' || syncSource === 'local_indexeddb') {
+      return { label: 'Local Backup Mode (Fast)', tone: '#7c3aed', bg: 'rgba(124, 58, 237, 0.12)', isCloud: false };
     }
     if (syncSource === 'supabase_table') {
       return { label: 'Supabase Table Synced', tone: '#059669', bg: 'rgba(16, 185, 129, 0.12)', isCloud: true };
@@ -810,7 +1007,7 @@ const StudentCourseAggregatorPage = () => {
       return { label: 'AES-256 Vault Active', tone: '#0284c7', bg: 'rgba(2, 132, 199, 0.12)', isCloud: false };
     }
     return { label: 'Ready to Sync', tone: 'var(--muted)', bg: 'var(--surface-subtle)', isCloud: false };
-  }, [loadingInitial, fetchProgress, isSyncing, syncProgress, syncSource]);
+  }, [loadingInitial, fetchProgress, isSyncing, syncProgress, syncSource, storageMode]);
 
   const allPageSelected = pagedStudents.length > 0 && pagedStudents.every((s) => selectedKeySet.has(s.studentKey));
 
@@ -845,6 +1042,86 @@ const StudentCourseAggregatorPage = () => {
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <input
+            ref={backupFileInputRef}
+            type="file"
+            accept=".gz,.json,.rsbackup"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) handleLoadBackupFile(f);
+            }}
+            style={{ display: 'none' }}
+          />
+          <div style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            padding: '2px',
+            borderRadius: '9px',
+            border: '1px solid var(--line)',
+            backgroundColor: 'var(--surface-subtle)'
+          }}>
+            <button
+              type="button"
+              onClick={() => handleToggleStorageMode('cloud')}
+              style={{
+                border: 'none',
+                borderRadius: '7px',
+                padding: '5px 9px',
+                fontSize: '11.5px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                backgroundColor: storageMode === 'cloud' ? 'var(--panel)' : 'transparent',
+                color: storageMode === 'cloud' ? '#059669' : 'var(--muted)'
+              }}
+              title="Load & save live records against Supabase"
+            >
+              <Cloud size={12} /> Cloud
+            </button>
+            <button
+              type="button"
+              onClick={() => handleToggleStorageMode('local')}
+              style={{
+                border: 'none',
+                borderRadius: '7px',
+                padding: '5px 9px',
+                fontSize: '11.5px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                backgroundColor: storageMode === 'local' ? 'var(--panel)' : 'transparent',
+                color: storageMode === 'local' ? '#7c3aed' : 'var(--muted)'
+              }}
+              title="Use encrypted IndexedDB local backup (skips Supabase network requests for fast local testing)"
+            >
+              <HardDrive size={12} /> Local Backup
+            </button>
+          </div>
+
+          <button
+            type="button"
+            style={styles.btn}
+            onClick={() => backupFileInputRef.current?.click()}
+            title="Load a previously exported .rsbackup.json.gz local backup snapshot (~1s load)"
+          >
+            <HardDrive size={14} /> Load Backup
+          </button>
+
+          {rawEntries.length > 0 && (
+            <button
+              type="button"
+              style={styles.btn}
+              onClick={handleDownloadLocalBackupFile}
+              title={`Save ${rawEntries.length.toLocaleString()} entries as a compact local backup file (.rsbackup.json.gz) + IndexedDB`}
+            >
+              <Download size={14} /> Save Backup
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setShowSqlModal(true)}
@@ -1062,7 +1339,7 @@ const StudentCourseAggregatorPage = () => {
               ref={fileInputRef}
               type="file"
               multiple
-              accept=".xlsx,.xls,.csv,.zip"
+              accept=".xlsx,.xls,.csv,.zip,.gz,.json"
               onChange={(e) => handleFilesSelected(e.target.files)}
               style={{ display: 'none' }}
             />
@@ -1081,12 +1358,13 @@ const StudentCourseAggregatorPage = () => {
             </div>
             <h2 style={{ margin: '0 0 6px 0', fontSize: '15.5px', fontWeight: 800 }}>
               {isProcessing
-                ? 'Parsing, Merging & Saving to Supabase...'
-                : 'Drag & Drop Multiple Programme Term Files (.xlsx, .xls, .csv, .zip)'}
+                ? 'Parsing, Merging & Saving...'
+                : 'Drag & Drop Programme Term Files (.xlsx, .xls, .csv, .zip) or Backup (.rsbackup.json.gz)'}
             </h2>
             <p style={{ margin: '0 auto', maxWidth: '760px', fontSize: '12.5px', color: 'var(--muted)', lineHeight: 1.55 }}>
-              Upload files incrementally or in bulk. Records are deduplicated and saved persistently in Supabase against{' '}
-              <strong>PRN</strong> &amp; <strong>Seat Number</strong> so they stay loaded every time you log back in.
+              Upload files incrementally or in bulk. Records are deduplicated against{' '}
+              <strong>PRN</strong> &amp; <strong>Seat Number</strong> and stored in{' '}
+              <strong>{storageMode === 'local' ? 'Local Encrypted IndexedDB Backup (Fast Testing)' : 'Supabase Cloud + Local IndexedDB Cache'}</strong>.
             </p>
           </section>
         )}
@@ -1179,7 +1457,7 @@ const StudentCourseAggregatorPage = () => {
                   <Layers size={13} /> Manage / Delete Terms ({termStats.length})
                 </button>
                 <button type="button" style={{ ...styles.btn, padding: '6px 11px', fontSize: '12px' }} onClick={() => loadSavedEntries(true)}>
-                  <RefreshCw size={12} /> Reload from Supabase
+                  <RefreshCw size={12} /> {storageMode === 'local' ? 'Reload Local Backup' : 'Reload from Supabase'}
                 </button>
                 {confirmClearAll ? (
                   <div style={{ display: 'inline-flex', gap: '6px', alignItems: 'center' }}>
@@ -1283,8 +1561,11 @@ const StudentCourseAggregatorPage = () => {
 
             {sourceFileStats.length > 0 && (
               <div style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px dashed var(--line)', display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-                <span style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--muted)' }}>
-                  Uploaded Sheets Saved in DB ({sourceFileStats.length}):
+                <span
+                  style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--muted)' }}
+                  title="Multi-sheet/ZIP uploads imported before sheet-level tagging share 1 outer batch filename; newly imported multi-sheet .xlsx/.zip files split per sheet."
+                >
+                  Uploaded Sheets Saved ({sourceFileStats.length}):
                 </span>
                 <button
                   type="button"
@@ -1615,28 +1896,54 @@ const StudentCourseAggregatorPage = () => {
         {loadingInitial ? (
           <div style={{ ...styles.card, textAlign: 'center', padding: '48px', color: 'var(--muted)' }}>
             <div style={{ fontWeight: 700, color: 'var(--ink)', marginBottom: '6px' }}>
-              Loading saved student course selections from Supabase...
+              {storageMode === 'local'
+                ? 'Loading student course selections from Local Encrypted Backup (IndexedDB)...'
+                : 'Loading saved student course selections from Supabase...'}
             </div>
             {fetchProgress && fetchProgress.total > 0 ? (
               <div style={{ fontSize: '13px' }}>
-                Fetched <strong>{fetchProgress.done.toLocaleString()}</strong> / ~
-                <strong>{fetchProgress.total.toLocaleString()}</strong> records (parallel keyset cursor sync)
+                {storageMode === 'local' ? 'Restored' : 'Fetched'}{' '}
+                <strong>{fetchProgress.done.toLocaleString()}</strong> / ~
+                <strong>{fetchProgress.total.toLocaleString()}</strong> records
+                {storageMode === 'local' ? ' from local vault' : ' (parallel keyset cursor sync)'}
               </div>
             ) : (
-              <div style={{ fontSize: '13px' }}>Initializing parallel cursor streams...</div>
+              <div style={{ fontSize: '13px' }}>
+                {storageMode === 'local' ? 'Decrypting IndexedDB chunks...' : 'Initializing parallel cursor streams...'}
+              </div>
             )}
           </div>
         ) : rawEntries.length === 0 ? (
           <div style={{ ...styles.card, textAlign: 'center', padding: '44px 24px', color: 'var(--muted)' }}>
             <GraduationCap size={34} style={{ opacity: 0.65, marginBottom: '8px' }} />
             <h3 style={{ margin: '0 0 6px 0', color: 'var(--ink)', fontSize: '16px' }}>
-              No Student Course Data Saved in Supabase Yet
+              {storageMode === 'local'
+                ? 'No Data in Current Tab Local Backup Yet'
+                : 'No Student Course Data Saved in Supabase Yet'}
             </h3>
-            <p style={{ margin: '0 auto 14px', maxWidth: '560px', fontSize: '13px', lineHeight: 1.55 }}>
-              Upload your Programme Term Excel/CSV files or click <strong>Bulk Paste / Quick Add</strong>. All uploaded
-              student courses are saved to Supabase against <strong>PRN</strong> and <strong>Seat Number</strong> so you see them whenever you log back in.
+            <p style={{ margin: '0 auto 14px', maxWidth: '600px', fontSize: '13px', lineHeight: 1.55 }}>
+              {storageMode === 'local'
+                ? 'Local Backup Mode skips Supabase for fast offline testing. Load a saved .rsbackup.json.gz snapshot file in ~1s, upload Excel files, or pull once from Supabase.'
+                : 'Upload your Programme Term Excel/CSV files or click Bulk Paste / Quick Add. All uploaded student courses are saved to Supabase against PRN and Seat Number.'}
+              {idbBackupMeta?.count > 0 && ` (Last IndexedDB backup: ${idbBackupMeta.count.toLocaleString()} entries)`}
             </p>
             <div style={{ display: 'flex', justifyContent: 'center', gap: '10px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                style={styles.btn}
+                onClick={() => backupFileInputRef.current?.click()}
+              >
+                <HardDrive size={14} /> Load Backup File (.json.gz)
+              </button>
+              {storageMode === 'local' && (
+                <button
+                  type="button"
+                  style={styles.btn}
+                  onClick={() => handleToggleStorageMode('cloud')}
+                >
+                  <Cloud size={14} /> Pull from Supabase Cloud
+                </button>
+              )}
               <button
                 type="button"
                 style={styles.btn}
