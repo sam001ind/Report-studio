@@ -64,9 +64,23 @@ import {
 } from '../utils/studentCourseStorage';
 import {
   classifyFyugpCourse,
+  detectProgrammeStream,
   evaluateStudentFyugpEligibility,
   FYUGP_RULES
 } from '../utils/fyugpAuditHelpers';
+
+const getProgrammeTagStyle = (tag) => {
+  if (tag === 'FYUGP') {
+    return { bg: 'rgba(2, 132, 199, 0.14)', border: 'rgba(2, 132, 199, 0.34)', color: '#0369a1' };
+  }
+  if (tag === 'FYIMP') {
+    return { bg: 'rgba(124, 58, 237, 0.14)', border: 'rgba(124, 58, 237, 0.34)', color: '#6d28d9' };
+  }
+  if (tag === 'SLL') {
+    return { bg: 'rgba(225, 29, 72, 0.13)', border: 'rgba(225, 29, 72, 0.34)', color: '#be123c' };
+  }
+  return { bg: 'rgba(100, 116, 139, 0.13)', border: 'rgba(100, 116, 139, 0.3)', color: 'var(--muted)' };
+};
 
 const styles = {
   page: {
@@ -227,6 +241,7 @@ const StudentCourseAggregatorPage = () => {
   const [filterFaculty, setFilterFaculty] = useState('ALL');
   const [filterUserType, setFilterUserType] = useState('ALL');
   const [filterImportType, setFilterImportType] = useState('ALL');
+  const [filterProgrammeTag, setFilterProgrammeTag] = useState('ALL');
   const [filterEligibility, setFilterEligibility] = useState('ALL');
   const [filterMajorSubject, setFilterMajorSubject] = useState('ALL');
   const [filterMinorSubject, setFilterMinorSubject] = useState('ALL');
@@ -739,10 +754,11 @@ const StudentCourseAggregatorPage = () => {
     [entryScopedRaw, groupMode]
   );
 
-  const { fyugpAuditMap, fyugpSummaryStats, majorSubjectOptions, minorSubjectOptions } = useMemo(() => {
+  const { fyugpAuditMap, fyugpSummaryStats, programmeTagCounts, majorSubjectOptions, minorSubjectOptions } = useMemo(() => {
     const map = new Map();
     const majorCounts = new Map();
     const minorCounts = new Map();
+    const tagCounts = { FYUGP: 0, FYIMP: 0, SLL: 0, Other: 0 };
     const stats = {
       exit3Eligible: 0,
       exit3Deficit: 0,
@@ -757,6 +773,8 @@ const StudentCourseAggregatorPage = () => {
       const st = allStudents[i];
       const audit = evaluateStudentFyugpEligibility(st);
       map.set(st.studentKey, audit);
+      if (tagCounts[audit.programmeTag] !== undefined) tagCounts[audit.programmeTag] += 1;
+      else tagCounts.Other += 1;
       if (audit.exit3Yr.eligible) stats.exit3Eligible += 1;
       else stats.exit3Deficit += 1;
       if (audit.honoursEntry.eligible) stats.honoursEligible += 1;
@@ -791,6 +809,7 @@ const StudentCourseAggregatorPage = () => {
     return {
       fyugpAuditMap: map,
       fyugpSummaryStats: stats,
+      programmeTagCounts: tagCounts,
       majorSubjectOptions: Array.from(majorCounts.values()).sort(sortByCount),
       minorSubjectOptions: Array.from(minorCounts.values()).sort(sortByCount)
     };
@@ -805,9 +824,10 @@ const StudentCourseAggregatorPage = () => {
       if (filterTerm !== 'ALL' && !st.programTerms.includes(filterTerm)) return false;
       if (multiTermOnly && st.totalTerms < 2) return false;
       if (multiSeatOnly && st.seatNumbers.length < 2) return false;
-      if (filterEligibility !== 'ALL' || filterMajorSubject !== 'ALL' || filterMinorSubject !== 'ALL') {
+      if (filterProgrammeTag !== 'ALL' || filterEligibility !== 'ALL' || filterMajorSubject !== 'ALL' || filterMinorSubject !== 'ALL') {
         const audit = fyugpAuditMap.get(st.studentKey);
         if (!audit) return false;
+        if (filterProgrammeTag !== 'ALL' && audit.programmeTag !== filterProgrammeTag) return false;
         if (filterEligibility === 'exit3_eligible' && !audit.exit3Yr.eligible) return false;
         if (filterEligibility === 'exit3_deficit' && audit.exit3Yr.eligible) return false;
         if (filterEligibility === 'honours_eligible' && !audit.honoursEntry.eligible) return false;
@@ -862,7 +882,7 @@ const StudentCourseAggregatorPage = () => {
       });
     }
     return list;
-  }, [allStudents, fyugpAuditMap, filterSemester, filterTerm, filterEligibility, filterMajorSubject, filterMinorSubject, multiTermOnly, multiSeatOnly, searchQuery, sortBy]);
+  }, [allStudents, fyugpAuditMap, filterSemester, filterTerm, filterProgrammeTag, filterEligibility, filterMajorSubject, filterMinorSubject, multiTermOnly, multiSeatOnly, searchQuery, sortBy]);
 
   const selectedStudent = useMemo(
     () => (selectedStudentKey ? allStudents.find((s) => s.studentKey === selectedStudentKey) || null : null),
@@ -1629,6 +1649,21 @@ const StudentCourseAggregatorPage = () => {
               </select>
 
               <select
+                value={filterProgrammeTag}
+                onChange={(e) => { setFilterProgrammeTag(e.target.value); setPage(1); }}
+                style={styles.input}
+                aria-label="Filter by Programme Stream (FYUGP, FYIMP, SLL)"
+              >
+                <option value="ALL">All Streams ({allStudents.length.toLocaleString()})</option>
+                <option value="FYUGP">FYUGP ({programmeTagCounts.FYUGP.toLocaleString()})</option>
+                <option value="FYIMP">FYIMP ({programmeTagCounts.FYIMP.toLocaleString()})</option>
+                <option value="SLL">SLL ({programmeTagCounts.SLL.toLocaleString()})</option>
+                {programmeTagCounts.Other > 0 && (
+                  <option value="Other">Other ({programmeTagCounts.Other.toLocaleString()})</option>
+                )}
+              </select>
+
+              <select
                 value={filterEligibility}
                 onChange={(e) => { setFilterEligibility(e.target.value); setPage(1); }}
                 style={styles.input}
@@ -1973,6 +2008,30 @@ const StudentCourseAggregatorPage = () => {
                       }}>
                         PRN: {st.prn || 'N/A'}
                       </div>
+                      {audit && (() => {
+                        const tagSty = getProgrammeTagStyle(audit.programmeTag);
+                        return (
+                          <span
+                            title={
+                              audit.programmeTags?.length > 1
+                                ? `Programme Stream(s) detected from Program Term Name: ${audit.programmeTags.join(', ')}`
+                                : `Programme Stream detected from Program Term Name: ${audit.programmeTag}`
+                            }
+                            style={{
+                              padding: '5px 10px',
+                              borderRadius: '999px',
+                              backgroundColor: tagSty.bg,
+                              border: `1px solid ${tagSty.border}`,
+                              color: tagSty.color,
+                              fontWeight: 800,
+                              fontSize: '11.5px',
+                              letterSpacing: '0.03em'
+                            }}
+                          >
+                            {audit.programmeTag}
+                          </span>
+                        );
+                      })()}
                       <div style={{
                         padding: '6px 12px',
                         borderRadius: '9px',
@@ -2259,6 +2318,24 @@ const StudentCourseAggregatorPage = () => {
                             }}>
                               {term.semesterBadge}
                             </span>
+                            {(() => {
+                              const tStream = detectProgrammeStream(term.programTermName);
+                              if (tStream.tag === 'Other') return null;
+                              const tSty = getProgrammeTagStyle(tStream.tag);
+                              return (
+                                <span style={{
+                                  padding: '2px 8px',
+                                  borderRadius: '999px',
+                                  backgroundColor: tSty.bg,
+                                  border: `1px solid ${tSty.border}`,
+                                  color: tSty.color,
+                                  fontSize: '10.5px',
+                                  fontWeight: 800
+                                }}>
+                                  {tStream.tag}
+                                </span>
+                              );
+                            })()}
                             <span style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--ink)' }}>
                               {term.programTermName}
                             </span>
@@ -2452,7 +2529,26 @@ const StudentCourseAggregatorPage = () => {
                         </button>
                       </td>
                       <td style={{ padding: '11px 14px', borderBottom: '1px solid var(--line)', fontWeight: 700, fontFamily: 'monospace' }}>
-                        {st.prn || '-'}
+                        <div>{st.prn || '-'}</div>
+                        {audit && (() => {
+                          const tagSty = getProgrammeTagStyle(audit.programmeTag);
+                          return (
+                            <span style={{
+                              display: 'inline-block',
+                              marginTop: '4px',
+                              padding: '1px 7px',
+                              borderRadius: '999px',
+                              fontFamily: 'var(--font-family, Inter, sans-serif)',
+                              fontSize: '10px',
+                              fontWeight: 800,
+                              backgroundColor: tagSty.bg,
+                              border: `1px solid ${tagSty.border}`,
+                              color: tagSty.color
+                            }}>
+                              {audit.programmeTag}
+                            </span>
+                          );
+                        })()}
                       </td>
                       <td style={{ padding: '11px 14px', borderBottom: '1px solid var(--line)', fontWeight: 600 }}>
                         {st.seatNumbers.join(', ') || '-'}
@@ -2876,9 +2972,27 @@ const StudentCourseAggregatorPage = () => {
               gap: '12px'
             }}>
               <div>
-                <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800 }}>
-                  Student Course History — PRN: {selectedStudent.prn || 'N/A'} | Seat No: {selectedStudent.seatNumbers.join(', ') || 'N/A'}
-                </h3>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800 }}>
+                    Student Course History — PRN: {selectedStudent.prn || 'N/A'} | Seat No: {selectedStudent.seatNumbers.join(', ') || 'N/A'}
+                  </h3>
+                  {selectedStudentAudit && (() => {
+                    const tagSty = getProgrammeTagStyle(selectedStudentAudit.programmeTag);
+                    return (
+                      <span style={{
+                        padding: '3px 10px',
+                        borderRadius: '999px',
+                        backgroundColor: tagSty.bg,
+                        border: `1px solid ${tagSty.border}`,
+                        color: tagSty.color,
+                        fontWeight: 800,
+                        fontSize: '11.5px'
+                      }}>
+                        {selectedStudentAudit.programmeTag}
+                      </span>
+                    );
+                  })()}
+                </div>
                 <p style={{ margin: '2px 0 0 0', fontSize: '12px', color: 'var(--muted)' }}>
                   {selectedStudent.totalTerms} Programme Terms &bull; {selectedStudent.totalCourses} Unique Courses &bull; {selectedStudent.totalEntries} Assessment Entries
                 </p>

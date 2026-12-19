@@ -77,6 +77,76 @@ export const formatKannurSubjectLabel = (subjectCode = '') => {
 };
 
 /**
+ * Detects Kannur University Programme Stream (FYUGP, FYIMP, SLL, or Other)
+ * and optional scheme/admission year directly from the Program Term Name string.
+ * Examples:
+ * - "Bachelor of Science in Botany(with Credits)-Regular-FYUGP-2024-Botany-BSc Year I SEMESTER I" -> FYUGP (2024)
+ * - "Five Year Integrated Masters Programme in Clinical Psychology(with Credits)-Regular-FYIMP-2025-..." -> FYIMP (2025)
+ * - "Bachelor of Arts in History(with Credits)-SLL-2024-History-BA Year I SEMESTER I" -> SLL (2024)
+ */
+export const detectProgrammeStream = (programTermName = '') => {
+  const text = String(programTermName || '').trim();
+  if (!text) {
+    return { tag: 'Other', tags: [], admissionYearFromTerm: null };
+  }
+
+  const hasSll =
+    /(?:^|[-_\s(/])SLL(?:$|[-_\s)/])|SCHOOL\s+OF\s+LIFELONG|LIFELONG\s+LEARNING|(?:^|[-_\s(/])PRIVATE(?:\s+REGISTRATION)?(?:$|[-_\s)/])/i.test(
+      text
+    );
+  const hasFyimp = /(?:^|[-_\s(/])FYIMP(?:$|[-_\s)/])|FIVE\s+YEAR\s+INTEGRATED/i.test(text);
+  const hasFyugp = /(?:^|[-_\s(/])FYUGP(?:$|[-_\s)/])|FOUR\s+YEAR\s+UNDER\s*GRADUATE/i.test(text);
+
+  const tags = [];
+  if (hasSll) tags.push('SLL');
+  if (hasFyimp) tags.push('FYIMP');
+  if (hasFyugp) tags.push('FYUGP');
+
+  // Primary stream precedence: SLL > FYIMP > FYUGP > Other
+  // (e.g. an SLL-FYUGP private registration student is tagged as SLL with both tags recorded)
+  let tag = 'Other';
+  if (hasSll) tag = 'SLL';
+  else if (hasFyimp) tag = 'FYIMP';
+  else if (hasFyugp) tag = 'FYUGP';
+
+  const yearMatch = text.match(/(?:FYUGP|FYIMP|SLL|REGULAR|PRIVATE)\s*[-_ ]\s*(20[1-3]\d)\b/i) ||
+    text.match(/-(20[1-3]\d)-/);
+  const admissionYearFromTerm = yearMatch ? parseInt(yearMatch[1], 10) : null;
+
+  return { tag, tags, admissionYearFromTerm };
+};
+
+/**
+ * Detects a student's primary programme stream tag across all their uploaded Programme Terms.
+ * Uses the latest chronological term for the primary tag while preserving all distinct tags.
+ */
+export const detectStudentProgrammeStream = (programTerms = []) => {
+  const list = Array.isArray(programTerms) ? programTerms : [];
+  const tagSet = new Set();
+  let primaryTag = 'Other';
+  let admissionYearFromTerm = null;
+
+  for (let i = 0; i < list.length; i++) {
+    const res = detectProgrammeStream(list[i]);
+    if (res.tag !== 'Other') {
+      primaryTag = res.tag;
+    }
+    for (let j = 0; j < res.tags.length; j++) {
+      tagSet.add(res.tags[j]);
+    }
+    if (!admissionYearFromTerm && res.admissionYearFromTerm) {
+      admissionYearFromTerm = res.admissionYearFromTerm;
+    }
+  }
+
+  return {
+    primaryTag,
+    tags: Array.from(tagSet),
+    admissionYearFromTerm
+  };
+};
+
+/**
  * Classifies a Kannur University FYUGP course into category, discipline/subject code,
  * full subject name, level (100/200/300/400), semester number, KKS flag, and standard credit value.
  * Supports both single-digit and zero-padded semesters (e.g. KU1DSCBOT101, KU01DSCBOT101).
@@ -448,7 +518,11 @@ export const evaluateStudentFyugpEligibility = (student = {}) => {
   const exit4YrExceedsMax = totalCredits > FYUGP_RULES.EXIT_4YR_MAX_CREDITS;
   const exit4YrEligible = exit3YrEligible && totalCredits >= FYUGP_RULES.EXIT_4YR_MIN_CREDITS && !exit4YrExceedsMax;
 
-  const admissionYear = inferAdmissionYearFromPrn(student.prn);
+  const termNames = Array.isArray(student.programTerms) && student.programTerms.length > 0
+    ? student.programTerms
+    : courses.map((c) => c.programTermName).filter(Boolean);
+  const streamInfo = detectStudentProgrammeStream(termNames);
+  const admissionYear = inferAdmissionYearFromPrn(student.prn) || streamInfo.admissionYearFromTerm;
   const maxCompletionYear = admissionYear ? admissionYear + FYUGP_RULES.MAX_YEARS_DURATION : null;
   const maxSemesterReached = semestersPresent.size > 0 ? Math.max(...Array.from(semestersPresent)) : 0;
   const fastTrackEligible = exit4YrEligible && maxSemesterReached > 0 && maxSemesterReached <= FYUGP_RULES.FAST_TRACK_SEMESTERS;
@@ -517,6 +591,8 @@ export const evaluateStudentFyugpEligibility = (student = {}) => {
   const honoursWithResearchAcademicEligible = clause10_3_1Met && clause3_10Met;
 
   return {
+    programmeTag: streamInfo.primaryTag,
+    programmeTags: streamInfo.tags,
     totalCredits,
     sem1to6Credits,
     sem7to8Credits,
