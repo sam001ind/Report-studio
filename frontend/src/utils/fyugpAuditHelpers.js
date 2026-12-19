@@ -52,6 +52,13 @@ export const FYUGP_RULES = {
 
 const FOUNDATION_CATS = new Set(['AEC', 'MDC', 'VAC', 'SEC']);
 
+// KU-FYUGP Regulations 2024 Clauses 14.8.1 & 14.8.3:
+// MDC 3 (Kerala Knowledge System) in Semester III is offered by Language disciplines
+export const KKS_LANGUAGE_SUBJECT_CODES = new Set([
+  'MAL', 'ENG', 'FNG', 'HIN', 'FHI', 'ARB', 'AFU', 'AFZ',
+  'KAN', 'SAN', 'URD', 'TAM', 'FRE', 'GER', 'RUS', 'SYR'
+]);
+
 const parseSemesterNumberFromText = (text = '') => {
   const s = String(text || '').toUpperCase();
   const romanMatch = s.match(/SEMESTER\s*[-:]?\s*(VIII|VII|VI|IV|V|III|II|I)\b/);
@@ -376,8 +383,8 @@ export const classifyFyugpCourse = (course = {}, customSubjectMap = null) => {
     };
   }
 
-  // 2. Standard Kannur FYUGP pattern: KU<sem><CAT><SUBJ><LEVEL> (e.g. KU1DSCBOT101, KU01DSCBOT101, KU5DSCFTY301)
-  const stdMatch = code.match(/^KU0*([1-8S])(AEC|MDC|VAC|SEC|DSC|DSE|CAP|PRO|RES|PRJ|DIS)([A-Z0-9]{2,4})(\d{3})/);
+  // 2. Standard Kannur FYUGP pattern: KU<sem><CAT><SUBJ><LEVEL> (also supports autonomous 2-letter prefixes like NG3MDCENG201)
+  const stdMatch = code.match(/^(?:KU|[A-Z]{2})0*([1-8S])(AEC|MDC|VAC|SEC|DSC|DSE|CAP|PRO|RES|PRJ|DIS)([A-Z0-9]{2,4})(\d{3})/);
   let semester;
   let category;
   let subjectCode;
@@ -404,11 +411,23 @@ export const classifyFyugpCourse = (course = {}, customSubjectMap = null) => {
 
   const isFoundation = FOUNDATION_CATS.has(category);
   const isDscOrDse = category === 'DSC' || category === 'DSE';
+  const hasKeralaTitle =
+    /KERALA|KERALIYA|കേരള|\bKKS\b|\(KS\)|\bMDC\s*3\s*\(KS\)/i.test(name);
+  const isSem3LanguageMdc =
+    category === 'MDC' && semester === 3 && KKS_LANGUAGE_SUBJECT_CODES.has(subjectCode);
   const isKks =
     category === 'MDC' &&
     (subjectCode === 'KKS' ||
-      /KERALA\s*KNOWLEDGE|\bKKS\b/.test(nameUpper) ||
-      /KKS/.test(code));
+      /KKS/.test(code) ||
+      hasKeralaTitle ||
+      isSem3LanguageMdc);
+  const kksReason = !isKks
+    ? ''
+    : isSem3LanguageMdc
+      ? 'Cl. 14.8.1/14.8.3 Sem III Language MDC 3 (KS)'
+      : hasKeralaTitle
+        ? 'Cl. 3.21 Kerala-specific MDC (KS)'
+        : 'KKS MDC';
 
   // Standard FYUGP credit assignment: Foundation (AEC/MDC/VAC/SEC) = 3 cr; Discipline/Capstone/Research = 4 cr
   const credits = isFoundation ? 3 : 4;
@@ -425,6 +444,7 @@ export const classifyFyugpCourse = (course = {}, customSubjectMap = null) => {
     level,
     credits,
     isKks,
+    kksReason,
     isInternship: false,
     isFoundation,
     isDiscipline: !isFoundation,
@@ -492,6 +512,7 @@ export const evaluateStudentFyugpEligibility = (student = {}, customSubjectMap =
   const foundationCredits = { AEC: 0, MDC: 0, VAC: 0, SEC: 0 };
   const foundationCounts = { AEC: 0, MDC: 0, VAC: 0, SEC: 0 };
   let hasKks = false;
+  const kksCourses = [];
   let internshipCredits = 0;
   let internshipCompletedBySem5 = false;
   let internshipCount = 0;
@@ -547,7 +568,14 @@ export const evaluateStudentFyugpEligibility = (student = {}, customSubjectMap =
     if (info.isFoundation) {
       foundationCredits[info.category] = (foundationCredits[info.category] || 0) + info.credits;
       foundationCounts[info.category] = (foundationCounts[info.category] || 0) + 1;
-      if (info.isKks) hasKks = true;
+      if (info.isKks) {
+        hasKks = true;
+        kksCourses.push({
+          courseCode: course.courseCode || '',
+          courseName: course.courseName || '',
+          reason: info.kksReason || 'MDC 3 (KS)'
+        });
+      }
       continue;
     }
 
@@ -799,6 +827,7 @@ export const evaluateStudentFyugpEligibility = (student = {}, customSubjectMap =
     foundationCredits,
     foundationCounts,
     hasKks,
+    kksCourses,
     internshipCredits,
     internshipCount,
     internshipCompletedBySem5,

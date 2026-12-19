@@ -3808,7 +3808,10 @@ const StudentCourseAggregatorPage = () => {
                         <span>SEC: <strong style={{ color: selectedStudentAudit.foundationCredits.SEC >= 9 ? '#059669' : 'var(--ink)' }}>{selectedStudentAudit.foundationCredits.SEC}/9 cr</strong></span>
                       </div>
                       <div style={{ marginTop: '6px', fontWeight: 700, color: selectedStudentAudit.hasKks ? '#059669' : '#b45309' }}>
-                        Mandatory Kerala Knowledge System (MDC): {selectedStudentAudit.hasKks ? 'Completed ✓' : 'Not Detected'}
+                        Mandatory Kerala Knowledge System — MDC 3 (Cl. 3.21 / 14.8.1):{' '}
+                        {selectedStudentAudit.hasKks
+                          ? `Completed ✓${selectedStudentAudit.kksCourses?.length ? ` (${selectedStudentAudit.kksCourses.map((k) => k.courseCode).filter(Boolean).join(', ')})` : ''}`
+                          : 'Not Detected (Requires Sem III Language / Kerala-specific MDC)'}
                       </div>
                     </div>
 

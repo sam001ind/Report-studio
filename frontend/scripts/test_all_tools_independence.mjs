@@ -5570,6 +5570,38 @@ await test('Seat Number decoder (SS24BOTR010) resolves College Email Directory, 
   assert.equal(rows[0]['Programme Change'], 'No');
 });
 
+await test('KU-FYUGP 2024 Cl. 3.21 & 14.8.1/14.8.3 detects MDC 3 (Kerala Knowledge System) for Language Sem III MDCs and Kerala-specific MDCs', async () => {
+  const { classifyFyugpCourse, evaluateStudentFyugpEligibility } = await import('../src/utils/fyugpAuditHelpers.js');
+
+  const mal103 = classifyFyugpCourse({ courseCode: 'KU3MDCMAL103', courseName: 'കേരളീയാധുനികത (Keraliya Adhunikatha)' });
+  assert.equal(mal103.category, 'MDC');
+  assert.equal(mal103.semester, 3);
+  assert.equal(mal103.isKks, true);
+
+  const mal104 = classifyFyugpCourse({ courseCode: 'KU3MDCMAL104', courseName: 'Malayalam Modified Syllabus MDC 3' });
+  assert.equal(mal104.isKks, true);
+
+  const ngEng = classifyFyugpCourse({ courseCode: 'NG3MDCENG201', courseName: 'Kerala Knowledge System' });
+  assert.equal(ngEng.category, 'MDC');
+  assert.equal(ngEng.semester, 3);
+  assert.equal(ngEng.subjectCode, 'ENG');
+  assert.equal(ngEng.isKks, true);
+
+  const gel201 = classifyFyugpCourse({ courseCode: 'KU3MDCGEL201', courseName: 'Geology and Mineral Resources of Kerala' });
+  assert.equal(gel201.isKks, true);
+
+  // Non-Kerala Sem I non-language MDC should NOT falsely trigger KKS
+  const nonKks = classifyFyugpCourse({ courseCode: 'KU1MDCCOM101', courseName: 'Basics of Accounting' });
+  assert.equal(nonKks.isKks, false);
+
+  const evalRes = evaluateStudentFyugpEligibility({
+    prn: '2024012600088888',
+    courses: [{ courseCode: 'KU3MDCMAL103', courseName: 'കേരളീയാധുനികത', entries: [] }]
+  });
+  assert.equal(evalRes.hasKks, true);
+  assert.equal(evalRes.kksCourses[0].courseCode, 'KU3MDCMAL103');
+});
+
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);
 
 
