@@ -1,5 +1,6 @@
 import * as XLSX from 'xlsx';
 import JSZip from 'jszip';
+import { evaluateStudentFyugpEligibility } from './fyugpAuditHelpers.js';
 
 export const STUDENT_COURSE_SOURCE_HEADERS = [
   'Faculty',
@@ -1177,7 +1178,11 @@ const forceTextColumnsOnSheet = (ws, textColIndices = []) => {
   }
 };
 
-export const buildAggregatedStudentWorkbook = (students = [], rawEntries = []) => {
+export const buildAggregatedStudentWorkbook = (
+  students = [],
+  rawEntries = [],
+  { includeFyugpAudit = false } = {}
+) => {
   const wb = XLSX.utils.book_new();
 
   // Sheet 1: One row per student (PRN + Seat Number) with all selected courses across uploaded programme terms
@@ -1302,6 +1307,106 @@ export const buildAggregatedStudentWorkbook = (students = [], rawEntries = []) =
   ];
   forceTextColumnsOnSheet(detailWs, [2, 3, 6, 9]);
   XLSX.utils.book_append_sheet(wb, detailWs, 'Full_Consolidated_Records');
+
+  if (includeFyugpAudit) {
+    const auditRows = students.map((st, idx) => {
+      const audit = evaluateStudentFyugpEligibility(st);
+      return {
+        'Sl No': idx + 1,
+        PRN: st.prn,
+        'Seat Numbers': st.seatNumbers.join(', ') || st.seatNumber,
+        'Detected Pathway': audit.detectedPathway,
+        'Total Credits': audit.totalCredits,
+        'Sem 1-6 Credits': audit.sem1to6Credits,
+        'Sem 7-8 Credits': audit.sem7to8Credits,
+        'Foundation Total (39)': audit.foundationTotal,
+        'AEC (12)': audit.foundationCredits.AEC,
+        'MDC (9)': audit.foundationCredits.MDC,
+        'KKS Met': audit.hasKks ? 'Yes' : 'No',
+        'VAC (9)': audit.foundationCredits.VAC,
+        'SEC (9)': audit.foundationCredits.SEC,
+        'Internship (2)': audit.internshipCredits,
+        'Discipline Credits (92)': audit.totalDisciplineCredits,
+        'Major A': audit.majorA.subjectCode,
+        'Major A Credits': audit.majorA.credits,
+        'Major A L300+ Courses': audit.majorA.level300PlusCount,
+        'Major B': audit.majorB.subjectCode,
+        'Major B Credits': audit.majorB.credits,
+        'Sem 1-6 %': audit.cumulativePercent !== null ? audit.cumulativePercent : 'N/A',
+        'Est. CGPA': audit.estimatedCgpa !== null ? audit.estimatedCgpa : 'N/A',
+        '3-Yr UG Exit (133 cr)': audit.exit3Yr.eligible
+          ? 'Eligible'
+          : audit.exit3Yr.exceedsMax
+            ? 'Exceeds 180 Max'
+            : `Not Yet (${audit.exit3Yr.creditsRemaining} cr short)`,
+        '4-Yr Honours Entry (Cl. 10.3.1)': audit.honoursEntry.eligible ? 'Eligible' : 'Not Eligible',
+        'Double Major Cl. 14.4 Note': audit.honoursEntry.clause14_4Note || '-',
+        '4-Yr Honours w/ Research (Cl. 3.10 >=75%)': audit.honoursResearchEntry.eligible
+          ? 'Academic Eligible (Verify Cl. 3.9 & 3.11)'
+          : 'Not Eligible',
+        '4-Yr UG Exit (177 cr)': audit.exit4Yr.eligible
+          ? 'Eligible'
+          : audit.exit4Yr.exceedsMax
+            ? 'Exceeds 240 Max'
+            : `Not Yet (${audit.exit4Yr.creditsRemaining} cr short)`,
+        'Fast-Track (7 Sem)': audit.exit4Yr.fastTrackEligible ? 'Yes' : 'No',
+        'Max Duration Year': audit.maxCompletionYear || 'N/A',
+        'Deficits / Remarks':
+          audit.exit3Yr.deficits.length > 0
+            ? audit.exit3Yr.deficits.join('; ')
+            : 'All 3-Yr UG Exit criteria satisfied'
+      };
+    });
+
+    const auditWs = XLSX.utils.json_to_sheet(
+      auditRows.length > 0
+        ? auditRows
+        : [
+            {
+              'Sl No': '',
+              PRN: '',
+              'Seat Numbers': '',
+              'Detected Pathway': '',
+              'Total Credits': '',
+              'Sem 1-6 Credits': '',
+              'Sem 7-8 Credits': '',
+              'Foundation Total (39)': '',
+              'AEC (12)': '',
+              'MDC (9)': '',
+              'KKS Met': '',
+              'VAC (9)': '',
+              'SEC (9)': '',
+              'Internship (2)': '',
+              'Discipline Credits (92)': '',
+              'Major A': '',
+              'Major A Credits': '',
+              'Major A L300+ Courses': '',
+              'Major B': '',
+              'Major B Credits': '',
+              'Sem 1-6 %': '',
+              'Est. CGPA': '',
+              '3-Yr UG Exit (133 cr)': '',
+              '4-Yr Honours Entry (Cl. 10.3.1)': '',
+              'Double Major Cl. 14.4 Note': '',
+              '4-Yr Honours w/ Research (Cl. 3.10 >=75%)': '',
+              '4-Yr UG Exit (177 cr)': '',
+              'Fast-Track (7 Sem)': '',
+              'Max Duration Year': '',
+              'Deficits / Remarks': ''
+            }
+          ]
+    );
+    auditWs['!cols'] = [
+      { wch: 7 }, { wch: 20 }, { wch: 18 }, { wch: 28 }, { wch: 13 },
+      { wch: 14 }, { wch: 14 }, { wch: 18 }, { wch: 10 }, { wch: 10 },
+      { wch: 10 }, { wch: 10 }, { wch: 10 }, { wch: 14 }, { wch: 18 },
+      { wch: 10 }, { wch: 15 }, { wch: 18 }, { wch: 10 }, { wch: 15 },
+      { wch: 11 }, { wch: 11 }, { wch: 24 }, { wch: 26 }, { wch: 46 },
+      { wch: 34 }, { wch: 24 }, { wch: 16 }, { wch: 16 }, { wch: 52 }
+    ];
+    forceTextColumnsOnSheet(auditWs, [1, 2]);
+    XLSX.utils.book_append_sheet(wb, auditWs, 'FYUGP_Eligibility_Audit');
+  }
 
   return wb;
 };
