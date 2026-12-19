@@ -754,7 +754,11 @@ const StudentCourseAggregatorPage = () => {
   );
 
   const largeMergedClusters = useMemo(() => {
-    const heavy = allStudents.filter((st) => st.totalEntries > 80);
+    // Only flag genuinely abnormal clusters (blank PRN merges or >250 rows / >120 unique courses for one student),
+    // because normal multi-semester students with Practical + CE + ESE + Examiner/Moderator rows can legitimately reach 80-120 rows.
+    const heavy = allStudents.filter(
+      (st) => st.totalEntries > 250 || st.totalCourses > 120 || (!st.prn && st.totalEntries > 80)
+    );
     heavy.sort((a, b) => b.totalEntries - a.totalEntries);
     return heavy.slice(0, 4);
   }, [allStudents]);
@@ -1009,7 +1013,7 @@ const StudentCourseAggregatorPage = () => {
                 <AlertCircle size={17} style={{ flexShrink: 0 }} />
                 {dataQuality.truncatedIdCount > 0
                   ? `${dataQuality.truncatedIdCount.toLocaleString()} entries have scientific-notation or masked PRN/Seat values (e.g. "${dataQuality.sampleTruncatedId}").`
-                  : `${largeMergedClusters.length} student key(s) each contain 80+ rows, causing multiple students to merge under the same PRN / Seat value.`}
+                  : `${largeMergedClusters.length} student key(s) have unusually large row counts (250+ rows or blank PRN), which may indicate missing or truncated IDs.`}
               </span>
               {largeMergedClusters.length > 0 && (
                 <div style={{ fontSize: '11.5px', paddingLeft: '25px' }}>
