@@ -549,6 +549,12 @@ const StudentCourseAggregatorPage = () => {
     [rawEntries]
   );
 
+  const largeMergedClusters = useMemo(() => {
+    const heavy = allStudents.filter((st) => st.totalEntries > 80);
+    heavy.sort((a, b) => b.totalEntries - a.totalEntries);
+    return heavy.slice(0, 4);
+  }, [allStudents]);
+
   const handlePurgeTruncatedIds = async () => {
     const sigs = rawEntries
       .filter((e) => isScientificOrMaskedId(e.prn) || isScientificOrMaskedId(e.seatNumber))
@@ -788,12 +794,12 @@ const StudentCourseAggregatorPage = () => {
           </div>
         )}
 
-        {/* Scientific / Truncated ID Diagnostic Banner */}
-        {dataQuality.truncatedIdCount > 0 && (
+        {/* Scientific / Truncated ID or Abnormal Clustering Diagnostic Banner */}
+        {(dataQuality.truncatedIdCount > 0 || largeMergedClusters.length > 0) && (
           <div style={{
-            padding: '12px 15px',
+            padding: '13px 16px',
             borderRadius: '11px',
-            border: '1px solid rgba(245, 158, 11, 0.4)',
+            border: '1px solid rgba(245, 158, 11, 0.45)',
             backgroundColor: 'rgba(245, 158, 11, 0.12)',
             display: 'flex',
             justifyContent: 'space-between',
@@ -801,19 +807,49 @@ const StudentCourseAggregatorPage = () => {
             gap: '12px',
             flexWrap: 'wrap',
             fontSize: '12.5px',
-            color: '#b45309'
+            color: '#92400e'
           }}>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', flex: '1 1 360px' }}>
-              <AlertCircle size={17} style={{ flexShrink: 0 }} />
-              <span>
-                <strong>{dataQuality.truncatedIdCount.toLocaleString()}</strong> entries have scientific-notation or masked PRN/Seat values (e.g.{' '}
-                <code>{dataQuality.sampleTruncatedId}</code>), which merges many students into one profile. Click{' '}
-                <strong>Purge Truncated Rows</strong> and re-upload your original <code>.xlsx</code> / <code>.xls</code> file so full 16-digit PRNs extract cleanly.
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', flex: '1 1 420px' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontWeight: 700 }}>
+                <AlertCircle size={17} style={{ flexShrink: 0 }} />
+                {dataQuality.truncatedIdCount > 0
+                  ? `${dataQuality.truncatedIdCount.toLocaleString()} entries have scientific-notation or masked PRN/Seat values (e.g. "${dataQuality.sampleTruncatedId}").`
+                  : `${largeMergedClusters.length} student key(s) each contain 80+ rows, causing multiple students to merge under the same PRN / Seat value.`}
               </span>
-            </span>
-            <button type="button" style={{ ...styles.dangerBtn, padding: '6px 12px', fontSize: '12px' }} onClick={handlePurgeTruncatedIds}>
-              <Trash2 size={13} /> Purge Truncated Rows &amp; Re-Upload
-            </button>
+              {largeMergedClusters.length > 0 && (
+                <div style={{ fontSize: '11.5px', paddingLeft: '25px' }}>
+                  Largest merged groups:{' '}
+                  {largeMergedClusters.map((c, idx) => (
+                    <span key={c.studentKey}>
+                      {idx > 0 ? ' | ' : ''}
+                      <code>PRN={c.prn || 'BLANK'}</code>, <code>Seat={c.seatNumbers.join(',') || 'BLANK'}</code> ({c.totalEntries.toLocaleString()} rows)
+                    </span>
+                  ))}
+                  {dataQuality.missingPrnCount > 0 && ` | Missing PRN rows: ${dataQuality.missingPrnCount.toLocaleString()}`}
+                </div>
+              )}
+              <div style={{ fontSize: '11.5px', paddingLeft: '25px', opacity: 0.9 }}>
+                If this came from an earlier upload (or a CSV saved with scientific notation), clear saved data and upload the original <code>.xlsx</code> / <code>.xls</code> file.
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              {dataQuality.truncatedIdCount > 0 && (
+                <button type="button" style={{ ...styles.dangerBtn, padding: '6px 12px', fontSize: '12px' }} onClick={handlePurgeTruncatedIds}>
+                  <Trash2 size={13} /> Purge Truncated &amp; Re-Upload
+                </button>
+              )}
+              <button
+                type="button"
+                style={{ ...styles.btn, padding: '6px 12px', fontSize: '12px', color: '#dc2626', borderColor: 'rgba(220,38,38,0.4)' }}
+                onClick={async () => {
+                  await applyBulkDeleteSignatures([], 'Cleared old saved rows.', { clearAll: true });
+                  setShowDropzone(true);
+                }}
+              >
+                <Trash2 size={13} /> Clear Saved &amp; Re-Upload
+              </button>
+            </div>
           </div>
         )}
 
