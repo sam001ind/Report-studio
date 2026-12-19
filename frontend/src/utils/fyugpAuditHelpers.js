@@ -511,7 +511,11 @@ export const evaluateStudentFyugpEligibility = (student = {}, customSubjectMap =
 
   for (let i = 0; i < courses.length; i++) {
     const course = courses[i];
-    const dedupeKey = `${(course.courseCode || course.courseName || '').toUpperCase()}||${(course.programTermName || '').toUpperCase()}`;
+    const cleanCode = String(course.courseCode || '').trim().toUpperCase();
+    // A student can only earn credits for a given courseCode once (prevents double-counting supplementary/transfer repeats)
+    const dedupeKey = cleanCode
+      ? `CODE:${cleanCode}`
+      : `NAME:${String(course.courseName || '').trim().toUpperCase()}||${String(course.programTermName || '').trim().toUpperCase()}`;
     if (seenCourseCodes.has(dedupeKey)) continue;
     seenCourseCodes.add(dedupeKey);
 
