@@ -816,6 +816,204 @@ export const evaluateStudentFyugpEligibility = (student = {}, customSubjectMap =
   const clause3_10Met = cumulativePercent !== null && cumulativePercent >= FYUGP_RULES.RESEARCH_MIN_PERCENT;
   const honoursWithResearchAcademicEligible = clause10_3_1Met && clause3_10Met;
 
+  // 5. Semester 6 / Exit Course Selection Planner (Exact Subject-Wise & Foundation Credits Needed)
+  const foundationNeeds = [
+    {
+      key: 'AEC',
+      label: 'AEC',
+      current: foundationCredits.AEC,
+      target: FYUGP_RULES.FOUNDATION_BREAKDOWN.AEC,
+      neededCredits: Math.max(0, FYUGP_RULES.FOUNDATION_BREAKDOWN.AEC - foundationCredits.AEC),
+      neededCourses: Math.ceil(Math.max(0, FYUGP_RULES.FOUNDATION_BREAKDOWN.AEC - foundationCredits.AEC) / 3),
+      note: ''
+    },
+    {
+      key: 'MDC',
+      label: 'MDC',
+      current: foundationCredits.MDC,
+      target: FYUGP_RULES.FOUNDATION_BREAKDOWN.MDC,
+      neededCredits: Math.max(
+        0,
+        FYUGP_RULES.FOUNDATION_BREAKDOWN.MDC - foundationCredits.MDC,
+        !hasKks ? 3 : 0
+      ),
+      neededCourses: Math.ceil(
+        Math.max(0, FYUGP_RULES.FOUNDATION_BREAKDOWN.MDC - foundationCredits.MDC, !hasKks ? 3 : 0) / 3
+      ),
+      note: !hasKks ? 'Include 1 mandatory KKS (MDC 3)' : ''
+    },
+    {
+      key: 'VAC',
+      label: 'VAC',
+      current: foundationCredits.VAC,
+      target: FYUGP_RULES.FOUNDATION_BREAKDOWN.VAC,
+      neededCredits: Math.max(0, FYUGP_RULES.FOUNDATION_BREAKDOWN.VAC - foundationCredits.VAC),
+      neededCourses: Math.ceil(Math.max(0, FYUGP_RULES.FOUNDATION_BREAKDOWN.VAC - foundationCredits.VAC) / 3),
+      note: ''
+    },
+    {
+      key: 'SEC',
+      label: 'SEC',
+      current: foundationCredits.SEC,
+      target: FYUGP_RULES.FOUNDATION_BREAKDOWN.SEC,
+      neededCredits: Math.max(0, FYUGP_RULES.FOUNDATION_BREAKDOWN.SEC - foundationCredits.SEC),
+      neededCourses: Math.ceil(Math.max(0, FYUGP_RULES.FOUNDATION_BREAKDOWN.SEC - foundationCredits.SEC) / 3),
+      note: ''
+    }
+  ];
+
+  const foundationNeededTotal = foundationNeeds.reduce((sum, f) => sum + f.neededCredits, 0);
+  const internshipNeededCredits = Math.max(0, FYUGP_RULES.INTERNSHIP_CREDITS - internshipCredits);
+  const baseNonDiscNeeded = foundationNeededTotal + internshipNeededCredits;
+
+  const majorLabel = majorA.subjectCode !== '-' ? majorA.subjectLabel : 'Major Discipline';
+  const minor1Label = majorB.subjectCode !== '-' ? majorB.subjectLabel : 'Minor Discipline';
+  const minor2Label = thirdDisc.subjectCode !== '-' ? thirdDisc.subjectLabel : '2nd Minor Discipline';
+
+  const makeSubjectNeed = (role, subjectCode, subjectLabel, currentCredits, targetCredits, extraNote = '') => {
+    const neededCredits = Math.max(0, targetCredits - currentCredits);
+    return {
+      role,
+      subjectCode,
+      subjectLabel,
+      currentCredits,
+      targetCredits,
+      neededCredits,
+      neededCourses: Math.ceil(neededCredits / 4),
+      extraNote
+    };
+  };
+
+  const formatPlanSummary = (subjectNeeds = [], met = false) => {
+    if (met && baseNonDiscNeeded === 0) return 'All criteria satisfied ✓';
+    const parts = [];
+    for (let i = 0; i < subjectNeeds.length; i++) {
+      const sn = subjectNeeds[i];
+      if (sn.neededCredits > 0) {
+        const tag = sn.subjectCode && sn.subjectCode !== '-' ? sn.subjectCode : sn.role;
+        parts.push(`${sn.neededCredits} cr in ${tag} (${sn.neededCourses}×4cr)${sn.extraNote ? ` [${sn.extraNote}]` : ''}`);
+      } else if (sn.extraNote) {
+        parts.push(sn.extraNote);
+      }
+    }
+    for (let i = 0; i < foundationNeeds.length; i++) {
+      const fn = foundationNeeds[i];
+      if (fn.neededCredits > 0) {
+        parts.push(`${fn.neededCredits} cr ${fn.label}${fn.note ? ' (KKS)' : ''}`);
+      }
+    }
+    if (internshipNeededCredits > 0) {
+      parts.push(`${internshipNeededCredits} cr Internship`);
+    }
+    return parts.length > 0 ? `Need ${parts.join(' · ')}` : 'All criteria satisfied ✓';
+  };
+
+  const l300Deficit = Math.max(0, FYUGP_RULES.MAJOR_LEVEL_300_PLUS_MIN_COURSES - majorA.level300PlusCount);
+  const singleMajorNeeds = [
+    makeSubjectNeed(
+      'Major',
+      majorA.subjectCode,
+      majorLabel,
+      majorA.credits,
+      FYUGP_RULES.MAJOR_MIN_CREDITS,
+      l300Deficit > 0 ? `incl. ${l300Deficit} L300+` : ''
+    ),
+    makeSubjectNeed(
+      'Other Disciplines',
+      'OTHER',
+      'Any Other Discipline(s)',
+      otherDisciplinesCredits,
+      FYUGP_RULES.SINGLE_MAJOR_OTHER_DISCIPLINES_CREDITS
+    )
+  ];
+
+  const majorWithMinorNeeds = [
+    makeSubjectNeed('Major', majorA.subjectCode, majorLabel, majorA.credits, FYUGP_RULES.MAJOR_MIN_CREDITS),
+    makeSubjectNeed('Minor', majorB.subjectCode, minor1Label, majorB.credits, FYUGP_RULES.MINOR_MIN_CREDITS)
+  ];
+
+  const majorMultiDiscNeeds = [
+    makeSubjectNeed('Major', majorA.subjectCode, majorLabel, majorA.credits, FYUGP_RULES.MAJOR_MIN_CREDITS),
+    makeSubjectNeed('Minor 1', majorB.subjectCode, minor1Label, majorB.credits, FYUGP_RULES.MULTI_DISC_EACH_MINOR_CREDITS),
+    makeSubjectNeed('Minor 2', thirdDisc.subjectCode, minor2Label, thirdDisc.credits, FYUGP_RULES.MULTI_DISC_EACH_MINOR_CREDITS)
+  ];
+
+  const doubleMajorNeeds = [
+    makeSubjectNeed('Major A', majorA.subjectCode, majorLabel, majorA.credits, FYUGP_RULES.MAJOR_MIN_CREDITS),
+    makeSubjectNeed('Major B', majorB.subjectCode, minor1Label, majorB.credits, FYUGP_RULES.DOUBLE_MAJOR_B_MIN_CREDITS)
+  ];
+
+  const multidiscNeeds = [
+    makeSubjectNeed(
+      'Combined Disciplines + Internship',
+      'MULTI',
+      'Constituent Disciplines (+ 2 cr Internship)',
+      totalDisciplineCredits + internshipCredits,
+      FYUGP_RULES.MULTIDISC_MIN_CREDITS_WITH_INTERNSHIP
+    )
+  ];
+
+  const buildPathwayPlan = (key, label, met, subjectNeeds) => {
+    const disciplineNeededCredits = subjectNeeds.reduce((s, n) => s + n.neededCredits, 0);
+    const totalAdditionalCredits = Math.max(
+      disciplineNeededCredits + baseNonDiscNeeded,
+      Math.max(0, FYUGP_RULES.EXIT_3YR_MIN_CREDITS - sem1to6Credits)
+    );
+    return {
+      key,
+      label,
+      met,
+      disciplineNeededCredits,
+      totalAdditionalCredits,
+      subjectNeeds,
+      summaryText: formatPlanSummary(subjectNeeds, met),
+      isClosest: false
+    };
+  };
+
+  const pathwayPlans = [
+    buildPathwayPlan('singleMajor', 'Single Major', pathways.singleMajor.met, singleMajorNeeds),
+    buildPathwayPlan('majorWithMinor', 'Major with Minor / Vocational Minor', pathways.majorWithMinor.met, majorWithMinorNeeds),
+    buildPathwayPlan('majorWithMultipleDisciplines', 'Major with Multiple Disciplines', pathways.majorWithMultipleDisciplines.met, majorMultiDiscNeeds),
+    buildPathwayPlan('doubleMajor', 'Double Major', pathways.doubleMajor.met, doubleMajorNeeds),
+    buildPathwayPlan('multidisciplinary', 'Multidisciplinary / Interdisciplinary', pathways.multidisciplinary.met, multidiscNeeds)
+  ].sort((a, b) => {
+    if (a.met !== b.met) return a.met ? -1 : 1;
+    return a.totalAdditionalCredits - b.totalAdditionalCredits;
+  });
+
+  if (pathwayPlans.length > 0) {
+    pathwayPlans[0].isClosest = true;
+  }
+
+  // All secondary disciplines (useful when a student has 2+ minors to compare how many credits each needs)
+  const secondaryMinorOptions = disciplines.slice(1).map((d) => ({
+    subjectCode: d.subjectCode,
+    subjectLabel: d.subjectLabel,
+    currentCredits: d.credits,
+    neededForMinor24: Math.max(0, FYUGP_RULES.MINOR_MIN_CREDITS - d.credits),
+    neededCoursesForMinor24: Math.ceil(Math.max(0, FYUGP_RULES.MINOR_MIN_CREDITS - d.credits) / 4),
+    neededForMulti12: Math.max(0, FYUGP_RULES.MULTI_DISC_EACH_MINOR_CREDITS - d.credits),
+    neededCoursesForMulti12: Math.ceil(Math.max(0, FYUGP_RULES.MULTI_DISC_EACH_MINOR_CREDITS - d.credits) / 4)
+  }));
+
+  const closestPathway = pathwayPlans[0] || null;
+  const recommendedActionLine = exit3YrEligible
+    ? `Ready for 3-Yr UG Exit (${closestPathway?.label || detectedPathway})`
+    : closestPathway
+      ? `${closestPathway.label}: ${closestPathway.summaryText}`
+      : 'Upload DSC/Foundation courses to compute exit plan';
+
+  const exitPlanner = {
+    foundationNeeds,
+    foundationNeededTotal,
+    internshipNeededCredits,
+    pathwayPlans,
+    closestPathway,
+    secondaryMinorOptions,
+    recommendedActionLine
+  };
+
   return {
     programmeTag: streamInfo.primaryTag,
     programmeTags: streamInfo.tags,
@@ -879,6 +1077,7 @@ export const evaluateStudentFyugpEligibility = (student = {}, customSubjectMap =
       clause3_10Met,
       clause3_9Note: 'Clause 3.9: Offering department must be a recognized research department or have ≥ 2 PhD faculty (subject to seat capacity).',
       clause3_11Note: 'Clause 3.11: Student must be mentored by a faculty member holding a PhD.'
-    }
+    },
+    exitPlanner
   };
 };

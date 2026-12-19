@@ -1373,6 +1373,8 @@ export const buildAggregatedStudentWorkbook = (
             : `Not Yet (${audit.exit4Yr.creditsRemaining} cr short)`,
         'Fast-Track (7 Sem)': audit.exit4Yr.fastTrackEligible ? 'Yes' : 'No',
         'Max Duration Year': audit.maxCompletionYear || 'N/A',
+        'Closest Exit Pathway': audit.exitPlanner?.closestPathway?.label || audit.detectedPathway,
+        'Next-Sem Credits Needed (Subject-Wise)': audit.exitPlanner?.recommendedActionLine || '-',
         'Deficits / Remarks':
           audit.exit3Yr.deficits.length > 0
             ? audit.exit3Yr.deficits.join('; ')
@@ -1426,6 +1428,8 @@ export const buildAggregatedStudentWorkbook = (
               '4-Yr UG Exit (177 cr)': '',
               'Fast-Track (7 Sem)': '',
               'Max Duration Year': '',
+              'Closest Exit Pathway': '',
+              'Next-Sem Credits Needed (Subject-Wise)': '',
               'Deficits / Remarks': ''
             }
           ]
@@ -1521,6 +1525,8 @@ export const buildFyugpAuditReportWorkbook = (
         : audit.exit4Yr.exceedsMax
           ? 'Exceeds 240 Max'
           : `Not Yet (${audit.exit4Yr.creditsRemaining} cr short)`,
+      'Closest Exit Pathway': audit.exitPlanner?.closestPathway?.label || audit.detectedPathway,
+      'Next-Sem Credits Needed (Subject-Wise)': audit.exitPlanner?.recommendedActionLine || '-',
       'Deficits / Remarks':
         audit.exit3Yr.deficits.length > 0
           ? audit.exit3Yr.deficits.join('; ')
