@@ -113,7 +113,10 @@ import {
   buildKeysetIdShards,
   fetchStudentCoursesFromSupabase,
   isMissingTableError,
-  isTransientNetworkError
+  isTransientNetworkError,
+  buildStudentCourseBackupBlob,
+  parseStudentCourseBackupBytes,
+  getStudentCourseStorageMode
 } from '../src/utils/studentCourseStorage.js';
 import {
   buildSchedulerExportData,
@@ -4928,6 +4931,47 @@ await test('Parallel keyset cursor fetch & transient Failed to fetch auto-retry 
   assert.equal(res.entries[3249].prn, '2025012600003249');
   assert.equal(injectedFailures, 1, 'Transient network failure should have occurred once and retried cleanly');
   assert.ok(progressUpdates.length > 0 && progressUpdates[progressUpdates.length - 1].done === 3250);
+});
+
+await test('Local Backup snapshot serialization & decompression roundtrip (.rsbackup.json.gz)', async () => {
+  assert.equal(getStudentCourseStorageMode(), 'cloud');
+  const sampleEntries = [
+    {
+      prn: '2025012600001234',
+      seatNumber: '250045',
+      faculty: '22COM0153',
+      programTermName: 'BCom Finance Sem I',
+      courseCode: 'KU1DSCCOM101',
+      courseName: 'Financial Accounting',
+      marks: '48',
+      sourceFile: 'batch1.xlsx (Commerce)'
+    },
+    {
+      prn: '2025012600005678',
+      seatNumber: '250046',
+      faculty: '22ENG0101',
+      programTermName: 'BA English Sem I',
+      courseCode: 'KU1DSCENG101',
+      courseName: 'British Poetry',
+      marks: '44',
+      sourceFile: 'batch1.xlsx (English)'
+    }
+  ];
+
+  const { blob, count, compressed } = await buildStudentCourseBackupBlob(sampleEntries);
+  assert.equal(count, 2);
+  assert.equal(compressed, true);
+
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  assert.equal(bytes[0], 0x1f);
+  assert.equal(bytes[1], 0x8b);
+
+  const restored = await parseStudentCourseBackupBytes(bytes);
+  assert.equal(restored.count, 2);
+  assert.equal(restored.entries[0].prn, '2025012600001234');
+  assert.equal(restored.entries[0].sourceFile, 'batch1.xlsx (Commerce)');
+  assert.equal(restored.entries[1].courseCode, 'KU1DSCENG101');
+  assert.equal(restored.entries[1].sourceFile, 'batch1.xlsx (English)');
 });
 
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);

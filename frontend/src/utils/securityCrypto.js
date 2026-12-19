@@ -228,3 +228,23 @@ export const getEncryptedStorageItem = async (storageKey) => {
     return null;
   }
 };
+
+/**
+ * Encrypts an in-memory payload for IndexedDB/large storage using the active session vault key.
+ */
+export const encryptSessionPayload = async (aadKey, value) => {
+  if (!activeSessionKey || !activeUserId) return null;
+  const aad = `${activeUserId}:${String(aadKey || 'payload')}`;
+  return encryptJsonAesGcm(value, activeSessionKey, aad);
+};
+
+/**
+ * Decrypts an AES-256-GCM envelope stored outside localStorage (e.g., IndexedDB).
+ */
+export const decryptSessionPayload = async (aadKey, envelope) => {
+  if (!activeSessionKey || !activeUserId || !envelope || envelope.alg !== 'AES-256-GCM') {
+    return null;
+  }
+  const aad = `${activeUserId}:${String(aadKey || 'payload')}`;
+  return decryptJsonAesGcm(envelope, activeSessionKey, aad);
+};
