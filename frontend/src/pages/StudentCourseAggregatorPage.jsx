@@ -13,7 +13,6 @@ import {
   BookOpen,
   Users,
   Trash2,
-  Cloud,
   HardDrive,
   RefreshCw,
   ChevronLeft,
@@ -28,12 +27,9 @@ import {
   Plus,
   CheckSquare,
   Square,
-  Copy,
-  Check,
   Database
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { supabase } from '../supabaseClient';
 import ThemeToggle from '../components/ThemeToggle';
 import { parseAdmissionWideWorkbookBuffer } from '../utils/excelParser';
 import { downloadGuidedExcelTemplate, EXCEL_IMPORT_TEMPLATES } from '../utils/excelTemplateBuilder';
@@ -55,16 +51,12 @@ import {
   isScientificOrMaskedId
 } from '../utils/studentCourseHelpers';
 import {
-  STUDENT_COURSE_SQL_SETUP,
-  fetchStudentCoursesFromSupabase,
-  upsertStudentCoursesInSupabase,
-  deleteStudentCoursesFromSupabase,
-  deleteStudentCoursesBySourceFilesFromSupabase,
-  getStudentCourseStorageMode,
-  setStudentCourseStorageMode,
   saveEntriesToIndexedDb,
   loadEntriesFromIndexedDb,
+  clearIndexedDbBackup,
   getIndexedDbBackupMeta,
+  loadEncryptedStudentCourses,
+  saveEncryptedStudentCourses,
   buildStudentCourseBackupBlob,
   parseStudentCourseBackupBytes
 } from '../utils/studentCourseStorage';
@@ -202,7 +194,6 @@ const StudentCourseAggregatorPage = () => {
   const fileInputRef = useRef(null);
   const backupFileInputRef = useRef(null);
 
-  const [storageMode, setStorageMode] = useState(() => getStudentCourseStorageMode()); // 'cloud' | 'local'
   const [idbBackupMeta, setIdbBackupMeta] = useState(null);
   const [rawEntries, setRawEntries] = useState([]);
   const rawEntriesRef = useRef([]);
@@ -213,12 +204,10 @@ const StudentCourseAggregatorPage = () => {
   const [isProcessing, setIsProcessing] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncProgress, setSyncProgress] = useState(null); // { done, total } | null
-  const [syncSource, setSyncSource] = useState('idle'); // 'supabase_table' | 'supabase_configs' | 'encrypted_cache' | 'idle'
+  const [syncSource, setSyncSource] = useState('local_indexeddb'); // 'local_indexeddb' | 'encrypted_cache'
   const [isDragOver, setIsDragOver] = useState(false);
   const [showDropzone, setShowDropzone] = useState(true);
   const [banner, setBanner] = useState(null); // { type: 'success' | 'error' | 'info', text }
-  const [sqlCopied, setSqlCopied] = useState(false);
-  const [showSqlModal, setShowSqlModal] = useState(false);
 
   // View & Filter states
   const [groupMode, setGroupMode] = useState('prn_seat'); // 'prn_seat' | 'prn_only'
@@ -268,94 +257,52 @@ const StudentCourseAggregatorPage = () => {
   };
 
   const syncIndexedDbSnapshot = useCallback(async (entriesList) => {
-    const res = await saveEntriesToIndexedDb(entriesList, user?.id);
+    const res = await saveEntriesToIndexedDb(entriesList, user?.id, (prog) => setSyncProgress(prog));
     if (res?.ok) {
       setIdbBackupMeta({ count: res.count, savedAt: res.savedAt });
     }
+    await saveEncryptedStudentCourses(entriesList);
     return res;
   }, [user?.id]);
 
-  const loadSavedEntries = useCallback(async (force = false, explicitMode = null) => {
-    const activeMode = explicitMode || storageMode;
+  const loadSavedEntries = useCallback(async (force = false) => {
     setLoadingInitial(true);
     setFetchProgress(null);
 
-    if (activeMode === 'local') {
-      const idbRes = await loadEntriesFromIndexedDb(user?.id, (prog) => {
-        setFetchProgress(prog);
-      });
-      if (force || !hasLocalMutationRef.current) {
-        const loaded = idbRes.entries || [];
-        rawEntriesRef.current = loaded;
-        setRawEntries(loaded);
-        setSyncSource('local_indexeddb');
-        if (loaded.length > 0) {
-          setIdbBackupMeta({ count: loaded.length, savedAt: idbRes.savedAt || '' });
-          setShowDropzone(false);
-        } else {
-          setShowDropzone(true);
-        }
-      }
-      setFetchProgress(null);
-      setLoadingInitial(false);
-      return;
-    }
-
-    const res = await fetchStudentCoursesFromSupabase(supabase, user?.id, (prog) => {
+    const idbRes = await loadEntriesFromIndexedDb(user?.id, (prog) => {
       setFetchProgress(prog);
     });
+    let loaded = idbRes.entries || [];
+    let resolvedSource = 'local_indexeddb';
+
+    if (loaded.length === 0) {
+      const vaultEntries = await loadEncryptedStudentCourses();
+      if (vaultEntries.length > 0) {
+        loaded = vaultEntries;
+        resolvedSource = 'encrypted_cache';
+      }
+    }
+
     if (force || !hasLocalMutationRef.current) {
-      const loaded = res.entries || [];
       rawEntriesRef.current = loaded;
       setRawEntries(loaded);
-      setSyncSource(res.source || 'idle');
+      setSyncSource(resolvedSource);
       if (loaded.length > 0) {
+        setIdbBackupMeta({ count: loaded.length, savedAt: idbRes.savedAt || '' });
         setShowDropzone(false);
-        syncIndexedDbSnapshot(loaded);
       } else {
         const meta = await getIndexedDbBackupMeta(user?.id);
         setIdbBackupMeta(meta);
-      }
-      if (res.error) {
-        setBanner({
-          type: 'error',
-          text: `Could not reach Supabase (${res.error}). Loaded ${loaded.length.toLocaleString()} cached records locally.`
-        });
+        setShowDropzone(true);
       }
     }
     setFetchProgress(null);
     setLoadingInitial(false);
-  }, [storageMode, user?.id, syncIndexedDbSnapshot]);
+  }, [user?.id]);
 
   useEffect(() => {
     loadSavedEntries(false);
   }, [loadSavedEntries]);
-
-  const handleToggleStorageMode = async (nextMode) => {
-    const cleanMode = nextMode === 'local' ? 'local' : 'cloud';
-    setStudentCourseStorageMode(cleanMode);
-    setStorageMode(cleanMode);
-
-    if (cleanMode === 'local') {
-      if (rawEntriesRef.current.length > 0) {
-        setIsSyncing(true);
-        const snapRes = await syncIndexedDbSnapshot(rawEntriesRef.current);
-        setIsSyncing(false);
-        setSyncSource('local_indexeddb');
-        setBanner({
-          type: snapRes?.ok ? 'success' : 'info',
-          text: snapRes?.ok
-            ? `Switched to Local Backup Mode (Fast Testing): ${snapRes.count.toLocaleString()} entries stored in encrypted IndexedDB. Page reloads and edits now run locally without Supabase.`
-            : 'Switched to Local Backup Mode (Fast Testing). Supabase calls are paused for local testing.'
-        });
-      } else {
-        await loadSavedEntries(true, 'local');
-      }
-      return;
-    }
-
-    await loadSavedEntries(true, 'cloud');
-  };
 
   const handleDownloadLocalBackupFile = async () => {
     if (rawEntriesRef.current.length === 0) return;
@@ -373,7 +320,7 @@ const StudentCourseAggregatorPage = () => {
       URL.revokeObjectURL(url);
       setBanner({
         type: 'success',
-        text: `Downloaded fast local backup (${count.toLocaleString()} rows) and updated IndexedDB cache.`
+        text: `Downloaded local backup (${count.toLocaleString()} rows) and updated encrypted IndexedDB vault.`
       });
     } catch (err) {
       setBanner({
@@ -398,13 +345,11 @@ const StudentCourseAggregatorPage = () => {
       setFilterSourceFile('ALL');
       setPage(1);
       setShowDropzone(false);
-      setStudentCourseStorageMode('local');
-      setStorageMode('local');
       setSyncSource('local_indexeddb');
       await syncIndexedDbSnapshot(parsed.entries);
       setBanner({
         type: 'success',
-        text: `Loaded ${parsed.count.toLocaleString()} entries from local backup "${file.name}" into Local Backup Mode (Supabase skipped).`
+        text: `Loaded ${parsed.count.toLocaleString()} entries from local backup "${file.name}" into encrypted IndexedDB vault.`
       });
     } catch (err) {
       setBanner({
@@ -433,50 +378,18 @@ const StudentCourseAggregatorPage = () => {
       setFilterSourceFile('ALL');
       setPage(1);
       setIsSyncing(true);
-      setSyncProgress({ done: 0, total: mergedRes.addedEntries.length });
+      setSyncProgress({ done: 0, total: mergedRes.entries.length });
 
-      if (storageMode === 'local') {
-        const snapRes = await syncIndexedDbSnapshot(mergedRes.entries);
-        setIsSyncing(false);
-        setSyncProgress(null);
-        setSyncSource('local_indexeddb');
-        const detail = `${summaryPrefix}: added ${mergedRes.addedCount.toLocaleString()} new entries, skipped ${mergedRes.duplicateCount.toLocaleString()} duplicates.`;
-        setBanner({
-          type: snapRes?.ok ? 'success' : 'info',
-          text: `${detail} Combined total: ${mergedRes.entries.length.toLocaleString()} entries saved in Local Backup (Supabase skipped).`
-        });
-        setShowDropzone(false);
-        return;
-      }
-
-      const syncRes = await upsertStudentCoursesInSupabase(
-        supabase,
-        mergedRes.addedEntries,
-        mergedRes.entries,
-        user?.id,
-        user?.email,
-        (prog) => setSyncProgress(prog)
-      );
-
+      const snapRes = await syncIndexedDbSnapshot(mergedRes.entries);
       setIsSyncing(false);
       setSyncProgress(null);
-      syncIndexedDbSnapshot(mergedRes.entries);
+      setSyncSource('local_indexeddb');
 
       const detail = `${summaryPrefix}: added ${mergedRes.addedCount.toLocaleString()} new entries, skipped ${mergedRes.duplicateCount.toLocaleString()} duplicates.`;
-      if (syncRes.ok) {
-        setSyncSource(syncRes.source);
-        setBanner({
-          type: 'success',
-          text: `${detail} Combined total: ${mergedRes.entries.length.toLocaleString()} entries saved to Supabase.`
-        });
-      } else {
-        setSyncSource('encrypted_cache');
-        setBanner({
-          type: 'info',
-          text: `${detail} Combined total: ${mergedRes.entries.length.toLocaleString()} entries active locally (${syncRes.error || 'Supabase sync pending'}).`
-        });
-      }
-
+      setBanner({
+        type: snapRes?.ok ? 'success' : 'info',
+        text: `${detail} Combined total: ${mergedRes.entries.length.toLocaleString()} entries saved locally (AES-256 IndexedDB).`
+      });
       setShowDropzone(false);
     });
 
@@ -495,52 +408,22 @@ const StudentCourseAggregatorPage = () => {
       setConfirmClearAll(false);
       setConfirmDeleteTerm(null);
       setIsSyncing(true);
-      setSyncProgress(clearAll ? null : { done: 0, total: signaturesToDelete.length });
+      setSyncProgress(clearAll ? null : { done: 0, total: delResult.remaining.length });
 
-      if (storageMode === 'local') {
+      if (clearAll) {
+        await clearIndexedDbBackup();
+        await saveEncryptedStudentCourses([]);
+        setIdbBackupMeta({ count: 0, savedAt: '' });
+      } else {
         await syncIndexedDbSnapshot(delResult.remaining);
-        setIsSyncing(false);
-        setSyncProgress(null);
-        setSyncSource('local_indexeddb');
-        setBanner({
-          type: 'success',
-          text: `${summaryText} Removed ${delResult.removedCount.toLocaleString()} entries from Local Backup (${delResult.remaining.length.toLocaleString()} remaining).`
-        });
-        if (delResult.remaining.length === 0) {
-          setFilterTerm('ALL');
-          setFilterSemester('ALL');
-          setFilterSourceFile('ALL');
-          setShowDropzone(true);
-        }
-        setPage(1);
-        return;
       }
-
-      const syncRes = await deleteStudentCoursesFromSupabase(
-        supabase,
-        signaturesToDelete,
-        delResult.remaining,
-        user?.id,
-        { clearAll, onProgress: (prog) => setSyncProgress(prog) }
-      );
-
       setIsSyncing(false);
       setSyncProgress(null);
-      syncIndexedDbSnapshot(delResult.remaining);
-
-      if (syncRes.ok) {
-        setSyncSource(syncRes.source);
-        setBanner({
-          type: 'success',
-          text: `${summaryText} Removed ${delResult.removedCount.toLocaleString()} entries from Supabase (${syncRes.count.toLocaleString()} remaining).`
-        });
-      } else {
-        setSyncSource('encrypted_cache');
-        setBanner({
-          type: 'info',
-          text: `${summaryText} Removed ${delResult.removedCount.toLocaleString()} entries locally (${syncRes.error || 'Supabase sync pending'}).`
-        });
-      }
+      setSyncSource('local_indexeddb');
+      setBanner({
+        type: 'success',
+        text: `${summaryText} Removed ${delResult.removedCount.toLocaleString()} entries from Local Vault (${delResult.remaining.length.toLocaleString()} remaining).`
+      });
 
       if (delResult.remaining.length === 0) {
         setFilterTerm('ALL');
@@ -677,50 +560,20 @@ const StudentCourseAggregatorPage = () => {
       setIsSyncing(true);
 
       const label = targets.length === 1 ? `sheet "${targets[0]}"` : `${targets.length} uploaded sheets`;
-      if (storageMode === 'local') {
+      if (delResult.remaining.length === 0) {
+        await clearIndexedDbBackup();
+        await saveEncryptedStudentCourses([]);
+        setIdbBackupMeta({ count: 0, savedAt: '' });
+      } else {
         await syncIndexedDbSnapshot(delResult.remaining);
-        setIsSyncing(false);
-        setSyncProgress(null);
-        setSyncSource('local_indexeddb');
-        setBanner({
-          type: 'success',
-          text: `Removed ${label} from Local Backup (${delResult.removedCount.toLocaleString()} entries deleted, ${delResult.remaining.length.toLocaleString()} remaining).`
-        });
-        if (delResult.remaining.length === 0) {
-          setFilterTerm('ALL');
-          setFilterSemester('ALL');
-          setFilterSourceFile('ALL');
-          setShowDropzone(true);
-        }
-        setPage(1);
-        return;
       }
-
-      const syncRes = await deleteStudentCoursesBySourceFilesFromSupabase(
-        supabase,
-        targets,
-        delResult.remaining,
-        user?.id,
-        (prog) => setSyncProgress(prog)
-      );
-
       setIsSyncing(false);
       setSyncProgress(null);
-      syncIndexedDbSnapshot(delResult.remaining);
-
-      if (syncRes.ok) {
-        setSyncSource(syncRes.source);
-        setBanner({
-          type: 'success',
-          text: `Removed ${label} (${delResult.removedCount.toLocaleString()} entries deleted from Supabase, ${syncRes.count.toLocaleString()} remaining).`
-        });
-      } else {
-        setSyncSource('encrypted_cache');
-        setBanner({
-          type: 'info',
-          text: `Removed ${label} locally (${delResult.removedCount.toLocaleString()} entries; ${syncRes.error || 'Supabase sync pending'}).`
-        });
-      }
+      setSyncSource('local_indexeddb');
+      setBanner({
+        type: 'success',
+        text: `Removed ${label} from Local Vault (${delResult.removedCount.toLocaleString()} entries deleted, ${delResult.remaining.length.toLocaleString()} remaining).`
+      });
 
       if (delResult.remaining.length === 0) {
         setFilterTerm('ALL');
@@ -965,49 +818,26 @@ const StudentCourseAggregatorPage = () => {
     setExpandedCards((prev) => ({ ...prev, [studentKey]: !prev[studentKey] }));
   };
 
-  const handleCopySql = async () => {
-    try {
-      await navigator.clipboard.writeText(STUDENT_COURSE_SQL_SETUP);
-      setSqlCopied(true);
-      setTimeout(() => setSqlCopied(false), 2500);
-    } catch {
-      // Fallback handled by modal textarea
-    }
-  };
-
   const storagePillInfo = useMemo(() => {
     if (loadingInitial) {
       const progLabel =
         fetchProgress && fetchProgress.total > 0
-          ? `${storageMode === 'local' ? 'Loading Local Backup' : 'Fetching DB'} (${fetchProgress.done.toLocaleString()} / ~${fetchProgress.total.toLocaleString()})...`
-          : storageMode === 'local'
-            ? 'Loading Local Backup...'
-            : 'Fetching DB...';
-      return { label: progLabel, tone: '#0284c7', bg: 'rgba(2, 132, 199, 0.12)', isCloud: storageMode !== 'local' };
+          ? `Loading Local Vault (${fetchProgress.done.toLocaleString()} / ~${fetchProgress.total.toLocaleString()})...`
+          : 'Loading Local Vault...';
+      return { label: progLabel, tone: '#0284c7', bg: 'rgba(2, 132, 199, 0.12)' };
     }
     if (isSyncing) {
       const progLabel =
         syncProgress && syncProgress.total > 0
-          ? `${storageMode === 'local' ? 'Saving Local Backup' : 'Saving to Supabase'} (${syncProgress.done.toLocaleString()} / ${syncProgress.total.toLocaleString()})...`
-          : storageMode === 'local'
-            ? 'Saving Local Backup...'
-            : 'Saving to Supabase...';
-      return { label: progLabel, tone: '#d97706', bg: 'rgba(245, 158, 11, 0.12)', isCloud: storageMode !== 'local' };
-    }
-    if (storageMode === 'local' || syncSource === 'local_indexeddb') {
-      return { label: 'Local Backup Mode (Fast)', tone: '#7c3aed', bg: 'rgba(124, 58, 237, 0.12)', isCloud: false };
-    }
-    if (syncSource === 'supabase_table') {
-      return { label: 'Supabase Table Synced', tone: '#059669', bg: 'rgba(16, 185, 129, 0.12)', isCloud: true };
-    }
-    if (syncSource === 'supabase_configs') {
-      return { label: 'Saved in Supabase (Cloud)', tone: '#0284c7', bg: 'rgba(2, 132, 199, 0.12)', isCloud: true };
+          ? `Saving Local Vault (${syncProgress.done.toLocaleString()} / ${syncProgress.total.toLocaleString()})...`
+          : 'Saving Local Vault...';
+      return { label: progLabel, tone: '#d97706', bg: 'rgba(245, 158, 11, 0.12)' };
     }
     if (syncSource === 'encrypted_cache') {
-      return { label: 'AES-256 Vault Active', tone: '#0284c7', bg: 'rgba(2, 132, 199, 0.12)', isCloud: false };
+      return { label: 'AES-256 Local Vault (Offline)', tone: '#0284c7', bg: 'rgba(2, 132, 199, 0.12)' };
     }
-    return { label: 'Ready to Sync', tone: 'var(--muted)', bg: 'var(--surface-subtle)', isCloud: false };
-  }, [loadingInitial, fetchProgress, isSyncing, syncProgress, syncSource, storageMode]);
+    return { label: 'Local IndexedDB Vault (Supabase Disconnected)', tone: '#7c3aed', bg: 'rgba(124, 58, 237, 0.12)' };
+  }, [loadingInitial, fetchProgress, isSyncing, syncProgress, syncSource]);
 
   const allPageSelected = pagedStudents.length > 0 && pagedStudents.every((s) => selectedKeySet.has(s.studentKey));
 
@@ -1036,7 +866,7 @@ const StudentCourseAggregatorPage = () => {
               Student Course Selection &amp; Mark Aggregator
             </h1>
             <p style={{ margin: '2px 0 0 0', fontSize: '12px', color: 'var(--muted)' }}>
-              Saved persistently in Supabase against PRN &amp; Seat Number across logins &bull; Supports Bulk Add &amp; Bulk Delete
+              Stored locally in Encrypted IndexedDB Vault &amp; portable .rsbackup.json.gz snapshots (Supabase Disconnected) &bull; Indexed by PRN &amp; Seat Number
             </p>
           </div>
         </div>
@@ -1052,55 +882,24 @@ const StudentCourseAggregatorPage = () => {
             }}
             style={{ display: 'none' }}
           />
-          <div style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            padding: '2px',
-            borderRadius: '9px',
-            border: '1px solid var(--line)',
-            backgroundColor: 'var(--surface-subtle)'
-          }}>
-            <button
-              type="button"
-              onClick={() => handleToggleStorageMode('cloud')}
-              style={{
-                border: 'none',
-                borderRadius: '7px',
-                padding: '5px 9px',
-                fontSize: '11.5px',
-                fontWeight: 700,
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '4px',
-                backgroundColor: storageMode === 'cloud' ? 'var(--panel)' : 'transparent',
-                color: storageMode === 'cloud' ? '#059669' : 'var(--muted)'
-              }}
-              title="Load & save live records against Supabase"
-            >
-              <Cloud size={12} /> Cloud
-            </button>
-            <button
-              type="button"
-              onClick={() => handleToggleStorageMode('local')}
-              style={{
-                border: 'none',
-                borderRadius: '7px',
-                padding: '5px 9px',
-                fontSize: '11.5px',
-                fontWeight: 700,
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '4px',
-                backgroundColor: storageMode === 'local' ? 'var(--panel)' : 'transparent',
-                color: storageMode === 'local' ? '#7c3aed' : 'var(--muted)'
-              }}
-              title="Use encrypted IndexedDB local backup (skips Supabase network requests for fast local testing)"
-            >
-              <HardDrive size={12} /> Local Backup
-            </button>
-          </div>
+
+          <span
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '5px',
+              padding: '5px 10px',
+              borderRadius: '999px',
+              fontSize: '11.5px',
+              fontWeight: 700,
+              backgroundColor: storagePillInfo.bg,
+              color: storagePillInfo.tone
+            }}
+            title="All student course records in this module are stored locally in AES-256 encrypted IndexedDB (Supabase disconnected)"
+          >
+            <HardDrive size={12} />
+            {storagePillInfo.label}
+          </span>
 
           <button
             type="button"
@@ -1121,28 +920,6 @@ const StudentCourseAggregatorPage = () => {
               <Download size={14} /> Save Backup
             </button>
           )}
-
-          <button
-            type="button"
-            onClick={() => setShowSqlModal(true)}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '5px',
-              padding: '5px 10px',
-              borderRadius: '999px',
-              fontSize: '11.5px',
-              fontWeight: 700,
-              backgroundColor: storagePillInfo.bg,
-              color: storagePillInfo.tone,
-              border: 'none',
-              cursor: 'pointer'
-            }}
-            title="View Supabase database table status & SQL setup"
-          >
-            {storagePillInfo.isCloud ? <Cloud size={12} /> : <HardDrive size={12} />}
-            {storagePillInfo.label}
-          </button>
 
           <button
             type="button"
@@ -1185,33 +962,6 @@ const StudentCourseAggregatorPage = () => {
       </header>
 
       <main style={styles.main}>
-        {/* Optional dedicated table upgrade hint when still using configs fallback */}
-        {syncSource === 'supabase_configs' && (
-          <div style={{
-            padding: '10px 14px',
-            borderRadius: '11px',
-            border: '1px solid rgba(2, 132, 199, 0.3)',
-            backgroundColor: 'rgba(2, 132, 199, 0.08)',
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            gap: '10px',
-            flexWrap: 'wrap',
-            fontSize: '12.5px'
-          }}>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}>
-              <Database size={15} color="#0284c7" />
-              <span>
-                Data is currently saved in your Supabase account (<code>configs</code> backup). Create the dedicated{' '}
-                <code>student_course_selections</code> table once for shared multi-staff queries &amp; fast bulk deletes.
-              </span>
-            </span>
-            <button type="button" style={{ ...styles.btn, padding: '5px 10px', fontSize: '11.5px' }} onClick={() => setShowSqlModal(true)}>
-              View / Copy Supabase SQL
-            </button>
-          </div>
-        )}
-
         {/* Scientific / Truncated ID or Abnormal Clustering Diagnostic Banner */}
         {(dataQuality.truncatedIdCount > 0 || largeMergedClusters.length > 0) && (
           <div style={{
@@ -1363,8 +1113,8 @@ const StudentCourseAggregatorPage = () => {
             </h2>
             <p style={{ margin: '0 auto', maxWidth: '760px', fontSize: '12.5px', color: 'var(--muted)', lineHeight: 1.55 }}>
               Upload files incrementally or in bulk. Records are deduplicated against{' '}
-              <strong>PRN</strong> &amp; <strong>Seat Number</strong> and stored in{' '}
-              <strong>{storageMode === 'local' ? 'Local Encrypted IndexedDB Backup (Fast Testing)' : 'Supabase Cloud + Local IndexedDB Cache'}</strong>.
+              <strong>PRN</strong> &amp; <strong>Seat Number</strong> and stored strictly locally in your{' '}
+              <strong>Encrypted IndexedDB Vault (zero Supabase upload)</strong>. Use <strong>Save Backup</strong> to export a portable snapshot.
             </p>
           </section>
         )}
@@ -1416,7 +1166,7 @@ const StudentCourseAggregatorPage = () => {
           <div style={styles.kpiCard}>
             <div>
               <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--muted)', letterSpacing: '0.04em' }}>
-                Saved Supabase Entries
+                Saved Local Entries
               </div>
               <div style={{ fontSize: '25px', fontWeight: 800, marginTop: '4px' }}>
                 {rawEntries.length.toLocaleString()}
@@ -1457,11 +1207,11 @@ const StudentCourseAggregatorPage = () => {
                   <Layers size={13} /> Manage / Delete Terms ({termStats.length})
                 </button>
                 <button type="button" style={{ ...styles.btn, padding: '6px 11px', fontSize: '12px' }} onClick={() => loadSavedEntries(true)}>
-                  <RefreshCw size={12} /> {storageMode === 'local' ? 'Reload Local Backup' : 'Reload from Supabase'}
+                  <RefreshCw size={12} /> Reload Local Vault
                 </button>
                 {confirmClearAll ? (
                   <div style={{ display: 'inline-flex', gap: '6px', alignItems: 'center' }}>
-                    <span style={{ fontSize: '11.5px', color: '#dc2626', fontWeight: 700 }}>Delete ALL from Supabase?</span>
+                    <span style={{ fontSize: '11.5px', color: '#dc2626', fontWeight: 700 }}>Delete ALL from Local Vault?</span>
                     <button
                       type="button"
                       onClick={() => applyBulkDeleteSignatures([], 'Cleared all records.', { clearAll: true })}
@@ -1794,7 +1544,7 @@ const StudentCourseAggregatorPage = () => {
                       type="button"
                       style={{ ...styles.btn, padding: '5px 10px', fontSize: '12px', color: '#dc2626' }}
                       onClick={() => setConfirmFilteredDelete(true)}
-                      title="Bulk delete all currently filtered students from Supabase"
+                      title="Bulk delete all currently filtered students from Local Vault"
                     >
                       <Trash2 size={12} /> Delete Filtered ({filteredStudents.length})
                     </button>
@@ -1865,7 +1615,7 @@ const StudentCourseAggregatorPage = () => {
               {confirmBulkDelete ? (
                 <div style={{ display: 'inline-flex', gap: '6px', alignItems: 'center' }}>
                   <button type="button" style={styles.dangerBtn} onClick={handleBulkDeleteSelectedStudents}>
-                    <Trash2 size={13} /> Confirm Delete from Supabase
+                    <Trash2 size={13} /> Confirm Delete Locally
                   </button>
                   <button type="button" style={styles.btn} onClick={() => setConfirmBulkDelete(false)}>
                     Cancel
@@ -1896,35 +1646,26 @@ const StudentCourseAggregatorPage = () => {
         {loadingInitial ? (
           <div style={{ ...styles.card, textAlign: 'center', padding: '48px', color: 'var(--muted)' }}>
             <div style={{ fontWeight: 700, color: 'var(--ink)', marginBottom: '6px' }}>
-              {storageMode === 'local'
-                ? 'Loading student course selections from Local Encrypted Backup (IndexedDB)...'
-                : 'Loading saved student course selections from Supabase...'}
+              Loading student course selections from Local Encrypted Vault (IndexedDB)...
             </div>
             {fetchProgress && fetchProgress.total > 0 ? (
               <div style={{ fontSize: '13px' }}>
-                {storageMode === 'local' ? 'Restored' : 'Fetched'}{' '}
-                <strong>{fetchProgress.done.toLocaleString()}</strong> / ~
-                <strong>{fetchProgress.total.toLocaleString()}</strong> records
-                {storageMode === 'local' ? ' from local vault' : ' (parallel keyset cursor sync)'}
+                Restored <strong>{fetchProgress.done.toLocaleString()}</strong> / ~
+                <strong>{fetchProgress.total.toLocaleString()}</strong> records from local vault
               </div>
             ) : (
-              <div style={{ fontSize: '13px' }}>
-                {storageMode === 'local' ? 'Decrypting IndexedDB chunks...' : 'Initializing parallel cursor streams...'}
-              </div>
+              <div style={{ fontSize: '13px' }}>Decrypting IndexedDB chunks...</div>
             )}
           </div>
         ) : rawEntries.length === 0 ? (
           <div style={{ ...styles.card, textAlign: 'center', padding: '44px 24px', color: 'var(--muted)' }}>
             <GraduationCap size={34} style={{ opacity: 0.65, marginBottom: '8px' }} />
             <h3 style={{ margin: '0 0 6px 0', color: 'var(--ink)', fontSize: '16px' }}>
-              {storageMode === 'local'
-                ? 'No Data in Current Tab Local Backup Yet'
-                : 'No Student Course Data Saved in Supabase Yet'}
+              No Student Course Data in Local Vault Yet
             </h3>
             <p style={{ margin: '0 auto 14px', maxWidth: '600px', fontSize: '13px', lineHeight: 1.55 }}>
-              {storageMode === 'local'
-                ? 'Local Backup Mode skips Supabase for fast offline testing. Load a saved .rsbackup.json.gz snapshot file in ~1s, upload Excel files, or pull once from Supabase.'
-                : 'Upload your Programme Term Excel/CSV files or click Bulk Paste / Quick Add. All uploaded student courses are saved to Supabase against PRN and Seat Number.'}
+              This module runs 100% locally (Supabase disconnected). Load a saved <code>.rsbackup.json.gz</code> snapshot file,
+              drag &amp; drop Programme Term Excel/CSV/ZIP files, or use Bulk Paste / Quick Add.
               {idbBackupMeta?.count > 0 && ` (Last IndexedDB backup: ${idbBackupMeta.count.toLocaleString()} entries)`}
             </p>
             <div style={{ display: 'flex', justifyContent: 'center', gap: '10px', flexWrap: 'wrap' }}>
@@ -1935,15 +1676,6 @@ const StudentCourseAggregatorPage = () => {
               >
                 <HardDrive size={14} /> Load Backup File (.json.gz)
               </button>
-              {storageMode === 'local' && (
-                <button
-                  type="button"
-                  style={styles.btn}
-                  onClick={() => handleToggleStorageMode('cloud')}
-                >
-                  <Cloud size={14} /> Pull from Supabase Cloud
-                </button>
-              )}
               <button
                 type="button"
                 style={styles.btn}
@@ -2389,7 +2121,7 @@ const StudentCourseAggregatorPage = () => {
             }}>
               <div>
                 <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800 }}>
-                  Bulk Add / Paste Student Course Records to Supabase
+                  Bulk Add / Paste Student Course Records (Local Vault)
                 </h3>
                 <p style={{ margin: '2px 0 0 0', fontSize: '12px', color: 'var(--muted)' }}>
                   Append rows directly from Excel clipboard or insert an individual student course entry.
@@ -2461,7 +2193,7 @@ const StudentCourseAggregatorPage = () => {
                       style={{ ...styles.primaryBtn, opacity: parsedPastePreview.length === 0 ? 0.5 : 1 }}
                       onClick={handleSaveBulkPaste}
                     >
-                      <Cloud size={14} /> Save {parsedPastePreview.length} Rows to Supabase
+                      <HardDrive size={14} /> Save {parsedPastePreview.length} Rows Locally
                     </button>
                   </div>
                 </div>
@@ -2582,7 +2314,7 @@ const StudentCourseAggregatorPage = () => {
                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '6px' }}>
                   <button type="button" style={styles.btn} onClick={() => setBulkAddOpen(false)}>Cancel</button>
                   <button type="submit" style={styles.primaryBtn}>
-                    <Cloud size={14} /> Save Entry to Supabase
+                    <HardDrive size={14} /> Save Entry Locally
                   </button>
                 </div>
               </form>
@@ -2719,7 +2451,7 @@ const StudentCourseAggregatorPage = () => {
                                     )
                                   }
                                   style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#dc2626', padding: '3px' }}
-                                  title="Delete this entry from Supabase"
+                                  title="Delete this entry from Local Vault"
                                 >
                                   <Trash2 size={13} />
                                 </button>
@@ -2752,7 +2484,7 @@ const StudentCourseAggregatorPage = () => {
                   applyBulkDeleteSignatures(studentSigs, `Deleted student ${selectedStudent.prn || selectedStudent.seatNumber}.`);
                 }}
               >
-                <Trash2 size={14} /> Delete Entire Student from Supabase
+                <Trash2 size={14} /> Delete Entire Student from Local Vault
               </button>
 
               <div style={{ display: 'flex', gap: '8px' }}>
@@ -2772,104 +2504,6 @@ const StudentCourseAggregatorPage = () => {
                 </button>
                 <button type="button" style={styles.primaryBtn} onClick={() => setSelectedStudentKey(null)}>
                   Close
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Supabase Dedicated Table SQL Setup Modal */}
-      {showSqlModal && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            backgroundColor: 'rgba(7, 12, 20, 0.68)',
-            backdropFilter: 'blur(4px)',
-            zIndex: 3500,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '16px'
-          }}
-          onClick={() => setShowSqlModal(false)}
-        >
-          <div
-            style={{
-              backgroundColor: 'var(--panel)',
-              border: '1px solid var(--line)',
-              borderRadius: '16px',
-              width: '760px',
-              maxWidth: '95vw',
-              maxHeight: '88vh',
-              display: 'flex',
-              flexDirection: 'column',
-              overflow: 'hidden',
-              boxShadow: '0 24px 60px rgba(0,0,0,0.35)'
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div style={{
-              padding: '15px 20px',
-              borderBottom: '1px solid var(--line)',
-              backgroundColor: 'var(--surface-subtle, var(--bg))',
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center'
-            }}>
-              <div>
-                <h3 style={{ margin: 0, fontSize: '15.5px', fontWeight: 800 }}>
-                  Supabase Storage Status: {syncSource === 'supabase_table' ? 'Dedicated Table Connected' : 'Configs Backup Active'}
-                </h3>
-                <p style={{ margin: '2px 0 0 0', fontSize: '12px', color: 'var(--muted)' }}>
-                  Run this SQL once in Supabase Dashboard → SQL Editor to enable the indexed <code>student_course_selections</code> table.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowSqlModal(false)}
-                style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer', padding: '4px' }}
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <div style={{ padding: '16px 20px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <textarea
-                readOnly
-                rows={14}
-                value={STUDENT_COURSE_SQL_SETUP}
-                style={{ ...styles.input, width: '100%', fontFamily: 'monospace', fontSize: '11.5px' }}
-              />
-            </div>
-
-            <div style={{
-              padding: '12px 20px',
-              borderTop: '1px solid var(--line)',
-              backgroundColor: 'var(--surface-subtle, var(--bg))',
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: '8px'
-            }}>
-              <button type="button" style={styles.btn} onClick={handleCopySql}>
-                {sqlCopied ? <Check size={14} color="#059669" /> : <Copy size={14} />}
-                {sqlCopied ? 'Copied SQL!' : 'Copy SQL'}
-              </button>
-              <div style={{ display: 'flex', gap: '8px' }}>
-                <button
-                  type="button"
-                  style={styles.btn}
-                  onClick={async () => {
-                    setShowSqlModal(false);
-                    await loadSavedEntries(true);
-                  }}
-                >
-                  <RefreshCw size={13} /> Re-Check Connection
-                </button>
-                <button type="button" style={styles.primaryBtn} onClick={() => setShowSqlModal(false)}>
-                  Done
                 </button>
               </div>
             </div>
@@ -3116,10 +2750,10 @@ const StudentCourseAggregatorPage = () => {
             }}>
               <div>
                 <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800 }}>
-                  Saved Uploaded Sheets / Files in Database ({sourceFileStats.length})
+                  Saved Uploaded Sheets / Files in Local Vault ({sourceFileStats.length})
                 </h3>
                 <p style={{ margin: '2px 0 0 0', fontSize: '12px', color: 'var(--muted)' }}>
-                  View every uploaded Excel/CSV/ZIP sheet stored in Supabase, filter by sheet, or select multiple sheets for bulk deletion.
+                  View every uploaded Excel/CSV/ZIP sheet saved locally, filter by sheet, or select multiple sheets for bulk deletion.
                 </p>
               </div>
               <button
