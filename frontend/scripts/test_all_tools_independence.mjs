@@ -105,7 +105,8 @@ import {
   parseDelimitedCourseText,
   removeEntriesBySignatures,
   extractCompactProgrammeLabel,
-  extractDistinctTermBadge
+  extractDistinctTermBadge,
+  analyzeStudentCourseQuality
 } from '../src/utils/studentCourseHelpers.js';
 import {
   buildSchedulerExportData,
@@ -4762,6 +4763,36 @@ test('Parses exact 20 source headers, merges multiple programme terms without du
   const fullPgm = 'Bachelor of Arts in Kannada(with Credits)-Regular-FYUGP-2025-Kannada-BA Year I SEMESTER I';
   assert.equal(extractCompactProgrammeLabel(fullPgm), 'BA Kannada');
   assert.equal(extractDistinctTermBadge(fullPgm), 'BA Kannada · Yr I · Sem I');
+});
+
+await test('Preserves full 16-digit numeric PRNs and merged PRN cells when Excel formats them as 2.02501E+15', async () => {
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet([
+    ['Faculty', 'Program Term Name', 'Course Code', 'Course Name', 'Seat Number', 'PRN', 'Marks', 'Imported on'],
+    ['22COM0153', 'FYUGP Year I SEMESTER I', 'KU1DSCCOM101', 'Course A', '', 2025012600001001, 42, '2026-12-10'],
+    ['22COM0153', 'FYUGP Year I SEMESTER I', 'KU1DSCCOM102', 'Course B', '', '', 40, '2026-12-10'],
+    ['22COM0153', 'FYUGP Year I SEMESTER I', 'KU1DSCCOM101', 'Course A', '', 2025012600001002, 38, '2026-12-10'],
+    ['22COM0153', 'FYUGP Year I SEMESTER I', 'KU1DSCCOM101', 'Course A', '', 2025012600001003, 45, '2026-12-10']
+  ]);
+  // Merge PRN vertically across rows 1..2 for student 1
+  ws['!merges'] = [{ s: { r: 1, c: 5 }, e: { r: 2, c: 5 } }];
+  XLSX.utils.book_append_sheet(wb, ws, 'Sheet1');
+  const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
+
+  const parsedWbRes = await parseAdmissionWideWorkbookBuffer(buf, 'numeric_prns.xlsx');
+  const extracted = extractStudentCoursesFromWorkbook(parsedWbRes.workbook, 'numeric_prns.xlsx');
+  assert.equal(extracted.entries.length, 4);
+  assert.equal(extracted.entries[0].prn, '2025012600001001');
+  assert.equal(extracted.entries[1].prn, '2025012600001001');
+  assert.equal(extracted.entries[2].prn, '2025012600001002');
+  assert.equal(extracted.entries[3].prn, '2025012600001003');
+
+  const quality = analyzeStudentCourseQuality(extracted.entries);
+  assert.equal(quality.truncatedIdCount, 0);
+
+  const grouped = aggregateCoursesByStudent(extracted.entries, 'prn_seat');
+  assert.equal(grouped.length, 3, 'All 3 students must stay separate instead of collapsing into 2.02501E+15');
+  assert.equal(grouped[0].totalCourses, 2);
 });
 
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);
