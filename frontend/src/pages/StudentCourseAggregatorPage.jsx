@@ -938,11 +938,11 @@ const StudentCourseAggregatorPage = () => {
       if (audit.honoursEntry.eligible) stats.honoursEligible += 1;
       if (audit.honoursResearchEntry.eligible) stats.researchEligible += 1;
       if (audit.exit4Yr.eligible) stats.exit4Eligible += 1;
-      if (audit.pathways?.singleMajor?.met) stats.singleMajor += 1;
-      if (audit.pathways?.majorWithMinor?.met) stats.majorWithMinor += 1;
-      if (audit.pathways?.majorWithMultipleDisciplines?.met) stats.majorMultiDisc += 1;
-      if (audit.isDoubleMajor) stats.doubleMajor += 1;
-      if (audit.pathways?.multidisciplinary?.met) stats.multidisciplinary += 1;
+      if (audit.currentPathwayKey === 'singleMajor' || audit.pathways?.singleMajor?.met) stats.singleMajor += 1;
+      if (audit.currentPathwayKey === 'majorWithMinor' || audit.pathways?.majorWithMinor?.met) stats.majorWithMinor += 1;
+      if (audit.currentPathwayKey === 'majorWithMultipleDisciplines' || audit.pathways?.majorWithMultipleDisciplines?.met) stats.majorMultiDisc += 1;
+      if (audit.currentPathwayKey === 'doubleMajor' || audit.isDoubleMajor) stats.doubleMajor += 1;
+      if (audit.currentPathwayKey === 'multidisciplinary' || audit.pathways?.multidisciplinary?.met) stats.multidisciplinary += 1;
       if (audit.foundationTotal < FYUGP_RULES.FOUNDATION_TOTAL_CREDITS) stats.foundationDeficit += 1;
       if (audit.internshipCredits < FYUGP_RULES.INTERNSHIP_CREDITS) stats.missingIntern += 1;
       if (!audit.hasKks) stats.missingKks += 1;
@@ -1028,11 +1028,11 @@ const StudentCourseAggregatorPage = () => {
         if (filterEligibility === 'honours_eligible' && !audit.honoursEntry.eligible) return false;
         if (filterEligibility === 'research_eligible' && !audit.honoursResearchEntry.eligible) return false;
         if (filterEligibility === 'exit4_eligible' && !audit.exit4Yr.eligible) return false;
-        if (filterEligibility === 'single_major' && !audit.pathways?.singleMajor?.met) return false;
-        if (filterEligibility === 'major_with_minor' && !audit.pathways?.majorWithMinor?.met) return false;
-        if (filterEligibility === 'major_multi_disc' && !audit.pathways?.majorWithMultipleDisciplines?.met) return false;
-        if (filterEligibility === 'double_major' && !audit.isDoubleMajor) return false;
-        if (filterEligibility === 'multidisciplinary' && !audit.pathways?.multidisciplinary?.met) return false;
+        if (filterEligibility === 'single_major' && audit.currentPathwayKey !== 'singleMajor' && !audit.pathways?.singleMajor?.met) return false;
+        if (filterEligibility === 'major_with_minor' && audit.currentPathwayKey !== 'majorWithMinor' && !audit.pathways?.majorWithMinor?.met) return false;
+        if (filterEligibility === 'major_multi_disc' && audit.currentPathwayKey !== 'majorWithMultipleDisciplines' && !audit.pathways?.majorWithMultipleDisciplines?.met) return false;
+        if (filterEligibility === 'double_major' && audit.currentPathwayKey !== 'doubleMajor' && !audit.isDoubleMajor) return false;
+        if (filterEligibility === 'multidisciplinary' && audit.currentPathwayKey !== 'multidisciplinary' && !audit.pathways?.multidisciplinary?.met) return false;
         if (filterEligibility === 'foundation_deficit' && audit.foundationTotal >= FYUGP_RULES.FOUNDATION_TOTAL_CREDITS) return false;
         if (filterEligibility === 'missing_intern' && audit.internshipCredits >= FYUGP_RULES.INTERNSHIP_CREDITS) return false;
         if (filterEligibility === 'missing_kks' && audit.hasKks) return false;
@@ -1226,11 +1226,11 @@ const StudentCourseAggregatorPage = () => {
         if (reportKey === 'honours_eligible') return audit.honoursEntry.eligible;
         if (reportKey === 'research_eligible') return audit.honoursResearchEntry.eligible;
         if (reportKey === 'exit4_eligible') return audit.exit4Yr.eligible;
-        if (reportKey === 'single_major') return Boolean(audit.pathways?.singleMajor?.met);
-        if (reportKey === 'major_with_minor') return Boolean(audit.pathways?.majorWithMinor?.met);
-        if (reportKey === 'major_multi_disc') return Boolean(audit.pathways?.majorWithMultipleDisciplines?.met);
-        if (reportKey === 'double_major') return audit.isDoubleMajor;
-        if (reportKey === 'multidisciplinary') return Boolean(audit.pathways?.multidisciplinary?.met);
+        if (reportKey === 'single_major') return audit.currentPathwayKey === 'singleMajor' || Boolean(audit.pathways?.singleMajor?.met);
+        if (reportKey === 'major_with_minor') return audit.currentPathwayKey === 'majorWithMinor' || Boolean(audit.pathways?.majorWithMinor?.met);
+        if (reportKey === 'major_multi_disc') return audit.currentPathwayKey === 'majorWithMultipleDisciplines' || Boolean(audit.pathways?.majorWithMultipleDisciplines?.met);
+        if (reportKey === 'double_major') return audit.currentPathwayKey === 'doubleMajor' || audit.isDoubleMajor;
+        if (reportKey === 'multidisciplinary') return audit.currentPathwayKey === 'multidisciplinary' || Boolean(audit.pathways?.multidisciplinary?.met);
         if (reportKey === 'college_transfer') return Boolean(audit.transferInfo?.hasCollegeTransfer);
         if (reportKey === 'programme_change') return Boolean(audit.transferInfo?.hasProgrammeChange);
         return true;
@@ -2118,17 +2118,17 @@ const StudentCourseAggregatorPage = () => {
                 style={{ ...styles.input, maxWidth: '215px' }}
                 aria-label="Filter by FYUGP Exit and 4th-Year Eligibility"
               >
-                <option value="ALL">FYUGP Audit: All</option>
-                <option value="exit3_eligible">3-Yr Exit Eligible ({fyugpSummaryStats.exit3Eligible.toLocaleString()})</option>
-                <option value="exit3_deficit">3-Yr Exit Deficit ({fyugpSummaryStats.exit3Deficit.toLocaleString()})</option>
-                <option value="honours_eligible">4-Yr Honours Cl. 10.3.1 ({fyugpSummaryStats.honoursEligible.toLocaleString()})</option>
-                <option value="research_eligible">Honours w/ Research ≥75% ({fyugpSummaryStats.researchEligible.toLocaleString()})</option>
-                <option value="exit4_eligible">4-Yr Exit 177 cr ({fyugpSummaryStats.exit4Eligible.toLocaleString()})</option>
+                <option value="ALL">Pathway &amp; FYUGP Audit: All</option>
                 <option value="single_major">Pathway: Single Major ({fyugpSummaryStats.singleMajor.toLocaleString()})</option>
                 <option value="major_with_minor">Pathway: Major with Minor ({fyugpSummaryStats.majorWithMinor.toLocaleString()})</option>
                 <option value="major_multi_disc">Pathway: Major + 2 Disciplines ({fyugpSummaryStats.majorMultiDisc.toLocaleString()})</option>
                 <option value="double_major">Pathway: Double Major ({fyugpSummaryStats.doubleMajor.toLocaleString()})</option>
                 <option value="multidisciplinary">Pathway: Multidisciplinary ({fyugpSummaryStats.multidisciplinary.toLocaleString()})</option>
+                <option value="exit3_eligible">3-Yr Exit Eligible ({fyugpSummaryStats.exit3Eligible.toLocaleString()})</option>
+                <option value="exit3_deficit">3-Yr Exit Deficit ({fyugpSummaryStats.exit3Deficit.toLocaleString()})</option>
+                <option value="honours_eligible">4-Yr Honours Cl. 10.3.1 ({fyugpSummaryStats.honoursEligible.toLocaleString()})</option>
+                <option value="research_eligible">Honours w/ Research ≥75% ({fyugpSummaryStats.researchEligible.toLocaleString()})</option>
+                <option value="exit4_eligible">4-Yr Exit 177 cr ({fyugpSummaryStats.exit4Eligible.toLocaleString()})</option>
                 <option value="foundation_deficit">Gen. Foundation Deficit &lt;39 cr ({fyugpSummaryStats.foundationDeficit.toLocaleString()})</option>
                 <option value="missing_intern">Missing Internship 2 cr ({fyugpSummaryStats.missingIntern.toLocaleString()})</option>
                 <option value="missing_kks">Missing KKS MDC 3 ({fyugpSummaryStats.missingKks.toLocaleString()})</option>

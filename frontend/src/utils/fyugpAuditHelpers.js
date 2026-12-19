@@ -686,12 +686,48 @@ export const evaluateStudentFyugpEligibility = (student = {}, customSubjectMap =
     .filter((p) => p.met)
     .map((p) => p.label);
 
-  let detectedPathway = matchedPathways[0] || 'In Progress';
-  if (matchedPathways.length === 0 && majorA.credits > 0) {
-    if (majorB.credits >= 36) detectedPathway = 'Double Major (In Progress)';
-    else if (majorB.credits >= 12 && thirdDisc.credits >= 12) detectedPathway = 'Major with Multiple Disciplines (In Progress)';
-    else if (majorB.credits >= 12) detectedPathway = 'Major with Minor (In Progress)';
-    else detectedPathway = 'Single Major (In Progress)';
+  let currentPathwayKey = 'none';
+  let detectedPathway = 'In Progress';
+  const isPathwayCompleted = matchedPathways.length > 0;
+
+  if (pathways.doubleMajor.met) {
+    currentPathwayKey = 'doubleMajor';
+    detectedPathway = pathways.doubleMajor.label;
+  } else if (pathways.majorWithMultipleDisciplines.met) {
+    currentPathwayKey = 'majorWithMultipleDisciplines';
+    detectedPathway = pathways.majorWithMultipleDisciplines.label;
+  } else if (pathways.majorWithMinor.met) {
+    currentPathwayKey = 'majorWithMinor';
+    detectedPathway = pathways.majorWithMinor.label;
+  } else if (pathways.singleMajor.met) {
+    currentPathwayKey = 'singleMajor';
+    detectedPathway = pathways.singleMajor.label;
+  } else if (pathways.multidisciplinary.met) {
+    currentPathwayKey = 'multidisciplinary';
+    detectedPathway = pathways.multidisciplinary.label;
+  } else if (majorA.credits > 0) {
+    // Classify current in-progress pathway for Sem 1-5 students based on DSC/DSE credit distribution
+    if (majorB.credits >= 36 || (majorB.credits >= 28 && majorB.credits >= majorA.credits * 0.65)) {
+      currentPathwayKey = 'doubleMajor';
+      detectedPathway = 'Double Major (In Progress)';
+    } else if (disciplines.length >= 3 && majorB.credits >= 8 && thirdDisc.credits >= 8) {
+      if (majorA.credits <= totalDisciplineCredits * 0.55) {
+        currentPathwayKey = 'multidisciplinary';
+        detectedPathway = 'Multidisciplinary / Interdisciplinary (In Progress)';
+      } else {
+        currentPathwayKey = 'majorWithMultipleDisciplines';
+        detectedPathway = 'Major with Multiple Disciplines (In Progress)';
+      }
+    } else if (majorB.credits >= 12) {
+      currentPathwayKey = 'majorWithMinor';
+      detectedPathway = 'Major with Minor (In Progress)';
+    } else if (disciplines.length >= 2 && majorA.credits <= totalDisciplineCredits * 0.55) {
+      currentPathwayKey = 'multidisciplinary';
+      detectedPathway = 'Multidisciplinary / Interdisciplinary (In Progress)';
+    } else {
+      currentPathwayKey = 'singleMajor';
+      detectedPathway = 'Single Major (In Progress)';
+    }
   }
 
   // 1. 3-Year UG Degree Exit Check (After Semester 6)
@@ -1043,6 +1079,8 @@ export const evaluateStudentFyugpEligibility = (student = {}, customSubjectMap =
     otherDisciplinesCredits,
     pathways,
     matchedPathways,
+    currentPathwayKey,
+    isPathwayCompleted,
     detectedPathway,
     isDoubleMajor,
     cumulativePercent,
