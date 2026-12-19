@@ -3560,7 +3560,8 @@ const StudentCourseAggregatorPage = () => {
               display: 'flex',
               justifyContent: 'space-between',
               alignItems: 'center',
-              gap: '12px'
+              gap: '12px',
+              flexShrink: 0
             }}>
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
@@ -3597,7 +3598,7 @@ const StudentCourseAggregatorPage = () => {
               </button>
             </div>
 
-            <div style={{ padding: '18px 20px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '16px', flex: 1 }}>
+            <div style={{ padding: '18px 20px', overflowY: 'auto', flex: 1, minHeight: 0 }}>
               {/* College, Seat Number Decoding & Transfer Timeline */}
               {selectedStudentAudit?.transferInfo?.distinctSeats?.length > 0 && (
                 <div style={{
@@ -3606,6 +3607,7 @@ const StudentCourseAggregatorPage = () => {
                     : '1px solid var(--line)',
                   borderRadius: '12px',
                   padding: '13px 16px',
+                  marginBottom: '16px',
                   backgroundColor: selectedStudentAudit.transferInfo.hasAnyTransfer
                     ? 'rgba(245, 158, 11, 0.06)'
                     : 'var(--bg)',
@@ -3681,6 +3683,7 @@ const StudentCourseAggregatorPage = () => {
                   border: '1px solid var(--line)',
                   borderRadius: '12px',
                   padding: '14px 16px',
+                  marginBottom: '16px',
                   backgroundColor: 'var(--bg)',
                   display: 'flex',
                   flexDirection: 'column',
@@ -3908,7 +3911,7 @@ const StudentCourseAggregatorPage = () => {
               )}
 
               {selectedStudent.termsBreakdown.map((term) => (
-                <div key={term.programTermName} style={{ border: '1px solid var(--line)', borderRadius: '12px', overflow: 'hidden' }}>
+                <div key={term.programTermName} style={{ border: '1px solid var(--line)', borderRadius: '12px', overflow: 'hidden', marginBottom: '14px' }}>
                   <div style={{
                     padding: '10px 14px',
                     backgroundColor: 'var(--bg)',
@@ -4033,7 +4036,8 @@ const StudentCourseAggregatorPage = () => {
               display: 'flex',
               justifyContent: 'space-between',
               gap: '8px',
-              flexWrap: 'wrap'
+              flexWrap: 'wrap',
+              flexShrink: 0
             }}>
               <button
                 type="button"
@@ -4109,7 +4113,8 @@ const StudentCourseAggregatorPage = () => {
               display: 'flex',
               justifyContent: 'space-between',
               alignItems: 'center',
-              gap: '12px'
+              gap: '12px',
+              flexShrink: 0
             }}>
               <div>
                 <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800 }}>
@@ -4306,7 +4311,8 @@ const StudentCourseAggregatorPage = () => {
               display: 'flex',
               justifyContent: 'space-between',
               alignItems: 'center',
-              gap: '12px'
+              gap: '12px',
+              flexShrink: 0
             }}>
               <div>
                 <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800 }}>
