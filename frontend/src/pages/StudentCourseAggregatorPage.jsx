@@ -3920,15 +3920,72 @@ const StudentCourseAggregatorPage = () => {
                     </div>
 
                     <div style={{ backgroundColor: 'var(--panel)', border: '1px solid var(--line)', borderRadius: '10px', padding: '10px 12px' }}>
-                      <div style={{ fontWeight: 800, marginBottom: '6px', color: 'var(--ink)' }}>
-                        Discipline Pathway ({selectedStudentAudit.totalDisciplineCredits} / 92 cr)
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '7px', gap: '6px' }}>
+                        <span style={{ fontWeight: 800, color: 'var(--ink)' }}>
+                          Discipline Pathway ({selectedStudentAudit.totalDisciplineCredits} / 92 cr)
+                        </span>
+                        <span style={{ fontSize: '10.5px', fontWeight: 700, color: 'var(--muted)' }}>
+                          {Math.max(0, 92 - selectedStudentAudit.totalDisciplineCredits) === 0
+                            ? '92 cr Met ✓'
+                            : `${92 - selectedStudentAudit.totalDisciplineCredits} cr to 92`}
+                        </span>
                       </div>
-                      <div style={{ color: 'var(--muted)', display: 'flex', flexDirection: 'column', gap: '3px' }}>
-                        {Object.values(selectedStudentAudit.pathways).map((pw) => (
-                          <div key={pw.label} style={{ color: pw.met ? '#059669' : 'var(--muted)', fontWeight: pw.met ? 700 : 500 }}>
-                            {pw.met ? '✓' : '·'} {pw.label}
-                          </div>
-                        ))}
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                        {Object.entries(selectedStudentAudit.pathways).map(([pwKey, pw]) => {
+                          const isCurrent = selectedStudentAudit.currentPathwayKey === pwKey;
+                          const planObj = selectedStudentAudit.exitPlanner?.pathwayPlans?.find((p) => p.key === pwKey);
+                          const discShort = planObj ? planObj.disciplineNeededCredits : 0;
+                          return (
+                            <div
+                              key={pwKey}
+                              style={{
+                                padding: '6px 8px',
+                                borderRadius: '7px',
+                                border: pw.met
+                                  ? '1px solid rgba(5, 150, 105, 0.35)'
+                                  : isCurrent
+                                    ? '1px solid rgba(79, 70, 229, 0.35)'
+                                    : '1px solid var(--line)',
+                                backgroundColor: pw.met
+                                  ? 'rgba(16, 185, 129, 0.08)'
+                                  : isCurrent
+                                    ? 'rgba(79, 70, 229, 0.07)'
+                                    : 'var(--bg)'
+                              }}
+                            >
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                <span style={{
+                                  fontWeight: pw.met || isCurrent ? 800 : 600,
+                                  color: pw.met ? '#059669' : isCurrent ? '#4338ca' : 'var(--ink)',
+                                  fontSize: '11px'
+                                }}>
+                                  {pw.met ? '✓ ' : isCurrent ? '● ' : '· '}{pw.label}
+                                </span>
+                                <span style={{
+                                  padding: '1px 6px',
+                                  borderRadius: '999px',
+                                  fontSize: '9.5px',
+                                  fontWeight: 800,
+                                  backgroundColor: pw.met
+                                    ? 'rgba(16, 185, 129, 0.16)'
+                                    : isCurrent
+                                      ? 'rgba(79, 70, 229, 0.14)'
+                                      : 'var(--surface-subtle)',
+                                  color: pw.met ? '#059669' : isCurrent ? '#4338ca' : 'var(--muted)'
+                                }}>
+                                  {pw.met
+                                    ? 'Met ✓'
+                                    : isCurrent
+                                      ? (discShort > 0 ? `Current · +${discShort} cr` : 'Current Track')
+                                      : `+${discShort} cr`}
+                                </span>
+                              </div>
+                              <div style={{ fontSize: '10.5px', color: 'var(--muted)', marginTop: '2px', lineHeight: 1.35 }}>
+                                {pw.detail}
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
                   </div>
