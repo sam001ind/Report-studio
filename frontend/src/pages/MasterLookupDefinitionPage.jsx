@@ -1,5 +1,5 @@
 import { useState, useMemo, useRef, useEffect, useCallback } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import {
   ArrowLeft,
@@ -76,6 +76,16 @@ import {
   buildMasterLookupTemplateSpec,
   buildLookupTabTemplateSpec
 } from '../utils/excelTemplateBuilder';
+import {
+  loadSubjectIdentifications,
+  saveSubjectIdentifications,
+  resetSubjectIdentifications,
+  findDuplicateSubjectCode,
+  mergeSubjectIdentifications,
+  parseSubjectIdentificationsFromAoA,
+  normalizeSubjectCode,
+  SUBJECT_IDENTIFICATION_TEMPLATE_SPEC
+} from '../data/subjectIdentificationData';
 
 const TAB_ICONS = {
   program: BookOpen,
@@ -91,9 +101,15 @@ const TAB_ICONS = {
 
 export default function MasterLookupDefinitionPage() {
   const { user, vaultReady } = useAuth() || {};
+  const [searchParams] = useSearchParams();
+  const initialViewParam = searchParams.get('tab');
   const [lookups, setLookups] = useState(() => loadSavedLookups());
   const [activeTab, setActiveTab] = useState('program');
-  const [viewMode, setViewMode] = useState('split'); // 'split' (Programme + College) | 'email_directory' (Kannur College Emails) | 'tabbed' (All 9 categories)
+  const [viewMode, setViewMode] = useState(() =>
+    ['split', 'email_directory', 'user_details', 'subject_codes', 'tabbed'].includes(initialViewParam)
+      ? initialViewParam
+      : 'split'
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [pageSize, setPageSize] = useState(25);
   const [page, setPage] = useState(0);
@@ -102,6 +118,127 @@ export default function MasterLookupDefinitionPage() {
   const [showGuideModal, setShowGuideModal] = useState(false);
   const [showResetConfirmModal, setShowResetConfirmModal] = useState(false);
   const [copiedKey, setCopiedKey] = useState(null);
+
+  // Subject Identification Master (DSC/DSE 3-letter Subject Code -> Subject Name for FYUGP Major/Minor)
+  const [subjectList, setSubjectList] = useState(() => loadSubjectIdentifications());
+  const [subjectSearch, setSubjectSearch] = useState('');
+  const [newSubjectForm, setNewSubjectForm] = useState({ code: '', name: '', faculty: '' });
+  const [editingSubjectCode, setEditingSubjectCode] = useState(null);
+  const [editingSubjectForm, setEditingSubjectForm] = useState({ code: '', name: '', faculty: '' });
+  const [confirmResetSubjects, setConfirmResetSubjects] = useState(false);
+  const subjectFileInputRef = useRef(null);
+
+  const filteredSubjects = useMemo(() => {
+    const q = subjectSearch.trim().toLowerCase();
+    if (!q) return subjectList;
+    return subjectList.filter(
+      (s) =>
+        s.code.toLowerCase().includes(q) ||
+        s.name.toLowerCase().includes(q) ||
+        (s.faculty || '').toLowerCase().includes(q)
+    );
+  }, [subjectList, subjectSearch]);
+
+  const handleAddSubject = (e) => {
+    e.preventDefault();
+    const code = normalizeSubjectCode(newSubjectForm.code);
+    const name = String(newSubjectForm.name || '').trim();
+    const faculty = String(newSubjectForm.faculty || '').trim();
+    if (!code || !name) {
+      setStatusAlert({ type: 'error', text: 'Please enter both Subject Code (e.g. BOT) and Subject Name (e.g. Botany).' });
+      return;
+    }
+    const dup = findDuplicateSubjectCode(subjectList, code);
+    if (dup) {
+      setStatusAlert({ type: 'error', text: `Duplicate Subject Code "${code}" already exists (${dup.name}). Edit the existing row instead.` });
+      return;
+    }
+    const saved = saveSubjectIdentifications([...subjectList, { code, name, faculty }]);
+    setSubjectList(saved);
+    setNewSubjectForm({ code: '', name: '', faculty: '' });
+    setStatusAlert({ type: 'success', text: `Added Subject Identification "${code} - ${name}". Student Course Aggregator will use it immediately.` });
+  };
+
+  const handleStartEditSubject = (item) => {
+    setEditingSubjectCode(item.code);
+    setEditingSubjectForm({ code: item.code, name: item.name, faculty: item.faculty || '' });
+  };
+
+  const handleSaveEditSubject = (origCode) => {
+    const code = normalizeSubjectCode(editingSubjectForm.code);
+    const name = String(editingSubjectForm.name || '').trim();
+    const faculty = String(editingSubjectForm.faculty || '').trim();
+    if (!code || !name) {
+      setStatusAlert({ type: 'error', text: 'Subject Code and Subject Name cannot be empty.' });
+      return;
+    }
+    const dup = findDuplicateSubjectCode(subjectList, code, origCode);
+    if (dup) {
+      setStatusAlert({ type: 'error', text: `Cannot rename to "${code}" because it already exists (${dup.name}).` });
+      return;
+    }
+    const next = subjectList.map((s) => (s.code === origCode ? { code, name, faculty } : s));
+    const saved = saveSubjectIdentifications(next);
+    setSubjectList(saved);
+    setEditingSubjectCode(null);
+    setStatusAlert({ type: 'success', text: `Updated Subject Identification "${code} - ${name}".` });
+  };
+
+  const handleDeleteSubject = (code) => {
+    const next = subjectList.filter((s) => s.code !== code);
+    const saved = saveSubjectIdentifications(next);
+    setSubjectList(saved);
+    setStatusAlert({ type: 'success', text: `Removed Subject Code "${code}".` });
+  };
+
+  const handleImportSubjectsFile = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setIsProcessing(true);
+    try {
+      const buf = await file.arrayBuffer();
+      const wb = XLSX.read(buf, { type: 'array' });
+      const sheetName = wb.SheetNames.find((n) => n !== 'Instructions_Guide') || wb.SheetNames[0];
+      const aoa = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { header: 1, defval: '' });
+      const parsed = parseSubjectIdentificationsFromAoA(aoa);
+      if (parsed.length === 0) {
+        setStatusAlert({ type: 'error', text: 'No valid Subject Code / Subject Name rows found in uploaded file.' });
+      } else {
+        const merged = mergeSubjectIdentifications(subjectList, parsed);
+        const saved = saveSubjectIdentifications(merged.records);
+        setSubjectList(saved);
+        setStatusAlert({
+          type: 'success',
+          text: `Imported Subject Identifications: added ${merged.added}, updated ${merged.updated}, unchanged ${merged.unchanged}. Total: ${saved.length} subjects.`
+        });
+      }
+    } catch (err) {
+      setStatusAlert({ type: 'error', text: err?.message || 'Failed reading Subject Identification Excel file.' });
+    } finally {
+      setIsProcessing(false);
+      if (subjectFileInputRef.current) subjectFileInputRef.current.value = '';
+    }
+  };
+
+  const handleExportSubjectsExcel = () => {
+    const rows = subjectList.map((s) => ({
+      'Subject Code': s.code,
+      'Subject Name': s.name,
+      'Faculty / Stream': s.faculty || ''
+    }));
+    const ws = XLSX.utils.json_to_sheet(rows);
+    ws['!cols'] = [{ wch: 16 }, { wch: 42 }, { wch: 24 }];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Subject_Identification');
+    XLSX.writeFile(wb, `Kannur_Subject_Identification_Master_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  };
+
+  const handleResetSubjects = () => {
+    const restored = resetSubjectIdentifications();
+    setSubjectList(restored);
+    setConfirmResetSubjects(false);
+    setStatusAlert({ type: 'success', text: `Restored ${restored.length} default Kannur University Subject Identifications.` });
+  };
 
   // College Email Directory (fetched after login from Supabase; cached strictly with AES-256-GCM)
   const [emailDirectory, setEmailDirectory] = useState([]);
@@ -2085,6 +2222,24 @@ export default function MasterLookupDefinitionPage() {
               <UserCheck size={13} /> User Details ({userDetails.length})
             </button>
             <button
+              onClick={() => setViewMode('subject_codes')}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                padding: '5px 10px',
+                fontSize: '11.5px',
+                fontWeight: 600,
+                borderRadius: '4px',
+                background: viewMode === 'subject_codes' ? '#0d9488' : 'transparent',
+                color: viewMode === 'subject_codes' ? '#fff' : 'var(--muted)',
+                border: 'none',
+                cursor: 'pointer'
+              }}
+            >
+              <Tag size={13} /> Subject Identification ({subjectList.length})
+            </button>
+            <button
               onClick={() => setViewMode('tabbed')}
               style={{
                 display: 'inline-flex',
@@ -2346,6 +2501,34 @@ export default function MasterLookupDefinitionPage() {
               <p style={{ margin: 0, fontSize: '11px', fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.4px' }}>User Details Directory</p>
               <h3 style={{ margin: '4px 0 2px 0', fontSize: '22px', fontWeight: 800 }}>{userDetails.length}</h3>
               <p style={{ margin: 0, fontSize: '11.5px', color: 'var(--muted)' }}>Principals, Faculty &amp; Examiners</p>
+            </div>
+          </div>
+
+          {/* Card 3c: Subject Identification */}
+          <div
+            onClick={() => setViewMode('subject_codes')}
+            style={{
+              background: 'var(--panel)',
+              border: viewMode === 'subject_codes' ? '2px solid #0d9488' : '1px solid var(--line)',
+              borderRadius: '10px',
+              padding: '14px 18px',
+              cursor: 'pointer',
+              boxShadow: '0 2px 8px rgba(0,0,0,0.03)',
+              transition: 'all 0.15s ease'
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div style={{ padding: '8px', borderRadius: '8px', background: 'rgba(13, 148, 136, 0.12)', color: '#0d9488', display: 'flex' }}>
+                <Tag size={18} />
+              </div>
+              <span style={{ fontSize: '10.5px', fontWeight: 700, textTransform: 'uppercase', color: '#0d9488', background: 'rgba(13, 148, 136, 0.1)', padding: '2px 8px', borderRadius: '10px' }}>
+                FYUGP Codes
+              </span>
+            </div>
+            <div style={{ marginTop: '10px' }}>
+              <p style={{ margin: 0, fontSize: '11px', fontWeight: 600, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '0.4px' }}>Subject Identification</p>
+              <h3 style={{ margin: '4px 0 2px 0', fontSize: '22px', fontWeight: 800 }}>{subjectList.length}</h3>
+              <p style={{ margin: 0, fontSize: '11.5px', color: 'var(--muted)' }}>DSC Code ↔ Subject (e.g. BOT → Botany)</p>
             </div>
           </div>
 
@@ -3903,6 +4086,320 @@ export default function MasterLookupDefinitionPage() {
                   </div>
                 </div>
               )}
+            </div>
+          </div>
+        )}
+
+        {/* View Mode 2c: SUBJECT IDENTIFICATION MASTER (DSC/DSE Subject Code -> Full Name) */}
+        {viewMode === 'subject_codes' && (
+          <div style={{
+            background: 'var(--panel)',
+            border: '1px solid var(--line)',
+            borderRadius: '10px',
+            overflow: 'hidden',
+            boxShadow: '0 2px 8px rgba(0,0,0,0.02)',
+            display: 'flex',
+            flexDirection: 'column'
+          }}>
+            <input
+              ref={subjectFileInputRef}
+              type="file"
+              accept=".xlsx,.xls,.csv"
+              onChange={handleImportSubjectsFile}
+              style={{ display: 'none' }}
+            />
+
+            <div style={{
+              padding: '16px 20px',
+              borderBottom: '1px solid var(--line)',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '12px',
+              background: 'rgba(13, 148, 136, 0.05)'
+            }}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: '15.5px', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <Tag size={17} color="#0d9488" /> Subject Identification Master ({subjectList.length})
+                </h2>
+                <p style={{ margin: '4px 0 0 0', fontSize: '12px', color: 'var(--muted)' }}>
+                  Define course-code subject stems (e.g. <code>BOT</code> in <code>KU1DSCBOT101</code> → <strong>Botany</strong>). Used live by the Student Course Selection &amp; Mark Aggregator to identify Major &amp; Minor subjects.
+                </p>
+              </div>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                <button
+                  type="button"
+                  onClick={() => downloadGuidedExcelTemplate(SUBJECT_IDENTIFICATION_TEMPLATE_SPEC)}
+                  style={{
+                    display: 'inline-flex', alignItems: 'center', gap: '5px',
+                    padding: '6px 11px', borderRadius: '6px', fontSize: '11.5px', fontWeight: 600,
+                    background: 'var(--panel)', color: 'var(--ink)', border: '1px solid var(--line)', cursor: 'pointer'
+                  }}
+                >
+                  <FileSpreadsheet size={13} /> Template
+                </button>
+                <button
+                  type="button"
+                  onClick={() => subjectFileInputRef.current?.click()}
+                  style={{
+                    display: 'inline-flex', alignItems: 'center', gap: '5px',
+                    padding: '6px 11px', borderRadius: '6px', fontSize: '11.5px', fontWeight: 600,
+                    background: '#0d9488', color: '#fff', border: 'none', cursor: 'pointer'
+                  }}
+                >
+                  <Upload size={13} /> Import Excel/CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportSubjectsExcel}
+                  style={{
+                    display: 'inline-flex', alignItems: 'center', gap: '5px',
+                    padding: '6px 11px', borderRadius: '6px', fontSize: '11.5px', fontWeight: 600,
+                    background: 'var(--panel)', color: 'var(--ink)', border: '1px solid var(--line)', cursor: 'pointer'
+                  }}
+                >
+                  <Download size={13} /> Export Excel
+                </button>
+                {confirmResetSubjects ? (
+                  <div style={{ display: 'inline-flex', gap: '5px', alignItems: 'center' }}>
+                    <button
+                      type="button"
+                      onClick={handleResetSubjects}
+                      style={{
+                        padding: '5px 10px', borderRadius: '6px', fontSize: '11.5px', fontWeight: 700,
+                        background: '#dc2626', color: '#fff', border: 'none', cursor: 'pointer'
+                      }}
+                    >
+                      Confirm Reset
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmResetSubjects(false)}
+                      style={{
+                        padding: '5px 9px', borderRadius: '6px', fontSize: '11.5px', fontWeight: 600,
+                        background: 'var(--panel)', color: 'var(--ink)', border: '1px solid var(--line)', cursor: 'pointer'
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmResetSubjects(true)}
+                    style={{
+                      display: 'inline-flex', alignItems: 'center', gap: '5px',
+                      padding: '6px 11px', borderRadius: '6px', fontSize: '11.5px', fontWeight: 600,
+                      background: 'var(--panel)', color: 'var(--muted)', border: '1px solid var(--line)', cursor: 'pointer'
+                    }}
+                  >
+                    <RotateCcw size={13} /> Reset Defaults
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Inline Add Subject Form + Search */}
+            <div style={{ padding: '14px 20px', borderBottom: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <form onSubmit={handleAddSubject} style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                <input
+                  type="text"
+                  placeholder="Subject Code (e.g. BOT)"
+                  value={newSubjectForm.code}
+                  onChange={(e) => setNewSubjectForm((p) => ({ ...p, code: e.target.value.toUpperCase() }))}
+                  maxLength={10}
+                  style={{
+                    width: '170px', padding: '7px 10px', borderRadius: '6px',
+                    border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--ink)',
+                    fontSize: '12.5px', fontFamily: 'monospace', fontWeight: 700
+                  }}
+                />
+                <input
+                  type="text"
+                  placeholder="Full Subject Name (e.g. Botany)"
+                  value={newSubjectForm.name}
+                  onChange={(e) => setNewSubjectForm((p) => ({ ...p, name: e.target.value }))}
+                  style={{
+                    flex: '1 1 260px', padding: '7px 10px', borderRadius: '6px',
+                    border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--ink)', fontSize: '12.5px'
+                  }}
+                />
+                <input
+                  type="text"
+                  placeholder="Faculty / Stream (Optional)"
+                  value={newSubjectForm.faculty}
+                  onChange={(e) => setNewSubjectForm((p) => ({ ...p, faculty: e.target.value }))}
+                  style={{
+                    width: '200px', padding: '7px 10px', borderRadius: '6px',
+                    border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--ink)', fontSize: '12.5px'
+                  }}
+                />
+                <button
+                  type="submit"
+                  style={{
+                    display: 'inline-flex', alignItems: 'center', gap: '5px',
+                    padding: '7px 14px', borderRadius: '6px', fontSize: '12px', fontWeight: 700,
+                    background: '#0d9488', color: '#fff', border: 'none', cursor: 'pointer'
+                  }}
+                >
+                  <Plus size={14} /> Add Subject
+                </button>
+              </form>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                <div style={{ position: 'relative', flex: '1 1 280px', maxWidth: '460px' }}>
+                  <Search size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--muted)' }} />
+                  <input
+                    type="text"
+                    value={subjectSearch}
+                    onChange={(e) => setSubjectSearch(e.target.value)}
+                    placeholder="Search Subject Code or Name (e.g. BOT, Botany, AAM)..."
+                    style={{
+                      width: '100%', padding: '7px 10px 7px 32px', borderRadius: '6px',
+                      border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--ink)', fontSize: '12.5px',
+                      boxSizing: 'border-box'
+                    }}
+                  />
+                </div>
+                <span style={{ fontSize: '12px', color: 'var(--muted)', fontWeight: 600 }}>
+                  Showing <strong>{filteredSubjects.length}</strong> of {subjectList.length} Subject Codes
+                </span>
+              </div>
+            </div>
+
+            {/* Subject Table */}
+            <div style={{ overflowX: 'auto', maxHeight: '560px', overflowY: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '12.5px' }}>
+                <thead>
+                  <tr style={{ background: 'var(--surface-subtle, var(--bg))', position: 'sticky', top: 0, zIndex: 2 }}>
+                    <th style={{ padding: '10px 16px', borderBottom: '1px solid var(--line)', width: '150px' }}>Subject Code</th>
+                    <th style={{ padding: '10px 16px', borderBottom: '1px solid var(--line)' }}>Subject Name</th>
+                    <th style={{ padding: '10px 16px', borderBottom: '1px solid var(--line)', width: '210px' }}>Faculty / Stream</th>
+                    <th style={{ padding: '10px 16px', borderBottom: '1px solid var(--line)', width: '170px' }}>Example Code</th>
+                    <th style={{ padding: '10px 16px', borderBottom: '1px solid var(--line)', width: '130px', textAlign: 'right' }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredSubjects.map((item) => {
+                    const isEditing = editingSubjectCode === item.code;
+                    return (
+                      <tr key={item.code} style={{ borderBottom: '1px solid var(--line)' }}>
+                        <td style={{ padding: '9px 16px', fontFamily: 'monospace', fontWeight: 800, color: '#0d9488' }}>
+                          {isEditing ? (
+                            <input
+                              type="text"
+                              value={editingSubjectForm.code}
+                              onChange={(e) => setEditingSubjectForm((p) => ({ ...p, code: e.target.value.toUpperCase() }))}
+                              style={{
+                                width: '110px', padding: '4px 7px', borderRadius: '5px',
+                                border: '1px solid #0d9488', background: 'var(--bg)', color: 'var(--ink)',
+                                fontFamily: 'monospace', fontWeight: 700, fontSize: '12px'
+                              }}
+                            />
+                          ) : (
+                            item.code
+                          )}
+                        </td>
+                        <td style={{ padding: '9px 16px', fontWeight: 600 }}>
+                          {isEditing ? (
+                            <input
+                              type="text"
+                              value={editingSubjectForm.name}
+                              onChange={(e) => setEditingSubjectForm((p) => ({ ...p, name: e.target.value }))}
+                              style={{
+                                width: '100%', padding: '4px 7px', borderRadius: '5px',
+                                border: '1px solid #0d9488', background: 'var(--bg)', color: 'var(--ink)', fontSize: '12px'
+                              }}
+                            />
+                          ) : (
+                            item.name
+                          )}
+                        </td>
+                        <td style={{ padding: '9px 16px', color: 'var(--muted)' }}>
+                          {isEditing ? (
+                            <input
+                              type="text"
+                              value={editingSubjectForm.faculty}
+                              onChange={(e) => setEditingSubjectForm((p) => ({ ...p, faculty: e.target.value }))}
+                              placeholder="Optional"
+                              style={{
+                                width: '100%', padding: '4px 7px', borderRadius: '5px',
+                                border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--ink)', fontSize: '12px'
+                              }}
+                            />
+                          ) : (
+                            item.faculty || '-'
+                          )}
+                        </td>
+                        <td style={{ padding: '9px 16px', fontFamily: 'monospace', fontSize: '11.5px', color: 'var(--muted)' }}>
+                          KU1DSC<strong>{item.code}</strong>101
+                        </td>
+                        <td style={{ padding: '9px 16px', textAlign: 'right' }}>
+                          {isEditing ? (
+                            <div style={{ display: 'inline-flex', gap: '5px' }}>
+                              <button
+                                type="button"
+                                onClick={() => handleSaveEditSubject(item.code)}
+                                title="Save"
+                                style={{
+                                  padding: '4px 8px', borderRadius: '5px', border: 'none',
+                                  background: '#059669', color: '#fff', cursor: 'pointer', display: 'inline-flex', alignItems: 'center'
+                                }}
+                              >
+                                <Check size={13} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingSubjectCode(null)}
+                                title="Cancel"
+                                style={{
+                                  padding: '4px 8px', borderRadius: '5px', border: '1px solid var(--line)',
+                                  background: 'var(--panel)', color: 'var(--muted)', cursor: 'pointer', display: 'inline-flex', alignItems: 'center'
+                                }}
+                              >
+                                <X size={13} />
+                              </button>
+                            </div>
+                          ) : (
+                            <div style={{ display: 'inline-flex', gap: '5px' }}>
+                              <button
+                                type="button"
+                                onClick={() => handleStartEditSubject(item)}
+                                title="Edit subject"
+                                style={{
+                                  padding: '4px 8px', borderRadius: '5px', border: '1px solid var(--line)',
+                                  background: 'var(--panel)', color: 'var(--ink)', cursor: 'pointer', display: 'inline-flex', alignItems: 'center'
+                                }}
+                              >
+                                <Edit2 size={12} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteSubject(item.code)}
+                                title="Delete subject"
+                                style={{
+                                  padding: '4px 8px', borderRadius: '5px', border: '1px solid var(--line)',
+                                  background: 'var(--panel)', color: '#dc2626', cursor: 'pointer', display: 'inline-flex', alignItems: 'center'
+                                }}
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {filteredSubjects.length === 0 && (
+                    <tr>
+                      <td colSpan={5} style={{ padding: '28px', textAlign: 'center', color: 'var(--muted)' }}>
+                        No Subject Codes matched "{subjectSearch}". Use the form above to add a new code.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
             </div>
           </div>
         )}

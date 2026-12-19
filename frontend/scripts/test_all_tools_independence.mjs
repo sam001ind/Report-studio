@@ -5440,6 +5440,66 @@ await test('Programme Stream tagger classifies FYUGP, FYIMP, and SLL from Progra
   assert.equal(auditRows[0]['Programme Stream'], 'FYUGP');
 });
 
+await test('Subject Identification Master supports add/update/dedupe/Excel parse and feeds live into FYUGP Major/Minor identification', async () => {
+  const {
+    loadSubjectIdentifications,
+    saveSubjectIdentifications,
+    resetSubjectIdentifications,
+    findDuplicateSubjectCode,
+    mergeSubjectIdentifications,
+    parseSubjectIdentificationsFromAoA,
+    buildSubjectCodeMap,
+    SUBJECT_IDENTIFICATION_TEMPLATE_SPEC
+  } = await import('../src/data/subjectIdentificationData.js');
+  const { classifyFyugpCourse, evaluateStudentFyugpEligibility } = await import('../src/utils/fyugpAuditHelpers.js');
+
+  const initial = loadSubjectIdentifications();
+  assert.ok(initial.length >= 60);
+  assert.ok(findDuplicateSubjectCode(initial, 'BOT'));
+  assert.equal(findDuplicateSubjectCode(initial, 'BOT', 'BOT'), null);
+
+  // Parse uploaded AoA with a new custom subject code + an update
+  const parsed = parseSubjectIdentificationsFromAoA([
+    ['Subject Code', 'Subject Name', 'Faculty / Stream'],
+    ['GNX', 'Genomics and Bioinformatics', 'Science'],
+    ['BOT', 'Botany (Plant Sciences)', 'Science']
+  ]);
+  assert.equal(parsed.length, 2);
+
+  const merged = mergeSubjectIdentifications(initial, parsed);
+  assert.equal(merged.added, 1);
+  assert.equal(merged.updated, 1);
+
+  try {
+    saveSubjectIdentifications(merged.records);
+    const customMap = buildSubjectCodeMap(merged.records);
+
+    // Both live default map and explicit customMap resolve newly added GNX immediately
+    const cLive = classifyFyugpCourse({ courseCode: 'KU1DSCGNX101', courseName: 'Intro to Genomics' });
+    assert.equal(cLive.subjectCode, 'GNX');
+    assert.equal(cLive.subjectName, 'Genomics and Bioinformatics');
+    assert.equal(cLive.subjectLabel, 'GNX - Genomics and Bioinformatics');
+
+    const evalRes = evaluateStudentFyugpEligibility(
+      {
+        prn: '2025012600009001',
+        programTerms: ['Bachelor of Science in Genomics-Regular-FYUGP-2025-Genomics-BSc Year I SEMESTER I'],
+        courses: [
+          { courseCode: 'KU1DSCGNX101', courseName: 'Genomics I', entries: [] },
+          { courseCode: 'KU2DSCGNX102', courseName: 'Genomics II', entries: [] },
+          { courseCode: 'KU1DSCBOT101', courseName: 'Botany I', entries: [] }
+        ]
+      },
+      customMap
+    );
+    assert.equal(evalRes.detectedMajor.subjectLabel, 'GNX - Genomics and Bioinformatics');
+    assert.equal(evalRes.primaryMinor.subjectLabel, 'BOT - Botany (Plant Sciences)');
+    assert.equal(SUBJECT_IDENTIFICATION_TEMPLATE_SPEC.sheets[0].sampleRows.length, 3);
+  } finally {
+    resetSubjectIdentifications();
+  }
+});
+
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);
 
 

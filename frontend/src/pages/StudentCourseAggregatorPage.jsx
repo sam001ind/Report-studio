@@ -68,6 +68,12 @@ import {
   evaluateStudentFyugpEligibility,
   FYUGP_RULES
 } from '../utils/fyugpAuditHelpers';
+import {
+  loadSubjectIdentifications,
+  buildSubjectCodeMap,
+  SUBJECT_IDENTIFICATION_STORAGE_KEY,
+  SUBJECT_IDENTIFICATION_UPDATED_EVENT
+} from '../data/subjectIdentificationData';
 
 const getProgrammeTagStyle = (tag) => {
   if (tag === 'FYUGP') {
@@ -247,6 +253,28 @@ const StudentCourseAggregatorPage = () => {
   const [filterMinorSubject, setFilterMinorSubject] = useState('ALL');
   const [multiTermOnly, setMultiTermOnly] = useState(false);
   const [multiSeatOnly, setMultiSeatOnly] = useState(false);
+
+  // Live Subject Identification Master synced from Programme & College Master Definitions
+  const [subjectCodeMap, setSubjectCodeMap] = useState(() =>
+    buildSubjectCodeMap(loadSubjectIdentifications())
+  );
+
+  useEffect(() => {
+    const refreshSubjects = () => {
+      setSubjectCodeMap(buildSubjectCodeMap(loadSubjectIdentifications()));
+    };
+    const handleStorage = (e) => {
+      if (!e.key || e.key === SUBJECT_IDENTIFICATION_STORAGE_KEY) {
+        refreshSubjects();
+      }
+    };
+    window.addEventListener(SUBJECT_IDENTIFICATION_UPDATED_EVENT, refreshSubjects);
+    window.addEventListener('storage', handleStorage);
+    return () => {
+      window.removeEventListener(SUBJECT_IDENTIFICATION_UPDATED_EVENT, refreshSubjects);
+      window.removeEventListener('storage', handleStorage);
+    };
+  }, []);
 
   // Programme Terms Manager Modal
   const [termsModalOpen, setTermsModalOpen] = useState(false);
@@ -771,7 +799,7 @@ const StudentCourseAggregatorPage = () => {
     };
     for (let i = 0; i < allStudents.length; i++) {
       const st = allStudents[i];
-      const audit = evaluateStudentFyugpEligibility(st);
+      const audit = evaluateStudentFyugpEligibility(st, subjectCodeMap);
       map.set(st.studentKey, audit);
       if (tagCounts[audit.programmeTag] !== undefined) tagCounts[audit.programmeTag] += 1;
       else tagCounts.Other += 1;
@@ -813,7 +841,7 @@ const StudentCourseAggregatorPage = () => {
       majorSubjectOptions: Array.from(majorCounts.values()).sort(sortByCount),
       minorSubjectOptions: Array.from(minorCounts.values()).sort(sortByCount)
     };
-  }, [allStudents]);
+  }, [allStudents, subjectCodeMap]);
 
   const filteredStudents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -890,8 +918,8 @@ const StudentCourseAggregatorPage = () => {
   );
 
   const selectedStudentAudit = useMemo(
-    () => (selectedStudent ? fyugpAuditMap.get(selectedStudent.studentKey) || evaluateStudentFyugpEligibility(selectedStudent) : null),
-    [selectedStudent, fyugpAuditMap]
+    () => (selectedStudent ? fyugpAuditMap.get(selectedStudent.studentKey) || evaluateStudentFyugpEligibility(selectedStudent, subjectCodeMap) : null),
+    [selectedStudent, fyugpAuditMap, subjectCodeMap]
   );
 
   const totalPages = Math.max(1, Math.ceil(filteredStudents.length / pageSize));
@@ -1708,6 +1736,15 @@ const StudentCourseAggregatorPage = () => {
                 ))}
               </select>
 
+              <button
+                type="button"
+                onClick={() => navigate('/master-definitions?tab=subject_codes')}
+                style={{ ...styles.btn, padding: '7px 11px', fontSize: '12px' }}
+                title="Add or edit Subject Code mappings (e.g. BOT → Botany) in Programme & College Master Definitions"
+              >
+                <BookOpen size={13} /> Subject Master
+              </button>
+
               <select
                 value={sortBy}
                 onChange={(e) => { setSortBy(e.target.value); setPage(1); }}
@@ -2364,7 +2401,7 @@ const StudentCourseAggregatorPage = () => {
                           gap: '9px'
                         }}>
                           {term.courses.map((course) => {
-                            const cInfo = classifyFyugpCourse(course);
+                            const cInfo = classifyFyugpCourse(course, subjectCodeMap);
                             const discRole = cInfo.isDiscipline ? (audit?.disciplineRoleByCode?.[cInfo.subjectCode] || '') : '';
                             const roleColors = discRole.startsWith('Major')
                               ? { bg: 'rgba(79, 70, 229, 0.14)', fg: '#4338ca' }
