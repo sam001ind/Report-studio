@@ -5600,6 +5600,25 @@ await test('KU-FYUGP 2024 Cl. 3.21 & 14.8.1/14.8.3 detects MDC 3 (Kerala Knowled
   });
   assert.equal(evalRes.hasKks, true);
   assert.equal(evalRes.kksCourses[0].courseCode, 'KU3MDCMAL103');
+
+  // Verify targeted 2-sheet FYUGP Audit Report builder (Report_Summary + Students_Audit_List)
+  const { buildFyugpAuditReportWorkbook } = await import('../src/utils/studentCourseHelpers.js');
+  const repWb = buildFyugpAuditReportWorkbook(
+    [{
+      prn: '2024012600088888',
+      seatNumber: 'SS24BOTR010',
+      seatNumbers: ['SS24BOTR010'],
+      programTerms: ['Bachelor of Science in Botany(with Credits)-Regular-FYUGP-2024-Botany-BSc Year II SEMESTER III'],
+      termsBreakdown: [{ semesterBadge: 'Sem III', programTermName: 'Bachelor of Science in Botany(with Credits)-Regular-FYUGP-2024-Botany-BSc Year II SEMESTER III', seatNumbers: ['SS24BOTR010'], courses: [] }],
+      courses: [{ courseCode: 'KU3MDCMAL103', courseName: 'കേരളീയാധുനികത', entries: [] }]
+    }],
+    { reportTitle: 'FYUGP KKS Audit Test' }
+  );
+  assert.deepEqual(repWb.SheetNames, ['Report_Summary', 'Students_Audit_List']);
+  const listRows = XLSX.utils.sheet_to_json(repWb.Sheets.Students_Audit_List);
+  assert.equal(listRows.length, 1);
+  assert.equal(listRows[0]['KKS Met (MDC 3)'], 'Yes');
+  assert.equal(listRows[0]['KKS Course Code'], 'KU3MDCMAL103');
 });
 
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);
