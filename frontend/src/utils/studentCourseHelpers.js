@@ -579,13 +579,13 @@ export const removeEntriesBySourceFiles = (entries = [], sourceFilesToRemove = [
 };
 
 /**
- * Aggregates raw student-course entries against PRN & Seat Number,
- * preserving multi-programme-term course selections and component mark details.
+ * Aggregates raw student-course entries by unique PRN (default, unifying students across
+ * Semester III college/programme seat changes) or PRN + Seat Number pair.
  *
  * @param {Array} entries
- * @param {'prn_seat' | 'prn_only'} groupMode
+ * @param {'prn_only' | 'prn_seat'} groupMode
  */
-export const aggregateCoursesByStudent = (entries = [], groupMode = 'prn_seat') => {
+export const aggregateCoursesByStudent = (entries = [], groupMode = 'prn_only') => {
   const prnKnownSeatMap = new Map();
   if (groupMode === 'prn_seat') {
     for (let i = 0; i < entries.length; i++) {
@@ -731,13 +731,28 @@ export const aggregateCoursesByStudent = (entries = [], groupMode = 'prn_seat') 
           semesterBadge: c.semesterBadge,
           termShortLabel: c.termShortLabel || extractDistinctTermBadge(c.programTermName),
           programmeShort: c.programmeShort || extractCompactProgrammeLabel(c.programTermName),
+          seatNumbersSet: new Set(),
+          facultiesSet: new Set(),
           courses: []
         });
       }
-      termMap.get(c.programTermName).courses.push(c);
+      const termRec = termMap.get(c.programTermName);
+      for (const en of c.entries) {
+        if (en.seatNumber) termRec.seatNumbersSet.add(en.seatNumber);
+        if (en.faculty) termRec.facultiesSet.add(en.faculty);
+      }
+      termRec.courses.push(c);
     }
 
-    const termsBreakdown = Array.from(termMap.values());
+    const termsBreakdown = Array.from(termMap.values()).map((tb) => ({
+      programTermName: tb.programTermName,
+      semesterBadge: tb.semesterBadge,
+      termShortLabel: tb.termShortLabel,
+      programmeShort: tb.programmeShort,
+      seatNumbers: Array.from(tb.seatNumbersSet),
+      faculties: Array.from(tb.facultiesSet),
+      courses: tb.courses
+    }));
     const programTerms = termsBreakdown.map((t) => t.programTermName);
     const faculties = Array.from(s.facultiesSet);
 
@@ -837,8 +852,8 @@ export const buildAggregatedStudentWorkbook = (students = [], rawEntries = []) =
     for (const tb of st.termsBreakdown) {
       termRows.push({
         PRN: st.prn,
-        'Seat Number': st.seatNumbers.join(', ') || st.seatNumber,
-        Faculty: st.faculties.join(' | '),
+        'Seat Number': (tb.seatNumbers && tb.seatNumbers.join(', ')) || st.seatNumbers.join(', ') || st.seatNumber,
+        Faculty: (tb.faculties && tb.faculties.join(' | ')) || st.faculties.join(' | '),
         'Program Term Name': tb.programTermName,
         'Term Badge': tb.semesterBadge,
         'Courses in Term': tb.courses.length,
