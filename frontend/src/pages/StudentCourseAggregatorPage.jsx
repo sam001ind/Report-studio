@@ -193,6 +193,9 @@ const StudentCourseAggregatorPage = () => {
   const fileInputRef = useRef(null);
 
   const [rawEntries, setRawEntries] = useState([]);
+  const rawEntriesRef = useRef([]);
+  const hasLocalMutationRef = useRef(false);
+  const mutationQueueRef = useRef(Promise.resolve());
   const [loadingInitial, setLoadingInitial] = useState(true);
   const [isProcessing, setIsProcessing] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
@@ -207,9 +210,11 @@ const StudentCourseAggregatorPage = () => {
   // View & Filter states
   const [groupMode, setGroupMode] = useState('prn_seat'); // 'prn_seat' | 'prn_only'
   const [viewMode, setViewMode] = useState('cards'); // 'cards' | 'table'
+  const [sortBy, setSortBy] = useState('terms_desc'); // 'terms_desc' | 'prn' | 'courses_desc'
   const [searchQuery, setSearchQuery] = useState('');
   const [filterSemester, setFilterSemester] = useState('ALL');
   const [filterTerm, setFilterTerm] = useState('ALL');
+  const [filterSourceFile, setFilterSourceFile] = useState('ALL');
   const [filterFaculty, setFilterFaculty] = useState('ALL');
   const [filterUserType, setFilterUserType] = useState('ALL');
   const [filterImportType, setFilterImportType] = useState('ALL');
@@ -238,104 +243,128 @@ const StudentCourseAggregatorPage = () => {
   const [pasteText, setPasteText] = useState('');
   const [manualForm, setManualForm] = useState(EMPTY_MANUAL_FORM);
 
-  const loadSavedEntries = useCallback(async () => {
+  const commitEntriesState = (nextEntries) => {
+    rawEntriesRef.current = nextEntries;
+    setRawEntries(nextEntries);
+  };
+
+  const loadSavedEntries = useCallback(async (force = false) => {
     setLoadingInitial(true);
     const res = await fetchStudentCoursesFromSupabase(supabase, user?.id);
-    setRawEntries(res.entries || []);
-    setSyncSource(res.source || 'idle');
-    if ((res.entries || []).length > 0) {
-      setShowDropzone(false);
+    if (force || !hasLocalMutationRef.current) {
+      const loaded = res.entries || [];
+      rawEntriesRef.current = loaded;
+      setRawEntries(loaded);
+      setSyncSource(res.source || 'idle');
+      if (loaded.length > 0) {
+        setShowDropzone(false);
+      }
     }
     setLoadingInitial(false);
   }, [user?.id]);
 
   useEffect(() => {
-    loadSavedEntries();
+    loadSavedEntries(false);
   }, [loadSavedEntries]);
 
-  const applyIncrementalAdd = async (incomingEntries, summaryPrefix) => {
-    const mergedRes = mergeStudentCourseEntries(rawEntries, incomingEntries);
-    setRawEntries(mergedRes.entries);
-    setIsSyncing(true);
-    setSyncProgress({ done: 0, total: mergedRes.addedEntries.length });
-
-    const syncRes = await upsertStudentCoursesInSupabase(
-      supabase,
-      mergedRes.addedEntries,
-      mergedRes.entries,
-      user?.id,
-      user?.email,
-      (prog) => setSyncProgress(prog)
-    );
-
-    setIsSyncing(false);
-    setSyncProgress(null);
-
-    const detail = `${summaryPrefix}: added ${mergedRes.addedCount.toLocaleString()} new entries, skipped ${mergedRes.duplicateCount.toLocaleString()} duplicates.`;
-    if (syncRes.ok) {
-      setSyncSource(syncRes.source);
-      setBanner({
-        type: 'success',
-        text: `${detail} Saved to Supabase (${syncRes.count.toLocaleString()} total entries — persists across logins).`
-      });
-    } else {
-      setSyncSource('encrypted_cache');
-      setBanner({
-        type: 'info',
-        text: `${detail} Active in local session (${syncRes.error || 'Supabase sync pending'}).`
-      });
-    }
-
-    setPage(1);
-    setShowDropzone(false);
+  const runSerializedMutation = (taskFn) => {
+    const next = mutationQueueRef.current.then(taskFn, taskFn);
+    mutationQueueRef.current = next.catch(() => {});
+    return next;
   };
 
-  const applyBulkDeleteSignatures = async (signaturesToDelete, summaryText, { clearAll = false } = {}) => {
-    const delResult = clearAll
-      ? { remaining: [], removedCount: rawEntries.length }
-      : removeEntriesBySignatures(rawEntries, signaturesToDelete);
-
-    setRawEntries(delResult.remaining);
-    setSelectedKeys([]);
-    setConfirmBulkDelete(false);
-    setConfirmFilteredDelete(false);
-    setConfirmClearAll(false);
-    setConfirmDeleteTerm(null);
-    setIsSyncing(true);
-    setSyncProgress(clearAll ? null : { done: 0, total: signaturesToDelete.length });
-
-    const syncRes = await deleteStudentCoursesFromSupabase(
-      supabase,
-      signaturesToDelete,
-      delResult.remaining,
-      user?.id,
-      { clearAll, onProgress: (prog) => setSyncProgress(prog) }
-    );
-
-    setIsSyncing(false);
-    setSyncProgress(null);
-
-    if (syncRes.ok) {
-      setSyncSource(syncRes.source);
-      setBanner({
-        type: 'success',
-        text: `${summaryText} Removed ${delResult.removedCount.toLocaleString()} entries from Supabase (${syncRes.count.toLocaleString()} remaining).`
-      });
-    } else {
-      setSyncSource('encrypted_cache');
-      setBanner({
-        type: 'info',
-        text: `${summaryText} Removed ${delResult.removedCount.toLocaleString()} entries locally (${syncRes.error || 'Supabase sync pending'}).`
-      });
-    }
-
-    if (delResult.remaining.length === 0) {
-      setFilterTerm('ALL');
+  const applyIncrementalAdd = (incomingEntries, summaryPrefix) =>
+    runSerializedMutation(async () => {
+      hasLocalMutationRef.current = true;
+      const mergedRes = mergeStudentCourseEntries(rawEntriesRef.current, incomingEntries);
+      commitEntriesState(mergedRes.entries);
       setFilterSemester('ALL');
-      setShowDropzone(true);
-    }
-    setPage(1);
-  };
+      setFilterTerm('ALL');
+      setFilterSourceFile('ALL');
+      setPage(1);
+      setIsSyncing(true);
+      setSyncProgress({ done: 0, total: mergedRes.addedEntries.length });
+
+      const syncRes = await upsertStudentCoursesInSupabase(
+        supabase,
+        mergedRes.addedEntries,
+        mergedRes.entries,
+        user?.id,
+        user?.email,
+        (prog) => setSyncProgress(prog)
+      );
+
+      setIsSyncing(false);
+      setSyncProgress(null);
+
+      const detail = `${summaryPrefix}: added ${mergedRes.addedCount.toLocaleString()} new entries, skipped ${mergedRes.duplicateCount.toLocaleString()} duplicates.`;
+      if (syncRes.ok) {
+        setSyncSource(syncRes.source);
+        setBanner({
+          type: 'success',
+          text: `${detail} Combined total: ${mergedRes.entries.length.toLocaleString()} entries saved to Supabase.`
+        });
+      } else {
+        setSyncSource('encrypted_cache');
+        setBanner({
+          type: 'info',
+          text: `${detail} Combined total: ${mergedRes.entries.length.toLocaleString()} entries active locally (${syncRes.error || 'Supabase sync pending'}).`
+        });
+      }
+
+      setShowDropzone(false);
+    });
+
+  const applyBulkDeleteSignatures = (signaturesToDelete, summaryText, { clearAll = false } = {}) =>
+    runSerializedMutation(async () => {
+      hasLocalMutationRef.current = true;
+      const current = rawEntriesRef.current;
+      const delResult = clearAll
+        ? { remaining: [], removedCount: current.length }
+        : removeEntriesBySignatures(current, signaturesToDelete);
+
+      commitEntriesState(delResult.remaining);
+      setSelectedKeys([]);
+      setConfirmBulkDelete(false);
+      setConfirmFilteredDelete(false);
+      setConfirmClearAll(false);
+      setConfirmDeleteTerm(null);
+      setIsSyncing(true);
+      setSyncProgress(clearAll ? null : { done: 0, total: signaturesToDelete.length });
+
+      const syncRes = await deleteStudentCoursesFromSupabase(
+        supabase,
+        signaturesToDelete,
+        delResult.remaining,
+        user?.id,
+        { clearAll, onProgress: (prog) => setSyncProgress(prog) }
+      );
+
+      setIsSyncing(false);
+      setSyncProgress(null);
+
+      if (syncRes.ok) {
+        setSyncSource(syncRes.source);
+        setBanner({
+          type: 'success',
+          text: `${summaryText} Removed ${delResult.removedCount.toLocaleString()} entries from Supabase (${syncRes.count.toLocaleString()} remaining).`
+        });
+      } else {
+        setSyncSource('encrypted_cache');
+        setBanner({
+          type: 'info',
+          text: `${summaryText} Removed ${delResult.removedCount.toLocaleString()} entries locally (${syncRes.error || 'Supabase sync pending'}).`
+        });
+      }
+
+      if (delResult.remaining.length === 0) {
+        setFilterTerm('ALL');
+        setFilterSemester('ALL');
+        setFilterSourceFile('ALL');
+        setShowDropzone(true);
+      }
+      setPage(1);
+    });
 
   const handleFilesSelected = async (fileList) => {
     const files = Array.from(fileList || []);
@@ -470,6 +499,15 @@ const StudentCourseAggregatorPage = () => {
     return Array.from(map.values()).sort((a, b) => (a.weight !== b.weight ? a.weight - b.weight : a.badge.localeCompare(b.badge)));
   }, [termStats]);
 
+  const sourceFileStats = useMemo(() => {
+    const map = new Map();
+    for (const e of rawEntries) {
+      const f = e.sourceFile || 'Uploaded Batch';
+      map.set(f, (map.get(f) || 0) + 1);
+    }
+    return Array.from(map.entries()).map(([name, count]) => ({ name, count }));
+  }, [rawEntries]);
+
   const facultyOptions = useMemo(
     () => Array.from(new Set(rawEntries.map((e) => e.faculty).filter(Boolean))).sort(),
     [rawEntries]
@@ -487,12 +525,13 @@ const StudentCourseAggregatorPage = () => {
 
   const entryScopedRaw = useMemo(() => {
     return rawEntries.filter((e) => {
+      if (filterSourceFile !== 'ALL' && (e.sourceFile || 'Uploaded Batch') !== filterSourceFile) return false;
       if (filterFaculty !== 'ALL' && e.faculty !== filterFaculty) return false;
       if (filterUserType !== 'ALL' && e.userType !== filterUserType) return false;
       if (filterImportType !== 'ALL' && e.importType !== filterImportType) return false;
       return true;
     });
-  }, [rawEntries, filterFaculty, filterUserType, filterImportType]);
+  }, [rawEntries, filterSourceFile, filterFaculty, filterUserType, filterImportType]);
 
   const allStudents = useMemo(
     () => aggregateCoursesByStudent(entryScopedRaw, groupMode),
@@ -501,7 +540,7 @@ const StudentCourseAggregatorPage = () => {
 
   const filteredStudents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return allStudents.filter((st) => {
+    const list = allStudents.filter((st) => {
       if (filterSemester !== 'ALL' && !st.termsBreakdown.some((tb) => tb.semesterBadge === filterSemester)) {
         return false;
       }
@@ -525,7 +564,15 @@ const StudentCourseAggregatorPage = () => {
           )
       );
     });
-  }, [allStudents, filterSemester, filterTerm, multiTermOnly, searchQuery]);
+
+    if (sortBy === 'terms_desc') {
+      return [...list].sort((a, b) => (b.totalTerms !== a.totalTerms ? b.totalTerms - a.totalTerms : b.totalCourses - a.totalCourses));
+    }
+    if (sortBy === 'courses_desc') {
+      return [...list].sort((a, b) => (b.totalCourses !== a.totalCourses ? b.totalCourses - a.totalCourses : b.totalTerms - a.totalTerms));
+    }
+    return list;
+  }, [allStudents, filterSemester, filterTerm, multiTermOnly, searchQuery, sortBy]);
 
   const selectedStudent = useMemo(
     () => (selectedStudentKey ? allStudents.find((s) => s.studentKey === selectedStudentKey) || null : null),
@@ -1030,7 +1077,7 @@ const StudentCourseAggregatorPage = () => {
                 >
                   <Layers size={13} /> Manage / Delete Terms ({termStats.length})
                 </button>
-                <button type="button" style={{ ...styles.btn, padding: '6px 11px', fontSize: '12px' }} onClick={loadSavedEntries}>
+                <button type="button" style={{ ...styles.btn, padding: '6px 11px', fontSize: '12px' }} onClick={() => loadSavedEntries(true)}>
                   <RefreshCw size={12} /> Reload from Supabase
                 </button>
                 {confirmClearAll ? (
@@ -1132,6 +1179,45 @@ const StudentCourseAggregatorPage = () => {
                 ))}
               </select>
             </div>
+
+            {sourceFileStats.length > 0 && (
+              <div style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px dashed var(--line)', display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                <span style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--muted)' }}>
+                  Uploaded Files Merged ({sourceFileStats.length}):
+                </span>
+                <button
+                  type="button"
+                  onClick={() => { setFilterSourceFile('ALL'); setPage(1); }}
+                  style={{
+                    ...styles.btn,
+                    padding: '3px 9px',
+                    fontSize: '11px',
+                    borderRadius: '999px',
+                    backgroundColor: filterSourceFile === 'ALL' ? 'var(--accent-soft)' : 'var(--bg)',
+                    borderColor: filterSourceFile === 'ALL' ? 'var(--accent)' : 'var(--line)'
+                  }}
+                >
+                  All Files
+                </button>
+                {sourceFileStats.map((sf) => (
+                  <button
+                    key={sf.name}
+                    type="button"
+                    onClick={() => { setFilterSourceFile(filterSourceFile === sf.name ? 'ALL' : sf.name); setPage(1); }}
+                    style={{
+                      ...styles.btn,
+                      padding: '3px 9px',
+                      fontSize: '11px',
+                      borderRadius: '999px',
+                      backgroundColor: filterSourceFile === sf.name ? 'var(--accent-soft)' : 'var(--bg)',
+                      borderColor: filterSourceFile === sf.name ? 'var(--accent)' : 'var(--line)'
+                    }}
+                  >
+                    {sf.name} ({sf.count.toLocaleString()})
+                  </button>
+                ))}
+              </div>
+            )}
           </section>
         )}
 
@@ -1184,6 +1270,17 @@ const StudentCourseAggregatorPage = () => {
               >
                 <option value="ALL">All Import Types</option>
                 {importTypeOptions.map((it) => <option key={it} value={it}>{it}</option>)}
+              </select>
+
+              <select
+                value={sortBy}
+                onChange={(e) => { setSortBy(e.target.value); setPage(1); }}
+                style={styles.input}
+                aria-label="Sort students"
+              >
+                <option value="terms_desc">Sort: Multi-Term First</option>
+                <option value="prn">Sort: PRN Ascending</option>
+                <option value="courses_desc">Sort: Most Courses First</option>
               </select>
             </div>
 
@@ -2293,7 +2390,7 @@ const StudentCourseAggregatorPage = () => {
                   style={styles.btn}
                   onClick={async () => {
                     setShowSqlModal(false);
-                    await loadSavedEntries();
+                    await loadSavedEntries(true);
                   }}
                 >
                   <RefreshCw size={13} /> Re-Check Connection
