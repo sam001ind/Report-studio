@@ -306,6 +306,131 @@ export const parseStudentCourseAoA = (aoa = [], sourceFileName = '') => {
   };
 };
 
+export const isScientificOrMaskedId = (val) => {
+  const s = String(val ?? '').trim();
+  if (!s) return false;
+  return /^[\d.,]+[eE][+-]?\d+$/.test(s) || /^#+$/.test(s);
+};
+
+export const analyzeStudentCourseQuality = (entries = []) => {
+  let truncatedIdCount = 0;
+  let sampleTruncatedId = '';
+  let missingPrnCount = 0;
+  let missingSeatCount = 0;
+
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i];
+    if (!e.prn) missingPrnCount += 1;
+    if (!e.seatNumber) missingSeatCount += 1;
+    if (isScientificOrMaskedId(e.prn)) {
+      truncatedIdCount += 1;
+      if (!sampleTruncatedId) sampleTruncatedId = e.prn;
+    } else if (isScientificOrMaskedId(e.seatNumber)) {
+      truncatedIdCount += 1;
+      if (!sampleTruncatedId) sampleTruncatedId = e.seatNumber;
+    }
+  }
+
+  return {
+    truncatedIdCount,
+    sampleTruncatedId,
+    missingPrnCount,
+    missingSeatCount
+  };
+};
+
+const extractSmartCellValue = (cell) => {
+  if (!cell || typeof cell !== 'object') return '';
+  if (cell.t === 's' || cell.t === 'str' || cell.t === 'b') {
+    return String(cell.v ?? '');
+  }
+  if (cell.t === 'd' || cell.v instanceof Date) {
+    return cell.w ? String(cell.w) : String(cell.v ?? '');
+  }
+  if (cell.t === 'n' && typeof cell.v === 'number') {
+    const fmt = cell.w !== undefined && cell.w !== null ? String(cell.w) : '';
+    const isScientific = /[eE][+-]?\d+/.test(fmt);
+    const isHashes = /^#+$/.test(fmt.trim());
+    const looksLikeDateOrTime =
+      fmt !== '' && /[\/\-:]|\b(?:AM|PM)\b/i.test(fmt) && cell.v > 0 && cell.v < 150000;
+    if (looksLikeDateOrTime) return fmt;
+
+    const exactNumberText = () => {
+      if (Number.isInteger(cell.v)) {
+        return Math.abs(cell.v) >= 1e21
+          ? cell.v.toLocaleString('fullwide', { useGrouping: false })
+          : String(cell.v);
+      }
+      return String(cell.v);
+    };
+
+    if (isScientific || isHashes || fmt === '') {
+      return exactNumberText();
+    }
+    // Preserve full digits if large integer formatted with commas/grouping (e.g. 2,025,012,600,001,001)
+    if (Number.isInteger(cell.v) && Math.abs(cell.v) >= 1000000000 && !/^\d+$/.test(fmt)) {
+      return exactNumberText();
+    }
+    return fmt;
+  }
+  return cell.w !== undefined ? String(cell.w) : String(cell.v ?? '');
+};
+
+/**
+ * Extracts a worksheet into a 2D Array-of-Arrays preserving exact 16-digit numeric PRNs / Seat Numbers
+ * (never collapsing Excel General-formatted integers into "2.02501E+15" or "###") while keeping dates formatted.
+ */
+export const extractSmartAoAFromWorksheet = (ws) => {
+  if (!ws || !ws['!ref']) return [];
+  const range = XLSX.utils.decode_range(ws['!ref']);
+  const numRows = range.e.r - range.s.r + 1;
+  const numCols = range.e.c - range.s.c + 1;
+  const denseData = Array.isArray(ws['!data']) ? ws['!data'] : null;
+
+  const aoa = new Array(numRows);
+  for (let rIdx = 0; rIdx < numRows; rIdx++) {
+    const r = range.s.r + rIdx;
+    const rowArr = new Array(numCols);
+    const denseRow = denseData ? denseData[r] : (Array.isArray(ws[r]) ? ws[r] : null);
+
+    if (denseRow) {
+      for (let cIdx = 0; cIdx < numCols; cIdx++) {
+        rowArr[cIdx] = extractSmartCellValue(denseRow[range.s.c + cIdx]);
+      }
+    } else {
+      for (let cIdx = 0; cIdx < numCols; cIdx++) {
+        const addr = XLSX.utils.encode_cell({ r, c: range.s.c + cIdx });
+        rowArr[cIdx] = extractSmartCellValue(ws[addr]);
+      }
+    }
+    aoa[rIdx] = rowArr;
+  }
+
+  // Propagate vertical Excel merges (e.g. merged PRN / Seat Number across a student's course rows)
+  const merges = Array.isArray(ws['!merges']) ? ws['!merges'] : [];
+  for (const m of merges) {
+    if (!m || !m.s || !m.e) continue;
+    if (m.e.r <= m.s.r) continue;
+    const topIdx = m.s.r - range.s.r;
+    const botIdx = Math.min(m.e.r - range.s.r, numRows - 1);
+    const colStart = Math.max(m.s.c - range.s.c, 0);
+    const colEnd = Math.min(m.e.c - range.s.c, numCols - 1);
+    if (topIdx < 0 || topIdx >= numRows) continue;
+
+    for (let cIdx = colStart; cIdx <= colEnd; cIdx++) {
+      const anchorVal = aoa[topIdx]?.[cIdx];
+      if (!anchorVal) continue;
+      for (let rIdx = topIdx + 1; rIdx <= botIdx; rIdx++) {
+        if (!aoa[rIdx][cIdx]) {
+          aoa[rIdx][cIdx] = anchorVal;
+        }
+      }
+    }
+  }
+
+  return aoa;
+};
+
 export const extractStudentCoursesFromWorkbook = (workbook, fileName = '') => {
   if (!workbook || !Array.isArray(workbook.SheetNames)) {
     return { entries: [], sheetsProcessed: 0 };
@@ -321,7 +446,7 @@ export const extractStudentCoursesFromWorkbook = (workbook, fileName = '') => {
     const ws = workbook.Sheets[sheetName];
     if (!ws) continue;
 
-    const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: false });
+    const aoa = extractSmartAoAFromWorksheet(ws);
     const parsed = parseStudentCourseAoA(aoa, fileName);
     if (parsed.entries.length > 0) {
       sheetsProcessed += 1;
