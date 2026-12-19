@@ -5332,8 +5332,65 @@ await test('FYUGP evaluator validates 3-Yr Exit (133 cr), 4-Yr Exit (177 cr + Fa
   const auditSheetRows = XLSX.utils.sheet_to_json(wbWithAudit.Sheets.FYUGP_Eligibility_Audit);
   assert.equal(auditSheetRows.length, 1);
   assert.equal(auditSheetRows[0]['Total Credits'], 133);
+  assert.equal(auditSheetRows[0]['Major Subject (DSC/DSE)'], 'COM - Commerce');
+  assert.equal(auditSheetRows[0]['Minor / Major B Subject'], 'ECO - Economics');
   assert.equal(auditSheetRows[0]['3-Yr UG Exit (133 cr)'], 'Eligible');
   assert.equal(auditSheetRows[0]['4-Yr Honours Entry (Cl. 10.3.1)'], 'Eligible');
+});
+
+await test('FYUGP DSC Major & Minor identifier parses KU1DSCBOT101 -> Botany Major and secondary DSC -> Minor while excluding Foundation courses', async () => {
+  const { classifyFyugpCourse, evaluateStudentFyugpEligibility } = await import('../src/utils/fyugpAuditHelpers.js');
+
+  const bot = classifyFyugpCourse({ courseCode: 'KU1DSCBOT101', courseName: 'Plant Diversity' });
+  assert.equal(bot.semester, 1);
+  assert.equal(bot.category, 'DSC');
+  assert.equal(bot.subjectCode, 'BOT');
+  assert.equal(bot.subjectName, 'Botany');
+  assert.equal(bot.subjectLabel, 'BOT - Botany');
+  assert.equal(bot.isDscOrDse, true);
+
+  // Also handles zero-padded semester code KU01DSCBOT101
+  const botPadded = classifyFyugpCourse({ courseCode: 'KU01DSCBOT101', courseName: 'Plant Diversity' });
+  assert.equal(botPadded.semester, 1);
+  assert.equal(botPadded.subjectCode, 'BOT');
+  assert.equal(botPadded.subjectName, 'Botany');
+
+  const student = {
+    prn: '2024012600004004',
+    courses: [
+      // 4 DSC Botany papers (16 cr) -> Major
+      { courseCode: 'KU1DSCBOT101', courseName: 'Botany I', programTermName: 'BSc Sem I', entries: [] },
+      { courseCode: 'KU2DSCBOT102', courseName: 'Botany II', programTermName: 'BSc Sem II', entries: [] },
+      { courseCode: 'KU3DSCBOT201', courseName: 'Botany III', programTermName: 'BSc Sem III', entries: [] },
+      { courseCode: 'KU4DSCBOT202', courseName: 'Botany IV', programTermName: 'BSc Sem IV', entries: [] },
+      // 2 DSC Chemistry papers (8 cr) -> Minor 1
+      { courseCode: 'KU1DSCCHE101', courseName: 'Chemistry I', programTermName: 'BSc Sem I', entries: [] },
+      { courseCode: 'KU2DSCCHE102', courseName: 'Chemistry II', programTermName: 'BSc Sem II', entries: [] },
+      // 1 DSC Zoology paper (4 cr) -> Minor 2
+      { courseCode: 'KU1DSCZOO101', courseName: 'Zoology I', programTermName: 'BSc Sem I', entries: [] },
+      // Foundation papers (ENG/MAL) MUST NOT be treated as Major or Minor
+      { courseCode: 'KU1AECENG101', courseName: 'English AEC 1', programTermName: 'BSc Sem I', entries: [] },
+      { courseCode: 'KU2AECENG102', courseName: 'English AEC 2', programTermName: 'BSc Sem II', entries: [] },
+      { courseCode: 'KU3VACENG201', courseName: 'English VAC', programTermName: 'BSc Sem III', entries: [] },
+      { courseCode: 'KU4SECENG201', courseName: 'English SEC', programTermName: 'BSc Sem IV', entries: [] },
+      { courseCode: 'KU1MDCENG101', courseName: 'English MDC', programTermName: 'BSc Sem I', entries: [] }
+    ]
+  };
+
+  const audit = evaluateStudentFyugpEligibility(student);
+  assert.equal(audit.detectedMajor.subjectCode, 'BOT');
+  assert.equal(audit.detectedMajor.subjectName, 'Botany');
+  assert.equal(audit.detectedMajor.role, 'Major');
+  assert.equal(audit.primaryMinor.subjectCode, 'CHE');
+  assert.equal(audit.primaryMinor.subjectName, 'Chemistry');
+  assert.equal(audit.primaryMinor.role, 'Minor 1');
+  assert.equal(audit.secondaryMinor.subjectCode, 'ZOO');
+  assert.equal(audit.secondaryMinor.subjectName, 'Zoology');
+  assert.equal(audit.secondaryMinor.role, 'Minor 2');
+  assert.equal(audit.disciplineRoleByCode.BOT, 'Major');
+  assert.equal(audit.disciplineRoleByCode.CHE, 'Minor 1');
+  assert.equal(audit.disciplineRoleByCode.ZOO, 'Minor 2');
+  assert.equal(audit.disciplineRoleByCode.ENG, undefined);
 });
 
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);

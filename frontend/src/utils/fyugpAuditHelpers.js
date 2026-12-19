@@ -17,6 +17,8 @@
  *      + Clause 3.9 (Research dept / >=2 PhD faculty) + Clause 3.11 (PhD mentor).
  */
 
+import { KANNUR_SUBJECT_NAMES } from './adesSimulationHelpers.js';
+
 export const FYUGP_RULES = {
   EXIT_3YR_MIN_CREDITS: 133,
   EXIT_3YR_MAX_CREDITS: 180,
@@ -61,9 +63,23 @@ const parseSemesterNumberFromText = (text = '') => {
   return 0;
 };
 
+export const resolveKannurSubjectName = (subjectCode = '') => {
+  const code = String(subjectCode || '').trim().toUpperCase();
+  if (!code || code === '-' || code === 'GEN') return '';
+  return KANNUR_SUBJECT_NAMES[code] || '';
+};
+
+export const formatKannurSubjectLabel = (subjectCode = '') => {
+  const code = String(subjectCode || '').trim().toUpperCase();
+  if (!code || code === '-') return '-';
+  const name = resolveKannurSubjectName(code);
+  return name ? `${code} - ${name}` : code;
+};
+
 /**
  * Classifies a Kannur University FYUGP course into category, discipline/subject code,
- * level (100/200/300/400), semester number, KKS flag, and standard credit value.
+ * full subject name, level (100/200/300/400), semester number, KKS flag, and standard credit value.
+ * Supports both single-digit and zero-padded semesters (e.g. KU1DSCBOT101, KU01DSCBOT101).
  */
 export const classifyFyugpCourse = (course = {}) => {
   const code = String(course.courseCode || '').trim().toUpperCase();
@@ -73,18 +89,20 @@ export const classifyFyugpCourse = (course = {}) => {
 
   // 1. Internship detection (e.g. KU5INTERN301, KUSINTERN301, or course name INTERNSHIP)
   const isInternship =
-    /^KU[1-8S]INT(?:ERN)?\d*/.test(code) ||
+    /^KU0*[1-8S]INT(?:ERN)?\d*/.test(code) ||
     /INTERN/.test(code) ||
     /\bINTERNSHIP\b/.test(nameUpper);
 
   if (isInternship) {
-    const semDigit = code.match(/^KU([1-8])/);
+    const semDigit = code.match(/^KU0*([1-8])/);
     const semester = (semDigit ? parseInt(semDigit[1], 10) : 0) || parseSemesterNumberFromText(termName) || 5;
     const lvlMatch = code.match(/(\d{3})$/);
     return {
       category: 'INT',
       group: 'internship',
       subjectCode: 'INTERN',
+      subjectName: 'Internship',
+      subjectLabel: 'INTERN - Internship',
       semester,
       level: lvlMatch ? parseInt(lvlMatch[1], 10) : 301,
       credits: FYUGP_RULES.INTERNSHIP_CREDITS,
@@ -92,13 +110,14 @@ export const classifyFyugpCourse = (course = {}) => {
       isInternship: true,
       isFoundation: false,
       isDiscipline: false,
+      isDscOrDse: false,
       isLevel300Plus: true,
       isLevel300To399: true
     };
   }
 
-  // 2. Standard Kannur FYUGP pattern: KU<sem><CAT><SUBJ><LEVEL> (e.g. KU5DSCFTY301, KU1AECENG101)
-  const stdMatch = code.match(/^KU([1-8S])(AEC|MDC|VAC|SEC|DSC|DSE|CAP|PRO|RES|PRJ|DIS)([A-Z0-9]{2,4})(\d{3})/);
+  // 2. Standard Kannur FYUGP pattern: KU<sem><CAT><SUBJ><LEVEL> (e.g. KU1DSCBOT101, KU01DSCBOT101, KU5DSCFTY301)
+  const stdMatch = code.match(/^KU0*([1-8S])(AEC|MDC|VAC|SEC|DSC|DSE|CAP|PRO|RES|PRJ|DIS)([A-Z0-9]{2,4})(\d{3})/);
   let semester;
   let category;
   let subjectCode;
@@ -124,6 +143,7 @@ export const classifyFyugpCourse = (course = {}) => {
   }
 
   const isFoundation = FOUNDATION_CATS.has(category);
+  const isDscOrDse = category === 'DSC' || category === 'DSE';
   const isKks =
     category === 'MDC' &&
     (subjectCode === 'KKS' ||
@@ -132,11 +152,15 @@ export const classifyFyugpCourse = (course = {}) => {
 
   // Standard FYUGP credit assignment: Foundation (AEC/MDC/VAC/SEC) = 3 cr; Discipline/Capstone/Research = 4 cr
   const credits = isFoundation ? 3 : 4;
+  const subjectName = resolveKannurSubjectName(subjectCode);
+  const subjectLabel = formatKannurSubjectLabel(subjectCode);
 
   return {
     category,
     group: isFoundation ? 'foundation' : 'discipline',
     subjectCode,
+    subjectName,
+    subjectLabel,
     semester,
     level,
     credits,
@@ -144,6 +168,7 @@ export const classifyFyugpCourse = (course = {}) => {
     isInternship: false,
     isFoundation,
     isDiscipline: !isFoundation,
+    isDscOrDse,
     isLevel300Plus: level >= 300,
     isLevel300To399: level >= 300 && level <= 399
   };
@@ -268,29 +293,60 @@ export const evaluateStudentFyugpEligibility = (student = {}) => {
     if (!dRec) {
       dRec = {
         subjectCode: info.subjectCode,
+        subjectName: info.subjectName,
+        subjectLabel: info.subjectLabel,
         credits: 0,
         coursesCount: 0,
+        dscCount: 0,
+        dseCount: 0,
         level300PlusCount: 0,
-        level300To399Credits: 0
+        level300To399Credits: 0,
+        semesters: new Set()
       };
       discMap.set(info.subjectCode, dRec);
     }
     dRec.credits += info.credits;
     dRec.coursesCount += 1;
+    if (info.category === 'DSC') dRec.dscCount += 1;
+    if (info.category === 'DSE') dRec.dseCount += 1;
     if (info.isLevel300Plus) dRec.level300PlusCount += 1;
     if (info.isLevel300To399) dRec.level300To399Credits += info.credits;
+    if (info.semester > 0) dRec.semesters.add(info.semester);
   }
 
   const foundationTotal =
     foundationCredits.AEC + foundationCredits.MDC + foundationCredits.VAC + foundationCredits.SEC;
 
-  const disciplines = Array.from(discMap.values()).sort(
-    (a, b) => b.credits - a.credits || b.coursesCount - a.coursesCount || a.subjectCode.localeCompare(b.subjectCode)
-  );
+  const disciplines = Array.from(discMap.values())
+    .map((d) => ({
+      ...d,
+      semesters: Array.from(d.semesters).sort((a, b) => a - b),
+      role: 'Other Discipline'
+    }))
+    .sort(
+      (a, b) =>
+        b.credits - a.credits ||
+        b.dscCount - a.dscCount ||
+        b.level300PlusCount - a.level300PlusCount ||
+        a.subjectCode.localeCompare(b.subjectCode)
+    );
 
-  const majorA = disciplines[0] || { subjectCode: '-', credits: 0, coursesCount: 0, level300PlusCount: 0, level300To399Credits: 0 };
-  const majorB = disciplines[1] || { subjectCode: '-', credits: 0, coursesCount: 0, level300PlusCount: 0, level300To399Credits: 0 };
-  const thirdDisc = disciplines[2] || { subjectCode: '-', credits: 0, coursesCount: 0, level300PlusCount: 0, level300To399Credits: 0 };
+  const emptyDisc = {
+    subjectCode: '-',
+    subjectName: '',
+    subjectLabel: '-',
+    credits: 0,
+    coursesCount: 0,
+    dscCount: 0,
+    dseCount: 0,
+    level300PlusCount: 0,
+    level300To399Credits: 0,
+    semesters: [],
+    role: ''
+  };
+  const majorA = disciplines[0] || emptyDisc;
+  const majorB = disciplines[1] || emptyDisc;
+  const thirdDisc = disciplines[2] || emptyDisc;
   const otherDisciplinesCredits = Math.max(0, totalDisciplineCredits - majorA.credits);
 
   // Evaluate 5 Official 3-Year Discipline Pathways
@@ -406,8 +462,53 @@ export const evaluateStudentFyugpEligibility = (student = {}) => {
 
   const isDoubleMajor = pathways.doubleMajor.met;
   const doubleMajorClause14_4Note = isDoubleMajor
-    ? `Clause 14.4: Double Major (${majorA.subjectCode} + ${majorB.subjectCode}) does not extend to 4th year. Choose ${majorA.subjectCode} for Honours directly, or choose ${majorB.subjectCode} and earn +${FYUGP_RULES.DOUBLE_MAJOR_B_HONOURS_BRIDGE_CREDITS} bridge credits at Level 300–399 in ${majorB.subjectCode} during 4th year.`
+    ? `Clause 14.4: Double Major (${majorA.subjectLabel} + ${majorB.subjectLabel}) does not extend to 4th year. Choose ${majorA.subjectLabel} for Honours directly, or choose ${majorB.subjectLabel} and earn +${FYUGP_RULES.DOUBLE_MAJOR_B_HONOURS_BRIDGE_CREDITS} bridge credits at Level 300–399 in ${majorB.subjectCode} during 4th year.`
     : '';
+
+  // Assign official FYUGP Major / Minor roles to each DSC/DSE discipline
+  const disciplineRoleByCode = {};
+  if (disciplines.length > 0) {
+    if (isDoubleMajor || detectedPathway.startsWith('Double Major')) {
+      disciplines[0].role = 'Major A';
+      disciplineRoleByCode[disciplines[0].subjectCode] = 'Major A';
+      if (disciplines[1]) {
+        disciplines[1].role = 'Major B';
+        disciplineRoleByCode[disciplines[1].subjectCode] = 'Major B';
+      }
+      for (let idx = 2; idx < disciplines.length; idx++) {
+        disciplines[idx].role = 'Other Discipline';
+        disciplineRoleByCode[disciplines[idx].subjectCode] = 'Other Discipline';
+      }
+    } else if (
+      pathways.majorWithMultipleDisciplines.met ||
+      (disciplines.length >= 3 && disciplines[1].credits > 0 && disciplines[2].credits > 0)
+    ) {
+      disciplines[0].role = 'Major';
+      disciplineRoleByCode[disciplines[0].subjectCode] = 'Major';
+      disciplines[1].role = 'Minor 1';
+      disciplineRoleByCode[disciplines[1].subjectCode] = 'Minor 1';
+      disciplines[2].role = 'Minor 2';
+      disciplineRoleByCode[disciplines[2].subjectCode] = 'Minor 2';
+      for (let idx = 3; idx < disciplines.length; idx++) {
+        disciplines[idx].role = 'Other Discipline';
+        disciplineRoleByCode[disciplines[idx].subjectCode] = 'Other Discipline';
+      }
+    } else {
+      disciplines[0].role = 'Major';
+      disciplineRoleByCode[disciplines[0].subjectCode] = 'Major';
+      if (disciplines[1]) {
+        disciplines[1].role = 'Minor';
+        disciplineRoleByCode[disciplines[1].subjectCode] = 'Minor';
+      }
+    }
+  }
+
+  const detectedMajor = disciplines[0] || emptyDisc;
+  const detectedMinors = isDoubleMajor || detectedPathway.startsWith('Double Major')
+    ? []
+    : disciplines.slice(1).filter((d) => d.role === 'Minor' || d.role === 'Minor 1' || d.role === 'Minor 2');
+  const primaryMinor = detectedMinors[0] || emptyDisc;
+  const secondaryMinor = detectedMinors[1] || emptyDisc;
 
   // 4. 4th-Year Entry B: 4-Year UG Honours with Research (Clauses 3.9, 3.10, 3.11)
   const cumulativePercent = sem1to6Max > 0 ? Number(((sem1to6Obtained / sem1to6Max) * 100).toFixed(2)) : null;
@@ -432,6 +533,11 @@ export const evaluateStudentFyugpEligibility = (student = {}) => {
     majorA,
     majorB,
     thirdDisc,
+    detectedMajor,
+    detectedMinors,
+    primaryMinor,
+    secondaryMinor,
+    disciplineRoleByCode,
     otherDisciplinesCredits,
     pathways,
     matchedPathways,
