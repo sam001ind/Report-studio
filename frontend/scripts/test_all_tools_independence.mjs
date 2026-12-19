@@ -101,7 +101,9 @@ import {
   aggregateCoursesByStudent,
   buildAggregatedStudentWorkbook,
   toCompactCourseTuple,
-  fromCompactCourseTuple
+  fromCompactCourseTuple,
+  parseDelimitedCourseText,
+  removeEntriesBySignatures
 } from '../src/utils/studentCourseHelpers.js';
 import {
   buildSchedulerExportData,
@@ -4737,6 +4739,22 @@ test('Parses exact 20 source headers, merges multiple programme terms without du
   assert.equal(summaryJson.length, 2);
   assert.equal(String(summaryJson[0].PRN), '2025012600001001');
   assert.equal(summaryJson[0]['Unique Courses Count'], 3);
+
+  // 4. Bulk Paste (tab-separated headerless from Excel) & Bulk Signature Delete
+  const tsvNoHeader = [
+    '22HIS0105\tFYUGP Year I SEMESTER I\tB301\tKU1DSCHIS101\tModern History\tA\t2500777\t44\tEntered\t2025012600007777\t50\t50\tTheory\tESE\tWritten\teval2\t2026-12-18\tevaluator\timported\tADEC_03',
+    '22HIS0105\tFYUGP Year I SEMESTER II\tB302\tKU2DSCHIS102\tWorld History\tA\t2500777\t40\tEntered\t2025012600007777\t50\t50\tTheory\tESE\tWritten\teval2\t2026-12-18\tevaluator\timported\tADEC_03'
+  ].join('\n');
+  const pastedEntries = parseDelimitedCourseText(tsvNoHeader, 'Bulk Paste');
+  assert.equal(pastedEntries.length, 2);
+  const afterBulkAdd = mergeStudentCourseEntries(combined, pastedEntries);
+  assert.equal(afterBulkAdd.addedCount, 2);
+  assert.equal(afterBulkAdd.addedEntries.length, 2);
+
+  const sigsToDelete = pastedEntries.map(e => e.entrySignature);
+  const afterBulkDel = removeEntriesBySignatures(afterBulkAdd.entries, sigsToDelete);
+  assert.equal(afterBulkDel.removedCount, 2);
+  assert.equal(afterBulkDel.remaining.length, combined.length);
 });
 
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);
