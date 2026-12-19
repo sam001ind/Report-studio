@@ -39,6 +39,9 @@ CREATE INDEX IF NOT EXISTS idx_student_course_seat
 CREATE INDEX IF NOT EXISTS idx_student_course_term
   ON public.student_course_selections (program_term_name);
 
+CREATE INDEX IF NOT EXISTS idx_student_course_source_file
+  ON public.student_course_selections (source_file);
+
 ALTER TABLE public.student_course_selections ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.student_course_selections FROM anon;
 REVOKE ALL ON public.student_course_selections FROM public;

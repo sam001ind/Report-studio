@@ -104,6 +104,7 @@ import {
   fromCompactCourseTuple,
   parseDelimitedCourseText,
   removeEntriesBySignatures,
+  removeEntriesBySourceFiles,
   extractCompactProgrammeLabel,
   extractDistinctTermBadge,
   analyzeStudentCourseQuality
@@ -4793,6 +4794,39 @@ await test('Preserves full 16-digit numeric PRNs and merged PRN cells when Excel
   const grouped = aggregateCoursesByStudent(extracted.entries, 'prn_seat');
   assert.equal(grouped.length, 3, 'All 3 students must stay separate instead of collapsing into 2.02501E+15');
   assert.equal(grouped[0].totalCourses, 2);
+});
+
+await test('Student Course Aggregator: multi-sheet source naming & removeEntriesBySourceFiles bulk deletion', async () => {
+  const wb = XLSX.utils.book_new();
+  const s1 = XLSX.utils.aoa_to_sheet([
+    ['PRN', 'Seat Number', 'Course Code', 'Course Name', 'Program Term Name'],
+    ['2025012600001001', 'S001', 'KU1DSC101', 'Course A', 'BSc Physics Sem I'],
+    ['2025012600001002', 'S002', 'KU1DSC102', 'Course B', 'BSc Physics Sem I']
+  ]);
+  const s2 = XLSX.utils.aoa_to_sheet([
+    ['PRN', 'Seat Number', 'Course Code', 'Course Name', 'Program Term Name'],
+    ['2025012600001003', 'S003', 'KU1DSC103', 'Course C', 'BSc Chemistry Sem I']
+  ]);
+  XLSX.utils.book_append_sheet(wb, s1, 'PhysicsSheet');
+  XLSX.utils.book_append_sheet(wb, s2, 'ChemistrySheet');
+
+  const multiRes = extractStudentCoursesFromWorkbook(wb, 'multi_upload.xlsx');
+  assert.equal(multiRes.sheetsProcessed, 2);
+  assert.equal(multiRes.entries.length, 3);
+  assert.equal(multiRes.entries[0].sourceFile, 'multi_upload.xlsx (PhysicsSheet)');
+  assert.equal(multiRes.entries[2].sourceFile, 'multi_upload.xlsx (ChemistrySheet)');
+
+  const singleWb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(singleWb, s1, 'OnlySheet');
+  const singleRes = extractStudentCoursesFromWorkbook(singleWb, 'single_upload.xlsx');
+  assert.equal(singleRes.entries[0].sourceFile, 'single_upload.xlsx');
+
+  const combined = mergeStudentCourseEntries(multiRes.entries, singleRes.entries).entries;
+  assert.ok(combined.length >= 3);
+  const delRes = removeEntriesBySourceFiles(multiRes.entries, ['multi_upload.xlsx (PhysicsSheet)']);
+  assert.equal(delRes.removedCount, 2);
+  assert.equal(delRes.remaining.length, 1);
+  assert.equal(delRes.remaining[0].sourceFile, 'multi_upload.xlsx (ChemistrySheet)');
 });
 
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);
