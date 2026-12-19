@@ -1327,11 +1327,18 @@ export const buildAggregatedStudentWorkbook = (
         'SEC (9)': audit.foundationCredits.SEC,
         'Internship (2)': audit.internshipCredits,
         'Discipline Credits (92)': audit.totalDisciplineCredits,
-        'Major A': audit.majorA.subjectCode,
-        'Major A Credits': audit.majorA.credits,
-        'Major A L300+ Courses': audit.majorA.level300PlusCount,
-        'Major B': audit.majorB.subjectCode,
-        'Major B Credits': audit.majorB.credits,
+        'Major Subject (DSC/DSE)': audit.majorA.subjectLabel,
+        'Major Credits': audit.majorA.credits,
+        'Major L300+ Courses': audit.majorA.level300PlusCount,
+        'Minor / Major B Subject': audit.isDoubleMajor
+          ? `${audit.majorB.subjectLabel} (Major B)`
+          : audit.primaryMinor.subjectLabel,
+        'Minor / Major B Credits': audit.isDoubleMajor ? audit.majorB.credits : audit.primaryMinor.credits,
+        'Minor 2 Subject': audit.secondaryMinor.subjectLabel,
+        'Minor 2 Credits': audit.secondaryMinor.credits,
+        'All DSC/DSE Disciplines': audit.disciplines
+          .map((d) => `${d.role}: ${d.subjectLabel} (${d.credits} cr, ${d.coursesCount} papers)`)
+          .join(' | ') || '-',
         'Sem 1-6 %': audit.cumulativePercent !== null ? audit.cumulativePercent : 'N/A',
         'Est. CGPA': audit.estimatedCgpa !== null ? audit.estimatedCgpa : 'N/A',
         '3-Yr UG Exit (133 cr)': audit.exit3Yr.eligible
@@ -1378,11 +1385,14 @@ export const buildAggregatedStudentWorkbook = (
               'SEC (9)': '',
               'Internship (2)': '',
               'Discipline Credits (92)': '',
-              'Major A': '',
-              'Major A Credits': '',
-              'Major A L300+ Courses': '',
-              'Major B': '',
-              'Major B Credits': '',
+              'Major Subject (DSC/DSE)': '',
+              'Major Credits': '',
+              'Major L300+ Courses': '',
+              'Minor / Major B Subject': '',
+              'Minor / Major B Credits': '',
+              'Minor 2 Subject': '',
+              'Minor 2 Credits': '',
+              'All DSC/DSE Disciplines': '',
               'Sem 1-6 %': '',
               'Est. CGPA': '',
               '3-Yr UG Exit (133 cr)': '',
@@ -1400,7 +1410,8 @@ export const buildAggregatedStudentWorkbook = (
       { wch: 7 }, { wch: 20 }, { wch: 18 }, { wch: 28 }, { wch: 13 },
       { wch: 14 }, { wch: 14 }, { wch: 18 }, { wch: 10 }, { wch: 10 },
       { wch: 10 }, { wch: 10 }, { wch: 10 }, { wch: 14 }, { wch: 18 },
-      { wch: 10 }, { wch: 15 }, { wch: 18 }, { wch: 10 }, { wch: 15 },
+      { wch: 26 }, { wch: 14 }, { wch: 18 }, { wch: 26 }, { wch: 18 },
+      { wch: 24 }, { wch: 14 }, { wch: 48 },
       { wch: 11 }, { wch: 11 }, { wch: 24 }, { wch: 26 }, { wch: 46 },
       { wch: 34 }, { wch: 24 }, { wch: 16 }, { wch: 16 }, { wch: 52 }
     ];
