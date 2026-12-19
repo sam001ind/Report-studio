@@ -97,6 +97,57 @@ const getProgrammeTagStyle = (tag) => {
   return { bg: 'rgba(100, 116, 139, 0.13)', border: 'rgba(100, 116, 139, 0.3)', color: 'var(--muted)' };
 };
 
+const getCourseCategoryStyle = (cInfo, discRole = '') => {
+  if (cInfo.isInternship) {
+    return {
+      groupKey: 'internship',
+      groupTitle: 'Internship (2 cr)',
+      tag: 'Internship · 2 cr',
+      bg: 'rgba(217, 119, 6, 0.13)',
+      border: 'rgba(217, 119, 6, 0.36)',
+      color: '#b45309'
+    };
+  }
+  if (cInfo.isFoundation) {
+    return {
+      groupKey: 'foundation',
+      groupTitle: 'General Foundation Courses (AEC / MDC / VAC / SEC)',
+      tag: `Gen. Foundation · ${cInfo.category}${cInfo.isKks ? ' · KKS ★' : ''}`,
+      bg: cInfo.isKks ? 'rgba(5, 150, 105, 0.13)' : 'rgba(2, 132, 199, 0.12)',
+      border: cInfo.isKks ? 'rgba(5, 150, 105, 0.36)' : 'rgba(2, 132, 199, 0.34)',
+      color: cInfo.isKks ? '#047857' : '#0369a1'
+    };
+  }
+  if (discRole.startsWith('Major')) {
+    return {
+      groupKey: 'major',
+      groupTitle: `${discRole} Discipline (DSC / DSE)`,
+      tag: `${discRole} · ${cInfo.category} · ${cInfo.subjectCode}`,
+      bg: 'rgba(79, 70, 229, 0.12)',
+      border: 'rgba(79, 70, 229, 0.34)',
+      color: '#4338ca'
+    };
+  }
+  if (discRole.startsWith('Minor')) {
+    return {
+      groupKey: 'minor',
+      groupTitle: 'Minor Discipline (DSC / DSE)',
+      tag: `${discRole} · ${cInfo.category} · ${cInfo.subjectCode}`,
+      bg: 'rgba(13, 148, 136, 0.12)',
+      border: 'rgba(13, 148, 136, 0.34)',
+      color: '#0f766e'
+    };
+  }
+  return {
+    groupKey: 'other',
+    groupTitle: 'Other Discipline Courses',
+    tag: `Discipline · ${cInfo.category} · ${cInfo.subjectCode}`,
+    bg: 'rgba(100, 116, 139, 0.12)',
+    border: 'rgba(100, 116, 139, 0.3)',
+    color: '#475569'
+  };
+};
+
 const styles = {
   page: {
     minHeight: '100vh',
@@ -262,6 +313,9 @@ const StudentCourseAggregatorPage = () => {
   const [filterEligibility, setFilterEligibility] = useState('ALL');
   const [filterMajorSubject, setFilterMajorSubject] = useState('ALL');
   const [filterMinorSubject, setFilterMinorSubject] = useState('ALL');
+  const [courseLayout, setCourseLayout] = useState('category'); // 'category' (FYUGP Groups) | 'semester'
+  const [courseFocus, setCourseFocus] = useState('ALL'); // 'ALL' | 'foundation' | 'discipline' | 'internship'
+  const [showSheetsStrip, setShowSheetsStrip] = useState(false);
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
   const [multiTermOnly, setMultiTermOnly] = useState(false);
   const [multiSeatOnly, setMultiSeatOnly] = useState(false);
@@ -1164,6 +1218,43 @@ const StudentCourseAggregatorPage = () => {
     return { label: 'Local IndexedDB Vault (Supabase Disconnected)', tone: '#7c3aed', bg: 'rgba(124, 58, 237, 0.12)' };
   }, [loadingInitial, fetchProgress, isSyncing, syncProgress, syncSource]);
 
+  const activeFilterCount = [
+    searchQuery.trim() !== '',
+    filterSemester !== 'ALL',
+    filterTerm !== 'ALL',
+    filterSourceFile !== 'ALL',
+    filterProgrammeTag !== 'ALL',
+    filterTransfer !== 'ALL',
+    filterCollege !== 'ALL',
+    filterEligibility !== 'ALL',
+    filterMajorSubject !== 'ALL',
+    filterMinorSubject !== 'ALL',
+    filterFaculty !== 'ALL',
+    filterUserType !== 'ALL',
+    filterImportType !== 'ALL',
+    multiTermOnly,
+    multiSeatOnly
+  ].filter(Boolean).length;
+
+  const clearAllFilters = () => {
+    setSearchQuery('');
+    setFilterSemester('ALL');
+    setFilterTerm('ALL');
+    setFilterSourceFile('ALL');
+    setFilterProgrammeTag('ALL');
+    setFilterTransfer('ALL');
+    setFilterCollege('ALL');
+    setFilterEligibility('ALL');
+    setFilterMajorSubject('ALL');
+    setFilterMinorSubject('ALL');
+    setFilterFaculty('ALL');
+    setFilterUserType('ALL');
+    setFilterImportType('ALL');
+    setMultiTermOnly(false);
+    setMultiSeatOnly(false);
+    setPage(1);
+  };
+
   const allPageSelected = pagedStudents.length > 0 && pagedStudents.every((s) => selectedKeySet.has(s.studentKey));
 
   return (
@@ -1567,51 +1658,94 @@ const StudentCourseAggregatorPage = () => {
           </div>
         </section>
 
-        {/* Saved Programme Terms & Semesters Strip (Clean, compact even with 50+ terms) */}
+        {/* Compact Saved Semesters & Vault Batch Bar */}
         {termStats.length > 0 && (
-          <section style={{ ...styles.card, padding: '14px 16px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '12px' }}>
-              <div>
-                <div style={{ fontSize: '12.5px', fontWeight: 700 }}>
-                  Saved Programme Terms ({termStats.length}) &bull; {semesterStats.length} Semester Group{semesterStats.length === 1 ? '' : 's'}
-                </div>
-                <div style={{ fontSize: '11.5px', color: 'var(--muted)', marginTop: '2px' }}>
-                  Filter by semester or individual programme, or open Term Manager to inspect &amp; bulk-delete batches.
-                </div>
+          <section style={{ ...styles.card, padding: '10px 14px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+                <span style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--muted)', marginRight: '2px' }}>Semesters:</span>
+                <button
+                  type="button"
+                  onClick={() => { setFilterSemester('ALL'); setFilterTerm('ALL'); setPage(1); }}
+                  style={{
+                    ...styles.btn,
+                    padding: '4px 10px',
+                    fontSize: '11.5px',
+                    borderRadius: '999px',
+                    backgroundColor: filterSemester === 'ALL' && filterTerm === 'ALL' ? 'var(--accent)' : 'var(--bg)',
+                    color: filterSemester === 'ALL' && filterTerm === 'ALL' ? '#ffffff' : 'var(--ink)',
+                    borderColor: filterSemester === 'ALL' && filterTerm === 'ALL' ? 'var(--accent)' : 'var(--line)'
+                  }}
+                >
+                  All ({semesterStats.length})
+                </button>
+                {semesterStats.map((sem) => {
+                  const active = filterSemester === sem.badge && filterTerm === 'ALL';
+                  return (
+                    <button
+                      key={sem.badge}
+                      type="button"
+                      onClick={() => {
+                        setFilterSemester(active ? 'ALL' : sem.badge);
+                        setFilterTerm('ALL');
+                        setPage(1);
+                      }}
+                      style={{
+                        ...styles.btn,
+                        padding: '4px 10px',
+                        fontSize: '11.5px',
+                        borderRadius: '999px',
+                        backgroundColor: active ? 'var(--accent)' : 'var(--bg)',
+                        color: active ? '#ffffff' : 'var(--ink)',
+                        borderColor: active ? 'var(--accent)' : 'var(--line)'
+                      }}
+                      title={`${sem.badge}: ${sem.termCount} programme(s), ${sem.rowCount.toLocaleString()} rows`}
+                    >
+                      {sem.badge} ({sem.termCount})
+                    </button>
+                  );
+                })}
               </div>
 
-              <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
+                {sourceFileStats.length > 0 && (
+                  <button
+                    type="button"
+                    style={{
+                      ...styles.btn,
+                      padding: '5px 10px',
+                      fontSize: '11.5px',
+                      backgroundColor: showSheetsStrip || filterSourceFile !== 'ALL' ? 'var(--accent-soft)' : 'var(--bg)',
+                      borderColor: showSheetsStrip || filterSourceFile !== 'ALL' ? 'var(--accent)' : 'var(--line)'
+                    }}
+                    onClick={() => setShowSheetsStrip((v) => !v)}
+                  >
+                    <FileSpreadsheet size={12} /> Sheets ({sourceFileStats.length}) {showSheetsStrip ? '▴' : '▾'}
+                  </button>
+                )}
                 <button
                   type="button"
-                  style={{ ...styles.btn, padding: '6px 11px', fontSize: '12px' }}
-                  onClick={() => setSheetsModalOpen(true)}
-                >
-                  <FileSpreadsheet size={13} /> Manage / Delete Sheets ({sourceFileStats.length})
-                </button>
-                <button
-                  type="button"
-                  style={{ ...styles.btn, padding: '6px 11px', fontSize: '12px' }}
+                  style={{ ...styles.btn, padding: '5px 10px', fontSize: '11.5px' }}
                   onClick={() => setTermsModalOpen(true)}
                 >
-                  <Layers size={13} /> Manage / Delete Terms ({termStats.length})
+                  <Layers size={12} /> Terms ({termStats.length})
                 </button>
-                <button type="button" style={{ ...styles.btn, padding: '6px 11px', fontSize: '12px' }} onClick={() => loadSavedEntries(true)}>
-                  <RefreshCw size={12} /> Reload Local Vault
+                <button type="button" style={{ ...styles.btn, padding: '5px 10px', fontSize: '11.5px' }} onClick={() => loadSavedEntries(true)} title="Reload Local Vault">
+                  <RefreshCw size={12} />
                 </button>
                 {confirmClearAll ? (
-                  <div style={{ display: 'inline-flex', gap: '6px', alignItems: 'center' }}>
-                    <span style={{ fontSize: '11.5px', color: '#dc2626', fontWeight: 700 }}>Delete ALL from Local Vault?</span>
+                  <div style={{ display: 'inline-flex', gap: '5px', alignItems: 'center' }}>
                     <button
                       type="button"
                       onClick={() => applyBulkDeleteSignatures([], 'Cleared all records.', { clearAll: true })}
-                      style={{ ...styles.dangerBtn, padding: '5px 10px', fontSize: '11.5px' }}
+                      style={{ ...styles.dangerBtn, padding: '4px 9px', fontSize: '11px' }}
                     >
                       Confirm Clear All
                     </button>
                     <button
                       type="button"
                       onClick={() => setConfirmClearAll(false)}
-                      style={{ ...styles.btn, padding: '5px 10px', fontSize: '11.5px' }}
+                      style={{ ...styles.btn, padding: '4px 9px', fontSize: '11px' }}
                     >
                       Cancel
                     </button>
@@ -1620,92 +1754,41 @@ const StudentCourseAggregatorPage = () => {
                   <button
                     type="button"
                     onClick={() => setConfirmClearAll(true)}
-                    style={{ ...styles.btn, padding: '6px 11px', fontSize: '12px', color: '#dc2626' }}
+                    style={{ ...styles.btn, padding: '5px 9px', fontSize: '11.5px', color: '#dc2626' }}
+                    title="Clear all saved records from Local Vault"
                   >
-                    <Trash2 size={12} /> Clear All Saved
+                    <Trash2 size={12} />
                   </button>
                 )}
               </div>
             </div>
 
-            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-              <button
-                type="button"
-                onClick={() => { setFilterSemester('ALL'); setFilterTerm('ALL'); setPage(1); }}
-                style={{
-                  ...styles.btn,
-                  padding: '5px 11px',
-                  fontSize: '12px',
-                  borderRadius: '999px',
-                  backgroundColor: filterSemester === 'ALL' && filterTerm === 'ALL' ? 'var(--accent)' : 'var(--bg)',
-                  color: filterSemester === 'ALL' && filterTerm === 'ALL' ? '#ffffff' : 'var(--ink)',
-                  borderColor: filterSemester === 'ALL' && filterTerm === 'ALL' ? 'var(--accent)' : 'var(--line)'
-                }}
-              >
-                All Semesters ({rawEntries.length.toLocaleString()})
-              </button>
-
-              {semesterStats.map((sem) => {
-                const active = filterSemester === sem.badge && filterTerm === 'ALL';
-                return (
-                  <button
-                    key={sem.badge}
-                    type="button"
-                    onClick={() => {
-                      setFilterSemester(active ? 'ALL' : sem.badge);
-                      setFilterTerm('ALL');
-                      setPage(1);
-                    }}
-                    style={{
-                      ...styles.btn,
-                      padding: '5px 11px',
-                      fontSize: '12px',
-                      borderRadius: '999px',
-                      backgroundColor: active ? 'var(--accent)' : 'var(--bg)',
-                      color: active ? '#ffffff' : 'var(--ink)',
-                      borderColor: active ? 'var(--accent)' : 'var(--line)'
-                    }}
-                  >
-                    {sem.badge} &bull; {sem.termCount} {sem.termCount === 1 ? 'programme' : 'programmes'} ({sem.rowCount.toLocaleString()})
-                  </button>
-                );
-              })}
-
-              <select
-                value={filterTerm}
-                onChange={(e) => {
-                  setFilterTerm(e.target.value);
-                  setFilterSemester('ALL');
-                  setPage(1);
-                }}
-                aria-label="Filter by specific Programme Term Name"
-                style={{
-                  ...styles.input,
-                  marginLeft: 'auto',
-                  minWidth: '280px',
-                  maxWidth: '460px',
-                  padding: '6px 10px',
-                  fontSize: '12px',
-                  fontWeight: 600
-                }}
-              >
-                <option value="ALL">Specific Programme Term: All ({termStats.length})</option>
-                {termStats.map((t) => (
-                  <option key={t.name} value={t.name}>
-                    {t.shortLabel} ({t.count.toLocaleString()} entries)
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {sourceFileStats.length > 0 && (
-              <div style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px dashed var(--line)', display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-                <span
-                  style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--muted)' }}
-                  title="Multi-sheet/ZIP uploads imported before sheet-level tagging share 1 outer batch filename; newly imported multi-sheet .xlsx/.zip files split per sheet."
+            {showSheetsStrip && sourceFileStats.length > 0 && (
+              <div style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px dashed var(--line)', display: 'flex', gap: '7px', flexWrap: 'wrap', alignItems: 'center' }}>
+                <select
+                  value={filterTerm}
+                  onChange={(e) => {
+                    setFilterTerm(e.target.value);
+                    setFilterSemester('ALL');
+                    setPage(1);
+                  }}
+                  aria-label="Filter by specific Programme Term Name"
+                  style={{ ...styles.input, padding: '5px 9px', fontSize: '11.5px', maxWidth: '340px' }}
                 >
-                  Uploaded Sheets Saved ({sourceFileStats.length}):
-                </span>
+                  <option value="ALL">Specific Term: All ({termStats.length})</option>
+                  {termStats.map((t) => (
+                    <option key={t.name} value={t.name}>
+                      {t.shortLabel} ({t.count.toLocaleString()})
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  style={{ ...styles.btn, padding: '4px 10px', fontSize: '11.5px' }}
+                  onClick={() => setSheetsModalOpen(true)}
+                >
+                  Bulk Delete Sheets
+                </button>
                 <button
                   type="button"
                   onClick={() => { setFilterSourceFile('ALL'); setPage(1); }}
@@ -1977,20 +2060,108 @@ const StudentCourseAggregatorPage = () => {
                 <option value="missing_kks">Missing KKS MDC ({fyugpSummaryStats.missingKks.toLocaleString()})</option>
               </select>
 
-              <button
-                type="button"
-                onClick={() => setShowAdvancedFilters((v) => !v)}
-                style={{
-                  ...styles.btn,
-                  padding: '8px 11px',
-                  fontSize: '12px',
-                  backgroundColor: showAdvancedFilters ? 'var(--accent-soft)' : 'var(--bg)',
-                  borderColor: showAdvancedFilters ? 'var(--accent)' : 'var(--line)',
-                  color: showAdvancedFilters ? 'var(--accent-glow, var(--accent))' : 'var(--ink)'
-                }}
-              >
-                <SlidersHorizontal size={13} /> {showAdvancedFilters ? 'Hide Options' : 'More'}
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setShowAdvancedFilters((v) => !v)}
+                  style={{
+                    ...styles.btn,
+                    padding: '8px 11px',
+                    fontSize: '12px',
+                    backgroundColor: showAdvancedFilters ? 'var(--accent-soft)' : 'var(--bg)',
+                    borderColor: showAdvancedFilters ? 'var(--accent)' : 'var(--line)',
+                    color: showAdvancedFilters ? 'var(--accent-glow, var(--accent))' : 'var(--ink)'
+                  }}
+                >
+                  <SlidersHorizontal size={13} /> {showAdvancedFilters ? 'Hide Options' : 'More'}
+                </button>
+            </div>
+
+            {/* Row 2b: Course Display Layout & Focus Bar + Active Result Counter */}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', paddingTop: '8px', borderTop: '1px solid var(--line)', fontSize: '12px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                <span style={{ fontWeight: 700, color: 'var(--muted)' }}>Group Courses:</span>
+                <button
+                  type="button"
+                  onClick={() => setCourseLayout('category')}
+                  style={{
+                    ...styles.btn,
+                    padding: '4px 10px',
+                    fontSize: '11.5px',
+                    borderRadius: '999px',
+                    backgroundColor: courseLayout === 'category' ? '#0369a1' : 'var(--bg)',
+                    color: courseLayout === 'category' ? '#ffffff' : 'var(--ink)',
+                    borderColor: courseLayout === 'category' ? '#0369a1' : 'var(--line)'
+                  }}
+                >
+                  By FYUGP Group (Major / Minor / Gen. Foundation)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCourseLayout('semester')}
+                  style={{
+                    ...styles.btn,
+                    padding: '4px 10px',
+                    fontSize: '11.5px',
+                    borderRadius: '999px',
+                    backgroundColor: courseLayout === 'semester' ? '#0369a1' : 'var(--bg)',
+                    color: courseLayout === 'semester' ? '#ffffff' : 'var(--ink)',
+                    borderColor: courseLayout === 'semester' ? '#0369a1' : 'var(--line)'
+                  }}
+                >
+                  By Semester
+                </button>
+
+                <span style={{ width: '1px', height: '16px', backgroundColor: 'var(--line)', margin: '0 4px' }} />
+
+                <span style={{ fontWeight: 700, color: 'var(--muted)' }}>Focus:</span>
+                {[
+                  { key: 'ALL', label: 'All Courses', color: 'var(--accent)' },
+                  { key: 'foundation', label: 'Gen. Foundation (AEC/MDC/VAC/SEC)', color: '#0369a1' },
+                  { key: 'discipline', label: 'Major / Minor (DSC/DSE)', color: '#4338ca' },
+                  { key: 'internship', label: 'Internship', color: '#b45309' }
+                ].map((cf) => {
+                  const active = courseFocus === cf.key;
+                  return (
+                    <button
+                      key={cf.key}
+                      type="button"
+                      onClick={() => setCourseFocus(cf.key)}
+                      style={{
+                        ...styles.btn,
+                        padding: '3px 9px',
+                        fontSize: '11px',
+                        borderRadius: '999px',
+                        backgroundColor: active ? cf.color : 'var(--bg)',
+                        color: active ? '#ffffff' : 'var(--ink)',
+                        borderColor: active ? cf.color : 'var(--line)'
+                      }}
+                    >
+                      {cf.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <span style={{ color: 'var(--muted)', fontWeight: 600 }}>
+                  Showing <strong style={{ color: 'var(--ink)' }}>{filteredStudents.length.toLocaleString()}</strong> of {allStudents.length.toLocaleString()} students
+                </span>
+                {activeFilterCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={clearAllFilters}
+                    style={{
+                      ...styles.btn,
+                      padding: '3px 9px',
+                      fontSize: '11.5px',
+                      color: '#dc2626',
+                      borderColor: 'rgba(220, 38, 38, 0.35)'
+                    }}
+                  >
+                    <X size={12} /> Clear Filters ({activeFilterCount})
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* Row 3: Collapsible Advanced Filters & Bulk Controls */}
@@ -2647,197 +2818,243 @@ const StudentCourseAggregatorPage = () => {
                     </div>
                   )}
 
-                  {/* Terms & Selected Courses Grid */}
-                  <div style={{ padding: '14px 18px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                    {st.termsBreakdown.map((term) => (
-                      <div key={term.programTermName} style={{
-                        border: '1px solid var(--line)',
-                        borderRadius: '11px',
-                        padding: '11px 13px',
-                        backgroundColor: 'var(--bg)'
-                      }}>
-                        <div style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          flexWrap: 'wrap',
-                          gap: '8px',
-                          marginBottom: '9px'
-                        }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                            <span style={{
-                              padding: '3px 9px',
-                              borderRadius: '999px',
-                              backgroundColor: 'var(--accent-soft)',
-                              color: 'var(--accent-glow, var(--accent))',
-                              fontSize: '11px',
-                              fontWeight: 800
-                            }}>
-                              {term.semesterBadge}
-                            </span>
-                            {(() => {
-                              const tStream = detectProgrammeStream(term.programTermName);
-                              if (tStream.tag === 'Other') return null;
-                              const tSty = getProgrammeTagStyle(tStream.tag);
-                              return (
+                  {/* Courses Display: By FYUGP Category (Default) OR By Semester */}
+                  <div style={{ padding: '12px 18px 16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    {(() => {
+                      const matchesFocus = (cInfo) => {
+                        if (courseFocus === 'ALL') return true;
+                        if (courseFocus === 'foundation') return cInfo.isFoundation;
+                        if (courseFocus === 'discipline') return cInfo.isDiscipline;
+                        if (courseFocus === 'internship') return cInfo.isInternship;
+                        return true;
+                      };
+
+                      const renderCourseTile = (course, semesterBadge = '') => {
+                        const cInfo = classifyFyugpCourse(course, subjectCodeMap);
+                        if (!matchesFocus(cInfo)) return null;
+                        const discRole = cInfo.isDiscipline ? (audit?.disciplineRoleByCode?.[cInfo.subjectCode] || '') : '';
+                        const catStyle = getCourseCategoryStyle(cInfo, discRole);
+                        return (
+                          <div
+                            key={`${course.courseKey}_${semesterBadge}`}
+                            style={{
+                              backgroundColor: 'var(--panel)',
+                              border: `1px solid ${catStyle.border}`,
+                              borderLeft: `3.5px solid ${catStyle.color}`,
+                              borderRadius: '8px',
+                              padding: '8px 11px',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: '4px'
+                            }}
+                          >
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                <span style={{ fontFamily: 'monospace', fontSize: '12px', fontWeight: 800, color: 'var(--ink)' }}>
+                                  {course.courseCode || 'NO CODE'}
+                                </span>
                                 <span style={{
-                                  padding: '2px 8px',
+                                  padding: '1px 7px',
                                   borderRadius: '999px',
-                                  backgroundColor: tSty.bg,
-                                  border: `1px solid ${tSty.border}`,
-                                  color: tSty.color,
-                                  fontSize: '10.5px',
+                                  backgroundColor: catStyle.bg,
+                                  color: catStyle.color,
+                                  fontSize: '10px',
                                   fontWeight: 800
                                 }}>
-                                  {tStream.tag}
+                                  {catStyle.tag}
                                 </span>
-                              );
-                            })()}
-                            <span style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--ink)' }}>
-                              {term.programTermName}
-                            </span>
-                            {term.seatNumbers && term.seatNumbers.length > 0 && (
-                              <span style={{
-                                padding: '2px 8px',
-                                borderRadius: '999px',
-                                backgroundColor: 'var(--surface-subtle)',
-                                border: '1px solid var(--line)',
-                                color: 'var(--muted)',
-                                fontSize: '11px',
-                                fontWeight: 700
-                              }}>
-                                Seat: {term.seatNumbers.join(', ')}
-                              </span>
-                            )}
-                          </div>
-                          <span style={{ fontSize: '11.5px', color: 'var(--muted)', fontWeight: 600 }}>
-                            {term.courses.length} {term.courses.length === 1 ? 'Course Selected' : 'Courses Selected'}
-                          </span>
-                        </div>
-
-                        <div style={{
-                          display: 'grid',
-                          gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))',
-                          gap: '9px'
-                        }}>
-                          {term.courses.map((course) => {
-                            const cInfo = classifyFyugpCourse(course, subjectCodeMap);
-                            const discRole = cInfo.isDiscipline ? (audit?.disciplineRoleByCode?.[cInfo.subjectCode] || '') : '';
-                            const roleColors = discRole.startsWith('Major')
-                              ? { bg: 'rgba(79, 70, 229, 0.14)', fg: '#4338ca' }
-                              : discRole.startsWith('Minor')
-                                ? { bg: 'rgba(13, 148, 136, 0.14)', fg: '#0f766e' }
-                                : cInfo.isInternship
-                                  ? { bg: 'rgba(217, 119, 6, 0.14)', fg: '#b45309' }
-                                  : { bg: 'var(--surface-subtle)', fg: 'var(--muted)' };
-                            const courseTagLabel = cInfo.isDiscipline
-                              ? `${discRole ? `${discRole} · ` : ''}${cInfo.category} · ${cInfo.subjectCode}${cInfo.subjectName ? ` (${cInfo.subjectName})` : ''}`
-                              : cInfo.isInternship
-                                ? 'INTERN · 2 cr'
-                                : `${cInfo.category}${cInfo.isKks ? ' · KKS' : ''} · ${cInfo.credits} cr`;
-
-                            return (
-                            <div
-                              key={course.courseKey}
-                              style={{
-                                backgroundColor: 'var(--panel)',
-                                border: discRole.startsWith('Major')
-                                  ? '1px solid rgba(79, 70, 229, 0.35)'
-                                  : discRole.startsWith('Minor')
-                                    ? '1px solid rgba(13, 148, 136, 0.35)'
-                                    : '1px solid var(--line)',
-                                borderRadius: '9px',
-                                padding: '10px 12px',
-                                display: 'flex',
-                                flexDirection: 'column',
-                                gap: '5px'
-                              }}
-                            >
-                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px', flexWrap: 'wrap' }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                                  <span style={{
-                                    fontFamily: 'monospace',
-                                    fontSize: '12px',
-                                    fontWeight: 800,
-                                    color: 'var(--accent-glow, var(--accent))'
-                                  }}>
-                                    {course.courseCode || 'NO CODE'}
-                                  </span>
+                                {semesterBadge && (
                                   <span style={{
                                     padding: '1px 6px',
-                                    borderRadius: '5px',
-                                    backgroundColor: roleColors.bg,
-                                    color: roleColors.fg,
+                                    borderRadius: '999px',
+                                    backgroundColor: 'var(--surface-subtle)',
+                                    color: 'var(--muted)',
                                     fontSize: '10px',
-                                    fontWeight: 800
+                                    fontWeight: 700
                                   }}>
-                                    {courseTagLabel}
-                                  </span>
-                                </div>
-                                {course.latestMarks !== '' && (
-                                  <span style={{
-                                    padding: '2px 7px',
-                                    borderRadius: '6px',
-                                    backgroundColor: 'rgba(16, 185, 129, 0.12)',
-                                    color: '#059669',
-                                    fontSize: '11px',
-                                    fontWeight: 800
-                                  }}>
-                                    Marks: {course.latestMarks}
-                                    {(course.amMaxMarks || course.atMaxMarks) ? ` / ${course.amMaxMarks || course.atMaxMarks}` : ''}
+                                    {semesterBadge}
                                   </span>
                                 )}
                               </div>
-
-                              <div style={{ fontSize: '12.5px', fontWeight: 700, lineHeight: 1.35 }}>
-                                {course.courseName || 'Unnamed Course'}
-                              </div>
-
-                              <div style={{ fontSize: '11px', color: 'var(--muted)', display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                                {course.section && <span>Sec: <strong>{course.section}</strong></span>}
-                                {course.methodsSummary && <span>&bull; {course.methodsSummary}</span>}
-                                {course.latestRemark && <span>&bull; {course.latestRemark}</span>}
-                              </div>
-
-                              {isExpanded && (
-                                <div style={{
-                                  marginTop: '6px',
-                                  paddingTop: '6px',
-                                  borderTop: '1px dashed var(--line)',
+                              {course.latestMarks !== '' && (
+                                <span style={{
+                                  padding: '1px 7px',
+                                  borderRadius: '6px',
+                                  backgroundColor: 'rgba(16, 185, 129, 0.12)',
+                                  color: '#059669',
                                   fontSize: '11px',
-                                  color: 'var(--muted)',
-                                  display: 'flex',
-                                  flexDirection: 'column',
-                                  gap: '4px'
+                                  fontWeight: 800
                                 }}>
-                                  {course.entries.map((en, idx) => (
-                                    <div key={`${en.entrySignature}_${idx}`} style={{
-                                      padding: '4px 6px',
-                                      borderRadius: '6px',
-                                      backgroundColor: 'var(--bg)'
-                                    }}>
-                                      <div>
-                                        <strong>{[en.assessmentType, en.assessmentMethod, en.teachingLearningMethod].filter(Boolean).join(' · ') || 'Entry'}</strong>
-                                        {en.marks ? ` — Marks: ${en.marks}` : ''}
-                                        {en.remark ? ` (${en.remark})` : ''}
-                                      </div>
-                                      <div style={{ fontSize: '10.5px', opacity: 0.85 }}>
-                                        {en.bundleNumber ? `Bundle: ${en.bundleNumber} · ` : ''}
-                                        {en.userType ? `${en.userType} · ` : ''}
-                                        {en.importType ? `${en.importType} · ` : ''}
-                                        {en.userName ? `By: ${en.userName} · ` : ''}
-                                        {en.importedOn || en.adecName || ''}
-                                      </div>
-                                    </div>
-                                  ))}
-                                </div>
+                                  {course.latestMarks}{(course.amMaxMarks || course.atMaxMarks) ? ` / ${course.amMaxMarks || course.atMaxMarks}` : ''}
+                                </span>
                               )}
                             </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    ))}
+
+                            <div style={{ fontSize: '12px', fontWeight: 600, lineHeight: 1.35, color: 'var(--ink)' }}>
+                              {course.courseName || 'Unnamed Course'}
+                            </div>
+
+                            {isExpanded && (
+                              <div style={{
+                                marginTop: '5px',
+                                paddingTop: '5px',
+                                borderTop: '1px dashed var(--line)',
+                                fontSize: '10.5px',
+                                color: 'var(--muted)',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '3px'
+                              }}>
+                                {course.entries.map((en, idx) => (
+                                  <div key={`${en.entrySignature}_${idx}`} style={{ padding: '3px 6px', borderRadius: '5px', backgroundColor: 'var(--bg)' }}>
+                                    <strong>{[en.assessmentType, en.assessmentMethod, en.teachingLearningMethod].filter(Boolean).join(' · ') || 'Entry'}</strong>
+                                    {en.marks ? ` — ${en.marks}` : ''}
+                                    {en.remark ? ` (${en.remark})` : ''}
+                                    {en.bundleNumber ? ` · Bundle ${en.bundleNumber}` : ''}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      };
+
+                      if (courseLayout === 'category') {
+                        const buckets = {
+                          major: { title: 'Major Discipline Courses (DSC / DSE)', accent: '#4338ca', bg: 'rgba(79, 70, 229, 0.05)', border: 'rgba(79, 70, 229, 0.24)', items: [], credits: 0 },
+                          minor: { title: 'Minor Discipline Courses (DSC / DSE)', accent: '#0f766e', bg: 'rgba(13, 148, 136, 0.05)', border: 'rgba(13, 148, 136, 0.24)', items: [], credits: 0 },
+                          foundation: { title: 'General Foundation Courses (AEC · MDC · VAC · SEC)', accent: '#0369a1', bg: 'rgba(2, 132, 199, 0.05)', border: 'rgba(2, 132, 199, 0.24)', items: [], credits: 0 },
+                          internship: { title: 'Internship (Mandatory 2 cr by Sem 5)', accent: '#b45309', bg: 'rgba(217, 119, 6, 0.06)', border: 'rgba(217, 119, 6, 0.26)', items: [], credits: 0 },
+                          other: { title: 'Other Discipline Courses', accent: '#475569', bg: 'var(--bg)', border: 'var(--line)', items: [], credits: 0 }
+                        };
+
+                        for (let ti = 0; ti < st.termsBreakdown.length; ti++) {
+                          const tb = st.termsBreakdown[ti];
+                          for (let ci = 0; ci < tb.courses.length; ci++) {
+                            const course = tb.courses[ci];
+                            const cInfo = classifyFyugpCourse(course, subjectCodeMap);
+                            if (!matchesFocus(cInfo)) continue;
+                            const discRole = cInfo.isDiscipline ? (audit?.disciplineRoleByCode?.[cInfo.subjectCode] || '') : '';
+                            const catStyle = getCourseCategoryStyle(cInfo, discRole);
+                            const bucket = buckets[catStyle.groupKey] || buckets.other;
+                            bucket.items.push({ course, semesterBadge: tb.semesterBadge });
+                            bucket.credits += cInfo.credits;
+                          }
+                        }
+
+                        const nonEmptyBuckets = Object.entries(buckets).filter(([, b]) => b.items.length > 0);
+                        if (nonEmptyBuckets.length === 0) {
+                          return (
+                            <div style={{ fontSize: '12px', color: 'var(--muted)', padding: '6px 0' }}>
+                              No courses in this student record match the selected Course Focus filter.
+                            </div>
+                          );
+                        }
+
+                        return nonEmptyBuckets.map(([key, bucket]) => (
+                          <div
+                            key={key}
+                            style={{
+                              border: `1px solid ${bucket.border}`,
+                              borderRadius: '10px',
+                              padding: '10px 12px',
+                              backgroundColor: bucket.bg
+                            }}
+                          >
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', flexWrap: 'wrap', gap: '6px' }}>
+                              <span style={{ fontSize: '12px', fontWeight: 800, color: bucket.accent }}>
+                                {bucket.title}
+                              </span>
+                              <span style={{
+                                padding: '2px 8px',
+                                borderRadius: '999px',
+                                backgroundColor: 'var(--panel)',
+                                border: `1px solid ${bucket.border}`,
+                                color: bucket.accent,
+                                fontSize: '11px',
+                                fontWeight: 800
+                              }}>
+                                {bucket.items.length} {bucket.items.length === 1 ? 'Course' : 'Courses'} · {bucket.credits} cr
+                              </span>
+                            </div>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '8px' }}>
+                              {bucket.items.map(({ course, semesterBadge }) => renderCourseTile(course, semesterBadge))}
+                            </div>
+                          </div>
+                        ));
+                      }
+
+                      // Semester-wise layout
+                      return st.termsBreakdown.map((term) => {
+                        const visibleTiles = term.courses
+                          .map((course) => renderCourseTile(course, ''))
+                          .filter(Boolean);
+                        if (visibleTiles.length === 0) return null;
+                        return (
+                          <div key={term.programTermName} style={{
+                            border: '1px solid var(--line)',
+                            borderRadius: '10px',
+                            padding: '10px 12px',
+                            backgroundColor: 'var(--bg)'
+                          }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '8px' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '7px', flexWrap: 'wrap' }}>
+                                <span style={{
+                                  padding: '2px 8px',
+                                  borderRadius: '999px',
+                                  backgroundColor: 'var(--accent-soft)',
+                                  color: 'var(--accent-glow, var(--accent))',
+                                  fontSize: '11px',
+                                  fontWeight: 800
+                                }}>
+                                  {term.semesterBadge}
+                                </span>
+                                {(() => {
+                                  const tStream = detectProgrammeStream(term.programTermName);
+                                  if (tStream.tag === 'Other') return null;
+                                  const tSty = getProgrammeTagStyle(tStream.tag);
+                                  return (
+                                    <span style={{
+                                      padding: '2px 7px',
+                                      borderRadius: '999px',
+                                      backgroundColor: tSty.bg,
+                                      border: `1px solid ${tSty.border}`,
+                                      color: tSty.color,
+                                      fontSize: '10.5px',
+                                      fontWeight: 800
+                                    }}>
+                                      {tStream.tag}
+                                    </span>
+                                  );
+                                })()}
+                                <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--ink)' }}>
+                                  {term.programTermName}
+                                </span>
+                                {term.seatNumbers && term.seatNumbers.length > 0 && (
+                                  <span style={{
+                                    padding: '2px 7px',
+                                    borderRadius: '999px',
+                                    backgroundColor: 'var(--surface-subtle)',
+                                    border: '1px solid var(--line)',
+                                    color: 'var(--muted)',
+                                    fontSize: '10.5px',
+                                    fontWeight: 700
+                                  }}>
+                                    Seat: {term.seatNumbers.join(', ')}
+                                  </span>
+                                )}
+                              </div>
+                              <span style={{ fontSize: '11px', color: 'var(--muted)', fontWeight: 600 }}>
+                                {visibleTiles.length} {visibleTiles.length === 1 ? 'Course' : 'Courses'}
+                              </span>
+                            </div>
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '8px' }}>
+                              {visibleTiles}
+                            </div>
+                          </div>
+                        );
+                      });
+                    })()}
                   </div>
                 </article>
               );
@@ -3727,6 +3944,7 @@ const StudentCourseAggregatorPage = () => {
                       <thead>
                         <tr style={{ backgroundColor: 'var(--surface-subtle, var(--bg))' }}>
                           <th style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)' }}>Course Code</th>
+                          <th style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)' }}>FYUGP Category</th>
                           <th style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)' }}>Course Name</th>
                           <th style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)' }}>Sec</th>
                           <th style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)' }}>Bundle</th>
@@ -3740,11 +3958,29 @@ const StudentCourseAggregatorPage = () => {
                         </tr>
                       </thead>
                       <tbody>
-                        {term.courses.flatMap((course) =>
-                          course.entries.map((en, idx) => (
+                        {term.courses.flatMap((course) => {
+                          const cInfo = classifyFyugpCourse(course, subjectCodeMap);
+                          const discRole = cInfo.isDiscipline ? (selectedStudentAudit?.disciplineRoleByCode?.[cInfo.subjectCode] || '') : '';
+                          const catSty = getCourseCategoryStyle(cInfo, discRole);
+                          return course.entries.map((en, idx) => (
                             <tr key={`${course.courseKey}_${idx}`}>
                               <td style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)', fontFamily: 'monospace', fontWeight: 700 }}>
                                 {en.courseCode}
+                              </td>
+                              <td style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)' }}>
+                                <span style={{
+                                  display: 'inline-block',
+                                  padding: '2px 7px',
+                                  borderRadius: '999px',
+                                  backgroundColor: catSty.bg,
+                                  border: `1px solid ${catSty.border}`,
+                                  color: catSty.color,
+                                  fontSize: '10.5px',
+                                  fontWeight: 800,
+                                  whiteSpace: 'nowrap'
+                                }}>
+                                  {catSty.tag}
+                                </span>
                               </td>
                               <td style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)' }}>{en.courseName}</td>
                               <td style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)' }}>{en.section || '-'}</td>
@@ -3780,9 +4016,9 @@ const StudentCourseAggregatorPage = () => {
                                   <Trash2 size={13} />
                                 </button>
                               </td>
-                            </tr>
-                          ))
-                        )}
+                              </tr>
+                            ));
+                        })}
                       </tbody>
                     </table>
                   </div>
