@@ -462,16 +462,31 @@ export const extractStudentCoursesFromWorkbook = (workbook, fileName = '') => {
   return { entries: allEntries, sheetsProcessed };
 };
 
+const ensureNormalizedEntry = (raw) => {
+  if (
+    raw &&
+    typeof raw === 'object' &&
+    typeof raw.entrySignature === 'string' &&
+    raw.entrySignature !== '' &&
+    typeof raw.prn === 'string' &&
+    typeof raw.seatNumber === 'string'
+  ) {
+    return raw;
+  }
+  const item = normalizeStudentCourseEntry(raw);
+  item.entrySignature = item.entrySignature || buildEntrySignature(item);
+  return item;
+};
+
 export const mergeStudentCourseEntries = (existingEntries = [], incomingEntries = []) => {
   const sigSet = new Set();
   const merged = [];
 
   for (let i = 0; i < existingEntries.length; i++) {
-    const item = normalizeStudentCourseEntry(existingEntries[i]);
-    const sig = item.entrySignature || buildEntrySignature(item);
+    const item = ensureNormalizedEntry(existingEntries[i]);
+    const sig = item.entrySignature;
     if (sigSet.has(sig)) continue;
     sigSet.add(sig);
-    item.entrySignature = sig;
     merged.push(item);
   }
 
@@ -480,14 +495,13 @@ export const mergeStudentCourseEntries = (existingEntries = [], incomingEntries 
   let duplicateCount = 0;
 
   for (let i = 0; i < incomingEntries.length; i++) {
-    const item = normalizeStudentCourseEntry(incomingEntries[i]);
-    const sig = item.entrySignature || buildEntrySignature(item);
+    const item = ensureNormalizedEntry(incomingEntries[i]);
+    const sig = item.entrySignature;
     if (sigSet.has(sig)) {
       duplicateCount += 1;
       continue;
     }
     sigSet.add(sig);
-    item.entrySignature = sig;
     merged.push(item);
     addedEntries.push(item);
     addedCount += 1;
@@ -547,13 +561,11 @@ export const removeEntriesBySignatures = (entries = [], signaturesToRemove) => {
   let removedCount = 0;
 
   for (let i = 0; i < entries.length; i++) {
-    const item = normalizeStudentCourseEntry(entries[i]);
-    const sig = item.entrySignature || buildEntrySignature(item);
-    if (removeSet.has(sig)) {
+    const item = ensureNormalizedEntry(entries[i]);
+    if (removeSet.has(item.entrySignature)) {
       removedCount += 1;
       continue;
     }
-    item.entrySignature = sig;
     remaining.push(item);
   }
 
@@ -566,7 +578,7 @@ export const removeEntriesBySourceFiles = (entries = [], sourceFilesToRemove = [
   let removedCount = 0;
 
   for (let i = 0; i < entries.length; i++) {
-    const item = normalizeStudentCourseEntry(entries[i]);
+    const item = ensureNormalizedEntry(entries[i]);
     const label = item.sourceFile || 'Unspecified Upload Batch';
     if (removeSet.has(label) || (item.sourceFile === '' && removeSet.has(''))) {
       removedCount += 1;
@@ -603,8 +615,7 @@ export const aggregateCoursesByStudent = (entries = [], groupMode = 'prn_only') 
   const studentsMap = new Map();
 
   for (let i = 0; i < entries.length; i++) {
-    const raw = entries[i];
-    const e = normalizeStudentCourseEntry(raw);
+    const e = ensureNormalizedEntry(entries[i]);
     const prnKey = e.prn.toUpperCase();
     let seatKey = e.seatNumber.toUpperCase();
 

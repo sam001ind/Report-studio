@@ -921,8 +921,12 @@ export const clearIndexedDbBackup = async () => {
   }
 };
 
+const yieldToMainThread = () => new Promise((resolve) => setTimeout(resolve, 0));
+const IDB_STREAM_BATCH = 4;
+
 /**
- * Encrypts & persists large datasets (500k+ entries) cleanly in browser IndexedDB for instant local reloads.
+ * Encrypts & persists large datasets (500k+ entries) cleanly in browser IndexedDB using small
+ * streaming batches so V8 memory stays bounded and never crashes the browser tab.
  */
 export const saveEntriesToIndexedDb = async (entries = [], userId = null, onProgress = null) => {
   if (!isSessionVaultUnlocked()) {
@@ -931,44 +935,54 @@ export const saveEntriesToIndexedDb = async (entries = [], userId = null, onProg
   const list = Array.isArray(entries) ? entries : [];
   const totalCount = list.length;
   const chunkCount = Math.ceil(totalCount / IDB_CHUNK_SIZE);
-  const encryptedRecords = [];
-
-  for (let i = 0; i < chunkCount; i++) {
-    const slice = list.slice(i * IDB_CHUNK_SIZE, (i + 1) * IDB_CHUNK_SIZE).map(toCompactCourseTuple);
-    const key = `chunk_${String(i).padStart(5, '0')}`;
-    const envelope = await encryptPersistentPayload(key, slice);
-    if (!envelope) {
-      return { ok: false, error: 'Failed encrypting IndexedDB backup chunk.' };
-    }
-    encryptedRecords.push({ key, envelope });
-    if (typeof onProgress === 'function') {
-      onProgress({ done: Math.min((i + 1) * IDB_CHUNK_SIZE, totalCount), total: totalCount });
-    }
-  }
-
-  const savedAt = new Date().toISOString();
-  const metaRecord = {
-    key: '__meta__',
-    userId: userId || '',
-    count: totalCount,
-    chunkCount,
-    savedAt
-  };
 
   try {
     const db = await openStudentCourseIdb();
     try {
       await idbTxRun(db, 'readwrite', (store) => {
         store.clear();
-        store.put(metaRecord);
-        for (const rec of encryptedRecords) {
-          store.put(rec);
-        }
       });
+
+      for (let start = 0; start < chunkCount; start += IDB_STREAM_BATCH) {
+        const end = Math.min(start + IDB_STREAM_BATCH, chunkCount);
+        const batchRecords = [];
+        for (let i = start; i < end; i++) {
+          const slice = list.slice(i * IDB_CHUNK_SIZE, (i + 1) * IDB_CHUNK_SIZE).map(toCompactCourseTuple);
+          const key = `chunk_${String(i).padStart(5, '0')}`;
+          const envelope = await encryptPersistentPayload(key, slice);
+          if (!envelope) {
+            return { ok: false, error: 'Failed encrypting IndexedDB backup chunk.' };
+          }
+          batchRecords.push({ key, envelope });
+        }
+
+        await idbTxRun(db, 'readwrite', (store) => {
+          for (const rec of batchRecords) {
+            store.put(rec);
+          }
+        });
+
+        if (typeof onProgress === 'function') {
+          onProgress({ done: Math.min(end * IDB_CHUNK_SIZE, totalCount), total: totalCount });
+        }
+        await yieldToMainThread();
+      }
+
+      const savedAt = new Date().toISOString();
+      const metaRecord = {
+        key: '__meta__',
+        userId: userId || '',
+        count: totalCount,
+        chunkCount,
+        savedAt
+      };
+      await idbTxRun(db, 'readwrite', (store) => {
+        store.put(metaRecord);
+      });
+      return { ok: true, count: totalCount, savedAt };
     } finally {
       db.close();
     }
-    return { ok: true, count: totalCount, savedAt };
   } catch (err) {
     return { ok: false, error: err?.message || 'Failed writing IndexedDB backup.' };
   }
@@ -976,7 +990,7 @@ export const saveEntriesToIndexedDb = async (entries = [], userId = null, onProg
 
 /**
  * Incrementally encrypts and appends newly uploaded rows as tail chunk(s) in IndexedDB
- * without re-encrypting existing 500k+ records. Falls back to full write when needed.
+ * without re-encrypting existing 500k+ records. Falls back to full streaming write when needed.
  */
 export const appendEntriesToIndexedDb = async (
   addedEntries = [],
@@ -1006,67 +1020,75 @@ export const appendEntriesToIndexedDb = async (
         req.onsuccess = () => resolve(req.result || null);
         req.onerror = () => reject(req.error);
       });
-    } finally {
-      db.close();
-    }
 
-    const expectedPrevCount = allList.length - addedList.length;
-    const canIncrementalAppend =
-      meta &&
-      (!userId || !meta.userId || meta.userId === userId) &&
-      Number(meta.count || 0) === expectedPrevCount &&
-      Number(meta.chunkCount || 0) > 0 &&
-      addedList.length > 0;
+      const expectedPrevCount = allList.length - addedList.length;
+      const canIncrementalAppend =
+        meta &&
+        (!userId || !meta.userId || meta.userId === userId) &&
+        Number(meta.count || 0) === expectedPrevCount &&
+        Number(meta.chunkCount || 0) > 0 &&
+        addedList.length > 0;
 
-    if (!canIncrementalAppend) {
-      return saveEntriesToIndexedDb(allList, userId, onProgress);
-    }
-
-    const startChunkIdx = Number(meta.chunkCount || 0);
-    const addedChunks = Math.ceil(addedList.length / IDB_CHUNK_SIZE);
-    const encryptedAdditions = [];
-
-    for (let c = 0; c < addedChunks; c++) {
-      const slice = addedList.slice(c * IDB_CHUNK_SIZE, (c + 1) * IDB_CHUNK_SIZE).map(toCompactCourseTuple);
-      const key = `chunk_${String(startChunkIdx + c).padStart(5, '0')}`;
-      const envelope = await encryptPersistentPayload(key, slice);
-      if (!envelope) {
+      if (!canIncrementalAppend) {
+        db.close();
         return saveEntriesToIndexedDb(allList, userId, onProgress);
       }
-      encryptedAdditions.push({ key, envelope });
-      if (typeof onProgress === 'function') {
-        onProgress({ done: Math.min((c + 1) * IDB_CHUNK_SIZE, addedList.length), total: addedList.length });
+
+      const startChunkIdx = Number(meta.chunkCount || 0);
+      const addedChunks = Math.ceil(addedList.length / IDB_CHUNK_SIZE);
+
+      for (let start = 0; start < addedChunks; start += IDB_STREAM_BATCH) {
+        const end = Math.min(start + IDB_STREAM_BATCH, addedChunks);
+        const batchRecords = [];
+        for (let c = start; c < end; c++) {
+          const slice = addedList.slice(c * IDB_CHUNK_SIZE, (c + 1) * IDB_CHUNK_SIZE).map(toCompactCourseTuple);
+          const key = `chunk_${String(startChunkIdx + c).padStart(5, '0')}`;
+          const envelope = await encryptPersistentPayload(key, slice);
+          if (!envelope) {
+            db.close();
+            return saveEntriesToIndexedDb(allList, userId, onProgress);
+          }
+          batchRecords.push({ key, envelope });
+        }
+
+        await idbTxRun(db, 'readwrite', (store) => {
+          for (const rec of batchRecords) {
+            store.put(rec);
+          }
+        });
+
+        if (typeof onProgress === 'function') {
+          onProgress({ done: Math.min(end * IDB_CHUNK_SIZE, addedList.length), total: addedList.length });
+        }
+        await yieldToMainThread();
+      }
+
+      const savedAt = new Date().toISOString();
+      const updatedMeta = {
+        key: '__meta__',
+        userId: userId || meta.userId || '',
+        count: allList.length,
+        chunkCount: startChunkIdx + addedChunks,
+        savedAt
+      };
+      await idbTxRun(db, 'readwrite', (store) => {
+        store.put(updatedMeta);
+      });
+      return { ok: true, count: allList.length, savedAt, incremental: true };
+    } finally {
+      try {
+        db.close();
+      } catch {
+        // ignore if already closed
       }
     }
-
-    const savedAt = new Date().toISOString();
-    const updatedMeta = {
-      key: '__meta__',
-      userId: userId || meta.userId || '',
-      count: allList.length,
-      chunkCount: startChunkIdx + addedChunks,
-      savedAt
-    };
-
-    const writeDb = await openStudentCourseIdb();
-    try {
-      await idbTxRun(writeDb, 'readwrite', (store) => {
-        store.put(updatedMeta);
-        for (const rec of encryptedAdditions) {
-          store.put(rec);
-        }
-      });
-    } finally {
-      writeDb.close();
-    }
-    return { ok: true, count: allList.length, savedAt, incremental: true };
   } catch {
     return saveEntriesToIndexedDb(allList, userId, onProgress);
   }
 };
 
 /**
- * Loads & decrypts large datasets from browser IndexedDB in ~1 second (0 network requests).
+ * Streams & decrypts large datasets from browser IndexedDB in small batches to keep peak RAM low.
  */
 export const loadEntriesFromIndexedDb = async (userId = null, onProgress = null) => {
   if (!isSessionVaultUnlocked()) {
@@ -1074,48 +1096,63 @@ export const loadEntriesFromIndexedDb = async (userId = null, onProgress = null)
   }
   try {
     const db = await openStudentCourseIdb();
-    let allRecords = [];
     try {
-      const tx = db.transaction(STUDENT_COURSE_IDB_STORE, 'readonly');
-      allRecords = await idbReq(tx.objectStore(STUDENT_COURSE_IDB_STORE).getAll());
+      const meta = await new Promise((resolve, reject) => {
+        const tx = db.transaction(STUDENT_COURSE_IDB_STORE, 'readonly');
+        const req = tx.objectStore(STUDENT_COURSE_IDB_STORE).get('__meta__');
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => reject(req.error);
+      });
+
+      if (!meta || (userId && meta.userId && meta.userId !== userId)) {
+        return { ok: true, entries: [], count: 0, savedAt: '' };
+      }
+
+      const total = Number(meta.count || 0);
+      const chunkCount = Number(meta.chunkCount || 0);
+      const out = [];
+      let skippedChunks = 0;
+
+      for (let start = 0; start < chunkCount; start += IDB_STREAM_BATCH) {
+        const end = Math.min(start + IDB_STREAM_BATCH, chunkCount);
+        const batchKeys = [];
+        for (let i = start; i < end; i++) {
+          batchKeys.push(`chunk_${String(i).padStart(5, '0')}`);
+        }
+
+        const tx = db.transaction(STUDENT_COURSE_IDB_STORE, 'readonly');
+        const store = tx.objectStore(STUDENT_COURSE_IDB_STORE);
+        const batchRecords = await Promise.all(batchKeys.map((k) => idbReq(store.get(k))));
+
+        for (let b = 0; b < batchRecords.length; b++) {
+          const rec = batchRecords[b];
+          if (!rec || !rec.envelope) continue;
+          let tuples = null;
+          try {
+            tuples = await decryptPersistentPayload(rec.key, rec.envelope);
+          } catch {
+            tuples = null;
+          }
+          if (!Array.isArray(tuples)) {
+            skippedChunks += 1;
+            continue;
+          }
+          for (let t = 0; t < tuples.length; t++) {
+            out.push(fromCompactCourseTuple(tuples[t]));
+          }
+        }
+
+        if (typeof onProgress === 'function') {
+          onProgress({ done: out.length, total: Math.max(total, out.length) });
+        }
+        await yieldToMainThread();
+      }
+
+      const deduped = dedupeEntriesFast(out);
+      return { ok: true, entries: deduped, count: deduped.length, savedAt: meta.savedAt || '', skippedChunks };
     } finally {
       db.close();
     }
-
-    const meta = allRecords.find((r) => r.key === '__meta__');
-    if (!meta || (userId && meta.userId && meta.userId !== userId)) {
-      return { ok: true, entries: [], count: 0, savedAt: '' };
-    }
-
-    const chunks = allRecords
-      .filter((r) => String(r.key || '').startsWith('chunk_'))
-      .sort((a, b) => String(a.key).localeCompare(String(b.key)));
-
-    const total = Number(meta.count || 0);
-    const out = [];
-    let skippedChunks = 0;
-    for (let i = 0; i < chunks.length; i++) {
-      const rec = chunks[i];
-      let tuples = null;
-      try {
-        tuples = await decryptPersistentPayload(rec.key, rec.envelope);
-      } catch {
-        tuples = null;
-      }
-      if (!Array.isArray(tuples)) {
-        skippedChunks += 1;
-        continue;
-      }
-      for (let t = 0; t < tuples.length; t++) {
-        out.push(fromCompactCourseTuple(tuples[t]));
-      }
-      if (typeof onProgress === 'function') {
-        onProgress({ done: out.length, total: Math.max(total, out.length) });
-      }
-    }
-
-    const deduped = dedupeEntriesFast(out);
-    return { ok: true, entries: deduped, count: deduped.length, savedAt: meta.savedAt || '', skippedChunks };
   } catch (err) {
     return { ok: false, entries: [], error: err?.message || 'Failed reading IndexedDB backup.' };
   }
