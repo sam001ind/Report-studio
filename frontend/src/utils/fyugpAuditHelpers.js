@@ -18,6 +18,7 @@
  */
 
 import { KANNUR_SUBJECT_NAMES } from './adesSimulationHelpers.js';
+import { getActiveSubjectCodeMap } from '../data/subjectIdentificationData.js';
 
 export const FYUGP_RULES = {
   EXIT_3YR_MIN_CREDITS: 133,
@@ -63,16 +64,18 @@ const parseSemesterNumberFromText = (text = '') => {
   return 0;
 };
 
-export const resolveKannurSubjectName = (subjectCode = '') => {
+export const resolveKannurSubjectName = (subjectCode = '', customSubjectMap = null) => {
   const code = String(subjectCode || '').trim().toUpperCase();
   if (!code || code === '-' || code === 'GEN') return '';
-  return KANNUR_SUBJECT_NAMES[code] || '';
+  if (customSubjectMap && customSubjectMap[code]) return customSubjectMap[code];
+  const liveMap = getActiveSubjectCodeMap();
+  return liveMap[code] || KANNUR_SUBJECT_NAMES[code] || '';
 };
 
-export const formatKannurSubjectLabel = (subjectCode = '') => {
+export const formatKannurSubjectLabel = (subjectCode = '', customSubjectMap = null) => {
   const code = String(subjectCode || '').trim().toUpperCase();
   if (!code || code === '-') return '-';
-  const name = resolveKannurSubjectName(code);
+  const name = resolveKannurSubjectName(code, customSubjectMap);
   return name ? `${code} - ${name}` : code;
 };
 
@@ -151,7 +154,7 @@ export const detectStudentProgrammeStream = (programTerms = []) => {
  * full subject name, level (100/200/300/400), semester number, KKS flag, and standard credit value.
  * Supports both single-digit and zero-padded semesters (e.g. KU1DSCBOT101, KU01DSCBOT101).
  */
-export const classifyFyugpCourse = (course = {}) => {
+export const classifyFyugpCourse = (course = {}, customSubjectMap = null) => {
   const code = String(course.courseCode || '').trim().toUpperCase();
   const name = String(course.courseName || '').trim();
   const nameUpper = name.toUpperCase();
@@ -222,8 +225,8 @@ export const classifyFyugpCourse = (course = {}) => {
 
   // Standard FYUGP credit assignment: Foundation (AEC/MDC/VAC/SEC) = 3 cr; Discipline/Capstone/Research = 4 cr
   const credits = isFoundation ? 3 : 4;
-  const subjectName = resolveKannurSubjectName(subjectCode);
-  const subjectLabel = formatKannurSubjectLabel(subjectCode);
+  const subjectName = resolveKannurSubjectName(subjectCode, customSubjectMap);
+  const subjectLabel = formatKannurSubjectLabel(subjectCode, customSubjectMap);
 
   return {
     category,
@@ -295,7 +298,7 @@ const inferAdmissionYearFromPrn = (prn = '') => {
  * 3-Year Exit, 4-Year Exit, 4-Year Honours Entry (Clauses 10.3.1 & 14.4),
  * and 4-Year Honours with Research Entry (Clauses 3.9, 3.10, 3.11).
  */
-export const evaluateStudentFyugpEligibility = (student = {}) => {
+export const evaluateStudentFyugpEligibility = (student = {}, customSubjectMap = null) => {
   const courses = Array.isArray(student.courses) ? student.courses : [];
   const seenCourseCodes = new Set();
 
@@ -325,7 +328,7 @@ export const evaluateStudentFyugpEligibility = (student = {}) => {
     if (seenCourseCodes.has(dedupeKey)) continue;
     seenCourseCodes.add(dedupeKey);
 
-    const info = classifyFyugpCourse(course);
+    const info = classifyFyugpCourse(course, customSubjectMap);
     if (info.semester > 0) semestersPresent.add(info.semester);
 
     totalCredits += info.credits;
