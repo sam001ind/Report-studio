@@ -103,7 +103,9 @@ import {
   toCompactCourseTuple,
   fromCompactCourseTuple,
   parseDelimitedCourseText,
-  removeEntriesBySignatures
+  removeEntriesBySignatures,
+  extractCompactProgrammeLabel,
+  extractDistinctTermBadge
 } from '../src/utils/studentCourseHelpers.js';
 import {
   buildSchedulerExportData,
@@ -4755,6 +4757,11 @@ test('Parses exact 20 source headers, merges multiple programme terms without du
   const afterBulkDel = removeEntriesBySignatures(afterBulkAdd.entries, sigsToDelete);
   assert.equal(afterBulkDel.removedCount, 2);
   assert.equal(afterBulkDel.remaining.length, combined.length);
+
+  // 5. Distinct compact Programme + Term label formatting
+  const fullPgm = 'Bachelor of Arts in Kannada(with Credits)-Regular-FYUGP-2025-Kannada-BA Year I SEMESTER I';
+  assert.equal(extractCompactProgrammeLabel(fullPgm), 'BA Kannada');
+  assert.equal(extractDistinctTermBadge(fullPgm), 'BA Kannada · Yr I · Sem I');
 });
 
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);

@@ -56,6 +56,40 @@ export const extractSemesterBadge = (programTermName = '') => {
   return raw;
 };
 
+export const extractCompactProgrammeLabel = (programTermName = '') => {
+  const raw = String(programTermName || '').replace(/\s+/g, ' ').trim();
+  if (!raw) return 'Unspecified Programme';
+
+  let prog = raw
+    .split(/\(\s*with\s+credits\s*\)/i)[0]
+    .split(/-regular-/i)[0]
+    .trim();
+
+  prog = prog
+    .replace(/^Five\s+Year\s+Integrated\s+Masters\s+Programme\s+in\s+/i, 'FYIMP ')
+    .replace(/^Five\s+Year\s+Integrated\s+Programe\s+in\s+/i, 'FYIMP ')
+    .replace(/^Bachelor\s+of\s+Arts\s+in\s+/i, 'BA ')
+    .replace(/^Bachelor\s+of\s+Science\s+in\s+/i, 'BSc ')
+    .replace(/^Bachelor\s+of\s+Commerce\s*/i, 'BCom ')
+    .replace(/^Bachelor\s+of\s+Business\s+Administration\s*/i, 'BBA ')
+    .replace(/^Bachelor\s+of\s+Computer\s+Application\s*/i, 'BCA ')
+    .replace(/^Bachelor\s+of\s+Social\s+Work\s*/i, 'BSW ')
+    .replace(/^Bachelor\s+of\s+Travel\s+and\s+Tourism\s+management/i, 'BTTM')
+    .replace(/^Bachelor\s+of\s+Journalism\s+with\s+/i, 'BJMC ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (prog.length > 42) prog = `${prog.slice(0, 39)}...`;
+  return prog || raw.slice(0, 42);
+};
+
+export const extractDistinctTermBadge = (programTermName = '') => {
+  const semTag = extractSemesterBadge(programTermName);
+  const progLabel = extractCompactProgrammeLabel(programTermName);
+  if (!progLabel || progLabel === semTag) return semTag;
+  return `${progLabel} · ${semTag}`;
+};
+
 export const getProgramTermSortWeight = (programTermName = '') => {
   const raw = String(programTermName || '').toUpperCase();
   const semMatch = raw.match(/(?:SEMESTER|SEM)\s*[-:]?\s*(VIII|VII|III|IV|VI|IX|II|V|I|X|\d+)/i);
@@ -475,6 +509,8 @@ export const aggregateCoursesByStudent = (entries = [], groupMode = 'prn_seat') 
         courseKey: courseIdentity,
         programTermName: termName,
         semesterBadge: extractSemesterBadge(termName),
+        termShortLabel: extractDistinctTermBadge(termName),
+        programmeShort: extractCompactProgrammeLabel(termName),
         courseCode: e.courseCode,
         courseName: e.courseName,
         faculty: e.faculty,
@@ -547,6 +583,8 @@ export const aggregateCoursesByStudent = (entries = [], groupMode = 'prn_seat') 
         termMap.set(c.programTermName, {
           programTermName: c.programTermName,
           semesterBadge: c.semesterBadge,
+          termShortLabel: c.termShortLabel || extractDistinctTermBadge(c.programTermName),
+          programmeShort: c.programmeShort || extractCompactProgrammeLabel(c.programTermName),
           courses: []
         });
       }
