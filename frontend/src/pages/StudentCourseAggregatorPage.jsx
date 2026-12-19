@@ -48,6 +48,7 @@ import {
   getProgramTermSortWeight,
   parseDelimitedCourseText,
   removeEntriesBySignatures,
+  removeEntriesBySourceFiles,
   normalizeStudentCourseEntry,
   buildEntrySignature,
   analyzeStudentCourseQuality,
@@ -57,7 +58,8 @@ import {
   STUDENT_COURSE_SQL_SETUP,
   fetchStudentCoursesFromSupabase,
   upsertStudentCoursesInSupabase,
-  deleteStudentCoursesFromSupabase
+  deleteStudentCoursesFromSupabase,
+  deleteStudentCoursesBySourceFilesFromSupabase
 } from '../utils/studentCourseStorage';
 
 const styles = {
@@ -224,6 +226,12 @@ const StudentCourseAggregatorPage = () => {
   const [termsModalOpen, setTermsModalOpen] = useState(false);
   const [termModalSearch, setTermModalSearch] = useState('');
   const [selectedTermsForDelete, setSelectedTermsForDelete] = useState([]);
+
+  // Uploaded Sheets / Files Manager Modal
+  const [sheetsModalOpen, setSheetsModalOpen] = useState(false);
+  const [sheetModalSearch, setSheetModalSearch] = useState('');
+  const [selectedSheetsForDelete, setSelectedSheetsForDelete] = useState([]);
+  const [confirmDeleteSheet, setConfirmDeleteSheet] = useState(null);
 
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
@@ -469,6 +477,59 @@ const StudentCourseAggregatorPage = () => {
     await applyBulkDeleteSignatures(sigs, `Bulk deleted ${termSet.size} Programme Term(s).`);
   };
 
+  const applyBulkDeleteBySourceFiles = (sourceFilesToRemove = []) =>
+    runSerializedMutation(async () => {
+      const targets = Array.from(new Set(sourceFilesToRemove.filter((v) => v !== undefined && v !== null)));
+      if (targets.length === 0) return;
+
+      hasLocalMutationRef.current = true;
+      const delResult = removeEntriesBySourceFiles(rawEntriesRef.current, targets);
+      commitEntriesState(delResult.remaining);
+      setSelectedKeys([]);
+      setSelectedSheetsForDelete([]);
+      setConfirmDeleteSheet(null);
+      setConfirmBulkDelete(false);
+      setConfirmFilteredDelete(false);
+      if (targets.includes(filterSourceFile)) {
+        setFilterSourceFile('ALL');
+      }
+      setIsSyncing(true);
+
+      const syncRes = await deleteStudentCoursesBySourceFilesFromSupabase(
+        supabase,
+        targets,
+        delResult.remaining,
+        user?.id,
+        (prog) => setSyncProgress(prog)
+      );
+
+      setIsSyncing(false);
+      setSyncProgress(null);
+
+      const label = targets.length === 1 ? `sheet "${targets[0]}"` : `${targets.length} uploaded sheets`;
+      if (syncRes.ok) {
+        setSyncSource(syncRes.source);
+        setBanner({
+          type: 'success',
+          text: `Removed ${label} (${delResult.removedCount.toLocaleString()} entries deleted from Supabase, ${syncRes.count.toLocaleString()} remaining).`
+        });
+      } else {
+        setSyncSource('encrypted_cache');
+        setBanner({
+          type: 'info',
+          text: `Removed ${label} locally (${delResult.removedCount.toLocaleString()} entries; ${syncRes.error || 'Supabase sync pending'}).`
+        });
+      }
+
+      if (delResult.remaining.length === 0) {
+        setFilterTerm('ALL');
+        setFilterSemester('ALL');
+        setFilterSourceFile('ALL');
+        setShowDropzone(true);
+      }
+      setPage(1);
+    });
+
   // Derived filter option lists
   const termStats = useMemo(() => {
     const map = new Map();
@@ -502,10 +563,25 @@ const StudentCourseAggregatorPage = () => {
   const sourceFileStats = useMemo(() => {
     const map = new Map();
     for (const e of rawEntries) {
-      const f = e.sourceFile || 'Uploaded Batch';
-      map.set(f, (map.get(f) || 0) + 1);
+      const f = e.sourceFile || 'Unspecified Upload Batch';
+      let rec = map.get(f);
+      if (!rec) {
+        rec = { name: f, count: 0, studentKeys: new Set(), terms: new Set() };
+        map.set(f, rec);
+      }
+      rec.count += 1;
+      rec.studentKeys.add(`${(e.prn || '').toUpperCase()}||${(e.seatNumber || '').toUpperCase()}`);
+      if (e.programTermName) rec.terms.add(e.programTermName);
     }
-    return Array.from(map.entries()).map(([name, count]) => ({ name, count }));
+    return Array.from(map.values())
+      .map((r) => ({
+        name: r.name,
+        count: r.count,
+        studentCount: r.studentKeys.size,
+        termCount: r.terms.size,
+        termsSample: Array.from(r.terms).slice(0, 2).map(extractDistinctTermBadge)
+      }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
   }, [rawEntries]);
 
   const facultyOptions = useMemo(
@@ -525,7 +601,7 @@ const StudentCourseAggregatorPage = () => {
 
   const entryScopedRaw = useMemo(() => {
     return rawEntries.filter((e) => {
-      if (filterSourceFile !== 'ALL' && (e.sourceFile || 'Uploaded Batch') !== filterSourceFile) return false;
+      if (filterSourceFile !== 'ALL' && (e.sourceFile || 'Unspecified Upload Batch') !== filterSourceFile) return false;
       if (filterFaculty !== 'ALL' && e.faculty !== filterFaculty) return false;
       if (filterUserType !== 'ALL' && e.userType !== filterUserType) return false;
       if (filterImportType !== 'ALL' && e.importType !== filterImportType) return false;
@@ -1073,6 +1149,13 @@ const StudentCourseAggregatorPage = () => {
                 <button
                   type="button"
                   style={{ ...styles.btn, padding: '6px 11px', fontSize: '12px' }}
+                  onClick={() => setSheetsModalOpen(true)}
+                >
+                  <FileSpreadsheet size={13} /> Manage / Delete Sheets ({sourceFileStats.length})
+                </button>
+                <button
+                  type="button"
+                  style={{ ...styles.btn, padding: '6px 11px', fontSize: '12px' }}
                   onClick={() => setTermsModalOpen(true)}
                 >
                   <Layers size={13} /> Manage / Delete Terms ({termStats.length})
@@ -1183,39 +1266,94 @@ const StudentCourseAggregatorPage = () => {
             {sourceFileStats.length > 0 && (
               <div style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px dashed var(--line)', display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
                 <span style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--muted)' }}>
-                  Uploaded Files Merged ({sourceFileStats.length}):
+                  Uploaded Sheets Saved in DB ({sourceFileStats.length}):
                 </span>
                 <button
                   type="button"
                   onClick={() => { setFilterSourceFile('ALL'); setPage(1); }}
                   style={{
                     ...styles.btn,
-                    padding: '3px 9px',
-                    fontSize: '11px',
+                    padding: '4px 10px',
+                    fontSize: '11.5px',
                     borderRadius: '999px',
                     backgroundColor: filterSourceFile === 'ALL' ? 'var(--accent-soft)' : 'var(--bg)',
                     borderColor: filterSourceFile === 'ALL' ? 'var(--accent)' : 'var(--line)'
                   }}
                 >
-                  All Files
+                  All Sheets
                 </button>
-                {sourceFileStats.map((sf) => (
-                  <button
-                    key={sf.name}
-                    type="button"
-                    onClick={() => { setFilterSourceFile(filterSourceFile === sf.name ? 'ALL' : sf.name); setPage(1); }}
-                    style={{
-                      ...styles.btn,
-                      padding: '3px 9px',
-                      fontSize: '11px',
-                      borderRadius: '999px',
-                      backgroundColor: filterSourceFile === sf.name ? 'var(--accent-soft)' : 'var(--bg)',
-                      borderColor: filterSourceFile === sf.name ? 'var(--accent)' : 'var(--line)'
-                    }}
-                  >
-                    {sf.name} ({sf.count.toLocaleString()})
-                  </button>
-                ))}
+                {sourceFileStats.map((sf) => {
+                  const active = filterSourceFile === sf.name;
+                  const confirming = confirmDeleteSheet === sf.name;
+                  return (
+                    <div
+                      key={sf.name}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                        padding: '3px 8px 3px 10px',
+                        borderRadius: '999px',
+                        border: `1px solid ${active ? 'var(--accent)' : 'var(--line)'}`,
+                        backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg)',
+                        fontSize: '11.5px'
+                      }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => { setFilterSourceFile(active ? 'ALL' : sf.name); setPage(1); }}
+                        style={{
+                          background: 'none',
+                          border: 'none',
+                          padding: 0,
+                          cursor: 'pointer',
+                          color: active ? 'var(--accent-glow, var(--accent))' : 'var(--ink)',
+                          fontWeight: 700,
+                          fontSize: '11.5px'
+                        }}
+                        title={`${sf.name} — ${sf.studentCount.toLocaleString()} students, ${sf.count.toLocaleString()} entries`}
+                      >
+                        {sf.name} ({sf.count.toLocaleString()})
+                      </button>
+                      {confirming ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => applyBulkDeleteBySourceFiles([sf.name])}
+                            style={{
+                              border: 'none',
+                              borderRadius: '999px',
+                              padding: '2px 7px',
+                              fontSize: '10px',
+                              fontWeight: 700,
+                              backgroundColor: '#dc2626',
+                              color: '#ffffff',
+                              cursor: 'pointer'
+                            }}
+                          >
+                            Remove
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteSheet(null)}
+                            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--muted)', padding: '2px' }}
+                          >
+                            <X size={11} />
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteSheet(sf.name)}
+                          title={`Delete all rows uploaded from "${sf.name}"`}
+                          style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--muted)', padding: '2px', display: 'flex' }}
+                        >
+                          <X size={12} />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
           </section>
@@ -2594,6 +2732,221 @@ const StudentCourseAggregatorPage = () => {
                 Total Entries Saved: <strong>{rawEntries.length.toLocaleString()}</strong>
               </span>
               <button type="button" style={styles.primaryBtn} onClick={() => setTermsModalOpen(false)}>
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Manage & Bulk Delete Uploaded Sheets Modal */}
+      {sheetsModalOpen && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(7, 12, 20, 0.68)',
+            backdropFilter: 'blur(4px)',
+            zIndex: 3500,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px'
+          }}
+          onClick={() => setSheetsModalOpen(false)}
+        >
+          <div
+            style={{
+              backgroundColor: 'var(--panel)',
+              border: '1px solid var(--line)',
+              borderRadius: '16px',
+              width: '920px',
+              maxWidth: '96vw',
+              maxHeight: '90vh',
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+              boxShadow: '0 24px 60px rgba(0,0,0,0.35)'
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{
+              padding: '15px 20px',
+              borderBottom: '1px solid var(--line)',
+              backgroundColor: 'var(--surface-subtle, var(--bg))',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '12px'
+            }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800 }}>
+                  Saved Uploaded Sheets / Files in Database ({sourceFileStats.length})
+                </h3>
+                <p style={{ margin: '2px 0 0 0', fontSize: '12px', color: 'var(--muted)' }}>
+                  View every uploaded Excel/CSV/ZIP sheet stored in Supabase, filter by sheet, or select multiple sheets for bulk deletion.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSheetsModalOpen(false)}
+                style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer', padding: '4px' }}
+              >
+                <X size={19} />
+              </button>
+            </div>
+
+            <div style={{ padding: '12px 20px', borderBottom: '1px solid var(--line)', display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
+              <div style={{ position: 'relative', flex: '1 1 240px' }}>
+                <Search size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--muted)' }} />
+                <input
+                  type="text"
+                  value={sheetModalSearch}
+                  onChange={(e) => setSheetModalSearch(e.target.value)}
+                  placeholder="Search uploaded sheet or file name..."
+                  style={{ ...styles.input, width: '100%', paddingLeft: '32px' }}
+                />
+              </div>
+
+              <button
+                type="button"
+                style={styles.btn}
+                onClick={() => {
+                  const visibleNames = sourceFileStats
+                    .filter((s) => !sheetModalSearch.trim() || s.name.toLowerCase().includes(sheetModalSearch.trim().toLowerCase()))
+                    .map((s) => s.name);
+                  const allSelected = visibleNames.length > 0 && visibleNames.every((n) => selectedSheetsForDelete.includes(n));
+                  setSelectedSheetsForDelete(
+                    allSelected
+                      ? selectedSheetsForDelete.filter((n) => !visibleNames.includes(n))
+                      : Array.from(new Set([...selectedSheetsForDelete, ...visibleNames]))
+                  );
+                }}
+              >
+                Select Visible
+              </button>
+
+              {selectedSheetsForDelete.length > 0 && (
+                <button
+                  type="button"
+                  style={styles.dangerBtn}
+                  onClick={async () => {
+                    const chosen = [...selectedSheetsForDelete];
+                    setSheetsModalOpen(false);
+                    await applyBulkDeleteBySourceFiles(chosen);
+                  }}
+                >
+                  <Trash2 size={13} /> Bulk Delete {selectedSheetsForDelete.length} Sheet(s)
+                </button>
+              )}
+            </div>
+
+            <div style={{ padding: '14px 20px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '8px', flex: 1 }}>
+              {sourceFileStats
+                .filter((sf) => {
+                  const q = sheetModalSearch.trim().toLowerCase();
+                  if (!q) return true;
+                  return sf.name.toLowerCase().includes(q) || sf.termsSample.some((t) => t.toLowerCase().includes(q));
+                })
+                .map((sf) => {
+                  const checked = selectedSheetsForDelete.includes(sf.name);
+                  const isConfirming = confirmDeleteSheet === sf.name;
+                  return (
+                    <div
+                      key={sf.name}
+                      style={{
+                        border: `1px solid ${checked ? 'var(--accent)' : 'var(--line)'}`,
+                        backgroundColor: checked ? 'var(--accent-soft)' : 'var(--bg)',
+                        borderRadius: '10px',
+                        padding: '10px 12px',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: '12px',
+                        flexWrap: 'wrap'
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flex: '1 1 340px' }}>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSelectedSheetsForDelete((prev) =>
+                              prev.includes(sf.name) ? prev.filter((x) => x !== sf.name) : [...prev, sf.name]
+                            )
+                          }
+                          style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', display: 'flex', color: checked ? 'var(--accent)' : 'var(--muted)' }}
+                        >
+                          {checked ? <CheckSquare size={17} /> : <Square size={17} />}
+                        </button>
+                        <div>
+                          <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--ink)' }}>
+                            {sf.name}
+                          </div>
+                          <div style={{ fontSize: '11.5px', color: 'var(--muted)', marginTop: '2px' }}>
+                            <strong>{sf.studentCount.toLocaleString()}</strong> students &bull;{' '}
+                            <strong>{sf.count.toLocaleString()}</strong> course rows &bull;{' '}
+                            <strong>{sf.termCount}</strong> programme term(s)
+                            {sf.termsSample.length > 0 ? ` (${sf.termsSample.join(', ')})` : ''}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                        <button
+                          type="button"
+                          style={{ ...styles.btn, padding: '5px 10px', fontSize: '11.5px' }}
+                          onClick={() => {
+                            setFilterSourceFile(sf.name);
+                            setPage(1);
+                            setSheetsModalOpen(false);
+                          }}
+                        >
+                          Filter View
+                        </button>
+                        {isConfirming ? (
+                          <>
+                            <button
+                              type="button"
+                              style={{ ...styles.dangerBtn, padding: '5px 10px', fontSize: '11.5px' }}
+                              onClick={() => applyBulkDeleteBySourceFiles([sf.name])}
+                            >
+                              Confirm Delete
+                            </button>
+                            <button
+                              type="button"
+                              style={{ ...styles.btn, padding: '5px 9px', fontSize: '11.5px' }}
+                              onClick={() => setConfirmDeleteSheet(null)}
+                            >
+                              Cancel
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            style={{ ...styles.btn, padding: '5px 10px', fontSize: '11.5px', color: '#dc2626' }}
+                            onClick={() => setConfirmDeleteSheet(sf.name)}
+                          >
+                            <Trash2 size={12} /> Delete Sheet
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
+
+            <div style={{
+              padding: '12px 20px',
+              borderTop: '1px solid var(--line)',
+              backgroundColor: 'var(--surface-subtle, var(--bg))',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center'
+            }}>
+              <span style={{ fontSize: '12px', color: 'var(--muted)' }}>
+                Total Saved Entries Across All Sheets: <strong>{rawEntries.length.toLocaleString()}</strong>
+              </span>
+              <button type="button" style={styles.primaryBtn} onClick={() => setSheetsModalOpen(false)}>
                 Done
               </button>
             </div>

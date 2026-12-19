@@ -49,6 +49,7 @@ export const STUDENT_COURSE_SQL_SETUP = `CREATE TABLE IF NOT EXISTS public.stude
 CREATE INDEX IF NOT EXISTS idx_student_course_prn ON public.student_course_selections (UPPER(prn));
 CREATE INDEX IF NOT EXISTS idx_student_course_seat ON public.student_course_selections (UPPER(seat_number));
 CREATE INDEX IF NOT EXISTS idx_student_course_term ON public.student_course_selections (program_term_name);
+CREATE INDEX IF NOT EXISTS idx_student_course_source_file ON public.student_course_selections (source_file);
 
 ALTER TABLE public.student_course_selections ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.student_course_selections FROM anon;
@@ -494,6 +495,65 @@ export const deleteStudentCoursesFromSupabase = async (
       ok: false,
       source: 'error',
       error: err?.message || 'Failed deleting records from Supabase.'
+    };
+  }
+};
+
+/**
+ * Bulk-deletes all rows belonging to selected uploaded sheet/file names (`source_file`) directly in Supabase.
+ */
+export const deleteStudentCoursesBySourceFilesFromSupabase = async (
+  supabaseClient,
+  sourceFilesToDelete = [],
+  remainingEntries = [],
+  userId = null,
+  onProgress = null
+) => {
+  const cleanRemaining = mergeStudentCourseEntries([], remainingEntries).entries;
+  await saveEncryptedStudentCourses(cleanRemaining);
+
+  if (!supabaseClient) {
+    return { ok: false, source: 'offline', error: 'Supabase client unavailable' };
+  }
+
+  try {
+    const { userId: activeUserId } = await getActiveAuthContext(supabaseClient, userId);
+    if (!activeUserId) {
+      return { ok: false, source: 'unauthenticated', error: 'Active login required to delete from Supabase.' };
+    }
+
+    const { error: probeErr } = await supabaseClient
+      .from('student_course_selections')
+      .select('id')
+      .limit(1);
+
+    if (!probeErr) {
+      const targets = Array.from(
+        new Set(
+          (Array.isArray(sourceFilesToDelete) ? sourceFilesToDelete : []).map((name) =>
+            name === 'Unspecified Upload Batch' ? '' : String(name ?? '')
+          )
+        )
+      );
+
+      for (let i = 0; i < targets.length; i += 25) {
+        const batch = targets.slice(i, i + 25);
+        const { error: delErr } = await supabaseClient
+          .from('student_course_selections')
+          .delete()
+          .in('source_file', batch);
+        if (delErr) throw delErr;
+      }
+      return { ok: true, source: 'supabase_table', count: cleanRemaining.length };
+    }
+
+    await replaceChunksInConfigsFallback(supabaseClient, cleanRemaining, activeUserId, onProgress);
+    return { ok: true, source: 'supabase_configs', count: cleanRemaining.length };
+  } catch (err) {
+    return {
+      ok: false,
+      source: 'error',
+      error: err?.message || 'Failed deleting uploaded sheet data from Supabase.'
     };
   }
 };
