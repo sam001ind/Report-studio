@@ -465,7 +465,7 @@ const StudentCourseAggregatorPage = () => {
     setBanner(null);
 
     try {
-      let incomingAll = [];
+      const incomingAll = [];
       let processedFiles = 0;
       const skippedFiles = [];
 
@@ -475,15 +475,20 @@ const StudentCourseAggregatorPage = () => {
             await handleLoadBackupFile(file);
             return;
           }
-          const buf = await file.arrayBuffer();
-          const { workbook } = await parseAdmissionWideWorkbookBuffer(buf, file.name);
-          const { entries } = extractStudentCoursesFromWorkbook(workbook, file.name);
+          let buf = await file.arrayBuffer();
+          let parsedWb = await parseAdmissionWideWorkbookBuffer(buf, file.name, { includeCombinedSheet: false });
+          buf = null; // Release raw ArrayBuffer immediately before extraction
+          const { entries } = extractStudentCoursesFromWorkbook(parsedWb.workbook, file.name);
+          parsedWb = null; // Release SheetJS workbook immediately for GC
           if (entries.length > 0) {
             processedFiles += 1;
-            incomingAll = incomingAll.concat(entries);
+            for (let k = 0; k < entries.length; k++) {
+              incomingAll.push(entries[k]);
+            }
           } else {
             skippedFiles.push(file.name);
           }
+          await new Promise((resolve) => setTimeout(resolve, 0));
         } catch (err) {
           skippedFiles.push(`${file.name} (${err?.message || 'parse error'})`);
         }
@@ -664,22 +669,32 @@ const StudentCourseAggregatorPage = () => {
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
   }, [rawEntries, groupMode]);
 
-  const facultyOptions = useMemo(
-    () => Array.from(new Set(rawEntries.map((e) => e.faculty).filter(Boolean))).sort(),
-    [rawEntries]
-  );
-
-  const userTypeOptions = useMemo(
-    () => Array.from(new Set(rawEntries.map((e) => e.userType).filter(Boolean))).sort(),
-    [rawEntries]
-  );
-
-  const importTypeOptions = useMemo(
-    () => Array.from(new Set(rawEntries.map((e) => e.importType).filter(Boolean))).sort(),
-    [rawEntries]
-  );
+  const { facultyOptions, userTypeOptions, importTypeOptions } = useMemo(() => {
+    const facSet = new Set();
+    const utSet = new Set();
+    const itSet = new Set();
+    for (let i = 0; i < rawEntries.length; i++) {
+      const e = rawEntries[i];
+      if (e.faculty) facSet.add(e.faculty);
+      if (e.userType) utSet.add(e.userType);
+      if (e.importType) itSet.add(e.importType);
+    }
+    return {
+      facultyOptions: Array.from(facSet).sort(),
+      userTypeOptions: Array.from(utSet).sort(),
+      importTypeOptions: Array.from(itSet).sort()
+    };
+  }, [rawEntries]);
 
   const entryScopedRaw = useMemo(() => {
+    if (
+      filterSourceFile === 'ALL' &&
+      filterFaculty === 'ALL' &&
+      filterUserType === 'ALL' &&
+      filterImportType === 'ALL'
+    ) {
+      return rawEntries;
+    }
     return rawEntries.filter((e) => {
       if (filterSourceFile !== 'ALL' && (e.sourceFile || 'Unspecified Upload Batch') !== filterSourceFile) return false;
       if (filterFaculty !== 'ALL' && e.faculty !== filterFaculty) return false;

@@ -392,7 +392,7 @@ export const readSpreadsheetWorkbook = async (file) => {
  * If multiple files/sheets exist, aggregates all records into a "Combined All Files" master sheet
  * while keeping each individual spreadsheet file accessible as its own sheet tab.
  */
-export const parseAdmissionWideWorkbookBuffer = async (buffer, fileName = '') => {
+export const parseAdmissionWideWorkbookBuffer = async (buffer, fileName = '', { includeCombinedSheet = true } = {}) => {
   const isZip = String(fileName || '').toLowerCase().endsWith('.zip');
 
   if (isZip) {
@@ -455,9 +455,13 @@ export const parseAdmissionWideWorkbookBuffer = async (buffer, fileName = '') =>
             combinedSheets[uniqueName] = ws;
             combinedSheetNames.push(uniqueName);
 
-            const json = XLSX.utils.sheet_to_json(ws, { defval: '' });
-            if (json && json.length > 0) {
-              allCombinedRows = allCombinedRows.concat(json);
+            if (includeCombinedSheet) {
+              const json = XLSX.utils.sheet_to_json(ws, { defval: '' });
+              if (json && json.length > 0) {
+                for (let j = 0; j < json.length; j++) {
+                  allCombinedRows.push(json[j]);
+                }
+              }
             }
           });
         }
@@ -470,7 +474,7 @@ export const parseAdmissionWideWorkbookBuffer = async (buffer, fileName = '') =>
       throw new Error('Could not parse any valid sheets from the files in the ZIP archive.');
     }
 
-    if (combinedSheetNames.length > 1 && allCombinedRows.length > 0) {
+    if (includeCombinedSheet && combinedSheetNames.length > 1 && allCombinedRows.length > 0) {
       const mergedWs = XLSX.utils.json_to_sheet(allCombinedRows);
       const mergedName = `Combined All Files (${allCombinedRows.length} rows)`;
       combinedSheets[mergedName] = mergedWs;
