@@ -1,0 +1,1456 @@
+import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
+import * as XLSX from 'xlsx';
+import {
+  ArrowLeft,
+  UploadCloud,
+  Download,
+  FileSpreadsheet,
+  Search,
+  X,
+  GraduationCap,
+  Layers,
+  BookOpen,
+  Users,
+  Trash2,
+  Cloud,
+  HardDrive,
+  RefreshCw,
+  ChevronLeft,
+  ChevronRight,
+  ChevronDown,
+  ChevronUp,
+  Eye,
+  LayoutGrid,
+  Table as TableIcon,
+  CheckCircle2,
+  AlertCircle
+} from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { supabase } from '../supabaseClient';
+import ThemeToggle from '../components/ThemeToggle';
+import { parseAdmissionWideWorkbookBuffer } from '../utils/excelParser';
+import { downloadGuidedExcelTemplate, EXCEL_IMPORT_TEMPLATES } from '../utils/excelTemplateBuilder';
+import {
+  extractStudentCoursesFromWorkbook,
+  mergeStudentCourseEntries,
+  aggregateCoursesByStudent,
+  buildAggregatedStudentWorkbook,
+  extractSemesterBadge,
+  getProgramTermSortWeight
+} from '../utils/studentCourseHelpers';
+import {
+  fetchStudentCoursesFromSupabase,
+  syncStudentCoursesToSupabase
+} from '../utils/studentCourseStorage';
+
+const styles = {
+  page: {
+    minHeight: '100vh',
+    backgroundColor: 'var(--bg)',
+    color: 'var(--ink)',
+    fontFamily: 'var(--font-family, Inter, sans-serif)',
+    display: 'flex',
+    flexDirection: 'column'
+  },
+  header: {
+    position: 'sticky',
+    top: 0,
+    zIndex: 35,
+    padding: '14px 28px',
+    borderBottom: '1px solid var(--line)',
+    backgroundColor: 'var(--panel)',
+    display: 'flex',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: '12px'
+  },
+  main: {
+    width: '100%',
+    maxWidth: '1460px',
+    margin: '0 auto',
+    padding: '22px 28px 60px',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '18px',
+    boxSizing: 'border-box'
+  },
+  card: {
+    backgroundColor: 'var(--panel)',
+    border: '1px solid var(--line)',
+    borderRadius: '14px',
+    padding: '18px',
+    boxShadow: 'var(--shadow-sm)'
+  },
+  btn: {
+    backgroundColor: 'var(--panel)',
+    color: 'var(--ink)',
+    border: '1px solid var(--line)',
+    padding: '8px 13px',
+    borderRadius: '9px',
+    cursor: 'pointer',
+    fontSize: '12.5px',
+    fontWeight: 600,
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '6px'
+  },
+  primaryBtn: {
+    backgroundColor: 'var(--accent)',
+    color: '#ffffff',
+    border: '1px solid var(--accent)',
+    padding: '8px 14px',
+    borderRadius: '9px',
+    cursor: 'pointer',
+    fontSize: '12.5px',
+    fontWeight: 700,
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '6px'
+  },
+  input: {
+    padding: '8px 12px',
+    borderRadius: '9px',
+    border: '1px solid var(--line)',
+    backgroundColor: 'var(--bg)',
+    color: 'var(--ink)',
+    fontSize: '13px',
+    boxSizing: 'border-box'
+  },
+  kpiGrid: {
+    display: 'grid',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+    gap: '12px'
+  },
+  kpiCard: {
+    backgroundColor: 'var(--panel)',
+    border: '1px solid var(--line)',
+    borderRadius: '13px',
+    padding: '15px 16px',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '12px'
+  }
+};
+
+const StudentCourseAggregatorPage = () => {
+  const navigate = useNavigate();
+  const { user } = useAuth();
+  const fileInputRef = useRef(null);
+
+  const [rawEntries, setRawEntries] = useState([]);
+  const [loadingInitial, setLoadingInitial] = useState(true);
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [syncSource, setSyncSource] = useState('idle'); // 'supabase_table' | 'supabase_configs' | 'encrypted_cache' | 'idle' | 'error'
+  const [isDragOver, setIsDragOver] = useState(false);
+  const [showDropzone, setShowDropzone] = useState(true);
+  const [banner, setBanner] = useState(null); // { type: 'success' | 'error' | 'info', text }
+
+  // View & Filter states
+  const [groupMode, setGroupMode] = useState('prn_seat'); // 'prn_seat' | 'prn_only'
+  const [viewMode, setViewMode] = useState('cards'); // 'cards' | 'table'
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filterTerm, setFilterTerm] = useState('ALL');
+  const [filterFaculty, setFilterFaculty] = useState('ALL');
+  const [filterUserType, setFilterUserType] = useState('ALL');
+  const [filterImportType, setFilterImportType] = useState('ALL');
+  const [multiTermOnly, setMultiTermOnly] = useState(false);
+
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
+  const [expandedCards, setExpandedCards] = useState({});
+  const [selectedStudent, setSelectedStudent] = useState(null);
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [confirmDeleteTerm, setConfirmDeleteTerm] = useState(null);
+
+  const loadSavedEntries = useCallback(async () => {
+    setLoadingInitial(true);
+    const res = await fetchStudentCoursesFromSupabase(supabase, user?.id);
+    setRawEntries(res.entries || []);
+    setSyncSource(res.source || 'idle');
+    if ((res.entries || []).length > 0) {
+      setShowDropzone(false);
+    }
+    setLoadingInitial(false);
+  }, [user?.id]);
+
+  useEffect(() => {
+    loadSavedEntries();
+  }, [loadSavedEntries]);
+
+  const persistMergedEntries = async (nextEntries, summaryText) => {
+    setRawEntries(nextEntries);
+    setIsSyncing(true);
+    const syncRes = await syncStudentCoursesToSupabase(
+      supabase,
+      nextEntries,
+      user?.id,
+      user?.email
+    );
+    setIsSyncing(false);
+
+    if (syncRes.ok) {
+      setSyncSource(syncRes.source);
+      setBanner({ type: 'success', text: `${summaryText} Saved securely (${syncRes.count.toLocaleString()} total entries).` });
+    } else {
+      setSyncSource('encrypted_cache');
+      setBanner({
+        type: 'info',
+        text: `${summaryText} Active in session vault (${syncRes.error || 'cloud sync pending'}).`
+      });
+    }
+  };
+
+  const handleFilesSelected = async (fileList) => {
+    const files = Array.from(fileList || []);
+    if (files.length === 0) return;
+
+    setIsProcessing(true);
+    setBanner(null);
+
+    try {
+      let incomingAll = [];
+      let processedFiles = 0;
+      const skippedFiles = [];
+
+      for (const file of files) {
+        try {
+          const buf = await file.arrayBuffer();
+          const { workbook } = await parseAdmissionWideWorkbookBuffer(buf, file.name);
+          const { entries } = extractStudentCoursesFromWorkbook(workbook, file.name);
+          if (entries.length > 0) {
+            processedFiles += 1;
+            incomingAll = incomingAll.concat(entries);
+          } else {
+            skippedFiles.push(file.name);
+          }
+        } catch (err) {
+          skippedFiles.push(`${file.name} (${err?.message || 'parse error'})`);
+        }
+      }
+
+      if (incomingAll.length === 0) {
+        setBanner({
+          type: 'error',
+          text:
+            skippedFiles.length > 0
+              ? `No matching student-course rows found in: ${skippedFiles.join(', ')}. Make sure headers include PRN, Seat Number, Course Code, and Program Term Name.`
+              : 'No readable rows found in uploaded files.'
+        });
+        setIsProcessing(false);
+        return;
+      }
+
+      const mergedRes = mergeStudentCourseEntries(rawEntries, incomingAll);
+      const warnSuffix = skippedFiles.length > 0 ? ` (Skipped: ${skippedFiles.join(', ')})` : '';
+      await persistMergedEntries(
+        mergedRes.entries,
+        `Processed ${processedFiles} file(s): added ${mergedRes.addedCount.toLocaleString()} new entries, skipped ${mergedRes.duplicateCount.toLocaleString()} duplicate rows.${warnSuffix}`
+      );
+      setPage(1);
+      setShowDropzone(false);
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err?.message || 'Failed processing uploaded spreadsheets.'
+      });
+    } finally {
+      setIsProcessing(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleDrop = (e) => {
+    e.preventDefault();
+    setIsDragOver(false);
+    if (e.dataTransfer?.files?.length) {
+      handleFilesSelected(e.dataTransfer.files);
+    }
+  };
+
+  const handleRemoveTerm = async (termName) => {
+    const remaining = rawEntries.filter((e) => (e.programTermName || 'Unspecified Programme Term') !== termName);
+    setConfirmDeleteTerm(null);
+    if (filterTerm === termName) setFilterTerm('ALL');
+    await persistMergedEntries(
+      remaining,
+      `Removed Programme Term "${termName}" (${(rawEntries.length - remaining.length).toLocaleString()} entries deleted).`
+    );
+    setPage(1);
+  };
+
+  const handleClearAll = async () => {
+    setConfirmClearAll(false);
+    setFilterTerm('ALL');
+    await persistMergedEntries([], 'Cleared all saved student course records.');
+    setShowDropzone(true);
+    setPage(1);
+  };
+
+  // Derived filter option lists
+  const termStats = useMemo(() => {
+    const map = new Map();
+    for (const e of rawEntries) {
+      const t = e.programTermName || 'Unspecified Programme Term';
+      map.set(t, (map.get(t) || 0) + 1);
+    }
+    return Array.from(map.entries())
+      .map(([name, count]) => ({
+        name,
+        badge: extractSemesterBadge(name),
+        count,
+        weight: getProgramTermSortWeight(name)
+      }))
+      .sort((a, b) => (a.weight !== b.weight ? a.weight - b.weight : a.name.localeCompare(b.name)));
+  }, [rawEntries]);
+
+  const facultyOptions = useMemo(
+    () => Array.from(new Set(rawEntries.map((e) => e.faculty).filter(Boolean))).sort(),
+    [rawEntries]
+  );
+
+  const userTypeOptions = useMemo(
+    () => Array.from(new Set(rawEntries.map((e) => e.userType).filter(Boolean))).sort(),
+    [rawEntries]
+  );
+
+  const importTypeOptions = useMemo(
+    () => Array.from(new Set(rawEntries.map((e) => e.importType).filter(Boolean))).sort(),
+    [rawEntries]
+  );
+
+  // Filter raw entries by attribute filters before aggregation if user/import type narrowed
+  const entryScopedRaw = useMemo(() => {
+    return rawEntries.filter((e) => {
+      if (filterFaculty !== 'ALL' && e.faculty !== filterFaculty) return false;
+      if (filterUserType !== 'ALL' && e.userType !== filterUserType) return false;
+      if (filterImportType !== 'ALL' && e.importType !== filterImportType) return false;
+      return true;
+    });
+  }, [rawEntries, filterFaculty, filterUserType, filterImportType]);
+
+  const allStudents = useMemo(
+    () => aggregateCoursesByStudent(entryScopedRaw, groupMode),
+    [entryScopedRaw, groupMode]
+  );
+
+  const filteredStudents = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return allStudents.filter((st) => {
+      if (filterTerm !== 'ALL' && !st.programTerms.includes(filterTerm)) return false;
+      if (multiTermOnly && st.totalTerms < 2) return false;
+      if (!q) return true;
+      if (st.prn.toLowerCase().includes(q)) return true;
+      if (st.seatNumbers.some((s) => s.toLowerCase().includes(q))) return true;
+      if (st.faculties.some((f) => f.toLowerCase().includes(q))) return true;
+      if (st.adecNames.some((a) => a.toLowerCase().includes(q))) return true;
+      return st.courses.some(
+        (c) =>
+          c.courseCode.toLowerCase().includes(q) ||
+          c.courseName.toLowerCase().includes(q) ||
+          c.programTermName.toLowerCase().includes(q) ||
+          c.latestBundleNumber.toLowerCase().includes(q) ||
+          c.entries.some(
+            (en) =>
+              en.userName.toLowerCase().includes(q) ||
+              en.bundleNumber.toLowerCase().includes(q)
+          )
+      );
+    });
+  }, [allStudents, filterTerm, multiTermOnly, searchQuery]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredStudents.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const pagedStudents = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return filteredStudents.slice(start, start + pageSize);
+  }, [filteredStudents, safePage, pageSize]);
+
+  const totalUniqueSelections = useMemo(
+    () => allStudents.reduce((sum, st) => sum + st.totalCourses, 0),
+    [allStudents]
+  );
+
+  const handleExportWorkbook = (targetStudents = filteredStudents, targetEntries = entryScopedRaw, filePrefix = 'Student_Aggregated_Courses') => {
+    const wb = buildAggregatedStudentWorkbook(targetStudents, targetEntries);
+    const stamp = new Date().toISOString().slice(0, 10);
+    XLSX.writeFile(wb, `${filePrefix}_${stamp}.xlsx`);
+  };
+
+  const toggleExpandCard = (studentKey) => {
+    setExpandedCards((prev) => ({ ...prev, [studentKey]: !prev[studentKey] }));
+  };
+
+  const storagePillInfo = useMemo(() => {
+    if (isSyncing) return { label: 'Saving to Cloud...', tone: '#d97706', bg: 'rgba(245, 158, 11, 0.12)', isCloud: true };
+    if (syncSource === 'supabase_table' || syncSource === 'supabase_configs') {
+      return { label: 'Saved in Supabase Cloud', tone: '#059669', bg: 'rgba(16, 185, 129, 0.12)', isCloud: true };
+    }
+    if (syncSource === 'encrypted_cache') {
+      return { label: 'AES-256 Vault Active', tone: '#0284c7', bg: 'rgba(2, 132, 199, 0.12)', isCloud: false };
+    }
+    return { label: 'Ready to Load', tone: 'var(--muted)', bg: 'var(--surface-subtle)', isCloud: false };
+  }, [isSyncing, syncSource]);
+
+  return (
+    <div style={styles.page}>
+      {/* Top Sticky Bar */}
+      <header style={styles.header}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+          <button type="button" style={styles.btn} onClick={() => navigate('/')}>
+            <ArrowLeft size={14} /> Portal
+          </button>
+          <div style={{
+            width: '38px',
+            height: '38px',
+            borderRadius: '10px',
+            backgroundColor: 'var(--accent-soft)',
+            color: 'var(--accent-glow, var(--accent))',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center'
+          }}>
+            <GraduationCap size={20} />
+          </div>
+          <div>
+            <h1 style={{ margin: 0, fontSize: '18px', fontWeight: 800, letterSpacing: '-0.02em' }}>
+              Student Course Selection &amp; Mark Aggregator
+            </h1>
+            <p style={{ margin: '2px 0 0 0', fontSize: '12px', color: 'var(--muted)' }}>
+              Consolidate multi-term course selections &amp; marks against PRN and Seat Number in a single view
+            </p>
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <span style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '5px',
+            padding: '5px 10px',
+            borderRadius: '999px',
+            fontSize: '11.5px',
+            fontWeight: 700,
+            backgroundColor: storagePillInfo.bg,
+            color: storagePillInfo.tone
+          }}>
+            {storagePillInfo.isCloud ? <Cloud size={12} /> : <HardDrive size={12} />}
+            {storagePillInfo.label}
+          </span>
+
+          <button
+            type="button"
+            style={styles.btn}
+            onClick={() => downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.studentCourseSelections)}
+            title="Download sample 20-column template with 3 sample rows & column guide"
+          >
+            <FileSpreadsheet size={14} /> Template (.xlsx)
+          </button>
+
+          <button
+            type="button"
+            style={styles.btn}
+            onClick={() => setShowDropzone((prev) => !prev)}
+          >
+            <UploadCloud size={14} /> {showDropzone ? 'Hide Uploader' : 'Add Programme Term Files'}
+          </button>
+
+          {filteredStudents.length > 0 && (
+            <button
+              type="button"
+              style={styles.primaryBtn}
+              onClick={() => handleExportWorkbook()}
+            >
+              <Download size={14} /> Export Aggregated Excel ({filteredStudents.length})
+            </button>
+          )}
+
+          <ThemeToggle />
+        </div>
+      </header>
+
+      <main style={styles.main}>
+        {/* Status Banner */}
+        {banner && (
+          <div style={{
+            padding: '11px 15px',
+            borderRadius: '11px',
+            fontSize: '13px',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '10px',
+            backgroundColor:
+              banner.type === 'error'
+                ? 'rgba(239, 68, 68, 0.11)'
+                : banner.type === 'success'
+                  ? 'rgba(16, 185, 129, 0.11)'
+                  : 'rgba(2, 132, 199, 0.11)',
+            border: `1px solid ${
+              banner.type === 'error'
+                ? 'rgba(239, 68, 68, 0.32)'
+                : banner.type === 'success'
+                  ? 'rgba(16, 185, 129, 0.32)'
+                  : 'rgba(2, 132, 199, 0.32)'
+            }`,
+            color:
+              banner.type === 'error'
+                ? '#dc2626'
+                : banner.type === 'success'
+                  ? '#059669'
+                  : '#0284c7'
+          }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontWeight: 600 }}>
+              {banner.type === 'error' ? <AlertCircle size={16} /> : <CheckCircle2 size={16} />}
+              {banner.text}
+            </span>
+            <button
+              type="button"
+              onClick={() => setBanner(null)}
+              style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', padding: '2px' }}
+            >
+              <X size={15} />
+            </button>
+          </div>
+        )}
+
+        {/* Drag-and-Drop Multi-Term Uploader */}
+        {showDropzone && (
+          <section
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDragOver(true);
+            }}
+            onDragLeave={() => setIsDragOver(false)}
+            onDrop={handleDrop}
+            onClick={() => !isProcessing && fileInputRef.current?.click()}
+            style={{
+              ...styles.card,
+              border: `2px dashed ${isDragOver ? 'var(--accent)' : 'var(--line)'}`,
+              backgroundColor: isDragOver ? 'var(--accent-soft)' : 'var(--panel)',
+              padding: '26px 24px',
+              textAlign: 'center',
+              cursor: isProcessing ? 'wait' : 'pointer',
+              transition: 'border-color 0.2s, background-color 0.2s'
+            }}
+          >
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept=".xlsx,.xls,.csv,.zip"
+              onChange={(e) => handleFilesSelected(e.target.files)}
+              style={{ display: 'none' }}
+            />
+            <div style={{
+              width: '50px',
+              height: '50px',
+              borderRadius: '14px',
+              backgroundColor: 'var(--accent-soft)',
+              color: 'var(--accent-glow, var(--accent))',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              marginBottom: '10px'
+            }}>
+              <UploadCloud size={25} />
+            </div>
+            <h2 style={{ margin: '0 0 6px 0', fontSize: '15.5px', fontWeight: 800 }}>
+              {isProcessing
+                ? 'Parsing & Merging Programme Term Spreadsheets...'
+                : 'Drag & Drop Multiple Programme Term Files (.xlsx, .xls, .csv, .zip)'}
+            </h2>
+            <p style={{ margin: '0 auto', maxWidth: '760px', fontSize: '12.5px', color: 'var(--muted)', lineHeight: 1.55 }}>
+              Upload files incrementally or all at once. Each file is deduplicated and merged cleanly against{' '}
+              <strong>PRN</strong> &amp; <strong>Seat Number</strong> so every term&apos;s courses appear on one page.
+            </p>
+            <div style={{ marginTop: '12px', display: 'flex', justifyContent: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              {['Faculty', 'Program Term Name', 'Course Code', 'Course Name', 'Seat Number', 'PRN', 'Marks', 'Assessment Type'].map((col) => (
+                <span key={col} style={{
+                  fontSize: '11px',
+                  fontWeight: 600,
+                  padding: '3px 8px',
+                  borderRadius: '6px',
+                  backgroundColor: 'var(--bg)',
+                  border: '1px solid var(--line)',
+                  color: 'var(--muted)'
+                }}>
+                  {col}
+                </span>
+              ))}
+              <span style={{ fontSize: '11px', color: 'var(--muted)', padding: '3px 4px' }}>+12 more columns supported</span>
+            </div>
+          </section>
+        )}
+
+        {/* KPI Cards */}
+        <section style={styles.kpiGrid}>
+          <div style={styles.kpiCard}>
+            <div>
+              <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--muted)', letterSpacing: '0.04em' }}>
+                Students Indexed ({groupMode === 'prn_seat' ? 'PRN + Seat' : 'PRN'})
+              </div>
+              <div style={{ fontSize: '25px', fontWeight: 800, marginTop: '4px' }}>
+                {allStudents.length.toLocaleString()}
+              </div>
+            </div>
+            <div style={{ padding: '10px', borderRadius: '11px', backgroundColor: 'rgba(99, 102, 241, 0.12)', color: '#6366f1' }}>
+              <Users size={20} />
+            </div>
+          </div>
+
+          <div style={styles.kpiCard}>
+            <div>
+              <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--muted)', letterSpacing: '0.04em' }}>
+                Course Selections
+              </div>
+              <div style={{ fontSize: '25px', fontWeight: 800, marginTop: '4px' }}>
+                {totalUniqueSelections.toLocaleString()}
+              </div>
+            </div>
+            <div style={{ padding: '10px', borderRadius: '11px', backgroundColor: 'rgba(16, 185, 129, 0.12)', color: '#059669' }}>
+              <BookOpen size={20} />
+            </div>
+          </div>
+
+          <div style={styles.kpiCard}>
+            <div>
+              <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--muted)', letterSpacing: '0.04em' }}>
+                Saved Programme Terms
+              </div>
+              <div style={{ fontSize: '25px', fontWeight: 800, marginTop: '4px' }}>
+                {termStats.length}
+              </div>
+            </div>
+            <div style={{ padding: '10px', borderRadius: '11px', backgroundColor: 'rgba(2, 132, 199, 0.12)', color: '#0284c7' }}>
+              <Layers size={20} />
+            </div>
+          </div>
+
+          <div style={styles.kpiCard}>
+            <div>
+              <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--muted)', letterSpacing: '0.04em' }}>
+                Saved Mark Entries
+              </div>
+              <div style={{ fontSize: '25px', fontWeight: 800, marginTop: '4px' }}>
+                {rawEntries.length.toLocaleString()}
+              </div>
+            </div>
+            <div style={{ padding: '10px', borderRadius: '11px', backgroundColor: 'rgba(217, 119, 6, 0.12)', color: '#d97706' }}>
+              <FileSpreadsheet size={20} />
+            </div>
+          </div>
+        </section>
+
+        {/* Saved Programme Terms Pills */}
+        {termStats.length > 0 && (
+          <section style={{ ...styles.card, padding: '14px 16px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '10px' }}>
+              <div style={{ fontSize: '12.5px', fontWeight: 700 }}>
+                Saved Programme Terms ({termStats.length})
+                <span style={{ fontWeight: 500, color: 'var(--muted)', marginLeft: '8px', fontSize: '11.5px' }}>
+                  Click any term to filter or remove an individual upload batch
+                </span>
+              </div>
+
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                <button type="button" style={{ ...styles.btn, padding: '5px 10px', fontSize: '11.5px' }} onClick={loadSavedEntries}>
+                  <RefreshCw size={12} /> Sync Reload
+                </button>
+                {confirmClearAll ? (
+                  <div style={{ display: 'inline-flex', gap: '6px', alignItems: 'center' }}>
+                    <span style={{ fontSize: '11.5px', color: '#dc2626', fontWeight: 700 }}>Erase all saved terms?</span>
+                    <button
+                      type="button"
+                      onClick={handleClearAll}
+                      style={{ ...styles.primaryBtn, backgroundColor: '#dc2626', borderColor: '#dc2626', padding: '5px 10px', fontSize: '11.5px' }}
+                    >
+                      Confirm Clear
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearAll(false)}
+                      style={{ ...styles.btn, padding: '5px 10px', fontSize: '11.5px' }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearAll(true)}
+                    style={{ ...styles.btn, padding: '5px 10px', fontSize: '11.5px', color: '#dc2626' }}
+                  >
+                    <Trash2 size={12} /> Clear All Saved
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={() => { setFilterTerm('ALL'); setPage(1); }}
+                style={{
+                  ...styles.btn,
+                  padding: '5px 11px',
+                  fontSize: '12px',
+                  borderRadius: '999px',
+                  backgroundColor: filterTerm === 'ALL' ? 'var(--accent)' : 'var(--bg)',
+                  color: filterTerm === 'ALL' ? '#ffffff' : 'var(--ink)',
+                  borderColor: filterTerm === 'ALL' ? 'var(--accent)' : 'var(--line)'
+                }}
+              >
+                All Terms ({rawEntries.length.toLocaleString()})
+              </button>
+
+              {termStats.map((t) => {
+                const active = filterTerm === t.name;
+                const isConfirming = confirmDeleteTerm === t.name;
+                return (
+                  <div
+                    key={t.name}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                      padding: '4px 8px 4px 11px',
+                      borderRadius: '999px',
+                      border: `1px solid ${active ? 'var(--accent)' : 'var(--line)'}`,
+                      backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg)',
+                      fontSize: '11.5px',
+                      fontWeight: 600
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => { setFilterTerm(active ? 'ALL' : t.name); setPage(1); }}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        padding: 0,
+                        cursor: 'pointer',
+                        color: active ? 'var(--accent-glow, var(--accent))' : 'var(--ink)',
+                        fontWeight: 700,
+                        fontSize: '11.5px'
+                      }}
+                      title={t.name}
+                    >
+                      {t.badge} ({t.count.toLocaleString()})
+                    </button>
+
+                    {isConfirming ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveTerm(t.name)}
+                          style={{
+                            border: 'none',
+                            borderRadius: '999px',
+                            padding: '2px 7px',
+                            fontSize: '10px',
+                            fontWeight: 700,
+                            backgroundColor: '#dc2626',
+                            color: '#ffffff',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          Remove
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteTerm(null)}
+                          style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--muted)', padding: '2px' }}
+                        >
+                          <X size={11} />
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteTerm(t.name)}
+                        title={`Delete all entries for "${t.name}"`}
+                        style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--muted)', padding: '2px', display: 'flex' }}
+                      >
+                        <X size={12} />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* Filter & Controls Toolbar */}
+        {rawEntries.length > 0 && (
+          <section style={{ ...styles.card, padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
+              <div style={{ position: 'relative', flex: '1 1 260px' }}>
+                <Search size={14} style={{ position: 'absolute', left: '11px', top: '50%', transform: 'translateY(-50%)', color: 'var(--muted)' }} />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => { setSearchQuery(e.target.value); setPage(1); }}
+                  placeholder="Search by PRN, Seat Number, Course Code, Course Name, Bundle #, ADEC..."
+                  style={{ ...styles.input, width: '100%', paddingLeft: '34px' }}
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => { setSearchQuery(''); setPage(1); }}
+                    style={{ position: 'absolute', right: '8px', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer' }}
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+
+              <select
+                value={filterFaculty}
+                onChange={(e) => { setFilterFaculty(e.target.value); setPage(1); }}
+                style={styles.input}
+              >
+                <option value="ALL">All Faculties ({facultyOptions.length})</option>
+                {facultyOptions.map((f) => <option key={f} value={f}>{f}</option>)}
+              </select>
+
+              <select
+                value={filterUserType}
+                onChange={(e) => { setFilterUserType(e.target.value); setPage(1); }}
+                style={styles.input}
+              >
+                <option value="ALL">All User Types</option>
+                {userTypeOptions.map((ut) => <option key={ut} value={ut}>{ut}</option>)}
+              </select>
+
+              <select
+                value={filterImportType}
+                onChange={(e) => { setFilterImportType(e.target.value); setPage(1); }}
+                style={styles.input}
+              >
+                <option value="ALL">All Import Types</option>
+                {importTypeOptions.map((it) => <option key={it} value={it}>{it}</option>)}
+              </select>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', paddingTop: '8px', borderTop: '1px solid var(--line)' }}>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--muted)' }}>Group Student By:</span>
+                <button
+                  type="button"
+                  onClick={() => { setGroupMode('prn_seat'); setPage(1); }}
+                  style={{
+                    ...styles.btn,
+                    padding: '5px 11px',
+                    fontSize: '12px',
+                    backgroundColor: groupMode === 'prn_seat' ? 'var(--accent)' : 'var(--bg)',
+                    color: groupMode === 'prn_seat' ? '#ffffff' : 'var(--ink)',
+                    borderColor: groupMode === 'prn_seat' ? 'var(--accent)' : 'var(--line)'
+                  }}
+                >
+                  PRN + Seat Number Pair
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setGroupMode('prn_only'); setPage(1); }}
+                  style={{
+                    ...styles.btn,
+                    padding: '5px 11px',
+                    fontSize: '12px',
+                    backgroundColor: groupMode === 'prn_only' ? 'var(--accent)' : 'var(--bg)',
+                    color: groupMode === 'prn_only' ? '#ffffff' : 'var(--ink)',
+                    borderColor: groupMode === 'prn_only' ? 'var(--accent)' : 'var(--line)'
+                  }}
+                >
+                  PRN Only (Combine Seat Numbers)
+                </button>
+
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 600, marginLeft: '6px', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={multiTermOnly}
+                    onChange={(e) => { setMultiTermOnly(e.target.checked); setPage(1); }}
+                  />
+                  Multi-Term Only (2+ Terms)
+                </label>
+              </div>
+
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                <span style={{ fontSize: '12px', color: 'var(--muted)' }}>
+                  Showing <strong>{filteredStudents.length.toLocaleString()}</strong> students
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('cards')}
+                  style={{
+                    ...styles.btn,
+                    padding: '5px 10px',
+                    fontSize: '12px',
+                    backgroundColor: viewMode === 'cards' ? 'var(--accent-soft)' : 'var(--bg)',
+                    borderColor: viewMode === 'cards' ? 'var(--accent)' : 'var(--line)',
+                    color: viewMode === 'cards' ? 'var(--accent-glow, var(--accent))' : 'var(--ink)'
+                  }}
+                >
+                  <LayoutGrid size={13} /> Cards
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('table')}
+                  style={{
+                    ...styles.btn,
+                    padding: '5px 10px',
+                    fontSize: '12px',
+                    backgroundColor: viewMode === 'table' ? 'var(--accent-soft)' : 'var(--bg)',
+                    borderColor: viewMode === 'table' ? 'var(--accent)' : 'var(--line)',
+                    color: viewMode === 'table' ? 'var(--accent-glow, var(--accent))' : 'var(--ink)'
+                  }}
+                >
+                  <TableIcon size={13} /> Table
+                </button>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* Main Display */}
+        {loadingInitial ? (
+          <div style={{ ...styles.card, textAlign: 'center', padding: '48px', color: 'var(--muted)' }}>
+            Loading saved student course selections...
+          </div>
+        ) : rawEntries.length === 0 ? (
+          <div style={{ ...styles.card, textAlign: 'center', padding: '44px 24px', color: 'var(--muted)' }}>
+            <GraduationCap size={34} style={{ opacity: 0.65, marginBottom: '8px' }} />
+            <h3 style={{ margin: '0 0 6px 0', color: 'var(--ink)', fontSize: '16px' }}>
+              No Student Course Data Saved Yet
+            </h3>
+            <p style={{ margin: '0 auto 14px', maxWidth: '540px', fontSize: '13px', lineHeight: 1.55 }}>
+              Upload your Programme Term Excel or CSV sheets above. All selected courses across multiple terms will be
+              saved and aggregated cleanly against each student&apos;s PRN and Seat Number.
+            </p>
+            <button
+              type="button"
+              style={styles.btn}
+              onClick={() => downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.studentCourseSelections)}
+            >
+              <FileSpreadsheet size={14} /> Download 20-Column Source Template
+            </button>
+          </div>
+        ) : filteredStudents.length === 0 ? (
+          <div style={{ ...styles.card, textAlign: 'center', padding: '40px', color: 'var(--muted)' }}>
+            No students matched your current search or filter criteria.
+          </div>
+        ) : viewMode === 'cards' ? (
+          <section style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            {pagedStudents.map((st) => {
+              const isExpanded = Boolean(expandedCards[st.studentKey]);
+              return (
+                <article
+                  key={st.studentKey}
+                  style={{
+                    ...styles.card,
+                    padding: 0,
+                    overflow: 'hidden'
+                  }}
+                >
+                  {/* Student Card Banner */}
+                  <div style={{
+                    padding: '14px 18px',
+                    borderBottom: '1px solid var(--line)',
+                    backgroundColor: 'var(--surface-subtle, var(--bg))',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: '12px'
+                  }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                      <div style={{
+                        padding: '6px 12px',
+                        borderRadius: '9px',
+                        backgroundColor: 'var(--accent)',
+                        color: '#ffffff',
+                        fontWeight: 800,
+                        fontSize: '13px',
+                        letterSpacing: '0.02em'
+                      }}>
+                        PRN: {st.prn || 'N/A'}
+                      </div>
+                      <div style={{
+                        padding: '6px 12px',
+                        borderRadius: '9px',
+                        backgroundColor: 'var(--panel)',
+                        border: '1px solid var(--line)',
+                        color: 'var(--ink)',
+                        fontWeight: 700,
+                        fontSize: '12.5px'
+                      }}>
+                        Seat No: {st.seatNumbers.join(', ') || 'N/A'}
+                      </div>
+                      {st.faculties.length > 0 && (
+                        <span style={{
+                          padding: '4px 10px',
+                          borderRadius: '999px',
+                          backgroundColor: 'rgba(2, 132, 199, 0.12)',
+                          color: '#0284c7',
+                          fontSize: '11.5px',
+                          fontWeight: 700
+                        }}>
+                          Faculty: {st.faculties.join(', ')}
+                        </span>
+                      )}
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      <span style={{
+                        padding: '4px 10px',
+                        borderRadius: '999px',
+                        backgroundColor: 'rgba(99, 102, 241, 0.12)',
+                        color: '#6366f1',
+                        fontSize: '11.5px',
+                        fontWeight: 700
+                      }}>
+                        {st.totalTerms} {st.totalTerms === 1 ? 'Term' : 'Terms'}
+                      </span>
+                      <span style={{
+                        padding: '4px 10px',
+                        borderRadius: '999px',
+                        backgroundColor: 'rgba(16, 185, 129, 0.12)',
+                        color: '#059669',
+                        fontSize: '11.5px',
+                        fontWeight: 700
+                      }}>
+                        {st.totalCourses} {st.totalCourses === 1 ? 'Course' : 'Courses'}
+                      </span>
+                      <button
+                        type="button"
+                        style={{ ...styles.btn, padding: '5px 10px', fontSize: '11.5px' }}
+                        onClick={() => toggleExpandCard(st.studentKey)}
+                      >
+                        {isExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                        {isExpanded ? 'Compact' : `Expand Details (${st.totalEntries})`}
+                      </button>
+                      <button
+                        type="button"
+                        style={{ ...styles.btn, padding: '5px 10px', fontSize: '11.5px' }}
+                        onClick={() => setSelectedStudent(st)}
+                      >
+                        <Eye size={13} /> Full Modal
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Terms & Selected Courses Grid */}
+                  <div style={{ padding: '14px 18px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                    {st.termsBreakdown.map((term) => (
+                      <div key={term.programTermName} style={{
+                        border: '1px solid var(--line)',
+                        borderRadius: '11px',
+                        padding: '11px 13px',
+                        backgroundColor: 'var(--bg)'
+                      }}>
+                        <div style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          flexWrap: 'wrap',
+                          gap: '8px',
+                          marginBottom: '9px'
+                        }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                            <span style={{
+                              padding: '3px 9px',
+                              borderRadius: '999px',
+                              backgroundColor: 'var(--accent-soft)',
+                              color: 'var(--accent-glow, var(--accent))',
+                              fontSize: '11px',
+                              fontWeight: 800
+                            }}>
+                              {term.semesterBadge}
+                            </span>
+                            <span style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--ink)' }}>
+                              {term.programTermName}
+                            </span>
+                          </div>
+                          <span style={{ fontSize: '11.5px', color: 'var(--muted)', fontWeight: 600 }}>
+                            {term.courses.length} {term.courses.length === 1 ? 'Course Selected' : 'Courses Selected'}
+                          </span>
+                        </div>
+
+                        <div style={{
+                          display: 'grid',
+                          gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))',
+                          gap: '9px'
+                        }}>
+                          {term.courses.map((course) => (
+                            <div
+                              key={course.courseKey}
+                              style={{
+                                backgroundColor: 'var(--panel)',
+                                border: '1px solid var(--line)',
+                                borderRadius: '9px',
+                                padding: '10px 12px',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: '5px'
+                              }}
+                            >
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
+                                <span style={{
+                                  fontFamily: 'monospace',
+                                  fontSize: '12px',
+                                  fontWeight: 800,
+                                  color: 'var(--accent-glow, var(--accent))'
+                                }}>
+                                  {course.courseCode || 'NO CODE'}
+                                </span>
+                                {course.latestMarks !== '' && (
+                                  <span style={{
+                                    padding: '2px 7px',
+                                    borderRadius: '6px',
+                                    backgroundColor: 'rgba(16, 185, 129, 0.12)',
+                                    color: '#059669',
+                                    fontSize: '11px',
+                                    fontWeight: 800
+                                  }}>
+                                    Marks: {course.latestMarks}
+                                    {(course.amMaxMarks || course.atMaxMarks) ? ` / ${course.amMaxMarks || course.atMaxMarks}` : ''}
+                                  </span>
+                                )}
+                              </div>
+
+                              <div style={{ fontSize: '12.5px', fontWeight: 700, lineHeight: 1.35 }}>
+                                {course.courseName || 'Unnamed Course'}
+                              </div>
+
+                              <div style={{ fontSize: '11px', color: 'var(--muted)', display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                                {course.section && <span>Sec: <strong>{course.section}</strong></span>}
+                                {course.methodsSummary && <span>&bull; {course.methodsSummary}</span>}
+                                {course.latestRemark && <span>&bull; {course.latestRemark}</span>}
+                              </div>
+
+                              {isExpanded && (
+                                <div style={{
+                                  marginTop: '6px',
+                                  paddingTop: '6px',
+                                  borderTop: '1px dashed var(--line)',
+                                  fontSize: '11px',
+                                  color: 'var(--muted)',
+                                  display: 'flex',
+                                  flexDirection: 'column',
+                                  gap: '4px'
+                                }}>
+                                  {course.entries.map((en, idx) => (
+                                    <div key={`${en.entrySignature}_${idx}`} style={{
+                                      padding: '4px 6px',
+                                      borderRadius: '6px',
+                                      backgroundColor: 'var(--bg)'
+                                    }}>
+                                      <div>
+                                        <strong>{[en.assessmentType, en.assessmentMethod, en.teachingLearningMethod].filter(Boolean).join(' · ') || 'Entry'}</strong>
+                                        {en.marks ? ` — Marks: ${en.marks}` : ''}
+                                        {en.remark ? ` (${en.remark})` : ''}
+                                      </div>
+                                      <div style={{ fontSize: '10.5px', opacity: 0.85 }}>
+                                        {en.bundleNumber ? `Bundle: ${en.bundleNumber} · ` : ''}
+                                        {en.userType ? `${en.userType} · ` : ''}
+                                        {en.importType ? `${en.importType} · ` : ''}
+                                        {en.userName ? `By: ${en.userName} · ` : ''}
+                                        {en.importedOn || en.adecName || ''}
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </article>
+              );
+            })}
+          </section>
+        ) : (
+          /* Table View */
+          <section style={{ ...styles.card, padding: 0, overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '12.5px' }}>
+              <thead>
+                <tr style={{ backgroundColor: 'var(--surface-subtle, var(--bg))' }}>
+                  <th style={{ padding: '11px 14px', borderBottom: '1px solid var(--line)' }}>PRN</th>
+                  <th style={{ padding: '11px 14px', borderBottom: '1px solid var(--line)' }}>Seat Number</th>
+                  <th style={{ padding: '11px 14px', borderBottom: '1px solid var(--line)' }}>Faculty</th>
+                  <th style={{ padding: '11px 14px', borderBottom: '1px solid var(--line)' }}>Terms</th>
+                  <th style={{ padding: '11px 14px', borderBottom: '1px solid var(--line)' }}>Courses</th>
+                  <th style={{ padding: '11px 14px', borderBottom: '1px solid var(--line)' }}>Aggregated Selected Courses (All Terms)</th>
+                  <th style={{ padding: '11px 14px', borderBottom: '1px solid var(--line)', textAlign: 'right' }}>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {pagedStudents.map((st) => (
+                  <tr key={st.studentKey}>
+                    <td style={{ padding: '11px 14px', borderBottom: '1px solid var(--line)', fontWeight: 700, fontFamily: 'monospace' }}>
+                      {st.prn || '-'}
+                    </td>
+                    <td style={{ padding: '11px 14px', borderBottom: '1px solid var(--line)', fontWeight: 600 }}>
+                      {st.seatNumbers.join(', ') || '-'}
+                    </td>
+                    <td style={{ padding: '11px 14px', borderBottom: '1px solid var(--line)', color: 'var(--muted)' }}>
+                      {st.faculties.join(', ') || '-'}
+                    </td>
+                    <td style={{ padding: '11px 14px', borderBottom: '1px solid var(--line)' }}>
+                      <span style={{
+                        padding: '2px 8px',
+                        borderRadius: '999px',
+                        backgroundColor: 'rgba(99, 102, 241, 0.12)',
+                        color: '#6366f1',
+                        fontSize: '11px',
+                        fontWeight: 700
+                      }}>
+                        {st.totalTerms}
+                      </span>
+                    </td>
+                    <td style={{ padding: '11px 14px', borderBottom: '1px solid var(--line)' }}>
+                      <span style={{
+                        padding: '2px 8px',
+                        borderRadius: '999px',
+                        backgroundColor: 'rgba(16, 185, 129, 0.12)',
+                        color: '#059669',
+                        fontSize: '11px',
+                        fontWeight: 700
+                      }}>
+                        {st.totalCourses}
+                      </span>
+                    </td>
+                    <td style={{ padding: '11px 14px', borderBottom: '1px solid var(--line)', maxWidth: '520px' }}>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                        {st.termsBreakdown.map((tb) => (
+                          <div key={tb.programTermName} style={{ fontSize: '11.5px', lineHeight: 1.45 }}>
+                            <strong style={{ color: 'var(--accent-glow, var(--accent))' }}>[{tb.semesterBadge}]</strong>{' '}
+                            {tb.courses.map((c) => `${c.courseCode}${c.courseName ? ` (${c.courseName})` : ''}`).join(', ')}
+                          </div>
+                        ))}
+                      </div>
+                    </td>
+                    <td style={{ padding: '11px 14px', borderBottom: '1px solid var(--line)', textAlign: 'right' }}>
+                      <button
+                        type="button"
+                        style={{ ...styles.btn, padding: '5px 10px', fontSize: '11.5px' }}
+                        onClick={() => setSelectedStudent(st)}
+                      >
+                        <Eye size={12} /> Inspect
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        )}
+
+        {/* Pagination Bar */}
+        {filteredStudents.length > pageSize && (
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', color: 'var(--muted)' }}>
+              <span>Rows per page:</span>
+              <select
+                value={pageSize}
+                onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }}
+                style={{ ...styles.input, padding: '5px 8px', fontSize: '12px' }}
+              >
+                <option value={25}>25</option>
+                <option value={50}>50</option>
+                <option value={100}>100</option>
+              </select>
+              <span>
+                Page <strong>{safePage}</strong> of <strong>{totalPages}</strong>
+              </span>
+            </div>
+
+            <div style={{ display: 'flex', gap: '6px' }}>
+              <button
+                type="button"
+                style={{ ...styles.btn, opacity: safePage <= 1 ? 0.45 : 1 }}
+                disabled={safePage <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+              >
+                <ChevronLeft size={14} /> Prev
+              </button>
+              <button
+                type="button"
+                style={{ ...styles.btn, opacity: safePage >= totalPages ? 0.45 : 1 }}
+                disabled={safePage >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              >
+                Next <ChevronRight size={14} />
+              </button>
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Single Student Full Transcript Modal */}
+      {selectedStudent && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(7, 12, 20, 0.68)',
+            backdropFilter: 'blur(4px)',
+            zIndex: 3500,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px'
+          }}
+          onClick={() => setSelectedStudent(null)}
+        >
+          <div
+            style={{
+              backgroundColor: 'var(--panel)',
+              border: '1px solid var(--line)',
+              borderRadius: '16px',
+              width: '1040px',
+              maxWidth: '96vw',
+              maxHeight: '90vh',
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+              boxShadow: '0 24px 60px rgba(0,0,0,0.35)'
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{
+              padding: '15px 20px',
+              borderBottom: '1px solid var(--line)',
+              backgroundColor: 'var(--surface-subtle, var(--bg))',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '12px'
+            }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800 }}>
+                  Student Course History — PRN: {selectedStudent.prn || 'N/A'} | Seat No: {selectedStudent.seatNumbers.join(', ') || 'N/A'}
+                </h3>
+                <p style={{ margin: '2px 0 0 0', fontSize: '12px', color: 'var(--muted)' }}>
+                  {selectedStudent.totalTerms} Programme Terms &bull; {selectedStudent.totalCourses} Unique Courses &bull; {selectedStudent.totalEntries} Assessment Entries
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedStudent(null)}
+                style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer', padding: '4px' }}
+              >
+                <X size={19} />
+              </button>
+            </div>
+
+            <div style={{ padding: '18px 20px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '16px', flex: 1 }}>
+              {selectedStudent.termsBreakdown.map((term) => (
+                <div key={term.programTermName} style={{ border: '1px solid var(--line)', borderRadius: '12px', overflow: 'hidden' }}>
+                  <div style={{
+                    padding: '10px 14px',
+                    backgroundColor: 'var(--bg)',
+                    borderBottom: '1px solid var(--line)',
+                    fontWeight: 700,
+                    fontSize: '13px',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center'
+                  }}>
+                    <span>{term.programTermName}</span>
+                    <span style={{ fontSize: '11.5px', color: 'var(--accent-glow, var(--accent))' }}>
+                      {term.courses.length} Courses
+                    </span>
+                  </div>
+                  <div style={{ overflowX: 'auto' }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px', textAlign: 'left' }}>
+                      <thead>
+                        <tr style={{ backgroundColor: 'var(--surface-subtle, var(--bg))' }}>
+                          <th style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)' }}>Course Code</th>
+                          <th style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)' }}>Course Name</th>
+                          <th style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)' }}>Sec</th>
+                          <th style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)' }}>Bundle</th>
+                          <th style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)' }}>Method / Type</th>
+                          <th style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)' }}>Marks</th>
+                          <th style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)' }}>Max (AM / AT)</th>
+                          <th style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)' }}>Remark</th>
+                          <th style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)' }}>User &amp; Import Info</th>
+                          <th style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)' }}>ADEC Name</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {term.courses.flatMap((course) =>
+                          course.entries.map((en, idx) => (
+                            <tr key={`${course.courseKey}_${idx}`}>
+                              <td style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)', fontFamily: 'monospace', fontWeight: 700 }}>
+                                {en.courseCode}
+                              </td>
+                              <td style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)' }}>{en.courseName}</td>
+                              <td style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)' }}>{en.section || '-'}</td>
+                              <td style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)' }}>{en.bundleNumber || '-'}</td>
+                              <td style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)' }}>
+                                {[en.teachingLearningMethod, en.assessmentType, en.assessmentMethod].filter(Boolean).join(' / ') || '-'}
+                              </td>
+                              <td style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)', fontWeight: 700 }}>
+                                {en.marks || '-'}
+                              </td>
+                              <td style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)' }}>
+                                {[en.amMaxMarks, en.atMaxMarks].filter(Boolean).join(' / ') || '-'}
+                              </td>
+                              <td style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)' }}>{en.remark || '-'}</td>
+                              <td style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)', fontSize: '11px', color: 'var(--muted)' }}>
+                                {[en.userName, en.userType, en.importType, en.importedOn].filter(Boolean).join(' · ') || '-'}
+                              </td>
+                              <td style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)', fontSize: '11px' }}>
+                                {en.adecName || '-'}
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div style={{
+              padding: '12px 20px',
+              borderTop: '1px solid var(--line)',
+              backgroundColor: 'var(--surface-subtle, var(--bg))',
+              display: 'flex',
+              justifyContent: 'flex-end',
+              gap: '8px'
+            }}>
+              <button
+                type="button"
+                style={styles.btn}
+                onClick={() => {
+                  const singleEntries = selectedStudent.courses.flatMap((c) => c.entries);
+                  handleExportWorkbook(
+                    [selectedStudent],
+                    singleEntries,
+                    `Student_${selectedStudent.prn || selectedStudent.seatNumber}_Courses`
+                  );
+                }}
+              >
+                <Download size={14} /> Export This Student (.xlsx)
+              </button>
+              <button type="button" style={styles.primaryBtn} onClick={() => setSelectedStudent(null)}>
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default StudentCourseAggregatorPage;

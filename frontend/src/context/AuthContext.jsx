@@ -45,7 +45,8 @@ export const SENSITIVE_LOCAL_STORAGE_KEYS = [
   'admission_lookups_v1',
   'saved_configs',
   'saved_templates',
-  'rs_short_urls_history'
+  'rs_short_urls_history',
+  'opsgrid_student_course_selections_v1'
 ];
 
 const IDLE_TIMEOUT_MS = 20 * 60 * 1000; // 20 minutes inactivity auto-lock
