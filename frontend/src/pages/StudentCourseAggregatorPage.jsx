@@ -211,7 +211,7 @@ const StudentCourseAggregatorPage = () => {
   const [banner, setBanner] = useState(null); // { type: 'success' | 'error' | 'info', text }
 
   // View & Filter states
-  const [groupMode, setGroupMode] = useState('prn_seat'); // 'prn_seat' | 'prn_only'
+  const [groupMode, setGroupMode] = useState('prn_only'); // 'prn_only' | 'prn_seat'
   const [viewMode, setViewMode] = useState('cards'); // 'cards' | 'table'
   const [sortBy, setSortBy] = useState('terms_desc'); // 'terms_desc' | 'prn' | 'courses_desc'
   const [searchQuery, setSearchQuery] = useState('');
@@ -222,6 +222,7 @@ const StudentCourseAggregatorPage = () => {
   const [filterUserType, setFilterUserType] = useState('ALL');
   const [filterImportType, setFilterImportType] = useState('ALL');
   const [multiTermOnly, setMultiTermOnly] = useState(false);
+  const [multiSeatOnly, setMultiSeatOnly] = useState(false);
 
   // Programme Terms Manager Modal
   const [termsModalOpen, setTermsModalOpen] = useState(false);
@@ -646,7 +647,10 @@ const StudentCourseAggregatorPage = () => {
         map.set(f, rec);
       }
       rec.count += 1;
-      rec.studentKeys.add(`${(e.prn || '').toUpperCase()}||${(e.seatNumber || '').toUpperCase()}`);
+      const prnKey = (e.prn || '').toUpperCase();
+      const seatKey = (e.seatNumber || '').toUpperCase();
+      const studentIdent = groupMode === 'prn_only' && prnKey ? `PRN:${prnKey}` : `PAIR:${prnKey}||${seatKey}`;
+      rec.studentKeys.add(studentIdent);
       if (e.programTermName) rec.terms.add(e.programTermName);
     }
     return Array.from(map.values())
@@ -658,7 +662,7 @@ const StudentCourseAggregatorPage = () => {
         termsSample: Array.from(r.terms).slice(0, 2).map(extractDistinctTermBadge)
       }))
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-  }, [rawEntries]);
+  }, [rawEntries, groupMode]);
 
   const facultyOptions = useMemo(
     () => Array.from(new Set(rawEntries.map((e) => e.faculty).filter(Boolean))).sort(),
@@ -698,6 +702,7 @@ const StudentCourseAggregatorPage = () => {
       }
       if (filterTerm !== 'ALL' && !st.programTerms.includes(filterTerm)) return false;
       if (multiTermOnly && st.totalTerms < 2) return false;
+      if (multiSeatOnly && st.seatNumbers.length < 2) return false;
       if (!q) return true;
       if (st.prn.toLowerCase().includes(q)) return true;
       if (st.seatNumbers.some((s) => s.toLowerCase().includes(q))) return true;
@@ -724,7 +729,7 @@ const StudentCourseAggregatorPage = () => {
       return [...list].sort((a, b) => (b.totalCourses !== a.totalCourses ? b.totalCourses - a.totalCourses : b.totalTerms - a.totalTerms));
     }
     return list;
-  }, [allStudents, filterSemester, filterTerm, multiTermOnly, searchQuery, sortBy]);
+  }, [allStudents, filterSemester, filterTerm, multiTermOnly, multiSeatOnly, searchQuery, sortBy]);
 
   const selectedStudent = useMemo(
     () => (selectedStudentKey ? allStudents.find((s) => s.studentKey === selectedStudentKey) || null : null),
@@ -1146,7 +1151,7 @@ const StudentCourseAggregatorPage = () => {
           <div style={styles.kpiCard}>
             <div>
               <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--muted)', letterSpacing: '0.04em' }}>
-                Students Indexed ({groupMode === 'prn_seat' ? 'PRN + Seat' : 'PRN'})
+                Students Indexed ({groupMode === 'prn_only' ? 'Unique PRN' : 'PRN + Seat Split'})
               </div>
               <div style={{ fontSize: '25px', fontWeight: 800, marginTop: '4px' }}>
                 {allStudents.length.toLocaleString()}
@@ -1498,20 +1503,6 @@ const StudentCourseAggregatorPage = () => {
                 <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--muted)' }}>Group Student By:</span>
                 <button
                   type="button"
-                  onClick={() => { setGroupMode('prn_seat'); setSelectedKeys([]); setPage(1); }}
-                  style={{
-                    ...styles.btn,
-                    padding: '5px 11px',
-                    fontSize: '12px',
-                    backgroundColor: groupMode === 'prn_seat' ? 'var(--accent)' : 'var(--bg)',
-                    color: groupMode === 'prn_seat' ? '#ffffff' : 'var(--ink)',
-                    borderColor: groupMode === 'prn_seat' ? 'var(--accent)' : 'var(--line)'
-                  }}
-                >
-                  PRN + Seat Number Pair
-                </button>
-                <button
-                  type="button"
                   onClick={() => { setGroupMode('prn_only'); setSelectedKeys([]); setPage(1); }}
                   style={{
                     ...styles.btn,
@@ -1521,8 +1512,24 @@ const StudentCourseAggregatorPage = () => {
                     color: groupMode === 'prn_only' ? '#ffffff' : 'var(--ink)',
                     borderColor: groupMode === 'prn_only' ? 'var(--accent)' : 'var(--line)'
                   }}
+                  title="Groups by unique PRN across all semesters even if Seat Number or College/Programme changed"
                 >
-                  PRN Only (Combine Seat Numbers)
+                  Unique PRN (Merges Seat Changes)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setGroupMode('prn_seat'); setSelectedKeys([]); setPage(1); }}
+                  style={{
+                    ...styles.btn,
+                    padding: '5px 11px',
+                    fontSize: '12px',
+                    backgroundColor: groupMode === 'prn_seat' ? 'var(--accent)' : 'var(--bg)',
+                    color: groupMode === 'prn_seat' ? '#ffffff' : 'var(--ink)',
+                    borderColor: groupMode === 'prn_seat' ? 'var(--accent)' : 'var(--line)'
+                  }}
+                  title="Splits into separate rows whenever a student has multiple Seat Numbers"
+                >
+                  Split by PRN + Seat Pair
                 </button>
 
                 <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 600, marginLeft: '6px', cursor: 'pointer' }}>
@@ -1532,6 +1539,18 @@ const StudentCourseAggregatorPage = () => {
                     onChange={(e) => { setMultiTermOnly(e.target.checked); setPage(1); }}
                   />
                   Multi-Term Only (2+ Terms)
+                </label>
+
+                <label
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 600, marginLeft: '4px', cursor: 'pointer' }}
+                  title="Show only students whose Seat Number changed (e.g. college or programme transfer in Semester III)"
+                >
+                  <input
+                    type="checkbox"
+                    checked={multiSeatOnly}
+                    onChange={(e) => { setMultiSeatOnly(e.target.checked); setPage(1); }}
+                  />
+                  Seat Changed (2+ Seats)
                 </label>
               </div>
 
@@ -1774,8 +1793,20 @@ const StudentCourseAggregatorPage = () => {
                         fontWeight: 700,
                         fontSize: '12.5px'
                       }}>
-                        Seat No: {st.seatNumbers.join(', ') || 'N/A'}
+                        {st.seatNumbers.length > 1 ? 'Seats' : 'Seat No'}: {st.seatNumbers.join(' → ') || 'N/A'}
                       </div>
+                      {st.seatNumbers.length > 1 && (
+                        <span style={{
+                          padding: '4px 10px',
+                          borderRadius: '999px',
+                          backgroundColor: 'rgba(245, 158, 11, 0.14)',
+                          color: '#b45309',
+                          fontSize: '11.5px',
+                          fontWeight: 700
+                        }}>
+                          Seat Changed ({st.seatNumbers.length})
+                        </span>
+                      )}
                       {st.faculties.length > 0 && (
                         <span style={{
                           padding: '4px 10px',
@@ -1860,6 +1891,19 @@ const StudentCourseAggregatorPage = () => {
                             <span style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--ink)' }}>
                               {term.programTermName}
                             </span>
+                            {term.seatNumbers && term.seatNumbers.length > 0 && (
+                              <span style={{
+                                padding: '2px 8px',
+                                borderRadius: '999px',
+                                backgroundColor: 'var(--surface-subtle)',
+                                border: '1px solid var(--line)',
+                                color: 'var(--muted)',
+                                fontSize: '11px',
+                                fontWeight: 700
+                              }}>
+                                Seat: {term.seatNumbers.join(', ')}
+                              </span>
+                            )}
                           </div>
                           <span style={{ fontSize: '11.5px', color: 'var(--muted)', fontWeight: 600 }}>
                             {term.courses.length} {term.courses.length === 1 ? 'Course Selected' : 'Courses Selected'}
@@ -2415,7 +2459,22 @@ const StudentCourseAggregatorPage = () => {
                     justifyContent: 'space-between',
                     alignItems: 'center'
                   }}>
-                    <span>{term.programTermName}</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      <span>{term.programTermName}</span>
+                      {term.seatNumbers && term.seatNumbers.length > 0 && (
+                        <span style={{
+                          padding: '2px 8px',
+                          borderRadius: '999px',
+                          backgroundColor: 'var(--surface-subtle)',
+                          border: '1px solid var(--line)',
+                          color: 'var(--muted)',
+                          fontSize: '11px',
+                          fontWeight: 700
+                        }}>
+                          Seat: {term.seatNumbers.join(', ')}
+                        </span>
+                      )}
+                    </div>
                     <span style={{ fontSize: '11.5px', color: 'var(--accent-glow, var(--accent))' }}>
                       {term.courses.length} Courses
                     </span>

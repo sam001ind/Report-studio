@@ -5107,6 +5107,46 @@ await test('Persistent IndexedDB Vault auto-loads across tab restarts & incremen
   }
 });
 
+await test('Default PRN grouping unifies students across Semester III Seat Number / College transfers', async () => {
+  const transferEntries = [
+    {
+      prn: '2024012600009999',
+      seatNumber: '2400101',
+      faculty: '22COM0153',
+      programTermName: 'BCom Finance Year I SEMESTER I',
+      courseCode: 'KU1DSCCOM101',
+      courseName: 'Financial Accounting I',
+      marks: '46'
+    },
+    {
+      prn: '2024012600009999',
+      seatNumber: '2500888',
+      faculty: '22ENG0102',
+      programTermName: 'BA English Year II SEMESTER III',
+      courseCode: 'KU3DSCENG201',
+      courseName: 'Modern Literature',
+      marks: '48'
+    }
+  ];
+
+  // Default grouping should unify by PRN even though Seat Number & College/Faculty changed in Sem III
+  const groupedDefault = aggregateCoursesByStudent(transferEntries);
+  assert.equal(groupedDefault.length, 1);
+  assert.deepEqual(groupedDefault[0].seatNumbers, ['2400101', '2500888']);
+  assert.equal(groupedDefault[0].totalTerms, 2);
+  assert.deepEqual(groupedDefault[0].termsBreakdown[0].seatNumbers, ['2400101']);
+  assert.deepEqual(groupedDefault[0].termsBreakdown[1].seatNumbers, ['2500888']);
+
+  // Term_Wise_Breakdown Excel sheet preserves exact per-term Seat Number & Faculty
+  const wb = buildAggregatedStudentWorkbook(groupedDefault, transferEntries);
+  const termRows = XLSX.utils.sheet_to_json(wb.Sheets.Term_Wise_Breakdown);
+  assert.equal(termRows.length, 2);
+  assert.equal(String(termRows[0]['Seat Number']), '2400101');
+  assert.equal(String(termRows[1]['Seat Number']), '2500888');
+  assert.equal(String(termRows[0].Faculty), '22COM0153');
+  assert.equal(String(termRows[1].Faculty), '22ENG0102');
+});
+
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);
 
 
