@@ -5669,6 +5669,33 @@ await test('Sem 6 / Exit Credit Planner calculates exact per-subject credits nee
   const rows = XLSX.utils.sheet_to_json(wb.Sheets.Students_Audit_List);
   assert.ok(rows[0]['Closest Exit Pathway']);
   assert.ok(rows[0]['Next-Sem Credits Needed (Subject-Wise)'].includes('Need'));
+
+  // Regression: PRN 2024012600136344 profile (BOT 44 cr, CHE 28 cr, ZOO 12 cr) is Major with Multiple Disciplines, NOT Multidisciplinary
+  const bot44Che28Zoo12 = [
+    ...Array.from({ length: 11 }, (_, i) => mk(`KU${Math.min(5, Math.floor(i / 2) + 1)}DSCBOT${101 + i}`)),
+    ...Array.from({ length: 7 }, (_, i) => mk(`KU${Math.min(5, Math.floor(i / 2) + 1)}DSCCHE${101 + i}`)),
+    ...Array.from({ length: 3 }, (_, i) => mk(`KU${i + 1}DSCZOO${101 + i}`))
+  ];
+  const regAudit = evaluateStudentFyugpEligibility({
+    prn: '2024012600136344',
+    programTerms: ['Bachelor of Science in Botany(with Credits)-Regular-FYUGP-2024-Botany-BSc Year III SEMESTER V'],
+    courses: bot44Che28Zoo12
+  });
+  assert.equal(regAudit.currentPathwayKey, 'majorWithMultipleDisciplines');
+  assert.equal(regAudit.detectedPathway, 'Major with Multiple Disciplines (In Progress)');
+
+  // True balanced 3-subject student (BOT 28 / CHE 28 / ZOO 24) classifies as Multidisciplinary
+  const balancedMulti = [
+    ...Array.from({ length: 7 }, (_, i) => mk(`KU${Math.min(5, i + 1)}DSCBOT${101 + i}`)),
+    ...Array.from({ length: 7 }, (_, i) => mk(`KU${Math.min(5, i + 1)}DSCCHE${101 + i}`)),
+    ...Array.from({ length: 6 }, (_, i) => mk(`KU${Math.min(5, i + 1)}DSCZOO${101 + i}`))
+  ];
+  const multiAudit = evaluateStudentFyugpEligibility({
+    prn: '2024012600999999',
+    programTerms: ['BSc Life Sciences-Regular-FYUGP-2024 Year III SEMESTER V'],
+    courses: balancedMulti
+  });
+  assert.equal(multiAudit.currentPathwayKey, 'multidisciplinary');
 });
 
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);

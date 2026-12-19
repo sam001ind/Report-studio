@@ -707,23 +707,25 @@ export const evaluateStudentFyugpEligibility = (student = {}, customSubjectMap =
     detectedPathway = pathways.multidisciplinary.label;
   } else if (majorA.credits > 0) {
     // Classify current in-progress pathway for Sem 1-5 students based on DSC/DSE credit distribution
-    if (majorB.credits >= 36 || (majorB.credits >= 28 && majorB.credits >= majorA.credits * 0.65)) {
+    const termCombined = (Array.isArray(student.programTerms) ? student.programTerms.join(' ') : '').toUpperCase();
+    const isExplicitMultidiscTerm = /MULTIDISCIPLINARY|INTERDISCIPLINARY/.test(termCombined);
+    const isBalancedMultiDisc =
+      disciplines.length >= 3 &&
+      majorA.credits - majorB.credits <= 8 &&
+      majorB.credits - thirdDisc.credits <= 8;
+
+    if (isExplicitMultidiscTerm || isBalancedMultiDisc) {
+      currentPathwayKey = 'multidisciplinary';
+      detectedPathway = 'Multidisciplinary / Interdisciplinary (In Progress)';
+    } else if (majorB.credits >= 36 || (majorB.credits >= 28 && majorB.credits >= majorA.credits * 0.7)) {
       currentPathwayKey = 'doubleMajor';
       detectedPathway = 'Double Major (In Progress)';
     } else if (disciplines.length >= 3 && majorB.credits >= 8 && thirdDisc.credits >= 8) {
-      if (majorA.credits <= totalDisciplineCredits * 0.55) {
-        currentPathwayKey = 'multidisciplinary';
-        detectedPathway = 'Multidisciplinary / Interdisciplinary (In Progress)';
-      } else {
-        currentPathwayKey = 'majorWithMultipleDisciplines';
-        detectedPathway = 'Major with Multiple Disciplines (In Progress)';
-      }
+      currentPathwayKey = 'majorWithMultipleDisciplines';
+      detectedPathway = 'Major with Multiple Disciplines (In Progress)';
     } else if (majorB.credits >= 12) {
       currentPathwayKey = 'majorWithMinor';
       detectedPathway = 'Major with Minor (In Progress)';
-    } else if (disciplines.length >= 2 && majorA.credits <= totalDisciplineCredits * 0.55) {
-      currentPathwayKey = 'multidisciplinary';
-      detectedPathway = 'Multidisciplinary / Interdisciplinary (In Progress)';
     } else {
       currentPathwayKey = 'singleMajor';
       detectedPathway = 'Single Major (In Progress)';
