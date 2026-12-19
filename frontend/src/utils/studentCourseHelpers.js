@@ -1,6 +1,6 @@
 import * as XLSX from 'xlsx';
 import JSZip from 'jszip';
-import { evaluateStudentFyugpEligibility } from './fyugpAuditHelpers.js';
+import { detectStudentProgrammeStream, evaluateStudentFyugpEligibility } from './fyugpAuditHelpers.js';
 
 export const STUDENT_COURSE_SOURCE_HEADERS = [
   'Faculty',
@@ -1186,23 +1186,27 @@ export const buildAggregatedStudentWorkbook = (
   const wb = XLSX.utils.book_new();
 
   // Sheet 1: One row per student (PRN + Seat Number) with all selected courses across uploaded programme terms
-  const summaryRows = students.map((st, idx) => ({
-    'Sl No': idx + 1,
-    PRN: st.prn,
-    'Seat Number': st.seatNumbers.join(', ') || st.seatNumber,
-    Faculty: st.faculties.join(' | '),
-    'Programme Terms Count': st.totalTerms,
-    'Unique Courses Count': st.totalCourses,
-    'Total Assessment Entries': st.totalEntries,
-    'Programme Terms': st.programTerms.join(' | '),
-    'All Selected Courses (Term-Wise)': st.termsBreakdown
-      .map(
-        (tb) =>
-          `[${tb.semesterBadge}] ${tb.courses.map((c) => `${c.courseCode}${c.courseName ? ` - ${c.courseName}` : ''}`).join(', ')}`
-      )
-      .join(' || '),
-    'All Course Codes': st.courses.map((c) => c.courseCode).filter(Boolean).join(', ')
-  }));
+  const summaryRows = students.map((st, idx) => {
+    const stream = detectStudentProgrammeStream(st.programTerms);
+    return {
+      'Sl No': idx + 1,
+      PRN: st.prn,
+      'Seat Number': st.seatNumbers.join(', ') || st.seatNumber,
+      'Programme Stream': stream.primaryTag,
+      Faculty: st.faculties.join(' | '),
+      'Programme Terms Count': st.totalTerms,
+      'Unique Courses Count': st.totalCourses,
+      'Total Assessment Entries': st.totalEntries,
+      'Programme Terms': st.programTerms.join(' | '),
+      'All Selected Courses (Term-Wise)': st.termsBreakdown
+        .map(
+          (tb) =>
+            `[${tb.semesterBadge}] ${tb.courses.map((c) => `${c.courseCode}${c.courseName ? ` - ${c.courseName}` : ''}`).join(', ')}`
+        )
+        .join(' || '),
+      'All Course Codes': st.courses.map((c) => c.courseCode).filter(Boolean).join(', ')
+    };
+  });
 
   const summaryWs = XLSX.utils.json_to_sheet(
     summaryRows.length > 0
@@ -1212,6 +1216,7 @@ export const buildAggregatedStudentWorkbook = (
             'Sl No': '',
             PRN: '',
             'Seat Number': '',
+            'Programme Stream': '',
             Faculty: '',
             'Programme Terms Count': '',
             'Unique Courses Count': '',
@@ -1223,10 +1228,10 @@ export const buildAggregatedStudentWorkbook = (
         ]
   );
   summaryWs['!cols'] = [
-    { wch: 7 }, { wch: 20 }, { wch: 16 }, { wch: 24 }, { wch: 14 },
+    { wch: 7 }, { wch: 20 }, { wch: 16 }, { wch: 16 }, { wch: 24 }, { wch: 14 },
     { wch: 14 }, { wch: 14 }, { wch: 46 }, { wch: 75 }, { wch: 36 }
   ];
-  forceTextColumnsOnSheet(summaryWs, [1, 2, 9]);
+  forceTextColumnsOnSheet(summaryWs, [1, 2, 10]);
   XLSX.utils.book_append_sheet(wb, summaryWs, 'Student_Courses_Summary');
 
   // Sheet 2: Term-wise Student Courses (1 row per Student x Programme Term)
@@ -1315,6 +1320,7 @@ export const buildAggregatedStudentWorkbook = (
         'Sl No': idx + 1,
         PRN: st.prn,
         'Seat Numbers': st.seatNumbers.join(', ') || st.seatNumber,
+        'Programme Stream': audit.programmeTag,
         'Detected Pathway': audit.detectedPathway,
         'Total Credits': audit.totalCredits,
         'Sem 1-6 Credits': audit.sem1to6Credits,
@@ -1373,6 +1379,7 @@ export const buildAggregatedStudentWorkbook = (
               'Sl No': '',
               PRN: '',
               'Seat Numbers': '',
+              'Programme Stream': '',
               'Detected Pathway': '',
               'Total Credits': '',
               'Sem 1-6 Credits': '',

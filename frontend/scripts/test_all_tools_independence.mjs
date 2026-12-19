@@ -5393,6 +5393,53 @@ await test('FYUGP DSC Major & Minor identifier parses KU1DSCBOT101 -> Botany Maj
   assert.equal(audit.disciplineRoleByCode.ENG, undefined);
 });
 
+await test('Programme Stream tagger classifies FYUGP, FYIMP, and SLL from Program Term Name and exports to Excel', async () => {
+  const { detectProgrammeStream, evaluateStudentFyugpEligibility } = await import('../src/utils/fyugpAuditHelpers.js');
+
+  const fyugp = detectProgrammeStream('Bachelor of Science in Botany(with Credits)-Regular-FYUGP-2024-Botany-BSc Year I SEMESTER I');
+  assert.equal(fyugp.tag, 'FYUGP');
+  assert.equal(fyugp.admissionYearFromTerm, 2024);
+
+  const fyimp = detectProgrammeStream('Five Year Integrated Masters Programme in Clinical Psychology(with Credits)-Regular-FYIMP-2025-Clinical Psychology-FYIMP Year I SEMESTER I');
+  assert.equal(fyimp.tag, 'FYIMP');
+  assert.equal(fyimp.admissionYearFromTerm, 2025);
+
+  const sll = detectProgrammeStream('Bachelor of Arts in History(with Credits)-SLL-FYUGP-2024-History-BA Year I SEMESTER I');
+  assert.equal(sll.tag, 'SLL');
+  assert.deepEqual(sll.tags, ['SLL', 'FYUGP']);
+
+  const sllPrivate = detectProgrammeStream('B.A. English (Private Registration) Year I SEMESTER I');
+  assert.equal(sllPrivate.tag, 'SLL');
+
+  const auditBot = evaluateStudentFyugpEligibility({
+    prn: '2024012600005005',
+    programTerms: ['Bachelor of Science in Botany(with Credits)-Regular-FYUGP-2024-Botany-BSc Year I SEMESTER I'],
+    courses: [{ courseCode: 'KU1DSCBOT101', courseName: 'Botany I', programTermName: 'Bachelor of Science in Botany(with Credits)-Regular-FYUGP-2024-Botany-BSc Year I SEMESTER I', entries: [] }]
+  });
+  assert.equal(auditBot.programmeTag, 'FYUGP');
+
+  const wb = buildAggregatedStudentWorkbook(
+    [{
+      prn: '2024012600005005',
+      seatNumber: '2400505',
+      seatNumbers: ['2400505'],
+      faculties: ['Science'],
+      totalTerms: 1,
+      totalCourses: 1,
+      totalEntries: 1,
+      programTerms: ['Bachelor of Science in Botany(with Credits)-Regular-FYUGP-2024-Botany-BSc Year I SEMESTER I'],
+      termsBreakdown: [{ programTermName: 'Bachelor of Science in Botany(with Credits)-Regular-FYUGP-2024-Botany-BSc Year I SEMESTER I', semesterBadge: 'Sem I', seatNumbers: ['2400505'], faculties: ['Science'], courses: [{ courseCode: 'KU1DSCBOT101', courseName: 'Botany I', entries: [] }] }],
+      courses: [{ courseCode: 'KU1DSCBOT101', courseName: 'Botany I', programTermName: 'Bachelor of Science in Botany(with Credits)-Regular-FYUGP-2024-Botany-BSc Year I SEMESTER I', entries: [] }]
+    }],
+    [],
+    { includeFyugpAudit: true }
+  );
+  const summaryRows = XLSX.utils.sheet_to_json(wb.Sheets.Student_Courses_Summary);
+  const auditRows = XLSX.utils.sheet_to_json(wb.Sheets.FYUGP_Eligibility_Audit);
+  assert.equal(summaryRows[0]['Programme Stream'], 'FYUGP');
+  assert.equal(auditRows[0]['Programme Stream'], 'FYUGP');
+});
+
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);
 
 
