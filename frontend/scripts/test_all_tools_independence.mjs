@@ -5621,6 +5621,56 @@ await test('KU-FYUGP 2024 Cl. 3.21 & 14.8.1/14.8.3 detects MDC 3 (Kerala Knowled
   assert.equal(listRows[0]['KKS Course Code'], 'KU3MDCMAL103');
 });
 
+await test('Sem 6 / Exit Credit Planner calculates exact per-subject credits needed across all 5 pathways including multi-minor (>2 minors) students', async () => {
+  const { evaluateStudentFyugpEligibility } = await import('../src/utils/fyugpAuditHelpers.js');
+  const { buildFyugpAuditReportWorkbook } = await import('../src/utils/studentCourseHelpers.js');
+
+  const mk = (courseCode, courseName = 'Course') => ({ courseCode, courseName, entries: [] });
+  // Sem 1-5 student with BOT Major (56 cr -> needs +12 cr) + 3 Minors: CHE (12 cr), ZOO (8 cr), MAT (4 cr)
+  const courses = [
+    // 14 BOT DSCs = 56 cr
+    ...Array.from({ length: 14 }, (_, i) => mk(`KU${Math.min(5, Math.floor(i / 3) + 1)}DSCBOT${i >= 6 ? 301 + i : 101 + i}`, `Botany ${i + 1}`)),
+    // 3 CHE DSCs = 12 cr
+    mk('KU1DSCCHE101'), mk('KU2DSCCHE102'), mk('KU3DSCCHE201'),
+    // 2 ZOO DSCs = 8 cr
+    mk('KU1DSCZOO101'), mk('KU2DSCZOO102'),
+    // 1 MAT DSC = 4 cr
+    mk('KU1DSCMAT101'),
+    // Foundation: 4 AEC (12), 3 MDC incl. Sem 3 MAL KKS (9), 3 VAC (9), 2 SEC (6 -> needs +3 cr)
+    mk('KU1AECENG101'), mk('KU1AECMAL102'), mk('KU2AECENG103'), mk('KU2AECMAL104'),
+    mk('KU1MDCHIS101'), mk('KU2MDCECO102'), mk('KU3MDCMAL103', 'കേരളീയാധുനികത'),
+    mk('KU3VACBOT201'), mk('KU4VACBOT202'), mk('KU4VACBOT203'),
+    mk('KU4SECBOT201'), mk('KU5SECBOT301'),
+    // Internship (2 cr)
+    mk('KU5INTERN301', 'INTERNSHIP')
+  ];
+
+  const st = { prn: '2024012600077777', seatNumber: 'SS24BOTR010', seatNumbers: ['SS24BOTR010'], programTerms: ['BSc Botany-FYUGP-2024 Year III SEMESTER V'], termsBreakdown: [], courses };
+  const audit = evaluateStudentFyugpEligibility(st);
+
+  assert.ok(audit.exitPlanner);
+  assert.equal(audit.exitPlanner.secondaryMinorOptions.length, 3);
+  assert.equal(audit.exitPlanner.secondaryMinorOptions[0].subjectCode, 'CHE');
+  assert.equal(audit.exitPlanner.secondaryMinorOptions[0].neededForMulti12, 0);
+  assert.equal(audit.exitPlanner.secondaryMinorOptions[0].neededForMinor24, 12);
+  assert.equal(audit.exitPlanner.secondaryMinorOptions[1].subjectCode, 'ZOO');
+  assert.equal(audit.exitPlanner.secondaryMinorOptions[1].neededForMulti12, 4);
+  assert.equal(audit.exitPlanner.secondaryMinorOptions[1].neededCoursesForMulti12, 1);
+
+  const multiPlan = audit.exitPlanner.pathwayPlans.find((p) => p.key === 'majorWithMultipleDisciplines');
+  assert.equal(multiPlan.subjectNeeds[0].neededCredits, 12); // BOT: 56/68 -> +12
+  assert.equal(multiPlan.subjectNeeds[1].neededCredits, 0);  // CHE: 12/12 -> 0
+  assert.equal(multiPlan.subjectNeeds[2].neededCredits, 4);  // ZOO: 8/12 -> +4
+
+  const secNeed = audit.exitPlanner.foundationNeeds.find((f) => f.key === 'SEC');
+  assert.equal(secNeed.neededCredits, 3);
+
+  const wb = buildFyugpAuditReportWorkbook([st], { reportTitle: 'Sem 6 Planner Test' });
+  const rows = XLSX.utils.sheet_to_json(wb.Sheets.Students_Audit_List);
+  assert.ok(rows[0]['Closest Exit Pathway']);
+  assert.ok(rows[0]['Next-Sem Credits Needed (Subject-Wise)'].includes('Need'));
+});
+
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);
 
 

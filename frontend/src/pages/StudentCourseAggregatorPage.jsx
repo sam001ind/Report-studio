@@ -2889,6 +2889,21 @@ const StudentCourseAggregatorPage = () => {
                           </span>
                         )}
                       </div>
+
+                      {/* Next-Sem Subject-Wise Credit Plan Line */}
+                      {!audit.exit3Yr.eligible && audit.exitPlanner?.recommendedActionLine && (
+                        <div style={{
+                          padding: '5px 9px',
+                          borderRadius: '7px',
+                          backgroundColor: 'rgba(2, 132, 199, 0.08)',
+                          border: '1px solid rgba(2, 132, 199, 0.22)',
+                          color: '#0369a1',
+                          fontSize: '11.5px',
+                          fontWeight: 600
+                        }}>
+                          <strong>Next-Sem Plan:</strong> {audit.exitPlanner.recommendedActionLine}
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -3982,6 +3997,142 @@ const StudentCourseAggregatorPage = () => {
                       color: '#b45309'
                     }}>
                       <strong>Remaining for 3-Year UG Exit (133 cr):</strong> {selectedStudentAudit.exit3Yr.deficits.join(' · ')}
+                    </div>
+                  )}
+
+                  {/* Semester 6 / Exit Course Selection Planner (Subject-Wise Credits Needed per Pathway) */}
+                  {selectedStudentAudit.exitPlanner && (
+                    <div style={{
+                      backgroundColor: 'var(--panel)',
+                      border: '1px solid rgba(2, 132, 199, 0.32)',
+                      borderRadius: '10px',
+                      padding: '12px 14px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '10px'
+                    }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                        <div>
+                          <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#0369a1' }}>
+                            Next-Semester / Sem 6 Course Selection Planner (Exact Credits Needed per Subject)
+                          </div>
+                          <div style={{ fontSize: '11px', color: 'var(--muted)', marginTop: '2px' }}>
+                            Ranked from closest pathway (fewest additional credits needed) so the student can choose exact Sem 6 subjects.
+                          </div>
+                        </div>
+                        {selectedStudentAudit.exitPlanner.closestPathway && (
+                          <span style={{
+                            padding: '3px 10px',
+                            borderRadius: '999px',
+                            backgroundColor: 'rgba(5, 150, 105, 0.13)',
+                            color: '#047857',
+                            fontSize: '11px',
+                            fontWeight: 800
+                          }}>
+                            Closest: {selectedStudentAudit.exitPlanner.closestPathway.label} ({selectedStudentAudit.exitPlanner.closestPathway.totalAdditionalCredits} cr needed)
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Multi-Minor Subject Comparison (when student has 2+ secondary disciplines) */}
+                      {selectedStudentAudit.exitPlanner.secondaryMinorOptions?.length >= 2 && (
+                        <div style={{
+                          padding: '8px 10px',
+                          borderRadius: '8px',
+                          backgroundColor: 'rgba(13, 148, 136, 0.07)',
+                          border: '1px solid rgba(13, 148, 136, 0.24)',
+                          fontSize: '11.5px'
+                        }}>
+                          <div style={{ fontWeight: 800, color: '#0f766e', marginBottom: '4px' }}>
+                            Minor Subject Options ({selectedStudentAudit.exitPlanner.secondaryMinorOptions.length} secondary disciplines detected — choose which to complete in Sem 6):
+                          </div>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                            {selectedStudentAudit.exitPlanner.secondaryMinorOptions.map((opt) => (
+                              <span
+                                key={opt.subjectCode}
+                                style={{
+                                  padding: '3px 8px',
+                                  borderRadius: '6px',
+                                  backgroundColor: 'var(--panel)',
+                                  border: '1px solid rgba(13, 148, 136, 0.25)',
+                                  color: 'var(--ink)',
+                                  fontSize: '11px'
+                                }}
+                              >
+                                <strong>{opt.subjectLabel}</strong> ({opt.currentCredits} cr):{' '}
+                                {opt.neededForMulti12 === 0 ? '12 cr ✓' : `+${opt.neededForMulti12} cr (${opt.neededCoursesForMulti12}×4cr) for 12 cr`} ·{' '}
+                                {opt.neededForMinor24 === 0 ? '24 cr ✓' : `+${opt.neededForMinor24} cr (${opt.neededCoursesForMinor24}×4cr) for 24 cr`}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* All 5 Pathway Subject-Wise Plans */}
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: '8px' }}>
+                        {selectedStudentAudit.exitPlanner.pathwayPlans.map((plan) => (
+                          <div
+                            key={plan.key}
+                            style={{
+                              padding: '9px 11px',
+                              borderRadius: '9px',
+                              backgroundColor: plan.isClosest ? 'rgba(2, 132, 199, 0.06)' : 'var(--bg)',
+                              border: plan.isClosest ? '1.5px solid #0284c7' : '1px solid var(--line)',
+                              fontSize: '11.5px',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: '5px'
+                            }}
+                          >
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                              <strong style={{ color: plan.isClosest ? '#0369a1' : 'var(--ink)' }}>
+                                {plan.isClosest ? '★ ' : ''}{plan.label}
+                              </strong>
+                              <span style={{
+                                padding: '1px 7px',
+                                borderRadius: '999px',
+                                fontSize: '10px',
+                                fontWeight: 800,
+                                backgroundColor: plan.met && selectedStudentAudit.exitPlanner.foundationNeededTotal === 0 && selectedStudentAudit.exitPlanner.internshipNeededCredits === 0
+                                  ? 'rgba(16, 185, 129, 0.14)'
+                                  : 'var(--surface-subtle)',
+                                color: plan.met && selectedStudentAudit.exitPlanner.foundationNeededTotal === 0 && selectedStudentAudit.exitPlanner.internshipNeededCredits === 0
+                                  ? '#059669'
+                                  : 'var(--muted)'
+                              }}>
+                                {plan.totalAdditionalCredits === 0 ? 'Complete ✓' : `+${plan.totalAdditionalCredits} cr total`}
+                              </span>
+                            </div>
+
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', color: 'var(--muted)', fontSize: '11px' }}>
+                              {plan.subjectNeeds.map((sn, idx) => (
+                                <div key={`${plan.key}_${sn.role}_${idx}`}>
+                                  <strong>{sn.role}</strong> ({sn.subjectLabel}):{' '}
+                                  {sn.neededCredits === 0 ? (
+                                    <span style={{ color: '#059669', fontWeight: 700 }}>
+                                      Met ({sn.currentCredits}/{sn.targetCredits} cr){sn.extraNote ? ` · ${sn.extraNote}` : ' ✓'}
+                                    </span>
+                                  ) : (
+                                    <span style={{ color: '#b45309', fontWeight: 700 }}>
+                                      Need +{sn.neededCredits} cr ({sn.neededCourses}×4cr) [{sn.currentCredits}/{sn.targetCredits} cr]{sn.extraNote ? ` · ${sn.extraNote}` : ''}
+                                    </span>
+                                  )}
+                                </div>
+                              ))}
+                              {selectedStudentAudit.exitPlanner.foundationNeeds.filter((f) => f.neededCredits > 0).map((f) => (
+                                <div key={`${plan.key}_${f.key}`} style={{ color: '#0369a1', fontWeight: 600 }}>
+                                  <strong>Gen. Foundation ({f.label}):</strong> Need +{f.neededCredits} cr ({f.neededCourses}×3cr){f.note ? ` · ${f.note}` : ''}
+                                </div>
+                              ))}
+                              {selectedStudentAudit.exitPlanner.internshipNeededCredits > 0 && (
+                                <div style={{ color: '#b45309', fontWeight: 600 }}>
+                                  <strong>Internship:</strong> Need +{selectedStudentAudit.exitPlanner.internshipNeededCredits} cr (1 mandatory internship)
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   )}
                 </div>
