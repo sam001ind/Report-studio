@@ -436,18 +436,21 @@ export const extractStudentCoursesFromWorkbook = (workbook, fileName = '') => {
     return { entries: [], sheetsProcessed: 0 };
   }
 
+  const candidateSheetNames = workbook.SheetNames.filter(
+    (s) => s !== 'Instructions_Guide' && !s.startsWith('Combined All Files (')
+  );
+  const useSheetSuffix = candidateSheetNames.length > 1;
+
   const allEntries = [];
   let sheetsProcessed = 0;
 
-  for (const sheetName of workbook.SheetNames) {
-    if (sheetName === 'Instructions_Guide') continue;
-    if (sheetName.startsWith('Combined All Files (')) continue;
-
+  for (const sheetName of candidateSheetNames) {
     const ws = workbook.Sheets[sheetName];
     if (!ws) continue;
 
+    const sourceLabel = useSheetSuffix && fileName ? `${fileName} (${sheetName})` : (fileName || sheetName);
     const aoa = extractSmartAoAFromWorksheet(ws);
-    const parsed = parseStudentCourseAoA(aoa, fileName);
+    const parsed = parseStudentCourseAoA(aoa, sourceLabel);
     if (parsed.entries.length > 0) {
       sheetsProcessed += 1;
       for (let i = 0; i < parsed.entries.length; i++) {
@@ -551,6 +554,24 @@ export const removeEntriesBySignatures = (entries = [], signaturesToRemove) => {
       continue;
     }
     item.entrySignature = sig;
+    remaining.push(item);
+  }
+
+  return { remaining, removedCount };
+};
+
+export const removeEntriesBySourceFiles = (entries = [], sourceFilesToRemove = []) => {
+  const removeSet = new Set(Array.isArray(sourceFilesToRemove) ? sourceFilesToRemove : []);
+  const remaining = [];
+  let removedCount = 0;
+
+  for (let i = 0; i < entries.length; i++) {
+    const item = normalizeStudentCourseEntry(entries[i]);
+    const label = item.sourceFile || 'Unspecified Upload Batch';
+    if (removeSet.has(label) || (item.sourceFile === '' && removeSet.has(''))) {
+      removedCount += 1;
+      continue;
+    }
     remaining.push(item);
   }
 
