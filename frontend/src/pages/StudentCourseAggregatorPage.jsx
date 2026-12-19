@@ -52,6 +52,7 @@ import {
 } from '../utils/studentCourseHelpers';
 import {
   saveEntriesToIndexedDb,
+  appendEntriesToIndexedDb,
   loadEntriesFromIndexedDb,
   clearIndexedDbBackup,
   getIndexedDbBackupMeta,
@@ -190,7 +191,7 @@ const EMPTY_MANUAL_FORM = {
 
 const StudentCourseAggregatorPage = () => {
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, vaultReady } = useAuth();
   const fileInputRef = useRef(null);
   const backupFileInputRef = useRef(null);
 
@@ -266,6 +267,7 @@ const StudentCourseAggregatorPage = () => {
   }, [user?.id]);
 
   const loadSavedEntries = useCallback(async (force = false) => {
+    if (!vaultReady) return;
     setLoadingInitial(true);
     setFetchProgress(null);
 
@@ -280,6 +282,8 @@ const StudentCourseAggregatorPage = () => {
       if (vaultEntries.length > 0) {
         loaded = vaultEntries;
         resolvedSource = 'encrypted_cache';
+        // Upgrade older <=5k localStorage cache automatically into persistent IndexedDB
+        await saveEntriesToIndexedDb(loaded, user?.id);
       }
     }
 
@@ -295,14 +299,22 @@ const StudentCourseAggregatorPage = () => {
         setIdbBackupMeta(meta);
         setShowDropzone(true);
       }
+      if (idbRes.skippedChunks > 0) {
+        setBanner({
+          type: 'info',
+          text: `${idbRes.skippedChunks} older temporary session backup chunk(s) could not be decrypted after tab restart. Re-load your .rsbackup.json.gz file or re-upload to refresh persistent local storage.`
+        });
+      }
     }
     setFetchProgress(null);
     setLoadingInitial(false);
-  }, [user?.id]);
+  }, [user?.id, vaultReady]);
 
   useEffect(() => {
-    loadSavedEntries(false);
-  }, [loadSavedEntries]);
+    if (vaultReady) {
+      loadSavedEntries(false);
+    }
+  }, [vaultReady, loadSavedEntries]);
 
   const handleDownloadLocalBackupFile = async () => {
     if (rawEntriesRef.current.length === 0) return;
@@ -378,9 +390,19 @@ const StudentCourseAggregatorPage = () => {
       setFilterSourceFile('ALL');
       setPage(1);
       setIsSyncing(true);
-      setSyncProgress({ done: 0, total: mergedRes.entries.length });
+      setSyncProgress({ done: 0, total: mergedRes.addedEntries.length || mergedRes.entries.length });
 
-      const snapRes = await syncIndexedDbSnapshot(mergedRes.entries);
+      const snapRes = await appendEntriesToIndexedDb(
+        mergedRes.addedEntries,
+        mergedRes.entries,
+        user?.id,
+        (prog) => setSyncProgress(prog)
+      );
+      if (snapRes?.ok) {
+        setIdbBackupMeta({ count: snapRes.count, savedAt: snapRes.savedAt });
+      }
+      await saveEncryptedStudentCourses(mergedRes.entries);
+
       setIsSyncing(false);
       setSyncProgress(null);
       setSyncSource('local_indexeddb');
@@ -388,7 +410,7 @@ const StudentCourseAggregatorPage = () => {
       const detail = `${summaryPrefix}: added ${mergedRes.addedCount.toLocaleString()} new entries, skipped ${mergedRes.duplicateCount.toLocaleString()} duplicates.`;
       setBanner({
         type: snapRes?.ok ? 'success' : 'info',
-        text: `${detail} Combined total: ${mergedRes.entries.length.toLocaleString()} entries saved locally (AES-256 IndexedDB).`
+        text: `${detail} Combined total: ${mergedRes.entries.length.toLocaleString()} entries auto-saved in Persistent Local Backup (AES-256 IndexedDB).`
       });
       setShowDropzone(false);
     });

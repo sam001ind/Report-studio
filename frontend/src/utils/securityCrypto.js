@@ -5,9 +5,12 @@
  */
 
 const VAULT_SESSION_SEED_KEY = '__rs_vault_session_seed_v1';
+const PERSISTENT_KEYSTORE_DB = 'opsgrid_persistent_keystore_v1';
+const PERSISTENT_KEYSTORE_STORE = 'keys';
 const PBKDF2_ITERATIONS = 210000;
 
 let activeSessionKey = null;
+let activePersistentKey = null;
 let activeUserId = null;
 
 export const getSubtleCrypto = () => {
@@ -145,13 +148,79 @@ const getOrCreateSessionSeed = () => {
   return seed;
 };
 
+const openPersistentKeystoreDb = () =>
+  new Promise((resolve, reject) => {
+    if (typeof window === 'undefined' || typeof window.indexedDB === 'undefined') {
+      reject(new Error('IndexedDB unavailable'));
+      return;
+    }
+    const req = window.indexedDB.open(PERSISTENT_KEYSTORE_DB, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(PERSISTENT_KEYSTORE_STORE)) {
+        db.createObjectStore(PERSISTENT_KEYSTORE_STORE, { keyPath: 'id' });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error || new Error('Failed opening persistent keystore'));
+  });
+
 /**
- * Unlocks the per-session in-memory AES-256-GCM key upon authenticated sign-in.
- * Non-extractable key stays in memory; ephemeral wrapping seed lives only in tab sessionStorage.
+ * Retrieves or creates a non-extractable AES-256-GCM CryptoKey stored safely in browser IndexedDB
+ * for a verified signed-in userId, so encrypted local backups stay readable across restarts/logins.
+ */
+const getOrCreatePersistentCryptoKey = async (userId) => {
+  if (!userId || typeof window === 'undefined' || typeof window.indexedDB === 'undefined') {
+    return null;
+  }
+  const cryptoObj = getSubtleCrypto();
+  const keyId = `vault_pk_${userId}`;
+  try {
+    const db = await openPersistentKeystoreDb();
+    try {
+      const existing = await new Promise((resolve, reject) => {
+        const tx = db.transaction(PERSISTENT_KEYSTORE_STORE, 'readonly');
+        const req = tx.objectStore(PERSISTENT_KEYSTORE_STORE).get(keyId);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => reject(req.error);
+      });
+      if (existing?.key && typeof existing.key === 'object') {
+        return existing.key;
+      }
+
+      const generated = await cryptoObj.subtle.generateKey(
+        { name: 'AES-GCM', length: 256 },
+        false,
+        ['encrypt', 'decrypt']
+      );
+
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(PERSISTENT_KEYSTORE_STORE, 'readwrite');
+        tx.objectStore(PERSISTENT_KEYSTORE_STORE).put({ id: keyId, key: generated });
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      return generated;
+    } finally {
+      db.close();
+    }
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Unlocks the per-session AND per-user persistent in-memory AES-256-GCM keys upon authenticated sign-in.
+ * Non-extractable keys stay in memory while signed in.
  */
 export const unlockSessionVault = async (userId) => {
   if (!userId) return null;
-  if (activeSessionKey && activeUserId === userId) return activeSessionKey;
+  if (activeSessionKey && activeUserId === userId) {
+    if (!activePersistentKey) {
+      activePersistentKey = (await getOrCreatePersistentCryptoKey(userId)) || activeSessionKey;
+    }
+    return activeSessionKey;
+  }
   const seed = getOrCreateSessionSeed();
   activeUserId = userId;
   activeSessionKey = await deriveAesGcmKey({
@@ -159,16 +228,18 @@ export const unlockSessionVault = async (userId) => {
     salt: `rs-vault-${userId}`,
     extractable: false
   });
+  activePersistentKey = (await getOrCreatePersistentCryptoKey(userId)) || activeSessionKey;
   return activeSessionKey;
 };
 
-export const isSessionVaultUnlocked = () => Boolean(activeSessionKey && activeUserId);
+export const isSessionVaultUnlocked = () => Boolean((activeSessionKey || activePersistentKey) && activeUserId);
 
 /**
- * Locks the session vault, clears the in-memory key + tab seed, and wipes sensitive storage entries.
+ * Locks the session vault, clears in-memory keys + tab seed, and wipes sensitive localStorage entries.
  */
 export const lockAndPurgeSessionVault = (sensitiveKeys = []) => {
   activeSessionKey = null;
+  activePersistentKey = null;
   activeUserId = null;
   if (typeof window === 'undefined') return;
   try {
@@ -247,4 +318,41 @@ export const decryptSessionPayload = async (aadKey, envelope) => {
   }
   const aad = `${activeUserId}:${String(aadKey || 'payload')}`;
   return decryptJsonAesGcm(envelope, activeSessionKey, aad);
+};
+
+/**
+ * Encrypts an IndexedDB backup payload with the persistent per-user non-extractable key
+ * so local backups automatically reload after closing/reopening tabs or re-logging in.
+ */
+export const encryptPersistentPayload = async (aadKey, value) => {
+  const key = activePersistentKey || activeSessionKey;
+  if (!key || !activeUserId) return null;
+  const aad = `${activeUserId}:${String(aadKey || 'payload')}`;
+  return encryptJsonAesGcm(value, key, aad);
+};
+
+/**
+ * Decrypts an IndexedDB backup payload using the persistent per-user key
+ * (with seamless fallback to activeSessionKey for chunks written in the current tab).
+ */
+export const decryptPersistentPayload = async (aadKey, envelope) => {
+  if (!activeUserId || !envelope || envelope.alg !== 'AES-256-GCM') {
+    return null;
+  }
+  const aad = `${activeUserId}:${String(aadKey || 'payload')}`;
+  if (activePersistentKey) {
+    try {
+      return await decryptJsonAesGcm(envelope, activePersistentKey, aad);
+    } catch {
+      // Fallback to current session key if encrypted prior to persistent key upgrade
+    }
+  }
+  if (activeSessionKey) {
+    try {
+      return await decryptJsonAesGcm(envelope, activeSessionKey, aad);
+    } catch {
+      return null;
+    }
+  }
+  return null;
 };

@@ -116,7 +116,10 @@ import {
   isTransientNetworkError,
   buildStudentCourseBackupBlob,
   parseStudentCourseBackupBytes,
-  getStudentCourseStorageMode
+  getStudentCourseStorageMode,
+  saveEntriesToIndexedDb,
+  appendEntriesToIndexedDb,
+  loadEntriesFromIndexedDb
 } from '../src/utils/studentCourseStorage.js';
 import {
   buildSchedulerExportData,
@@ -153,7 +156,9 @@ import {
 import {
   deriveAesGcmKey,
   encryptJsonAesGcm,
-  decryptJsonAesGcm
+  decryptJsonAesGcm,
+  unlockSessionVault,
+  lockAndPurgeSessionVault
 } from '../src/utils/securityCrypto.js';
 import {
   checkLoginThrottle,
@@ -4972,6 +4977,134 @@ await test('Local Backup snapshot serialization & decompression roundtrip (.rsba
   assert.equal(restored.entries[0].sourceFile, 'batch1.xlsx (Commerce)');
   assert.equal(restored.entries[1].courseCode, 'KU1DSCENG101');
   assert.equal(restored.entries[1].sourceFile, 'batch1.xlsx (English)');
+});
+
+await test('Persistent IndexedDB Vault auto-loads across tab restarts & increments cleanly on new uploads', async () => {
+  const prevWindow = globalThis.window;
+  const prevSession = globalThis.sessionStorage;
+
+  const idbDatabases = new Map();
+  const makeRequest = (executor) => {
+    const req = { result: undefined, error: null, onupgradeneeded: null, onsuccess: null, onerror: null };
+    queueMicrotask(() => {
+      try {
+        req.result = executor(req);
+        if (typeof req.onsuccess === 'function') req.onsuccess({ target: req });
+      } catch (err) {
+        req.error = err;
+        if (typeof req.onerror === 'function') req.onerror({ target: req });
+      }
+    });
+    return req;
+  };
+
+  const mockIndexedDb = {
+    open: (dbName) => {
+      let stores = idbDatabases.get(dbName);
+      const isNew = !stores;
+      if (!stores) {
+        stores = new Map();
+        idbDatabases.set(dbName, stores);
+      }
+      const db = {
+        objectStoreNames: { contains: (s) => stores.has(s) },
+        createObjectStore: (s, opts) => {
+          const storeMap = new Map();
+          storeMap.__keyPath = opts?.keyPath || 'key';
+          stores.set(s, storeMap);
+          return storeMap;
+        },
+        transaction: (storeName) => {
+          const tx = { oncomplete: null, onerror: null, onabort: null };
+          const map = stores.get(storeName);
+          const kp = map.__keyPath || 'key';
+          let scheduled = false;
+          const scheduleComplete = () => {
+            if (scheduled) return;
+            scheduled = true;
+            queueMicrotask(() => {
+              queueMicrotask(() => {
+                if (typeof tx.oncomplete === 'function') tx.oncomplete();
+              });
+            });
+          };
+          tx.objectStore = () => ({
+            get: (k) => { scheduleComplete(); return makeRequest(() => map.get(k)); },
+            getAll: () => { scheduleComplete(); return makeRequest(() => Array.from(map.values())); },
+            put: (val) => { scheduleComplete(); return makeRequest(() => { map.set(val[kp], val); return val[kp]; }); },
+            clear: () => { scheduleComplete(); return makeRequest(() => { map.clear(); return undefined; }); }
+          });
+          return tx;
+        },
+        close: () => {}
+      };
+      const req = { result: db, error: null, onupgradeneeded: null, onsuccess: null, onerror: null };
+      queueMicrotask(() => {
+        if (isNew && typeof req.onupgradeneeded === 'function') req.onupgradeneeded({ target: req });
+        if (typeof req.onsuccess === 'function') req.onsuccess({ target: req });
+      });
+      return req;
+    }
+  };
+
+  let sessMap = new Map();
+  globalThis.sessionStorage = {
+    getItem: (k) => (sessMap.has(k) ? sessMap.get(k) : null),
+    setItem: (k, v) => sessMap.set(k, String(v)),
+    removeItem: (k) => sessMap.delete(k)
+  };
+  globalThis.window = { indexedDB: mockIndexedDb };
+
+  try {
+    await unlockSessionVault('user-persist-1');
+    const batch1 = [
+      {
+        prn: '2025012600001001',
+        seatNumber: 'S1',
+        programTermName: 'Sem I',
+        courseCode: 'KU1DSC101',
+        courseName: 'Course 1',
+        marks: '45',
+        sourceFile: 'upload1.xlsx'
+      }
+    ];
+    const saveRes = await saveEntriesToIndexedDb(batch1, 'user-persist-1');
+    assert.equal(saveRes.ok, true);
+    assert.equal(saveRes.count, 1);
+
+    const batch2 = [
+      {
+        prn: '2025012600001002',
+        seatNumber: 'S2',
+        programTermName: 'Sem II',
+        courseCode: 'KU2DSC102',
+        courseName: 'Course 2',
+        marks: '49',
+        sourceFile: 'upload2.xlsx'
+      }
+    ];
+    const combined = [...batch1, ...batch2];
+    const incRes = await appendEntriesToIndexedDb(batch2, combined, 'user-persist-1');
+    assert.equal(incRes.ok, true);
+    assert.equal(incRes.incremental, true);
+    assert.equal(incRes.count, 2);
+
+    // Simulate closing browser tab completely (sessionStorage wiped + in-memory vault purged) and re-signing in
+    lockAndPurgeSessionVault([]);
+    sessMap = new Map();
+    await unlockSessionVault('user-persist-1');
+
+    const loaded = await loadEntriesFromIndexedDb('user-persist-1');
+    assert.equal(loaded.ok, true);
+    assert.equal(loaded.count, 2);
+    assert.equal(loaded.entries[0].sourceFile, 'upload1.xlsx');
+    assert.equal(loaded.entries[1].sourceFile, 'upload2.xlsx');
+    assert.equal(loaded.entries[1].marks, '49');
+  } finally {
+    lockAndPurgeSessionVault([]);
+    globalThis.window = prevWindow;
+    globalThis.sessionStorage = prevSession;
+  }
 });
 
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);
