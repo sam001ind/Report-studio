@@ -89,6 +89,100 @@ import {
   SUBJECT_IDENTIFICATION_UPDATED_EVENT
 } from '../data/subjectIdentificationData';
 
+const SHEET_UPLOAD_META_STORAGE_KEY = 'opsgrid_student_course_sheet_meta_v1';
+
+const STREAM_ORDER = { FYUGP: 1, FYIMP: 2, SLL: 3, Other: 4 };
+
+const MONTH_NAME_MAP = {
+  jan: 0, january: 0,
+  feb: 1, february: 1,
+  mar: 2, march: 2,
+  apr: 3, april: 3,
+  may: 4,
+  jun: 5, june: 5,
+  jul: 6, july: 6,
+  aug: 7, august: 7,
+  sep: 8, sept: 8, september: 8,
+  oct: 9, october: 9,
+  nov: 10, november: 10,
+  dec: 11, december: 11
+};
+
+const loadSheetUploadMeta = () => {
+  try {
+    const raw = window.localStorage.getItem(SHEET_UPLOAD_META_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+};
+
+const saveSheetUploadMeta = (metaMap) => {
+  try {
+    window.localStorage.setItem(SHEET_UPLOAD_META_STORAGE_KEY, JSON.stringify(metaMap || {}));
+  } catch {
+    // Ignore storage quota/privacy errors
+  }
+};
+
+const extractDateFromFilename = (fileName = '') => {
+  const s = String(fileName || '');
+  // Match e.g. 19-December-2026 or 20_Dec_2026
+  const m1 = s.match(/(?:^|[^0-9])(\d{1,2})[-_\s]([A-Za-z]{3,9})[-_\s](\d{4})(?:$|[^0-9])/);
+  if (m1) {
+    const day = Number(m1[1]);
+    const month = MONTH_NAME_MAP[m1[2].toLowerCase()];
+    const year = Number(m1[3]);
+    if (month !== undefined && day >= 1 && day <= 31 && year >= 2000 && year <= 2100) {
+      const d = new Date(year, month, day);
+      if (!Number.isNaN(d.getTime())) return d;
+    }
+  }
+  // Match e.g. 2026-12-19
+  const m2 = s.match(/(?:^|[^0-9])(\d{4})-(\d{1,2})-(\d{1,2})(?:$|[^0-9])/);
+  if (m2) {
+    const year = Number(m2[1]);
+    const month = Number(m2[2]) - 1;
+    const day = Number(m2[3]);
+    if (month >= 0 && month <= 11 && day >= 1 && day <= 31 && year >= 2000 && year <= 2100) {
+      const d = new Date(year, month, day);
+      if (!Number.isNaN(d.getTime())) return d;
+    }
+  }
+  // Match e.g. 19-12-2026
+  const m3 = s.match(/(?:^|[^0-9])(\d{1,2})-(\d{1,2})-(\d{4})(?:$|[^0-9])/);
+  if (m3) {
+    const day = Number(m3[1]);
+    const month = Number(m3[2]) - 1;
+    const year = Number(m3[3]);
+    if (month >= 0 && month <= 11 && day >= 1 && day <= 31 && year >= 2000 && year <= 2100) {
+      const d = new Date(year, month, day);
+      if (!Number.isNaN(d.getTime())) return d;
+    }
+  }
+  return null;
+};
+
+const formatSheetDate = (dateOrIso, { withTime = false } = {}) => {
+  if (!dateOrIso) return '—';
+  const d = dateOrIso instanceof Date ? dateOrIso : new Date(dateOrIso);
+  if (Number.isNaN(d.getTime())) return '—';
+  const datePart = d.toLocaleDateString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric'
+  });
+  if (!withTime) return datePart;
+  const timePart = d.toLocaleTimeString('en-US', {
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true
+  });
+  return `${datePart}, ${timePart}`;
+};
+
 const getProgrammeTagStyle = (tag) => {
   if (tag === 'FYUGP') {
     return { bg: 'rgba(2, 132, 199, 0.14)', border: 'rgba(2, 132, 199, 0.34)', color: '#0369a1' };
@@ -401,12 +495,54 @@ const StudentCourseAggregatorPage = () => {
   const [termModalSearch, setTermModalSearch] = useState('');
   const [selectedTermsForDelete, setSelectedTermsForDelete] = useState([]);
 
-  // Uploaded Sheets / Files Manager Modal
+  // Uploaded Sheets / Files Manager Modal & Inline Table
   const [sheetsModalOpen, setSheetsModalOpen] = useState(false);
   const [reportsModalOpen, setReportsModalOpen] = useState(false);
   const [sheetModalSearch, setSheetModalSearch] = useState('');
+  const [sheetSearch, setSheetSearch] = useState('');
+  const [sheetStreamFilter, setSheetStreamFilter] = useState('ALL');
+  const [sheetSortBy, setSheetSortBy] = useState('upload_asc'); // 'upload_asc' | 'upload_desc' | 'semester' | 'rows_desc'
+  const [sheetUploadMeta, setSheetUploadMeta] = useState(() => loadSheetUploadMeta());
   const [selectedSheetsForDelete, setSelectedSheetsForDelete] = useState([]);
   const [confirmDeleteSheet, setConfirmDeleteSheet] = useState(null);
+  const [confirmInlineBulkDeleteSheets, setConfirmInlineBulkDeleteSheets] = useState(false);
+
+  const recordSheetUploads = useCallback((sheetNames = []) => {
+    const names = Array.from(new Set((sheetNames || []).filter(Boolean)));
+    if (names.length === 0) return;
+    const nowIso = new Date().toISOString();
+    setSheetUploadMeta((prev) => {
+      const next = { ...(prev || {}) };
+      let maxOrder = 0;
+      for (const meta of Object.values(next)) {
+        const ord = Number(meta?.order || 0);
+        if (ord > maxOrder) maxOrder = ord;
+      }
+      for (const name of names) {
+        if (!next[name]) {
+          maxOrder += 1;
+          next[name] = { uploadedAt: nowIso, order: maxOrder };
+        } else {
+          next[name] = { ...next[name], uploadedAt: nowIso };
+        }
+      }
+      saveSheetUploadMeta(next);
+      return next;
+    });
+  }, []);
+
+  const pruneSheetUploadMeta = useCallback((removedNames = [], { clearAll = false } = {}) => {
+    setSheetUploadMeta((prev) => {
+      const next = clearAll ? {} : { ...(prev || {}) };
+      if (!clearAll) {
+        for (const name of removedNames || []) {
+          delete next[name];
+        }
+      }
+      saveSheetUploadMeta(next);
+      return next;
+    });
+  }, []);
 
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
@@ -718,6 +854,9 @@ const StudentCourseAggregatorPage = () => {
         await clearIndexedDbBackup();
         await saveEncryptedStudentCourses([]);
         await syncDiskVaultSnapshot([]);
+        pruneSheetUploadMeta([], { clearAll: true });
+        setSelectedSheetsForDelete([]);
+        setConfirmInlineBulkDeleteSheets(false);
         setIdbBackupMeta({ count: 0, savedAt: '' });
       } else {
         await syncIndexedDbSnapshot(delResult.remaining);
@@ -748,6 +887,7 @@ const StudentCourseAggregatorPage = () => {
 
     try {
       const incomingAll = [];
+      const uploadedNames = [];
       let processedFiles = 0;
       const skippedFiles = [];
 
@@ -785,6 +925,7 @@ const StudentCourseAggregatorPage = () => {
 
           if (entries.length > 0) {
             processedFiles += 1;
+            uploadedNames.push(file.name);
             for (let k = 0; k < entries.length; k++) {
               incomingAll.push(entries[k]);
             }
@@ -809,6 +950,7 @@ const StudentCourseAggregatorPage = () => {
       }
 
       const warnSuffix = skippedFiles.length > 0 ? ` (Skipped: ${skippedFiles.join(', ')})` : '';
+      recordSheetUploads(uploadedNames);
       await applyIncrementalAdd(incomingAll, `Bulk imported ${processedFiles} file(s)${warnSuffix}`);
     } catch (err) {
       setBanner({
@@ -837,6 +979,7 @@ const StudentCourseAggregatorPage = () => {
   const handleSaveBulkPaste = async () => {
     if (parsedPastePreview.length === 0) return;
     setBulkAddOpen(false);
+    recordSheetUploads(['Bulk Paste']);
     await applyIncrementalAdd(parsedPastePreview, 'Bulk pasted rows');
     setPasteText('');
   };
@@ -848,6 +991,7 @@ const StudentCourseAggregatorPage = () => {
     if (!entry.courseCode && !entry.courseName) return;
     entry.entrySignature = buildEntrySignature(entry);
     setBulkAddOpen(false);
+    recordSheetUploads(['Manual Entry']);
     await applyIncrementalAdd([entry], `Added course "${entry.courseCode || entry.courseName}" for ${entry.prn || entry.seatNumber}`);
     setManualForm(EMPTY_MANUAL_FORM);
   };
@@ -881,8 +1025,9 @@ const StudentCourseAggregatorPage = () => {
       const delResult = removeEntriesBySourceFiles(rawEntriesRef.current, targets);
       commitEntriesState(delResult.remaining);
       setSelectedKeys([]);
-      setSelectedSheetsForDelete([]);
+      setSelectedSheetsForDelete((prev) => prev.filter((name) => !targets.includes(name)));
       setConfirmDeleteSheet(null);
+      setConfirmInlineBulkDeleteSheets(false);
       setConfirmBulkDelete(false);
       setConfirmFilteredDelete(false);
       if (targets.includes(filterSourceFile)) {
@@ -895,8 +1040,10 @@ const StudentCourseAggregatorPage = () => {
         await clearIndexedDbBackup();
         await saveEncryptedStudentCourses([]);
         await syncDiskVaultSnapshot([]);
+        pruneSheetUploadMeta([], { clearAll: true });
         setIdbBackupMeta({ count: 0, savedAt: '' });
       } else {
+        pruneSheetUploadMeta(targets);
         await syncIndexedDbSnapshot(delResult.remaining);
       }
       setIsSyncing(false);
@@ -948,11 +1095,54 @@ const StudentCourseAggregatorPage = () => {
 
   const sourceFileStats = useMemo(() => {
     const map = new Map();
-    for (const e of rawEntries) {
+    const termInfoCache = new Map();
+    const dateStrCache = new Map();
+    let seqCounter = 0;
+
+    const getTermInfo = (termName) => {
+      let info = termInfoCache.get(termName);
+      if (!info) {
+        const streamInfo = detectProgrammeStream(termName);
+        info = {
+          tag: streamInfo?.tag || 'Other',
+          semBadge: extractSemesterBadge(termName),
+          semWeight: getProgramTermSortWeight(termName),
+          distinctBadge: extractDistinctTermBadge(termName)
+        };
+        termInfoCache.set(termName, info);
+      }
+      return info;
+    };
+
+    const getImportedDayTs = (rawStr) => {
+      if (!rawStr) return 0;
+      const key = String(rawStr).trim().slice(0, 10);
+      if (key.length < 8) return 0;
+      let ts = dateStrCache.get(key);
+      if (ts === undefined) {
+        const parsed = Date.parse(key);
+        ts = Number.isFinite(parsed) ? parsed : 0;
+        dateStrCache.set(key, ts);
+      }
+      return ts;
+    };
+
+    for (let i = 0; i < rawEntries.length; i++) {
+      const e = rawEntries[i];
       const f = e.sourceFile || 'Unspecified Upload Batch';
       let rec = map.get(f);
       if (!rec) {
-        rec = { name: f, count: 0, studentKeys: new Set(), terms: new Set() };
+        seqCounter += 1;
+        rec = {
+          name: f,
+          seq: seqCounter,
+          count: 0,
+          studentKeys: new Set(),
+          terms: new Set(),
+          semMap: new Map(),
+          streamMap: new Map(),
+          latestImportedTs: 0
+        };
         map.set(f, rec);
       }
       rec.count += 1;
@@ -960,18 +1150,126 @@ const StudentCourseAggregatorPage = () => {
       const seatKey = (e.seatNumber || '').toUpperCase();
       const studentIdent = groupMode === 'prn_only' && prnKey ? `PRN:${prnKey}` : `PAIR:${prnKey}||${seatKey}`;
       rec.studentKeys.add(studentIdent);
-      if (e.programTermName) rec.terms.add(e.programTermName);
+
+      const termName = e.programTermName || '';
+      if (termName) {
+        rec.terms.add(termName);
+        const info = getTermInfo(termName);
+
+        let semRec = rec.semMap.get(info.semBadge);
+        if (!semRec) {
+          semRec = { badge: info.semBadge, weight: info.semWeight, rowCount: 0 };
+          rec.semMap.set(info.semBadge, semRec);
+        }
+        semRec.rowCount += 1;
+
+        let streamRec = rec.streamMap.get(info.tag);
+        if (!streamRec) {
+          streamRec = { tag: info.tag, rowCount: 0, students: new Set() };
+          rec.streamMap.set(info.tag, streamRec);
+        }
+        streamRec.rowCount += 1;
+        streamRec.students.add(studentIdent);
+      }
+
+      if (e.importedOn) {
+        const ts = getImportedDayTs(e.importedOn);
+        if (ts > rec.latestImportedTs) rec.latestImportedTs = ts;
+      }
     }
-    return Array.from(map.values())
-      .map((r) => ({
+
+    const enriched = Array.from(map.values()).map((r) => {
+      const savedMeta = sheetUploadMeta?.[r.name] || null;
+      const savedOrder = Number(savedMeta?.order || 0);
+      const savedTs = savedMeta?.uploadedAt ? Date.parse(savedMeta.uploadedAt) : 0;
+      const filenameDate = extractDateFromFilename(r.name);
+
+      let uploadDateLabel = '—';
+      let uploadDateSource = '';
+      let uploadTimestamp = 0;
+
+      if (savedMeta?.uploadedAt && Number.isFinite(savedTs) && savedTs > 0) {
+        uploadDateLabel = formatSheetDate(savedMeta.uploadedAt, { withTime: true });
+        uploadDateSource = 'Uploaded';
+        uploadTimestamp = savedTs;
+      } else if (filenameDate) {
+        uploadDateLabel = formatSheetDate(filenameDate, { withTime: false });
+        uploadDateSource = 'File date';
+        uploadTimestamp = filenameDate.getTime();
+      } else if (r.latestImportedTs > 0) {
+        uploadDateLabel = formatSheetDate(new Date(r.latestImportedTs), { withTime: false });
+        uploadDateSource = 'Sheet data';
+        uploadTimestamp = r.latestImportedTs;
+      }
+
+      const semesters = Array.from(r.semMap.values()).sort(
+        (a, b) => a.weight - b.weight || a.badge.localeCompare(b.badge)
+      );
+      const streams = Array.from(r.streamMap.values())
+        .map((s) => ({
+          tag: s.tag,
+          rowCount: s.rowCount,
+          studentCount: s.students.size
+        }))
+        .sort((a, b) => (STREAM_ORDER[a.tag] || 9) - (STREAM_ORDER[b.tag] || 9) || b.studentCount - a.studentCount);
+
+      return {
         name: r.name,
+        rawOrder: savedOrder > 0 ? savedOrder : 100000 + r.seq,
+        seq: r.seq,
         count: r.count,
         studentCount: r.studentKeys.size,
         termCount: r.terms.size,
-        termsSample: Array.from(r.terms).slice(0, 2).map(extractDistinctTermBadge)
-      }))
-      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-  }, [rawEntries, groupMode]);
+        termsSample: Array.from(r.terms).slice(0, 2).map((t) => getTermInfo(t).distinctBadge),
+        semesters,
+        minSemWeight: semesters.length > 0 ? semesters[0].weight : 9999,
+        streams,
+        streamTags: streams.map((s) => s.tag),
+        uploadDateLabel,
+        uploadDateSource,
+        uploadTimestamp
+      };
+    });
+
+    enriched.sort((a, b) => a.rawOrder - b.rawOrder || a.seq - b.seq);
+    return enriched.map((item, idx) => ({ ...item, uploadOrder: idx + 1 }));
+  }, [rawEntries, groupMode, sheetUploadMeta]);
+
+  const sortSheetList = useCallback(
+    (list) => {
+      const copy = [...list];
+      if (sheetSortBy === 'upload_desc') {
+        return copy.sort((a, b) => b.uploadOrder - a.uploadOrder);
+      }
+      if (sheetSortBy === 'semester') {
+        return copy.sort(
+          (a, b) => a.minSemWeight - b.minSemWeight || a.uploadOrder - b.uploadOrder
+        );
+      }
+      if (sheetSortBy === 'rows_desc') {
+        return copy.sort((a, b) => b.count - a.count || a.uploadOrder - b.uploadOrder);
+      }
+      return copy.sort((a, b) => a.uploadOrder - b.uploadOrder);
+    },
+    [sheetSortBy]
+  );
+
+  const displayedSheetStats = useMemo(() => {
+    const q = sheetSearch.trim().toLowerCase();
+    const filtered = sourceFileStats.filter((sf) => {
+      if (sheetStreamFilter !== 'ALL' && !sf.streamTags.includes(sheetStreamFilter)) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        sf.name.toLowerCase().includes(q) ||
+        sf.semesters.some((s) => s.badge.toLowerCase().includes(q)) ||
+        sf.streams.some((s) => s.tag.toLowerCase().includes(q)) ||
+        sf.uploadDateLabel.toLowerCase().includes(q)
+      );
+    });
+    return sortSheetList(filtered);
+  }, [sourceFileStats, sheetSearch, sheetStreamFilter, sortSheetList]);
 
   const { facultyOptions, userTypeOptions, importTypeOptions } = useMemo(() => {
     const facSet = new Set();
@@ -1433,6 +1731,10 @@ const StudentCourseAggregatorPage = () => {
   };
 
   const allPageSelected = pagedStudents.length > 0 && pagedStudents.every((s) => selectedKeySet.has(s.studentKey));
+  const visibleSheetNames = displayedSheetStats.map((s) => s.name);
+  const allVisibleSheetsSelected =
+    visibleSheetNames.length > 0 && visibleSheetNames.every((n) => selectedSheetsForDelete.includes(n));
+  const sheetStreamChoices = ['ALL', 'FYUGP', 'FYIMP', 'SLL', 'Other'];
 
   return (
     <div style={styles.page}>
@@ -1954,118 +2256,409 @@ const StudentCourseAggregatorPage = () => {
             </div>
 
             {showSheetsStrip && sourceFileStats.length > 0 && (
-              <div style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px dashed var(--line)', display: 'flex', gap: '7px', flexWrap: 'wrap', alignItems: 'center' }}>
-                <select
-                  value={filterTerm}
-                  onChange={(e) => {
-                    setFilterTerm(e.target.value);
-                    setFilterSemester('ALL');
-                    setPage(1);
-                  }}
-                  aria-label="Filter by specific Programme Term Name"
-                  style={{ ...styles.input, padding: '5px 9px', fontSize: '11.5px', maxWidth: '340px' }}
-                >
-                  <option value="ALL">Specific Term: All ({termStats.length})</option>
-                  {termStats.map((t) => (
-                    <option key={t.name} value={t.name}>
-                      {t.shortLabel} ({t.count.toLocaleString()})
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  style={{ ...styles.btn, padding: '4px 10px', fontSize: '11.5px' }}
-                  onClick={() => setSheetsModalOpen(true)}
-                >
-                  Bulk Delete Sheets
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setFilterSourceFile('ALL'); setPage(1); }}
-                  style={{
-                    ...styles.btn,
-                    padding: '4px 10px',
-                    fontSize: '11.5px',
-                    borderRadius: '999px',
-                    backgroundColor: filterSourceFile === 'ALL' ? 'var(--accent-soft)' : 'var(--bg)',
-                    borderColor: filterSourceFile === 'ALL' ? 'var(--accent)' : 'var(--line)'
-                  }}
-                >
-                  All Sheets
-                </button>
-                {sourceFileStats.map((sf) => {
-                  const active = filterSourceFile === sf.name;
-                  const confirming = confirmDeleteSheet === sf.name;
-                  return (
-                    <div
-                      key={sf.name}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: '4px',
-                        padding: '3px 8px 3px 10px',
-                        borderRadius: '999px',
-                        border: `1px solid ${active ? 'var(--accent)' : 'var(--line)'}`,
-                        backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg)',
-                        fontSize: '11.5px'
-                      }}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => { setFilterSourceFile(active ? 'ALL' : sf.name); setPage(1); }}
-                        style={{
-                          background: 'none',
-                          border: 'none',
-                          padding: 0,
-                          cursor: 'pointer',
-                          color: active ? 'var(--accent-glow, var(--accent))' : 'var(--ink)',
-                          fontWeight: 700,
-                          fontSize: '11.5px'
-                        }}
-                        title={`${sf.name} — ${sf.studentCount.toLocaleString()} students, ${sf.count.toLocaleString()} entries`}
+                <div style={{ marginTop: '12px', paddingTop: '12px', borderTop: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  {/* Controls toolbar */}
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <div style={{ display: 'flex', gap: '7px', flexWrap: 'wrap', alignItems: 'center' }}>
+                      <div style={{ position: 'relative' }}>
+                        <Search size={13} style={{ position: 'absolute', left: '9px', top: '50%', transform: 'translateY(-50%)', color: 'var(--muted)' }} />
+                        <input
+                          type="text"
+                          value={sheetSearch}
+                          onChange={(e) => setSheetSearch(e.target.value)}
+                          placeholder="Search sheet, semester, stream..."
+                          aria-label="Search uploaded sheets"
+                          style={{ ...styles.input, padding: '5px 10px 5px 28px', fontSize: '11.5px', width: '215px' }}
+                        />
+                      </div>
+
+                      <div style={{ display: 'inline-flex', gap: '4px', alignItems: 'center', flexWrap: 'wrap' }}>
+                        {sheetStreamChoices.map((tag) => {
+                          const isActive = sheetStreamFilter === tag;
+                          const tagColors = tag === 'ALL' ? null : getProgrammeTagStyle(tag);
+                          return (
+                            <button
+                              key={tag}
+                              type="button"
+                              onClick={() => setSheetStreamFilter(tag)}
+                              style={{
+                                border: `1px solid ${isActive ? (tagColors?.border || 'var(--accent)') : 'var(--line)'}`,
+                                backgroundColor: isActive ? (tagColors?.bg || 'var(--accent-soft)') : 'var(--bg)',
+                                color: isActive ? (tagColors?.color || 'var(--accent-glow, var(--accent))') : 'var(--muted)',
+                                borderRadius: '999px',
+                                padding: '4px 9px',
+                                fontSize: '11px',
+                                fontWeight: isActive ? 700 : 600,
+                                cursor: 'pointer'
+                              }}
+                            >
+                              {tag === 'ALL' ? 'All Streams' : tag}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <select
+                        value={sheetSortBy}
+                        onChange={(e) => setSheetSortBy(e.target.value)}
+                        aria-label="Sort uploaded sheets"
+                        style={{ ...styles.input, padding: '5px 8px', fontSize: '11.5px' }}
                       >
-                        {sf.name} ({sf.count.toLocaleString()})
-                      </button>
-                      {confirming ? (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => applyBulkDeleteBySourceFiles([sf.name])}
-                            style={{
-                              border: 'none',
-                              borderRadius: '999px',
-                              padding: '2px 7px',
-                              fontSize: '10px',
-                              fontWeight: 700,
-                              backgroundColor: '#dc2626',
-                              color: '#ffffff',
-                              cursor: 'pointer'
-                            }}
-                          >
-                            Remove
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteSheet(null)}
-                            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--muted)', padding: '2px' }}
-                          >
-                            <X size={11} />
-                          </button>
-                        </>
-                      ) : (
+                        <option value="upload_asc">Order: Upload (#1 → #N)</option>
+                        <option value="upload_desc">Latest Uploaded First</option>
+                        <option value="semester">Semester Order</option>
+                        <option value="rows_desc">Most Rows First</option>
+                      </select>
+
+                      <select
+                        value={filterTerm}
+                        onChange={(e) => {
+                          setFilterTerm(e.target.value);
+                          setFilterSemester('ALL');
+                          setPage(1);
+                        }}
+                        aria-label="Filter by specific Programme Term Name"
+                        style={{ ...styles.input, padding: '5px 8px', fontSize: '11.5px', maxWidth: '240px' }}
+                      >
+                        <option value="ALL">Specific Term: All ({termStats.length})</option>
+                        {termStats.map((t) => (
+                          <option key={t.name} value={t.name}>
+                            {t.shortLabel} ({t.count.toLocaleString()})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div style={{ display: 'flex', gap: '7px', flexWrap: 'wrap', alignItems: 'center' }}>
+                      {filterSourceFile !== 'ALL' && (
                         <button
                           type="button"
-                          onClick={() => setConfirmDeleteSheet(sf.name)}
-                          title={`Delete all rows uploaded from "${sf.name}"`}
-                          style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--muted)', padding: '2px', display: 'flex' }}
+                          onClick={() => { setFilterSourceFile('ALL'); setPage(1); }}
+                          style={{
+                            ...styles.btn,
+                            padding: '4px 10px',
+                            fontSize: '11.5px',
+                            borderColor: 'var(--accent)',
+                            backgroundColor: 'var(--accent-soft)',
+                            color: 'var(--accent-glow, var(--accent))'
+                          }}
                         >
-                          <X size={12} />
+                          Reset Sheet Filter <X size={12} />
                         </button>
                       )}
+                      <button
+                        type="button"
+                        style={{ ...styles.btn, padding: '4px 10px', fontSize: '11.5px' }}
+                        onClick={() => setSheetsModalOpen(true)}
+                      >
+                        <Layers size={12} /> Full Manager
+                      </button>
                     </div>
-                  );
-                })}
-              </div>
+                  </div>
+
+                  {/* Selection action bar */}
+                  {selectedSheetsForDelete.length > 0 && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: '8px',
+                        padding: '8px 12px',
+                        borderRadius: '10px',
+                        border: '1px solid rgba(220, 38, 38, 0.3)',
+                        backgroundColor: 'rgba(220, 38, 38, 0.08)'
+                      }}
+                    >
+                      <span style={{ fontSize: '12px', fontWeight: 700, color: '#dc2626' }}>
+                        {selectedSheetsForDelete.length} sheet(s) selected for removal
+                      </span>
+                      <div style={{ display: 'flex', gap: '7px', alignItems: 'center', flexWrap: 'wrap' }}>
+                        {!confirmInlineBulkDeleteSheets ? (
+                          <button
+                            type="button"
+                            style={{ ...styles.dangerBtn, padding: '5px 11px', fontSize: '11.5px' }}
+                            onClick={() => setConfirmInlineBulkDeleteSheets(true)}
+                          >
+                            <Trash2 size={12} /> Remove Selected ({selectedSheetsForDelete.length})
+                          </button>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              style={{ ...styles.dangerBtn, padding: '5px 11px', fontSize: '11.5px' }}
+                              onClick={() => applyBulkDeleteBySourceFiles([...selectedSheetsForDelete])}
+                            >
+                              Confirm Remove {selectedSheetsForDelete.length} Sheet(s)
+                            </button>
+                            <button
+                              type="button"
+                              style={{ ...styles.btn, padding: '5px 10px', fontSize: '11.5px' }}
+                              onClick={() => setConfirmInlineBulkDeleteSheets(false)}
+                            >
+                              Cancel
+                            </button>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          style={{ ...styles.btn, padding: '5px 10px', fontSize: '11.5px' }}
+                          onClick={() => {
+                            setSelectedSheetsForDelete([]);
+                            setConfirmInlineBulkDeleteSheets(false);
+                          }}
+                        >
+                          Clear Selection
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Structured Sheets Table */}
+                  <div
+                    style={{
+                      border: '1px solid var(--line)',
+                      borderRadius: '11px',
+                      overflow: 'auto',
+                      maxHeight: '340px',
+                      backgroundColor: 'var(--bg)'
+                    }}
+                  >
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px', textAlign: 'left' }}>
+                      <thead style={{ position: 'sticky', top: 0, zIndex: 2, backgroundColor: 'var(--panel)', borderBottom: '1px solid var(--line)' }}>
+                        <tr>
+                          <th style={{ padding: '8px 10px', width: '34px' }}>
+                            <button
+                              type="button"
+                              aria-label={allVisibleSheetsSelected ? 'Deselect all visible sheets' : 'Select all visible sheets'}
+                              onClick={() => {
+                                setConfirmInlineBulkDeleteSheets(false);
+                                setSelectedSheetsForDelete(
+                                  allVisibleSheetsSelected
+                                    ? selectedSheetsForDelete.filter((n) => !visibleSheetNames.includes(n))
+                                    : Array.from(new Set([...selectedSheetsForDelete, ...visibleSheetNames]))
+                                );
+                              }}
+                              style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', display: 'flex', color: allVisibleSheetsSelected ? 'var(--accent)' : 'var(--muted)' }}
+                            >
+                              {allVisibleSheetsSelected ? <CheckSquare size={15} /> : <Square size={15} />}
+                            </button>
+                          </th>
+                          <th style={{ padding: '8px 8px', width: '48px', fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase' }}>#</th>
+                          <th style={{ padding: '8px 10px', fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase' }}>Uploaded Sheet / File</th>
+                          <th style={{ padding: '8px 10px', fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase' }}>Stream (FYUGP / FYIMP / SLL)</th>
+                          <th style={{ padding: '8px 10px', fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase' }}>Semester(s)</th>
+                          <th style={{ padding: '8px 10px', fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>Upload Date</th>
+                          <th style={{ padding: '8px 10px', fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', textAlign: 'right', whiteSpace: 'nowrap' }}>Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {displayedSheetStats.length === 0 ? (
+                          <tr>
+                            <td colSpan={7} style={{ padding: '18px', textAlign: 'center', color: 'var(--muted)' }}>
+                              No uploaded sheets match your search/stream filter.
+                            </td>
+                          </tr>
+                        ) : (
+                          displayedSheetStats.map((sf) => {
+                            const active = filterSourceFile === sf.name;
+                            const checked = selectedSheetsForDelete.includes(sf.name);
+                            const confirming = confirmDeleteSheet === sf.name;
+                            return (
+                              <tr
+                                key={sf.name}
+                                style={{
+                                  borderBottom: '1px solid var(--line)',
+                                  backgroundColor: active
+                                    ? 'var(--accent-soft)'
+                                    : checked
+                                      ? 'rgba(220, 38, 38, 0.05)'
+                                      : 'transparent'
+                                }}
+                              >
+                                <td style={{ padding: '9px 10px', verticalAlign: 'top' }}>
+                                  <button
+                                    type="button"
+                                    aria-label={`Select ${sf.name}`}
+                                    onClick={() => {
+                                      setConfirmInlineBulkDeleteSheets(false);
+                                      setSelectedSheetsForDelete((prev) =>
+                                        prev.includes(sf.name)
+                                          ? prev.filter((x) => x !== sf.name)
+                                          : [...prev, sf.name]
+                                      );
+                                    }}
+                                    style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', display: 'flex', color: checked ? '#dc2626' : 'var(--muted)', marginTop: '2px' }}
+                                  >
+                                    {checked ? <CheckSquare size={15} /> : <Square size={15} />}
+                                  </button>
+                                </td>
+                                <td style={{ padding: '9px 8px', verticalAlign: 'top' }}>
+                                  <span style={{
+                                    display: 'inline-block',
+                                    padding: '2px 6px',
+                                    borderRadius: '6px',
+                                    backgroundColor: 'var(--panel)',
+                                    border: '1px solid var(--line)',
+                                    fontSize: '10.5px',
+                                    fontWeight: 700,
+                                    color: 'var(--muted)'
+                                  }}>
+                                    #{sf.uploadOrder}
+                                  </span>
+                                </td>
+                                <td style={{ padding: '9px 10px', verticalAlign: 'top', maxWidth: '330px' }}>
+                                  <button
+                                    type="button"
+                                    onClick={() => { setFilterSourceFile(active ? 'ALL' : sf.name); setPage(1); }}
+                                    style={{
+                                      background: 'none',
+                                      border: 'none',
+                                      padding: 0,
+                                      cursor: 'pointer',
+                                      textAlign: 'left',
+                                      color: active ? 'var(--accent-glow, var(--accent))' : 'var(--ink)',
+                                      fontWeight: 700,
+                                      fontSize: '12px',
+                                      wordBreak: 'break-word'
+                                    }}
+                                    title="Click to filter students from this sheet"
+                                  >
+                                    {sf.name}
+                                  </button>
+                                  <div style={{ marginTop: '3px', fontSize: '11px', color: 'var(--muted)', display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                                    <span><strong>{sf.studentCount.toLocaleString()}</strong> students</span>
+                                    <span>&bull; <strong>{sf.count.toLocaleString()}</strong> rows</span>
+                                    <span>&bull; <strong>{sf.termCount}</strong> terms</span>
+                                    {active && (
+                                      <span style={{ color: 'var(--accent)', fontWeight: 700 }}>• Viewing</span>
+                                    )}
+                                  </div>
+                                </td>
+                                <td style={{ padding: '9px 10px', verticalAlign: 'top' }}>
+                                  <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+                                    {sf.streams.length > 0 ? sf.streams.map((st) => {
+                                      const c = getProgrammeTagStyle(st.tag);
+                                      return (
+                                        <span
+                                          key={st.tag}
+                                          style={{
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: '4px',
+                                            padding: '2px 7px',
+                                            borderRadius: '999px',
+                                            fontSize: '10.5px',
+                                            fontWeight: 700,
+                                            backgroundColor: c.bg,
+                                            border: `1px solid ${c.border}`,
+                                            color: c.color,
+                                            whiteSpace: 'nowrap'
+                                          }}
+                                          title={`${st.tag}: ${st.studentCount.toLocaleString()} students, ${st.rowCount.toLocaleString()} rows`}
+                                        >
+                                          {st.tag}
+                                          <span style={{ fontWeight: 600, opacity: 0.85 }}>{st.studentCount.toLocaleString()}</span>
+                                        </span>
+                                      );
+                                    }) : (
+                                      <span style={{ color: 'var(--muted)', fontSize: '11px' }}>—</span>
+                                    )}
+                                  </div>
+                                </td>
+                                <td style={{ padding: '9px 10px', verticalAlign: 'top' }}>
+                                  <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap', maxWidth: '220px' }}>
+                                    {sf.semesters.length > 0 ? sf.semesters.map((sem) => (
+                                      <span
+                                        key={sem.badge}
+                                        style={{
+                                          display: 'inline-block',
+                                          padding: '2px 7px',
+                                          borderRadius: '6px',
+                                          fontSize: '10.5px',
+                                          fontWeight: 600,
+                                          backgroundColor: 'var(--panel)',
+                                          border: '1px solid var(--line)',
+                                          color: 'var(--ink)',
+                                          whiteSpace: 'nowrap'
+                                        }}
+                                        title={`${sem.badge}: ${sem.rowCount.toLocaleString()} rows`}
+                                      >
+                                        {sem.badge}
+                                      </span>
+                                    )) : (
+                                      <span style={{ color: 'var(--muted)', fontSize: '11px' }}>—</span>
+                                    )}
+                                  </div>
+                                </td>
+                                <td style={{ padding: '9px 10px', verticalAlign: 'top', whiteSpace: 'nowrap' }}>
+                                  <div style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--ink)' }}>
+                                    {sf.uploadDateLabel}
+                                  </div>
+                                  {sf.uploadDateSource && (
+                                    <div style={{ fontSize: '10px', color: 'var(--muted)', marginTop: '2px' }}>
+                                      {sf.uploadDateSource}
+                                    </div>
+                                  )}
+                                </td>
+                                <td style={{ padding: '9px 10px', verticalAlign: 'top', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                                  <div style={{ display: 'inline-flex', gap: '5px', alignItems: 'center' }}>
+                                    <button
+                                      type="button"
+                                      onClick={() => { setFilterSourceFile(active ? 'ALL' : sf.name); setPage(1); }}
+                                      style={{
+                                        ...styles.btn,
+                                        padding: '4px 8px',
+                                        fontSize: '11px',
+                                        borderColor: active ? 'var(--accent)' : 'var(--line)',
+                                        backgroundColor: active ? 'var(--accent-soft)' : 'var(--panel)',
+                                        color: active ? 'var(--accent-glow, var(--accent))' : 'var(--ink)'
+                                      }}
+                                    >
+                                      {active ? 'Viewing ✓' : 'Filter'}
+                                    </button>
+                                    {confirming ? (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={() => applyBulkDeleteBySourceFiles([sf.name])}
+                                          style={{ ...styles.dangerBtn, padding: '4px 8px', fontSize: '10.5px' }}
+                                        >
+                                          Remove
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setConfirmDeleteSheet(null)}
+                                          style={{ ...styles.btn, padding: '4px 6px', fontSize: '10.5px' }}
+                                        >
+                                          <X size={11} />
+                                        </button>
+                                      </>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteSheet(sf.name)}
+                                        title={`Delete all rows uploaded from "${sf.name}"`}
+                                        style={{
+                                          ...styles.btn,
+                                          padding: '4px 7px',
+                                          color: '#dc2626'
+                                        }}
+                                      >
+                                        <Trash2 size={12} />
+                                      </button>
+                                    )}
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
             )}
           </section>
         )}
@@ -4739,23 +5332,41 @@ const StudentCourseAggregatorPage = () => {
             </div>
 
             <div style={{ padding: '12px 20px', borderBottom: '1px solid var(--line)', display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
-              <div style={{ position: 'relative', flex: '1 1 240px' }}>
+              <div style={{ position: 'relative', flex: '1 1 220px' }}>
                 <Search size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--muted)' }} />
                 <input
                   type="text"
                   value={sheetModalSearch}
                   onChange={(e) => setSheetModalSearch(e.target.value)}
-                  placeholder="Search uploaded sheet or file name..."
+                  placeholder="Search sheet name, semester, or stream..."
                   style={{ ...styles.input, width: '100%', paddingLeft: '32px' }}
                 />
               </div>
+
+              <select
+                value={sheetSortBy}
+                onChange={(e) => setSheetSortBy(e.target.value)}
+                aria-label="Sort sheets in manager modal"
+                style={{ ...styles.input, padding: '7px 9px', fontSize: '12px' }}
+              >
+                <option value="upload_asc">Order: Upload (#1 → #N)</option>
+                <option value="upload_desc">Latest Uploaded First</option>
+                <option value="semester">Semester Order</option>
+                <option value="rows_desc">Most Rows First</option>
+              </select>
 
               <button
                 type="button"
                 style={styles.btn}
                 onClick={() => {
+                  const q = sheetModalSearch.trim().toLowerCase();
                   const visibleNames = sourceFileStats
-                    .filter((s) => !sheetModalSearch.trim() || s.name.toLowerCase().includes(sheetModalSearch.trim().toLowerCase()))
+                    .filter((s) =>
+                      !q ||
+                      s.name.toLowerCase().includes(q) ||
+                      s.semesters.some((sem) => sem.badge.toLowerCase().includes(q)) ||
+                      s.streams.some((st) => st.tag.toLowerCase().includes(q))
+                    )
                     .map((s) => s.name);
                   const allSelected = visibleNames.length > 0 && visibleNames.every((n) => selectedSheetsForDelete.includes(n));
                   setSelectedSheetsForDelete(
@@ -4784,13 +5395,18 @@ const StudentCourseAggregatorPage = () => {
             </div>
 
             <div style={{ padding: '14px 20px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '8px', flex: 1 }}>
-              {sourceFileStats
-                .filter((sf) => {
+              {sortSheetList(
+                sourceFileStats.filter((sf) => {
                   const q = sheetModalSearch.trim().toLowerCase();
                   if (!q) return true;
-                  return sf.name.toLowerCase().includes(q) || sf.termsSample.some((t) => t.toLowerCase().includes(q));
+                  return (
+                    sf.name.toLowerCase().includes(q) ||
+                    sf.termsSample.some((t) => t.toLowerCase().includes(q)) ||
+                    sf.semesters.some((sem) => sem.badge.toLowerCase().includes(q)) ||
+                    sf.streams.some((st) => st.tag.toLowerCase().includes(q))
+                  );
                 })
-                .map((sf) => {
+              ).map((sf) => {
                   const checked = selectedSheetsForDelete.includes(sf.name);
                   const isConfirming = confirmDeleteSheet === sf.name;
                   return (
@@ -4808,7 +5424,7 @@ const StudentCourseAggregatorPage = () => {
                         flexWrap: 'wrap'
                       }}
                     >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flex: '1 1 340px' }}>
+                      <div style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', flex: '1 1 360px' }}>
                         <button
                           type="button"
                           onClick={() =>
@@ -4816,19 +5432,71 @@ const StudentCourseAggregatorPage = () => {
                               prev.includes(sf.name) ? prev.filter((x) => x !== sf.name) : [...prev, sf.name]
                             )
                           }
-                          style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', display: 'flex', color: checked ? 'var(--accent)' : 'var(--muted)' }}
+                          style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', display: 'flex', color: checked ? 'var(--accent)' : 'var(--muted)', marginTop: '3px' }}
                         >
                           {checked ? <CheckSquare size={17} /> : <Square size={17} />}
                         </button>
-                        <div>
-                          <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--ink)' }}>
-                            {sf.name}
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                            <span style={{
+                              display: 'inline-block',
+                              padding: '1px 6px',
+                              borderRadius: '6px',
+                              backgroundColor: 'var(--panel)',
+                              border: '1px solid var(--line)',
+                              fontSize: '10.5px',
+                              fontWeight: 700,
+                              color: 'var(--muted)'
+                            }}>
+                              #{sf.uploadOrder}
+                            </span>
+                            <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--ink)', wordBreak: 'break-word' }}>
+                              {sf.name}
+                            </span>
                           </div>
-                          <div style={{ fontSize: '11.5px', color: 'var(--muted)', marginTop: '2px' }}>
+                          <div style={{ fontSize: '11.5px', color: 'var(--muted)', marginTop: '3px' }}>
                             <strong>{sf.studentCount.toLocaleString()}</strong> students &bull;{' '}
                             <strong>{sf.count.toLocaleString()}</strong> course rows &bull;{' '}
-                            <strong>{sf.termCount}</strong> programme term(s)
-                            {sf.termsSample.length > 0 ? ` (${sf.termsSample.join(', ')})` : ''}
+                            <strong>{sf.termCount}</strong> programme term(s) &bull;{' '}
+                            <strong>{sf.uploadDateLabel}</strong>
+                            {sf.uploadDateSource ? ` (${sf.uploadDateSource})` : ''}
+                          </div>
+                          <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap', marginTop: '6px', alignItems: 'center' }}>
+                            {sf.streams.map((st) => {
+                              const c = getProgrammeTagStyle(st.tag);
+                              return (
+                                <span
+                                  key={st.tag}
+                                  style={{
+                                    padding: '2px 7px',
+                                    borderRadius: '999px',
+                                    fontSize: '10.5px',
+                                    fontWeight: 700,
+                                    backgroundColor: c.bg,
+                                    border: `1px solid ${c.border}`,
+                                    color: c.color
+                                  }}
+                                >
+                                  {st.tag} · {st.studentCount.toLocaleString()}
+                                </span>
+                              );
+                            })}
+                            {sf.semesters.map((sem) => (
+                              <span
+                                key={sem.badge}
+                                style={{
+                                  padding: '2px 7px',
+                                  borderRadius: '6px',
+                                  fontSize: '10.5px',
+                                  fontWeight: 600,
+                                  backgroundColor: 'var(--panel)',
+                                  border: '1px solid var(--line)',
+                                  color: 'var(--ink)'
+                                }}
+                              >
+                                {sem.badge}
+                              </span>
+                            ))}
                           </div>
                         </div>
                       </div>
