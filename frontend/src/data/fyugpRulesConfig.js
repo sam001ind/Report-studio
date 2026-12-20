@@ -54,6 +54,7 @@ export const STREAM_COLOR_PALETTES = {
 export const PATHWAY_KEYS = [
   'singleMajor',
   'majorWithMinor',
+  'majorWithVocationalMinor',
   'majorWithMultipleDisciplines',
   'doubleMajor',
   'multidisciplinary'
@@ -61,28 +62,46 @@ export const PATHWAY_KEYS = [
 
 export const DEFAULT_PATHWAY_CONFIG = {
   singleMajor: { enabled: true, label: 'Single Major' },
-  majorWithMinor: { enabled: true, label: 'Major with Minor / Vocational Minor' },
+  majorWithMinor: { enabled: true, label: 'Major with Minor' },
+  majorWithVocationalMinor: { enabled: true, label: 'Major with Vocational Minor' },
   majorWithMultipleDisciplines: { enabled: true, label: 'Major with Multiple Disciplines' },
   doubleMajor: { enabled: true, label: 'Double Major' },
   multidisciplinary: { enabled: true, label: 'Multidisciplinary / Interdisciplinary' }
 };
 
 export const DEFAULT_COURSE_CLASSIFICATION = {
-  universityPrefixes: ['KU'],
+  universityPrefixes: ['KU', 'NG'],
   allowAnyTwoLetterPrefix: true,
   foundationCategories: [
-    { code: 'AEC', label: 'Ability Enhancement Course', minCredits: 12, courseCredits: null, aliases: ['AECC'] },
-    { code: 'MDC', label: 'Multidisciplinary Course', minCredits: 9, courseCredits: null, aliases: ['IDC'] },
+    { code: 'AEC', label: 'Ability Enhancement Course', minCredits: 12, courseCredits: null, aliases: [] },
+    { code: 'MDC', label: 'Multidisciplinary Course', minCredits: 9, courseCredits: null, aliases: [] },
     { code: 'VAC', label: 'Value Added Course', minCredits: 9, courseCredits: null, aliases: [] },
     { code: 'SEC', label: 'Skill Enhancement Course', minCredits: 9, courseCredits: null, aliases: [] }
   ],
   disciplineCategories: ['DSC', 'DSE', 'CAP', 'PRO', 'RES', 'PRJ', 'DIS'],
   majorPoolCategories: ['DSC', 'DSE'],
+  projectCategories: ['PRO', 'PRJ', 'RES', 'CAP', 'DIS'],
+  vocationalMinorKeywords: ['VOC', 'BVOC', 'VOCATIONAL'],
+  vocationalSubjectCodes: [],
   level300Min: 300,
   internship: {
     codeKeywords: ['INTERN', 'INT', 'OJT'],
     titleKeywords: ['INTERNSHIP', 'ON THE JOB TRAINING'],
     dueBySemester: 5
+  }
+};
+
+export const DEFAULT_KANNUR_STREAM_OVERRIDES = {
+  SLL: {
+    ENABLE_4YR_EXIT: false,
+    ENABLE_HONOURS_ENTRY: false,
+    ENABLE_RESEARCH_ENTRY: false,
+    INTERNSHIP_DUE_BY_SEMESTER: 0
+  },
+  FYIMP: {
+    INTERNSHIP_DUE_BY_SEMESTER: 6,
+    MAX_YEARS_DURATION: 8,
+    SLOW_PACE_4YR_MAX_SEMESTERS: 12
   }
 };
 
@@ -96,7 +115,18 @@ export const DEFAULT_BASE_RULES = {
   ENABLE_HONOURS_ENTRY: true,
   ENABLE_RESEARCH_ENTRY: true,
   MAX_YEARS_DURATION: 8,
+  FAST_TRACK_3YR_SEMESTERS: 5,
+  FAST_TRACK_4YR_SEMESTERS: 7,
   FAST_TRACK_SEMESTERS: 7,
+  SLOW_PACE_3YR_MAX_SEMESTERS: 8,
+  SLOW_PACE_4YR_MAX_SEMESTERS: 10,
+  ALLOW_SLOW_PACE_BELOW_MIN: true,
+  MIN_SEMESTER_CREDITS: 16,
+  CCA_THEORY_PERCENT: 30,
+  ESE_THEORY_PERCENT: 70,
+  CCA_PRACTICAL_PERCENT: 40,
+  ESE_PRACTICAL_PERCENT: 60,
+  CCA_IMPROVEMENT_ALLOWED: false,
   FOUNDATION_COURSE_CREDITS: 3,
   DISCIPLINE_COURSE_CREDITS: 4,
   FOUNDATION_TOTAL_CREDITS: 39,
@@ -117,9 +147,15 @@ export const DEFAULT_BASE_RULES = {
   DISCIPLINE_3YR_MIN_CREDITS: 92,
   MULTIDISC_MIN_CREDITS_WITH_INTERNSHIP: 94,
   MAJOR_MIN_CREDITS: 68,
+  MAJOR_4YR_MIN_CREDITS: 88,
   MAJOR_LEVEL_300_PLUS_MIN_COURSES: 10,
   SINGLE_MAJOR_OTHER_DISCIPLINES_CREDITS: 24,
   MINOR_MIN_CREDITS: 24,
+  MINOR_4YR_MIN_CREDITS: 32,
+  VOCATIONAL_MINOR_MIN_CREDITS: 24,
+  VOCATIONAL_MINOR_4YR_MIN_CREDITS: 32,
+  HONOURS_PROJECT_MIN_CREDITS: 12,
+  REQUIRE_HONOURS_PROJECT_FOR_4YR: false,
   MULTI_DISC_EACH_MINOR_CREDITS: 12,
   DOUBLE_MAJOR_B_MIN_CREDITS: 54,
   DOUBLE_MAJOR_B_HONOURS_BRIDGE_CREDITS: 14,
@@ -197,13 +233,19 @@ export const DEFAULT_MANDATORY_COURSES = [
     targetSemester: DEFAULT_KKS_CONFIG.semesterNumber,
     subjectCodes: [...DEFAULT_KKS_CONFIG.languageSubjectCodes],
     explicitCourseCodes: [...DEFAULT_KKS_CONFIG.explicitCourseCodes],
+    explicitCourseCodeMeta: [
+      { code: 'KU3MDCMAL103', sourceType: 'verified', note: 'Malayalam syllabus KKS MDC 3' },
+      { code: 'KU3MDCMAL104', sourceType: 'verified', note: 'Modified Malayalam syllabus (Dec 2026)' },
+      { code: 'NG3MDCENG201', sourceType: 'verified', note: 'Autonomous/affiliated English KKS MDC' },
+      { code: 'KU3MDCGEL201', sourceType: 'exception', note: 'BoS/UO Non-Language Kerala-specific MDC' }
+    ],
     titleKeywords: [...DEFAULT_KKS_CONFIG.titleKeywords],
     clauseLabel: 'Cl. 3.21 / 14.8.1'
   }
 ];
 
 const cloneCourseClassification = (cc = DEFAULT_COURSE_CLASSIFICATION) => ({
-  universityPrefixes: Array.isArray(cc?.universityPrefixes) ? [...cc.universityPrefixes] : ['KU'],
+  universityPrefixes: Array.isArray(cc?.universityPrefixes) ? [...cc.universityPrefixes] : ['KU', 'NG'],
   allowAnyTwoLetterPrefix: cc?.allowAnyTwoLetterPrefix !== false,
   foundationCategories: Array.isArray(cc?.foundationCategories)
     ? cc.foundationCategories.map((c) => ({
@@ -220,6 +262,15 @@ const cloneCourseClassification = (cc = DEFAULT_COURSE_CLASSIFICATION) => ({
   majorPoolCategories: Array.isArray(cc?.majorPoolCategories)
     ? [...cc.majorPoolCategories]
     : [...DEFAULT_COURSE_CLASSIFICATION.majorPoolCategories],
+  projectCategories: Array.isArray(cc?.projectCategories)
+    ? [...cc.projectCategories]
+    : [...DEFAULT_COURSE_CLASSIFICATION.projectCategories],
+  vocationalMinorKeywords: Array.isArray(cc?.vocationalMinorKeywords)
+    ? [...cc.vocationalMinorKeywords]
+    : [...DEFAULT_COURSE_CLASSIFICATION.vocationalMinorKeywords],
+  vocationalSubjectCodes: Array.isArray(cc?.vocationalSubjectCodes)
+    ? [...cc.vocationalSubjectCodes]
+    : [],
   level300Min: Number.isFinite(Number(cc?.level300Min)) ? Number(cc.level300Min) : 300,
   internship: {
     codeKeywords: Array.isArray(cc?.internship?.codeKeywords)
@@ -245,6 +296,9 @@ const cloneMandatoryCourses = (list = DEFAULT_MANDATORY_COURSES) =>
     targetSemester: Number.isFinite(Number(rule.targetSemester)) ? Number(rule.targetSemester) : 0,
     subjectCodes: Array.isArray(rule.subjectCodes) ? [...rule.subjectCodes] : [],
     explicitCourseCodes: Array.isArray(rule.explicitCourseCodes) ? [...rule.explicitCourseCodes] : [],
+    explicitCourseCodeMeta: Array.isArray(rule.explicitCourseCodeMeta)
+      ? rule.explicitCourseCodeMeta.map((m) => ({ ...m }))
+      : [],
     titleKeywords: Array.isArray(rule.titleKeywords) ? [...rule.titleKeywords] : [],
     clauseLabel: String(rule.clauseLabel || '')
   }));
@@ -286,7 +340,10 @@ export const DEFAULT_FYUGP_RULES_CONFIG = {
   pathwayConfig: clonePathwayConfig(DEFAULT_PATHWAY_CONFIG),
   customPathways: [],
   baseRules: cloneBaseRules(DEFAULT_BASE_RULES),
-  streamOverrides: {},
+  streamOverrides: {
+    SLL: { ...DEFAULT_KANNUR_STREAM_OVERRIDES.SLL },
+    FYIMP: { ...DEFAULT_KANNUR_STREAM_OVERRIDES.FYIMP }
+  },
   kks: {
     semesterNumber: DEFAULT_KKS_CONFIG.semesterNumber,
     languageSubjectCodes: [...DEFAULT_KKS_CONFIG.languageSubjectCodes],
@@ -302,7 +359,16 @@ const NUMERIC_RULE_LIMITS = {
   EXIT_4YR_SEM78_CREDITS: [0, 300],
   EXIT_4YR_MAX_CREDITS: [0, 800],
   MAX_YEARS_DURATION: [1, 20],
+  FAST_TRACK_3YR_SEMESTERS: [1, 12],
+  FAST_TRACK_4YR_SEMESTERS: [1, 16],
   FAST_TRACK_SEMESTERS: [1, 16],
+  SLOW_PACE_3YR_MAX_SEMESTERS: [6, 16],
+  SLOW_PACE_4YR_MAX_SEMESTERS: [8, 18],
+  MIN_SEMESTER_CREDITS: [0, 40],
+  CCA_THEORY_PERCENT: [0, 100],
+  ESE_THEORY_PERCENT: [0, 100],
+  CCA_PRACTICAL_PERCENT: [0, 100],
+  ESE_PRACTICAL_PERCENT: [0, 100],
   FOUNDATION_COURSE_CREDITS: [0.5, 20],
   DISCIPLINE_COURSE_CREDITS: [0.5, 20],
   FOUNDATION_TOTAL_CREDITS: [0, 300],
@@ -312,9 +378,14 @@ const NUMERIC_RULE_LIMITS = {
   DISCIPLINE_3YR_MIN_CREDITS: [0, 400],
   MULTIDISC_MIN_CREDITS_WITH_INTERNSHIP: [0, 400],
   MAJOR_MIN_CREDITS: [0, 400],
+  MAJOR_4YR_MIN_CREDITS: [0, 400],
   MAJOR_LEVEL_300_PLUS_MIN_COURSES: [0, 50],
   SINGLE_MAJOR_OTHER_DISCIPLINES_CREDITS: [0, 200],
   MINOR_MIN_CREDITS: [0, 200],
+  MINOR_4YR_MIN_CREDITS: [0, 200],
+  VOCATIONAL_MINOR_MIN_CREDITS: [0, 200],
+  VOCATIONAL_MINOR_4YR_MIN_CREDITS: [0, 200],
+  HONOURS_PROJECT_MIN_CREDITS: [0, 60],
   MULTI_DISC_EACH_MINOR_CREDITS: [0, 200],
   DOUBLE_MAJOR_B_MIN_CREDITS: [0, 300],
   DOUBLE_MAJOR_B_HONOURS_BRIDGE_CREDITS: [0, 100],
@@ -331,6 +402,9 @@ const NUMERIC_RULE_LIMITS = {
 const BOOLEAN_RULE_KEYS = [
   'INTERNSHIP_REQUIRED',
   'INTERNSHIP_DEADLINE_STRICT',
+  'ALLOW_SLOW_PACE_BELOW_MIN',
+  'CCA_IMPROVEMENT_ALLOWED',
+  'REQUIRE_HONOURS_PROJECT_FOR_4YR',
   'KKS_REQUIRED',
   'ENABLE_4YR_EXIT',
   'ENABLE_HONOURS_ENTRY',
@@ -455,6 +529,26 @@ const sanitizeCourseClassification = (rawCc) => {
       : DEFAULT_COURSE_CLASSIFICATION.majorPoolCategories.filter((c) => disciplineCategories.includes(c));
   const majorPoolCategories = rawMajorPool.length > 0 ? rawMajorPool : [...disciplineCategories];
 
+  const rawProj =
+    Array.isArray(rawCc.projectCategories) || typeof rawCc.projectCategories === 'string'
+      ? sanitizeKeywordList(rawCc.projectCategories, { upper: true })
+          .map((c) => sanitizeCategoryCode(c))
+          .filter((c) => c && c.length >= 2)
+      : [...DEFAULT_COURSE_CLASSIFICATION.projectCategories];
+  const projectCategories = rawProj;
+
+  const vocationalMinorKeywords =
+    Array.isArray(rawCc.vocationalMinorKeywords) || typeof rawCc.vocationalMinorKeywords === 'string'
+      ? sanitizeKeywordList(rawCc.vocationalMinorKeywords, { upper: true })
+      : [...DEFAULT_COURSE_CLASSIFICATION.vocationalMinorKeywords];
+
+  const vocationalSubjectCodes =
+    Array.isArray(rawCc.vocationalSubjectCodes) || typeof rawCc.vocationalSubjectCodes === 'string'
+      ? sanitizeKeywordList(rawCc.vocationalSubjectCodes, { upper: true })
+          .map((c) => c.replace(/[^A-Z0-9]/g, ''))
+          .filter(Boolean)
+      : [];
+
   const lvlNum = Number(rawCc.level300Min);
   const level300Min = Number.isFinite(lvlNum) && lvlNum >= 0 && lvlNum <= 900 ? Math.round(lvlNum) : 300;
 
@@ -481,6 +575,9 @@ const sanitizeCourseClassification = (rawCc) => {
     foundationCategories,
     disciplineCategories,
     majorPoolCategories,
+    projectCategories,
+    vocationalMinorKeywords,
+    vocationalSubjectCodes,
     level300Min,
     internship: {
       codeKeywords: intCodeKws,
@@ -538,6 +635,31 @@ const sanitizeMandatoryRule = (item, validCategorySet, index = 0) => {
   const targetSemester =
     Number.isFinite(semNum) && semNum >= 0 && semNum <= 10 ? Math.round(semNum) : 0;
 
+  const explicitCourseCodes = sanitizeKeywordList(item.explicitCourseCodes, { upper: true })
+    .map((c) => c.replace(/[^A-Z0-9]/g, ''))
+    .filter(Boolean);
+
+  // Build auditable explicitCourseCodeMeta (sourceType: 'verified' | 'exception') kept synced with explicitCourseCodes
+  const metaByCode = new Map();
+  if (Array.isArray(item.explicitCourseCodeMeta)) {
+    for (let i = 0; i < item.explicitCourseCodeMeta.length; i++) {
+      const m = item.explicitCourseCodeMeta[i];
+      if (!m || typeof m !== 'object') continue;
+      const code = String(m.code || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (!code) continue;
+      metaByCode.set(code, {
+        code,
+        sourceType: m.sourceType === 'exception' ? 'exception' : 'verified',
+        note: String(m.note || '').trim().slice(0, 120)
+      });
+    }
+  }
+  const explicitCourseCodeMeta = explicitCourseCodes.map((code) => {
+    const existing = metaByCode.get(code);
+    if (existing) return existing;
+    return { code, sourceType: 'verified', note: '' };
+  });
+
   return {
     id,
     name,
@@ -549,9 +671,8 @@ const sanitizeMandatoryRule = (item, validCategorySet, index = 0) => {
     subjectCodes: sanitizeKeywordList(item.subjectCodes, { upper: true })
       .map((c) => c.replace(/[^A-Z0-9]/g, ''))
       .filter(Boolean),
-    explicitCourseCodes: sanitizeKeywordList(item.explicitCourseCodes, { upper: true })
-      .map((c) => c.replace(/[^A-Z0-9]/g, ''))
-      .filter(Boolean),
+    explicitCourseCodes,
+    explicitCourseCodeMeta,
     titleKeywords: sanitizeKeywordList(item.titleKeywords, { upper: false }),
     clauseLabel: String(item.clauseLabel || '').trim().slice(0, 80)
   };
@@ -831,9 +952,18 @@ export const sanitizeFyugpRulesConfig = (raw = null) => {
       : DEFAULT_BASE_RULES.INTERNSHIP_DUE_BY_SEMESTER;
   courseClassification.internship.dueBySemester = syncedIntDue;
 
+  const syncedFastTrack4Yr =
+    basePatch.FAST_TRACK_4YR_SEMESTERS !== undefined
+      ? Math.round(basePatch.FAST_TRACK_4YR_SEMESTERS)
+      : basePatch.FAST_TRACK_SEMESTERS !== undefined
+        ? Math.round(basePatch.FAST_TRACK_SEMESTERS)
+        : DEFAULT_BASE_RULES.FAST_TRACK_4YR_SEMESTERS;
+
   const baseRules = {
     ...cloneBaseRules(DEFAULT_BASE_RULES),
     ...basePatch,
+    FAST_TRACK_4YR_SEMESTERS: syncedFastTrack4Yr,
+    FAST_TRACK_SEMESTERS: syncedFastTrack4Yr,
     INTERNSHIP_DUE_BY_SEMESTER: syncedIntDue,
     FOUNDATION_BREAKDOWN: syncedBreakdown
   };
@@ -916,7 +1046,26 @@ export const resolveStreamRules = (config = null, streamTag = '') => {
       ? [...base.disabledPathwayKeys]
       : [];
 
+  const effFt4 =
+    override?.FAST_TRACK_4YR_SEMESTERS !== undefined
+      ? override.FAST_TRACK_4YR_SEMESTERS
+      : override?.FAST_TRACK_SEMESTERS !== undefined
+        ? override.FAST_TRACK_SEMESTERS
+        : merged.FAST_TRACK_4YR_SEMESTERS ?? merged.FAST_TRACK_SEMESTERS ?? 7;
+  merged.FAST_TRACK_4YR_SEMESTERS = effFt4;
+  merged.FAST_TRACK_SEMESTERS = effFt4;
+
   return merged;
+};
+
+/**
+ * Returns a clean, deduplicated University Profile JSON object for export
+ * (omits the redundant legacy top-level `kks` mirror since `mandatoryCourses` is authoritative).
+ */
+export const exportCleanUniversityProfileJson = (config) => {
+  const clean = sanitizeFyugpRulesConfig(config);
+  const { kks: _legacyKks, ...deduplicated } = clean;
+  return deduplicated;
 };
 
 export const getStreamBadgeStyle = (tag = '', config = null) => {

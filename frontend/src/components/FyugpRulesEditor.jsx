@@ -29,6 +29,7 @@ import {
   cloneUniversityProfile,
   createUniversityProfile,
   deleteUniversityProfile,
+  exportCleanUniversityProfileJson,
   loadUniversityProfilesStore,
   resetFyugpRulesConfig,
   sanitizeFyugpRulesConfig,
@@ -762,7 +763,7 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
   };
 
   const handleExportJson = () => {
-    const clean = sanitizeFyugpRulesConfig(draft);
+    const clean = exportCleanUniversityProfileJson(draft);
     const blob = new Blob([JSON.stringify(clean, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -1445,6 +1446,60 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                   style={editorStyles.input}
                 />
               </div>
+              <div>
+                <label style={editorStyles.fieldLabel}>Honours / Research Project Categories</label>
+                <input
+                  type="text"
+                  placeholder="PRO, PRJ, RES, CAP, DIS"
+                  value={(draft.courseClassification?.projectCategories || []).join(', ')}
+                  onChange={(e) =>
+                    updateDraft((prev) => ({
+                      ...prev,
+                      courseClassification: {
+                        ...prev.courseClassification,
+                        projectCategories: splitCsvList(e.target.value, { upper: true })
+                      }
+                    }))
+                  }
+                  style={editorStyles.input}
+                />
+              </div>
+              <div>
+                <label style={editorStyles.fieldLabel}>Vocational Minor Keywords</label>
+                <input
+                  type="text"
+                  placeholder="VOC, BVOC, VOCATIONAL"
+                  value={(draft.courseClassification?.vocationalMinorKeywords || []).join(', ')}
+                  onChange={(e) =>
+                    updateDraft((prev) => ({
+                      ...prev,
+                      courseClassification: {
+                        ...prev.courseClassification,
+                        vocationalMinorKeywords: splitCsvList(e.target.value, { upper: true })
+                      }
+                    }))
+                  }
+                  style={editorStyles.input}
+                />
+              </div>
+              <div>
+                <label style={editorStyles.fieldLabel}>Vocational Subject Codes (optional)</label>
+                <input
+                  type="text"
+                  placeholder="e.g. VBC, BVO"
+                  value={(draft.courseClassification?.vocationalSubjectCodes || []).join(', ')}
+                  onChange={(e) =>
+                    updateDraft((prev) => ({
+                      ...prev,
+                      courseClassification: {
+                        ...prev.courseClassification,
+                        vocationalSubjectCodes: splitCsvList(e.target.value, { upper: true })
+                      }
+                    }))
+                  }
+                  style={editorStyles.input}
+                />
+              </div>
               <div style={{ display: 'flex', alignItems: 'center', paddingTop: '18px' }}>
                 <label style={{ display: 'inline-flex', alignItems: 'center', gap: '7px', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}>
                   <input
@@ -1853,14 +1908,70 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                           />
                         </div>
                         <div>
-                          <label style={editorStyles.fieldLabel}>Explicit Approved Course Codes</label>
+                          <label style={editorStyles.fieldLabel}>Explicit Approved Course Codes (click tag to toggle verified / exception)</label>
                           <textarea
                             rows={2}
-                            placeholder="e.g. KU3MDCMAL103, CU2VACENV101"
+                            placeholder="e.g. KU3MDCMAL103, KU3MDCGEL201"
                             value={(rule.explicitCourseCodes || []).join(', ')}
-                            onChange={(e) => updateMandatoryRule(idx, 'explicitCourseCodes', splitCsvList(e.target.value, { upper: true }))}
+                            onChange={(e) => {
+                              const nextCodes = splitCsvList(e.target.value, { upper: true });
+                              const existingMeta = new Map(
+                                (rule.explicitCourseCodeMeta || []).map((m) => [m.code, m])
+                              );
+                              const nextMeta = nextCodes.map(
+                                (code) => existingMeta.get(code) || { code, sourceType: 'verified', note: '' }
+                              );
+                              updateDraft((prev) => ({
+                                ...prev,
+                                mandatoryCourses: (prev.mandatoryCourses || []).map((r, i) =>
+                                  i === idx ? { ...r, explicitCourseCodes: nextCodes, explicitCourseCodeMeta: nextMeta } : r
+                                )
+                              }));
+                            }}
                             style={{ ...editorStyles.input, backgroundColor: 'var(--panel)', resize: 'vertical' }}
                           />
+                          {(rule.explicitCourseCodes || []).length > 0 && (
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', marginTop: '5px' }}>
+                              {(rule.explicitCourseCodes || []).map((code) => {
+                                const meta = (rule.explicitCourseCodeMeta || []).find((m) => m.code === code);
+                                const isEx = meta?.sourceType === 'exception';
+                                return (
+                                  <button
+                                    key={code}
+                                    type="button"
+                                    title={meta?.note || 'Click to toggle verified / exception'}
+                                    onClick={() => {
+                                      const nextType = isEx ? 'verified' : 'exception';
+                                      updateDraft((prev) => ({
+                                        ...prev,
+                                        mandatoryCourses: (prev.mandatoryCourses || []).map((r, i) => {
+                                          if (i !== idx) return r;
+                                          const baseMeta = (r.explicitCourseCodes || []).map((c) => {
+                                            const cur = (r.explicitCourseCodeMeta || []).find((m) => m.code === c);
+                                            if (c !== code) return cur || { code: c, sourceType: 'verified', note: '' };
+                                            return { code: c, sourceType: nextType, note: cur?.note || '' };
+                                          });
+                                          return { ...r, explicitCourseCodeMeta: baseMeta };
+                                        })
+                                      }));
+                                    }}
+                                    style={{
+                                      border: `1px solid ${isEx ? 'rgba(245, 158, 11, 0.45)' : 'rgba(16, 185, 129, 0.4)'}`,
+                                      backgroundColor: isEx ? 'rgba(245, 158, 11, 0.14)' : 'rgba(16, 185, 129, 0.12)',
+                                      color: isEx ? '#b45309' : '#059669',
+                                      borderRadius: '999px',
+                                      padding: '1px 7px',
+                                      fontSize: '10px',
+                                      fontWeight: 700,
+                                      cursor: 'pointer'
+                                    }}
+                                  >
+                                    {code} · {isEx ? 'exception' : 'verified'}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -1975,7 +2086,57 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
               {renderNumberField('EXIT_4YR_SEM78_CREDITS', 'Sem 7–8 Min Credits')}
               {renderNumberField('EXIT_4YR_MAX_CREDITS', '4-Yr Exit Max Extra Credits')}
               {renderNumberField('MAX_YEARS_DURATION', 'Max Duration (Years)')}
-              {renderNumberField('FAST_TRACK_SEMESTERS', 'Fast-Track Exit (Semesters)')}
+              {renderNumberField('FAST_TRACK_3YR_SEMESTERS', '3-Yr Fast-Track (N−1 Sem)', { hint: 'Cl. 7.3: 5 for 6-sem track' })}
+              {renderNumberField('FAST_TRACK_4YR_SEMESTERS', '4-Yr Fast-Track (N−1 Sem)', { hint: 'Cl. 7.3: 7 for 8-sem track' })}
+              {renderNumberField('SLOW_PACE_3YR_MAX_SEMESTERS', '3-Yr Slow-Pace Max (N+2 Sem)', { hint: 'Cl. 7.5: 8 for 6-sem track' })}
+              {renderNumberField('SLOW_PACE_4YR_MAX_SEMESTERS', '4-Yr Slow-Pace Max (N+2 Sem)', { hint: 'Cl. 7.5: 10 for 8-sem track' })}
+              <div style={{ display: 'flex', alignItems: 'center', paddingTop: '18px' }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '7px', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={getRuleValue('ALLOW_SLOW_PACE_BELOW_MIN') !== false}
+                    onChange={(e) => setRuleValue('ALLOW_SLOW_PACE_BELOW_MIN', e.target.checked, { isBoolean: true })}
+                  />
+                  Allow Slow-Pace (&lt; Min Sem Cr)
+                  {isRuleOverridden('ALLOW_SLOW_PACE_BELOW_MIN') && <span style={{ color: '#0d9488', fontWeight: 800 }}>•</span>}
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div style={editorStyles.card}>
+            <h4 style={editorStyles.sectionTitle}>4-Year Honours / Research Targets &amp; Semester / Grading Guardrails</h4>
+            <div style={editorStyles.fieldGrid}>
+              {renderNumberField('MAJOR_4YR_MIN_CREDITS', '4-Yr Major Min Credits')}
+              {renderNumberField('MINOR_4YR_MIN_CREDITS', '4-Yr Minor Min Credits')}
+              {renderNumberField('VOCATIONAL_MINOR_MIN_CREDITS', '3-Yr Vocational Minor Min Cr')}
+              {renderNumberField('VOCATIONAL_MINOR_4YR_MIN_CREDITS', '4-Yr Vocational Minor Min Cr')}
+              {renderNumberField('HONOURS_PROJECT_MIN_CREDITS', 'Honours/Research Project Min Cr')}
+              {renderNumberField('MIN_SEMESTER_CREDITS', 'Min Semester Credit Floor', { hint: 'Cl. 11.4 / 24.2: 16 cr' })}
+              {renderNumberField('CCA_THEORY_PERCENT', 'Theory CCA %', { hint: 'Default 30%' })}
+              {renderNumberField('ESE_THEORY_PERCENT', 'Theory ESE %', { hint: 'Default 70%' })}
+              {renderNumberField('CCA_PRACTICAL_PERCENT', 'Practical CCA %', { hint: 'Default 40%' })}
+              {renderNumberField('ESE_PRACTICAL_PERCENT', 'Practical ESE %', { hint: 'Default 60%' })}
+              <div style={{ display: 'flex', alignItems: 'center', paddingTop: '18px' }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '7px', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={getRuleValue('REQUIRE_HONOURS_PROJECT_FOR_4YR') === true}
+                    onChange={(e) => setRuleValue('REQUIRE_HONOURS_PROJECT_FOR_4YR', e.target.checked, { isBoolean: true })}
+                  />
+                  Require Project Cr for 4-Yr Exit
+                </label>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', paddingTop: '18px' }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '7px', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={getRuleValue('CCA_IMPROVEMENT_ALLOWED') === true}
+                    onChange={(e) => setRuleValue('CCA_IMPROVEMENT_ALLOWED', e.target.checked, { isBoolean: true })}
+                  />
+                  CCA Improvement Allowed (Cl. 22.3)
+                </label>
+              </div>
             </div>
           </div>
 
