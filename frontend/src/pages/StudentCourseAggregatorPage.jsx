@@ -70,7 +70,11 @@ import {
   loadEncryptedStudentCourses,
   saveEncryptedStudentCourses,
   buildStudentCourseBackupBlob,
-  parseStudentCourseBackupBytes
+  parseStudentCourseBackupBytes,
+  getLocalDiskVaultMeta,
+  saveEntriesToLocalDiskVault,
+  loadEntriesFromLocalDiskVault,
+  clearLocalDiskVault
 } from '../utils/studentCourseStorage';
 import {
   classifyFyugpCourse,
@@ -283,6 +287,8 @@ const StudentCourseAggregatorPage = () => {
   const backupFileInputRef = useRef(null);
 
   const [idbBackupMeta, setIdbBackupMeta] = useState(null);
+  const [diskVaultAvailable, setDiskVaultAvailable] = useState(false);
+  const [diskVaultMeta, setDiskVaultMeta] = useState(null);
   const [rawEntries, setRawEntries] = useState([]);
   const rawEntriesRef = useRef([]);
   const hasLocalMutationRef = useRef(false);
@@ -425,33 +431,129 @@ const StudentCourseAggregatorPage = () => {
     setRawEntries(nextEntries);
   };
 
+  const getSessionAccessToken = useCallback(async () => {
+    try {
+      const { data } = await supabase.auth.getSession();
+      return data?.session?.access_token || '';
+    } catch {
+      return '';
+    }
+  }, []);
+
+  const syncDiskVaultSnapshot = useCallback(async (entriesList) => {
+    if (!user?.id) return { ok: false, unsupported: true };
+    const token = await getSessionAccessToken();
+    if (!token) return { ok: false, unsupported: true };
+    if (!Array.isArray(entriesList) || entriesList.length === 0) {
+      const delRes = await clearLocalDiskVault(user.id, token);
+      if (delRes?.ok) {
+        setDiskVaultAvailable(true);
+        setDiskVaultMeta({ count: 0, savedAt: '' });
+      }
+      return delRes;
+    }
+    const diskRes = await saveEntriesToLocalDiskVault(entriesList, user.id, token);
+    if (diskRes?.ok) {
+      setDiskVaultAvailable(true);
+      setDiskVaultMeta({ count: diskRes.count, savedAt: diskRes.savedAt });
+    }
+    return diskRes;
+  }, [user?.id, getSessionAccessToken]);
+
   const syncIndexedDbSnapshot = useCallback(async (entriesList) => {
     const res = await saveEntriesToIndexedDb(entriesList, user?.id, (prog) => setSyncProgress(prog));
     if (res?.ok) {
       setIdbBackupMeta({ count: res.count, savedAt: res.savedAt });
     }
     await saveEncryptedStudentCourses(entriesList);
-    return res;
-  }, [user?.id]);
+    const diskRes = await syncDiskVaultSnapshot(entriesList);
+    return { ...res, diskOk: Boolean(diskRes?.ok) };
+  }, [user?.id, syncDiskVaultSnapshot]);
 
   const loadSavedEntries = useCallback(async (force = false) => {
     if (!vaultReady) return;
     setLoadingInitial(true);
     setFetchProgress(null);
 
-    const idbRes = await loadEntriesFromIndexedDb(user?.id, (prog) => {
-      setFetchProgress(prog);
-    });
+    const token = user?.id ? await getSessionAccessToken() : '';
+    const [idbRes, metaRes] = await Promise.all([
+      loadEntriesFromIndexedDb(user?.id, (prog) => {
+        setFetchProgress(prog);
+      }),
+      user?.id && token
+        ? getLocalDiskVaultMeta(user.id, token)
+        : Promise.resolve({ ok: false, available: false, exists: false, count: 0, savedAt: '' })
+    ]);
+
+    if (metaRes?.available) {
+      setDiskVaultAvailable(true);
+      setDiskVaultMeta({ count: metaRes.count, savedAt: metaRes.savedAt });
+    } else {
+      setDiskVaultAvailable(false);
+    }
+
     let loaded = idbRes.entries || [];
     let resolvedSource = 'local_indexeddb';
+    let loadedSavedAt = idbRes.savedAt || '';
+
+    const idbTime = loadedSavedAt ? Date.parse(loadedSavedAt) : 0;
+    const diskTime = metaRes?.savedAt ? Date.parse(metaRes.savedAt) : 0;
+    const diskHasData = Boolean(metaRes?.available && metaRes?.exists && metaRes.count > 0);
+    const diskIsNewer =
+      diskHasData &&
+      loaded.length > 0 &&
+      ((Number.isFinite(diskTime) && Number.isFinite(idbTime) && diskTime > idbTime + 1000) ||
+        (!idbTime && metaRes.count > loaded.length));
+
+    if (diskHasData && (loaded.length === 0 || diskIsNewer)) {
+      const diskRes = await loadEntriesFromLocalDiskVault(user.id, token);
+      if (diskRes?.ok && diskRes.entries.length > 0) {
+        loaded = diskRes.entries;
+        loadedSavedAt = diskRes.savedAt || metaRes.savedAt || '';
+        resolvedSource = 'local_disk_vault';
+        // Warm browser IndexedDB cache from the encrypted Mac disk vault
+        const mirrorRes = await saveEntriesToIndexedDb(loaded, user.id);
+        if (mirrorRes?.ok) {
+          setIdbBackupMeta({ count: mirrorRes.count, savedAt: mirrorRes.savedAt });
+        }
+        await saveEncryptedStudentCourses(loaded);
+      } else if (diskRes?.error && loaded.length === 0) {
+        setBanner({
+          type: 'error',
+          text: `${diskRes.error}. You can re-load your .rsbackup.json.gz file to rebuild the local disk vault.`
+        });
+      }
+    } else if (loaded.length > 0 && metaRes?.available && !diskIsNewer) {
+      // Auto-populate or update Mac disk vault when IndexedDB has data not yet synced to disk
+      const needsDiskSync =
+        !metaRes.exists ||
+        metaRes.count !== loaded.length ||
+        (Number.isFinite(idbTime) && Number.isFinite(diskTime) && idbTime > diskTime + 1000);
+      if (needsDiskSync) {
+        const syncRes = await saveEntriesToLocalDiskVault(loaded, user.id, token);
+        if (syncRes?.ok) {
+          setDiskVaultMeta({ count: syncRes.count, savedAt: syncRes.savedAt });
+          resolvedSource = 'local_disk_vault';
+        }
+      } else {
+        resolvedSource = 'local_disk_vault';
+      }
+    }
 
     if (loaded.length === 0) {
       const vaultEntries = await loadEncryptedStudentCourses();
       if (vaultEntries.length > 0) {
         loaded = vaultEntries;
         resolvedSource = 'encrypted_cache';
-        // Upgrade older <=5k localStorage cache automatically into persistent IndexedDB
+        // Upgrade older <=5k localStorage cache automatically into persistent IndexedDB + Mac disk vault
         await saveEntriesToIndexedDb(loaded, user?.id);
+        if (metaRes?.available) {
+          const syncRes = await saveEntriesToLocalDiskVault(loaded, user.id, token);
+          if (syncRes?.ok) {
+            setDiskVaultMeta({ count: syncRes.count, savedAt: syncRes.savedAt });
+            resolvedSource = 'local_disk_vault';
+          }
+        }
       }
     }
 
@@ -460,14 +562,14 @@ const StudentCourseAggregatorPage = () => {
       setRawEntries(loaded);
       setSyncSource(resolvedSource);
       if (loaded.length > 0) {
-        setIdbBackupMeta({ count: loaded.length, savedAt: idbRes.savedAt || '' });
+        setIdbBackupMeta({ count: loaded.length, savedAt: loadedSavedAt });
         setShowDropzone(false);
       } else {
         const meta = await getIndexedDbBackupMeta(user?.id);
         setIdbBackupMeta(meta);
         setShowDropzone(true);
       }
-      if (idbRes.skippedChunks > 0) {
+      if (idbRes.skippedChunks > 0 && resolvedSource !== 'local_disk_vault') {
         setBanner({
           type: 'info',
           text: `${idbRes.skippedChunks} older temporary session backup chunk(s) could not be decrypted after tab restart. Re-load your .rsbackup.json.gz file or re-upload to refresh persistent local storage.`
@@ -476,7 +578,7 @@ const StudentCourseAggregatorPage = () => {
     }
     setFetchProgress(null);
     setLoadingInitial(false);
-  }, [user?.id, vaultReady]);
+  }, [user?.id, vaultReady, getSessionAccessToken]);
 
   useEffect(() => {
     if (vaultReady) {
@@ -525,11 +627,13 @@ const StudentCourseAggregatorPage = () => {
       setFilterSourceFile('ALL');
       setPage(1);
       setShowDropzone(false);
-      setSyncSource('local_indexeddb');
-      await syncIndexedDbSnapshot(parsed.entries);
+      setSyncSource(diskVaultAvailable ? 'local_disk_vault' : 'local_indexeddb');
+      const snapRes = await syncIndexedDbSnapshot(parsed.entries);
       setBanner({
         type: 'success',
-        text: `Loaded ${parsed.count.toLocaleString()} entries from local backup "${file.name}" into encrypted IndexedDB vault.`
+        text: snapRes?.diskOk
+          ? `Loaded ${parsed.count.toLocaleString()} entries from local backup "${file.name}" into Encrypted Mac Disk + IndexedDB Vault.`
+          : `Loaded ${parsed.count.toLocaleString()} entries from local backup "${file.name}" into encrypted IndexedDB vault.`
       });
     } catch (err) {
       setBanner({
@@ -570,15 +674,18 @@ const StudentCourseAggregatorPage = () => {
         setIdbBackupMeta({ count: snapRes.count, savedAt: snapRes.savedAt });
       }
       await saveEncryptedStudentCourses(mergedRes.entries);
+      const diskRes = await syncDiskVaultSnapshot(mergedRes.entries);
 
       setIsSyncing(false);
       setSyncProgress(null);
-      setSyncSource('local_indexeddb');
+      setSyncSource(diskRes?.ok ? 'local_disk_vault' : 'local_indexeddb');
 
       const detail = `${summaryPrefix}: added ${mergedRes.addedCount.toLocaleString()} new entries, skipped ${mergedRes.duplicateCount.toLocaleString()} duplicates.`;
       setBanner({
-        type: snapRes?.ok ? 'success' : 'info',
-        text: `${detail} Combined total: ${mergedRes.entries.length.toLocaleString()} entries auto-saved in Persistent Local Backup (AES-256 IndexedDB).`
+        type: snapRes?.ok || diskRes?.ok ? 'success' : 'info',
+        text: diskRes?.ok
+          ? `${detail} Combined total: ${mergedRes.entries.length.toLocaleString()} entries auto-saved in Persistent Local Vault (Encrypted Mac Disk + AES-256 IndexedDB).`
+          : `${detail} Combined total: ${mergedRes.entries.length.toLocaleString()} entries auto-saved in Persistent Local Backup (AES-256 IndexedDB).`
       });
       setShowDropzone(false);
     });
@@ -603,13 +710,14 @@ const StudentCourseAggregatorPage = () => {
       if (clearAll) {
         await clearIndexedDbBackup();
         await saveEncryptedStudentCourses([]);
+        await syncDiskVaultSnapshot([]);
         setIdbBackupMeta({ count: 0, savedAt: '' });
       } else {
         await syncIndexedDbSnapshot(delResult.remaining);
       }
       setIsSyncing(false);
       setSyncProgress(null);
-      setSyncSource('local_indexeddb');
+      setSyncSource(diskVaultAvailable ? 'local_disk_vault' : 'local_indexeddb');
       setBanner({
         type: 'success',
         text: `${summaryText} Removed ${delResult.removedCount.toLocaleString()} entries from Local Vault (${delResult.remaining.length.toLocaleString()} remaining).`
@@ -779,13 +887,14 @@ const StudentCourseAggregatorPage = () => {
       if (delResult.remaining.length === 0) {
         await clearIndexedDbBackup();
         await saveEncryptedStudentCourses([]);
+        await syncDiskVaultSnapshot([]);
         setIdbBackupMeta({ count: 0, savedAt: '' });
       } else {
         await syncIndexedDbSnapshot(delResult.remaining);
       }
       setIsSyncing(false);
       setSyncProgress(null);
-      setSyncSource('local_indexeddb');
+      setSyncSource(diskVaultAvailable ? 'local_disk_vault' : 'local_indexeddb');
       setBanner({
         type: 'success',
         text: `Removed ${label} from Local Vault (${delResult.removedCount.toLocaleString()} entries deleted, ${delResult.remaining.length.toLocaleString()} remaining).`
@@ -1273,8 +1382,11 @@ const StudentCourseAggregatorPage = () => {
     if (syncSource === 'encrypted_cache') {
       return { label: 'AES-256 Local Vault (Offline)', tone: '#0284c7', bg: 'rgba(2, 132, 199, 0.12)' };
     }
+    if (diskVaultAvailable || syncSource === 'local_disk_vault') {
+      return { label: 'Encrypted Mac Disk + IndexedDB Vault (Local Only)', tone: '#059669', bg: 'rgba(16, 185, 129, 0.13)' };
+    }
     return { label: 'Local IndexedDB Vault (Supabase Disconnected)', tone: '#7c3aed', bg: 'rgba(124, 58, 237, 0.12)' };
-  }, [loadingInitial, fetchProgress, isSyncing, syncProgress, syncSource]);
+  }, [loadingInitial, fetchProgress, isSyncing, syncProgress, syncSource, diskVaultAvailable]);
 
   const activeFilterCount = [
     searchQuery.trim() !== '',
@@ -1340,7 +1452,9 @@ const StudentCourseAggregatorPage = () => {
               Student Course Selection &amp; Mark Aggregator
             </h1>
             <p style={{ margin: '2px 0 0 0', fontSize: '12px', color: 'var(--muted)' }}>
-              Stored locally in Encrypted IndexedDB Vault &amp; portable .rsbackup.json.gz snapshots (Supabase Disconnected) &bull; Indexed by PRN &amp; Seat Number
+              {diskVaultAvailable
+                ? 'Auto-synced to Encrypted Mac Disk Vault + Browser IndexedDB (Supabase Disconnected) • Indexed by PRN & Seat Number'
+                : 'Stored locally in Encrypted IndexedDB Vault & portable .rsbackup.json.gz snapshots (Supabase Disconnected) • Indexed by PRN & Seat Number'}
             </p>
           </div>
         </div>
@@ -2459,6 +2573,7 @@ const StudentCourseAggregatorPage = () => {
               This module runs 100% locally (Supabase disconnected). Load a saved <code>.rsbackup.json.gz</code> snapshot file,
               drag &amp; drop Programme Term Excel/CSV/ZIP files, or use Bulk Paste / Quick Add.
               {idbBackupMeta?.count > 0 && ` (Last IndexedDB backup: ${idbBackupMeta.count.toLocaleString()} entries)`}
+              {diskVaultAvailable && diskVaultMeta?.count > 0 && ` (Last Mac Disk Vault backup: ${diskVaultMeta.count.toLocaleString()} entries)`}
             </p>
             <div style={{ display: 'flex', justifyContent: 'center', gap: '10px', flexWrap: 'wrap' }}>
               <button
