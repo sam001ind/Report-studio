@@ -1,6 +1,7 @@
 import { useState, useRef } from 'react';
-import { Link } from 'react-router-dom';
 import * as XLSX from 'xlsx';
+import { CalendarDays } from 'lucide-react';
+import ToolTopBar from '../components/ToolTopBar';
 import { readSpreadsheetFile } from '../utils/excelParser';
 import { downloadGuidedExcelTemplate, EXCEL_IMPORT_TEMPLATES } from '../utils/excelTemplateBuilder';
 import {
@@ -287,11 +288,14 @@ const SchedulerPage = () => {
   };
 
   return (
-    <div style={{ padding: '40px', maxWidth: '1400px', margin: '0 auto' }}>
-      <Link to="/" style={{ textDecoration: 'none', color: 'var(--accent)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '8px', marginBottom: '24px' }}>
-        ← Back to Portal
-      </Link>
-      <h2 style={{ marginTop: 0 }}>Timetable Scheduler</h2>
+    <div style={{ minHeight: '100vh', background: 'var(--bg)', color: 'var(--ink)' }}>
+      <ToolTopBar
+        title="Timetable Scheduler"
+        subtitle="Build conflict-free examination schedules across courses or groups with automated feasibility checking."
+        icon={CalendarDays}
+        maxWidth="1400px"
+      />
+      <div className="og-page-wrap" style={{ maxWidth: '1400px' }}>
 
       {/* Mode Selector Toggle */}
       <div style={{ display: 'flex', gap: '12px', marginBottom: '24px' }}>
@@ -502,7 +506,7 @@ const SchedulerPage = () => {
           </div>
         </div>
         {rulesDirty && (
-          <div style={{ marginBottom: '16px', padding: '10px 14px', borderRadius: '8px', background: '#fffbeb', border: '1px solid #fcd34d', color: '#92400e', fontSize: '13px', fontWeight: 600 }}>
+          <div style={{ marginBottom: '16px', padding: '10px 14px', borderRadius: '8px', background: 'var(--warning-soft)', border: '1px solid rgba(245, 158, 11, 0.45)', color: 'var(--warning-ink)', fontSize: '13px', fontWeight: 600 }}>
             Rule settings were modified. Click <strong>⚡ Build Rule-Compliant Timetable</strong> to regenerate Master Plan Slots with the updated settings.
           </div>
         )}
@@ -530,8 +534,8 @@ const SchedulerPage = () => {
             <div key={rule.id} style={{ 
               padding: '16px', 
               borderRadius: '12px', 
-              border: `1px solid ${rule.type === 'universal-group' ? '#fcd34d' : '#6ee7b7'}`,
-              background: rule.type === 'universal-group' ? '#fffbeb' : '#ecfdf5' 
+              border: `1px solid ${rule.type === 'universal-group' ? 'rgba(245, 158, 11, 0.45)' : 'rgba(16, 185, 129, 0.45)'}`,
+              background: rule.type === 'universal-group' ? 'var(--warning-soft)' : 'var(--success-soft)' 
             }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '12px', gap: '8px' }}>
                 <select 
@@ -564,7 +568,7 @@ const SchedulerPage = () => {
 
               <div className="form-group" style={{ marginBottom: 0 }}>
                 <label style={{ fontSize: '11px', textTransform: 'uppercase', color: 'var(--muted)' }}>2. Refine Subgroups (Multi-Select)</label>
-                <div style={{ background: 'white', border: '1px solid var(--line)', borderRadius: '6px', padding: '8px', maxHeight: '140px', overflowY: 'auto' }}>
+                <div style={{ background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: '6px', padding: '8px', maxHeight: '140px', overflowY: 'auto' }}>
                   {!rule.mainGroup ? (
                     <div style={{ fontSize: '12px', color: 'var(--muted)', fontStyle: 'italic' }}>Select a main group first...</div>
                   ) : (
@@ -614,14 +618,14 @@ const SchedulerPage = () => {
                   )}
                 </div>
                 {rule.mainGroup && (
-                  <div style={{ marginTop: '8px', fontSize: '11px', fontWeight: 600, color: matchedPaperCount > 0 ? '#047857' : '#b45309' }}>
+                  <div style={{ marginTop: '8px', fontSize: '11px', fontWeight: 600, color: matchedPaperCount > 0 ? 'var(--success-ink)' : 'var(--warning-ink)' }}>
                     {rule.subGroups.length === 0
                       ? 'Select at least 1 subgroup (or [Select All Subgroups]) to apply this rule.'
                       : `Matches ${matchedPaperCount} paper${matchedPaperCount === 1 ? '' : 's'}${rule.type === 'universal-group' ? ' → grouped into 1 single day' : ''}`}
                   </div>
                 )}
                 {ruleConflictPairs > 0 && (
-                  <div style={{ marginTop: '8px', padding: '8px', borderRadius: '6px', background: '#fffbeb', border: '1px solid #fcd34d', fontSize: '11px', color: '#92400e' }}>
+                  <div style={{ marginTop: '8px', padding: '8px', borderRadius: '6px', background: 'var(--warning-soft)', border: '1px solid rgba(245, 158, 11, 0.45)', fontSize: '11px', color: 'var(--warning-ink)' }}>
                     <div>
                       <strong>Note:</strong> {ruleConflictPairs} paper pair{ruleConflictPairs === 1 ? '' : 's'} share {creatorMode === 'group' ? 'groups' : 'PRNs'}, so Parallel Pool will split across multiple days.
                     </div>
@@ -644,8 +648,8 @@ const SchedulerPage = () => {
                         fontWeight: 700,
                         borderRadius: '4px',
                         border: '1px solid #d97706',
-                        background: '#fef3c7',
-                        color: '#92400e',
+                        background: 'var(--panel)',
+                        color: 'var(--warning-ink)',
                         cursor: 'pointer'
                       }}
                     >
@@ -686,8 +690,8 @@ const SchedulerPage = () => {
                             fontWeight: 700,
                             borderRadius: '6px',
                             border: '1px solid var(--accent)',
-                            background: 'white',
-                            color: 'var(--accent)',
+                            background: 'var(--panel)',
+                            color: 'var(--accent-glow, var(--accent))',
                             cursor: 'pointer'
                           }}
                         >
@@ -701,9 +705,9 @@ const SchedulerPage = () => {
                           padding: '8px 10px',
                           borderRadius: '6px',
                           fontSize: '11px',
-                          background: activeCheck.canFitTarget ? '#ecfdf5' : '#fef2f2',
-                          border: `1px solid ${activeCheck.canFitTarget ? '#6ee7b7' : '#fecaca'}`,
-                          color: activeCheck.canFitTarget ? '#065f46' : '#991b1b'
+                          background: activeCheck.canFitTarget ? 'var(--success-soft)' : 'var(--danger-soft)',
+                          border: `1px solid ${activeCheck.canFitTarget ? 'rgba(16, 185, 129, 0.45)' : 'rgba(239, 68, 68, 0.45)'}`,
+                          color: activeCheck.canFitTarget ? 'var(--success-ink)' : 'var(--danger-ink)'
                         }}>
                           <div style={{ fontWeight: 700 }}>
                             {activeCheck.canFitTarget
@@ -718,8 +722,9 @@ const SchedulerPage = () => {
                                 style={{
                                   padding: '2px 6px',
                                   borderRadius: '4px',
-                                  background: 'white',
-                                  border: '1px solid rgba(0,0,0,0.1)',
+                                  background: 'var(--panel)',
+                                  border: '1px solid var(--line)',
+                                  color: 'var(--ink)',
                                   fontFamily: 'monospace',
                                   fontSize: '10px'
                                 }}
@@ -827,6 +832,7 @@ const SchedulerPage = () => {
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 };

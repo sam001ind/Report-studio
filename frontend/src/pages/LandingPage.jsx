@@ -8,7 +8,9 @@ import {
   Shield,
   Search,
   Lock,
-  Tags
+  Tags,
+  Star,
+  Clock
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToolCatalog } from '../context/ToolCatalogContext';
@@ -19,6 +21,19 @@ import {
   isToolAllowedForUser
 } from '../data/toolCatalog';
 
+const PINNED_TOOLS_KEY = 'opsgrid_pinned_tools_v1';
+const RECENT_TOOLS_KEY = 'opsgrid_recent_tools_v1';
+
+const readJsonArray = (key) => {
+  try {
+    const raw = window.localStorage.getItem(key);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+};
+
 const LandingPage = () => {
   const navigate = useNavigate();
   const { user, profile, permissions, vaultReady, signOut } = useAuth();
@@ -27,12 +42,45 @@ const LandingPage = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState('all');
   const [categoryModalOpen, setCategoryModalOpen] = useState(false);
+  const [pinnedKeys, setPinnedKeys] = useState(() => readJsonArray(PINNED_TOOLS_KEY));
+  const [recentKeys, setRecentKeys] = useState(() => readJsonArray(RECENT_TOOLS_KEY));
   const searchInputRef = useRef(null);
 
   const selectedGuide = activeGuideKey ? TOOL_GUIDES[activeGuideKey] : null;
 
+  const togglePin = (toolKey, e) => {
+    if (e) e.stopPropagation();
+    setPinnedKeys((prev) => {
+      const next = prev.includes(toolKey) ? prev.filter((k) => k !== toolKey) : [toolKey, ...prev];
+      try {
+        window.localStorage.setItem(PINNED_TOOLS_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage failures
+      }
+      return next;
+    });
+  };
+
+  const openTool = (tool) => {
+    setRecentKeys((prev) => {
+      const next = [tool.key, ...prev.filter((k) => k !== tool.key)].slice(0, 4);
+      try {
+        window.localStorage.setItem(RECENT_TOOLS_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage failures
+      }
+      return next;
+    });
+    navigate(tool.route);
+  };
+
   useEffect(() => {
     const onKeyDown = (e) => {
+      if (e.key === 'Escape' && activeGuideKey) {
+        e.preventDefault();
+        setActiveGuideKey(null);
+        return;
+      }
       if (e.key === '/' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) {
         e.preventDefault();
         searchInputRef.current?.focus();
@@ -43,17 +91,31 @@ const LandingPage = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [activeGuideKey]);
 
   const effectiveActiveCategory =
-    activeCategory !== 'all' && !categoryMeta[activeCategory] ? 'all' : activeCategory;
+    activeCategory !== 'all' && activeCategory !== 'pinned' && !categoryMeta[activeCategory] ? 'all' : activeCategory;
 
   const visibleTools = useMemo(() => {
     return catalogTools.filter((tool) => isToolAllowedForUser(tool.key, profile, permissions));
   }, [catalogTools, profile, permissions]);
 
+  const visibleToolByKey = useMemo(() => {
+    return Object.fromEntries(visibleTools.map((t) => [t.key, t]));
+  }, [visibleTools]);
+
+  const pinnedTools = useMemo(
+    () => pinnedKeys.map((k) => visibleToolByKey[k]).filter(Boolean),
+    [pinnedKeys, visibleToolByKey]
+  );
+
+  const recentTools = useMemo(
+    () => recentKeys.map((k) => visibleToolByKey[k]).filter(Boolean),
+    [recentKeys, visibleToolByKey]
+  );
+
   const categoryCounts = useMemo(() => {
-    const counts = { all: visibleTools.length };
+    const counts = { all: visibleTools.length, pinned: pinnedTools.length };
     for (const cat of categories) {
       if (cat.id !== 'all') counts[cat.id] = 0;
     }
@@ -61,12 +123,13 @@ const LandingPage = () => {
       counts[tool.category] = (counts[tool.category] || 0) + 1;
     }
     return counts;
-  }, [visibleTools, categories]);
+  }, [visibleTools, categories, pinnedTools.length]);
 
   const filteredTools = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return visibleTools.filter((tool) => {
-      if (effectiveActiveCategory !== 'all' && tool.category !== effectiveActiveCategory) return false;
+      if (effectiveActiveCategory === 'pinned' && !pinnedKeys.includes(tool.key)) return false;
+      if (effectiveActiveCategory !== 'all' && effectiveActiveCategory !== 'pinned' && tool.category !== effectiveActiveCategory) return false;
       if (!q) return true;
       return (
         tool.title.toLowerCase().includes(q) ||
@@ -75,7 +138,7 @@ const LandingPage = () => {
         (categoryMeta[tool.category]?.label || '').toLowerCase().includes(q)
       );
     });
-  }, [searchQuery, effectiveActiveCategory, visibleTools, categoryMeta]);
+  }, [searchQuery, effectiveActiveCategory, visibleTools, categoryMeta, pinnedKeys]);
 
   return (
     <div style={styles.container}>
@@ -211,6 +274,29 @@ const LandingPage = () => {
                 </button>
               );
             })}
+            {pinnedTools.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setActiveCategory(effectiveActiveCategory === 'pinned' ? 'all' : 'pinned')}
+                style={{
+                  ...styles.catChip,
+                  background: effectiveActiveCategory === 'pinned' ? '#d97706' : 'var(--warning-soft)',
+                  color: effectiveActiveCategory === 'pinned' ? '#ffffff' : 'var(--warning-ink)',
+                  borderColor: effectiveActiveCategory === 'pinned' ? '#d97706' : 'rgba(245, 158, 11, 0.35)',
+                  boxShadow: 'none'
+                }}
+              >
+                <Star size={12} fill="currentColor" />
+                <span>Pinned</span>
+                <span style={{
+                  ...styles.catCount,
+                  background: effectiveActiveCategory === 'pinned' ? 'rgba(255,255,255,0.24)' : 'var(--panel)',
+                  color: effectiveActiveCategory === 'pinned' ? '#ffffff' : 'var(--warning-ink)'
+                }}>
+                  {pinnedTools.length}
+                </span>
+              </button>
+            )}
             {profile?.is_admin && (
               <button
                 type="button"
@@ -229,6 +315,29 @@ const LandingPage = () => {
               </button>
             )}
           </div>
+
+          {!searchQuery && effectiveActiveCategory === 'all' && recentTools.length > 0 && (
+            <div style={styles.recentRow}>
+              <span style={styles.recentLabel}>
+                <Clock size={12} /> Recent:
+              </span>
+              {recentTools.map((rt) => {
+                const RIcon = rt.icon;
+                return (
+                  <button
+                    key={rt.key}
+                    type="button"
+                    onClick={() => openTool(rt)}
+                    style={styles.recentChip}
+                    title={`Open ${rt.title}`}
+                  >
+                    <RIcon size={12} />
+                    <span>{rt.title}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </section>
 
         {/* Modules Grid */}
@@ -261,12 +370,22 @@ const LandingPage = () => {
               const IconComp = tool.icon;
               const SecondIconComp = tool.secondIcon;
 
+              const isPinned = pinnedKeys.includes(tool.key);
+
               return (
                 <div
                   key={tool.key}
                   className="og-tool-card"
+                  role="button"
+                  tabIndex={0}
                   style={{ '--card-accent': accentColor }}
-                  onClick={() => navigate(tool.route)}
+                  onClick={() => openTool(tool)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      openTool(tool);
+                    }
+                  }}
                 >
                   {/* Top accent bar */}
                   <div style={{
@@ -280,7 +399,7 @@ const LandingPage = () => {
                   }} />
 
                   <div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '14px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '14px', gap: '8px' }}>
                       <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                         <div style={{ ...styles.featureIcon, backgroundColor: tintBg }}>
                           <IconComp size={21} color={accentColor} />
@@ -291,17 +410,38 @@ const LandingPage = () => {
                           </div>
                         )}
                       </div>
-                      <span style={{
-                        fontSize: '10.5px',
-                        fontWeight: 700,
-                        padding: '3px 9px',
-                        borderRadius: '999px',
-                        backgroundColor: tintBg,
-                        color: accentColor,
-                        letterSpacing: '0.2px'
-                      }}>
-                        {cat?.label || 'Uncategorized'}
-                      </span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <span style={{
+                          fontSize: '10.5px',
+                          fontWeight: 700,
+                          padding: '3px 9px',
+                          borderRadius: '999px',
+                          backgroundColor: tintBg,
+                          color: accentColor,
+                          letterSpacing: '0.2px'
+                        }}>
+                          {cat?.label || 'Uncategorized'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => togglePin(tool.key, e)}
+                          aria-label={isPinned ? `Unpin ${tool.title}` : `Pin ${tool.title}`}
+                          title={isPinned ? 'Remove from pinned' : 'Pin tool for quick access'}
+                          style={{
+                            background: isPinned ? 'var(--warning-soft)' : 'transparent',
+                            color: isPinned ? 'var(--warning-ink)' : 'var(--muted)',
+                            border: `1px solid ${isPinned ? 'rgba(245, 158, 11, 0.35)' : 'transparent'}`,
+                            borderRadius: '7px',
+                            padding: '4px',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            boxShadow: 'none'
+                          }}
+                        >
+                          <Star size={13} fill={isPinned ? 'currentColor' : 'none'} />
+                        </button>
+                      </div>
                     </div>
 
                     <h3 style={styles.featureTitle}>{tool.title}</h3>
@@ -408,7 +548,7 @@ const LandingPage = () => {
                   const key = activeGuideKey;
                   setActiveGuideKey(null);
                   const matchedTool = visibleTools.find((t) => t.guideKey === key);
-                  if (matchedTool) navigate(matchedTool.route);
+                  if (matchedTool) openTool(matchedTool);
                 }}
                 style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '6px 16px', fontSize: '12px' }}
               >
@@ -486,9 +626,9 @@ const styles = {
     gap: '5px',
     fontSize: '11px',
     fontWeight: 700,
-    color: '#10b981',
-    background: 'rgba(16, 185, 129, 0.1)',
-    border: '1px solid rgba(16, 185, 129, 0.25)',
+    color: 'var(--success-ink)',
+    background: 'var(--success-soft)',
+    border: '1px solid rgba(16, 185, 129, 0.28)',
     padding: '5px 10px',
     borderRadius: '999px'
   },
@@ -499,7 +639,44 @@ const styles = {
     padding: '6px 11px',
     borderRadius: '9px',
     border: '1px solid var(--line)',
-    background: 'var(--panel)'
+    background: 'var(--panel)',
+    maxWidth: '220px',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap'
+  },
+  recentRow: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
+    flexWrap: 'wrap',
+    marginTop: '12px',
+    paddingTop: '10px',
+    borderTop: '1px dashed var(--line)'
+  },
+  recentLabel: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '5px',
+    fontSize: '11px',
+    fontWeight: 700,
+    textTransform: 'uppercase',
+    letterSpacing: '0.04em',
+    color: 'var(--muted)'
+  },
+  recentChip: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '5px',
+    padding: '4px 10px',
+    borderRadius: '999px',
+    border: '1px solid var(--line)',
+    background: 'var(--panel)',
+    color: 'var(--ink)',
+    fontSize: '11.5px',
+    fontWeight: 600,
+    cursor: 'pointer',
+    boxShadow: 'none'
   },
   navBtn: {
     display: 'inline-flex',

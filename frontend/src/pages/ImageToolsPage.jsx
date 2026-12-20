@@ -1,5 +1,6 @@
 import { useState, useRef } from 'react';
 import { Link } from 'react-router-dom';
+import ThemeToggle from '../components/ThemeToggle';
 import { 
   Sparkles, 
   Image as ImageIcon, 
@@ -501,12 +502,12 @@ export default function ImageToolsPage() {
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', width: '100vw', overflow: 'hidden', background: 'var(--bg)', color: 'var(--ink)' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', width: '100%', overflow: 'hidden', background: 'var(--bg)', color: 'var(--ink)' }}>
       {/* Top Bar */}
-      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 24px', background: 'var(--panel)', borderBottom: '1px solid var(--line)', zIndex: 20 }}>
+      <header className="og-glass-nav" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 24px', borderBottom: '1px solid var(--line)', zIndex: 20 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-          <Link to="/" style={{ textDecoration: 'none', color: 'var(--accent)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px' }}>
-            <ArrowLeft size={16} /> Back to Portal
+          <Link to="/" className="og-back-btn">
+            <ArrowLeft size={14} /> Portal
           </Link>
           <div style={{ height: '18px', width: '1px', background: 'var(--line)' }} />
           <h2 style={{ fontSize: '16px', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -558,6 +559,7 @@ export default function ImageToolsPage() {
           >
             <Download size={14} /> Download Image
           </button>
+          <ThemeToggle compact />
         </div>
       </header>
 
@@ -651,9 +653,10 @@ export default function ImageToolsPage() {
 
         {/* Center Canvas Stage */}
         <main style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: 'var(--bg)', padding: '16px', position: 'relative', overflow: 'auto' }}>
-          <div style={{
+          <div
+            className="og-checkerboard"
+            style={{
             position: 'relative',
-            background: 'repeating-conic-gradient(#e2e8f0 0% 25%, #ffffff 0% 50%) 50% / 16px 16px',
             boxShadow: '0 4px 20px rgba(0,0,0,0.1)',
             borderRadius: '6px',
             overflow: 'hidden',

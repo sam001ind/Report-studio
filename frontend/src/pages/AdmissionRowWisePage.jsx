@@ -1,4 +1,6 @@
 import { useState, useMemo, useCallback, useRef } from 'react';
+import ThemeToggle from '../components/ThemeToggle';
+import useEscapeKey from '../utils/useEscapeKey';
 import { Link } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import { 
@@ -803,6 +805,7 @@ export default function AdmissionRowWisePage() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
   const [showHelpModal, setShowHelpModal] = useState(false);
+  useEscapeKey(showHelpModal, () => setShowHelpModal(false));
 
   const setStatus = (msg, type = 'info') => {
     setStatusMsg(msg);
@@ -1525,30 +1528,16 @@ export default function AdmissionRowWisePage() {
         {/* Top Breadcrumb & Actions Bar */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-            <Link 
-              to="/" 
-              style={{ 
-                display: 'inline-flex', 
-                alignItems: 'center', 
-                gap: '6px', 
-                fontSize: '13px', 
-                fontWeight: 600, 
-                color: 'var(--muted)', 
-                textDecoration: 'none',
-                padding: '6px 12px',
-                borderRadius: '6px',
-                background: 'var(--panel)',
-                border: '1px solid var(--line)'
-              }}
-            >
-              <ArrowLeft size={14} /> Back to Dashboard
+            <Link to="/" className="og-back-btn">
+              <ArrowLeft size={14} /> Portal
             </Link>
-            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11px', fontWeight: 700, padding: '3px 8px', borderRadius: '12px', background: 'rgba(23,107,135,0.1)', color: 'var(--accent)' }}>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11px', fontWeight: 700, padding: '3px 8px', borderRadius: '12px', background: 'var(--accent-soft)', color: 'var(--accent-glow, var(--accent))' }}>
               <Database size={12} /> Row-Wise Reshaper
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+            <ThemeToggle compact />
             {transformResult && transformResult.transformedRows.length > 0 && (
               <>
                 <button 
@@ -2256,7 +2245,7 @@ export default function AdmissionRowWisePage() {
 
             <div className="card" style={{ padding: '16px 20px', borderLeft: '4px solid #d97706', background: 'rgba(217,119,6,0.02)' }}>
               <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', marginBottom: '4px' }}>Course Master (3-Col)</div>
-              <div style={{ fontSize: '24px', fontWeight: 800, color: '#b45309' }}>{uniqueThreeColCoursesList.length.toLocaleString()}</div>
+              <div style={{ fontSize: '24px', fontWeight: 800, color: 'var(--warning-ink)' }}>{uniqueThreeColCoursesList.length.toLocaleString()}</div>
               <div style={{ fontSize: '11.5px', color: 'var(--muted)' }}>ParentGroup & Course (Unique)</div>
             </div>
 
@@ -2284,9 +2273,9 @@ export default function AdmissionRowWisePage() {
               <div style={{ fontSize: '11.5px', color: 'var(--muted)' }}>Distinct academic streams</div>
             </div>
 
-            <div className="card" style={{ padding: '16px 20px', borderLeft: '4px solid #64748b' }}>
+            <div className="card" style={{ padding: '16px 20px', borderLeft: '4px solid var(--muted)' }}>
               <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', marginBottom: '4px' }}>Empty Slots Omitted</div>
-              <div style={{ fontSize: '24px', fontWeight: 800, color: '#475569' }}>{transformResult.omittedSlotCount.toLocaleString()}</div>
+              <div style={{ fontSize: '24px', fontWeight: 800, color: 'var(--muted)' }}>{transformResult.omittedSlotCount.toLocaleString()}</div>
               <div style={{ fontSize: '11.5px', color: 'var(--muted)' }}>Blanks skipped automatically</div>
             </div>
           </div>
@@ -2333,7 +2322,7 @@ export default function AdmissionRowWisePage() {
                   background: activeViewTab === 'uniqueThreeCol' ? 'var(--panel)' : 'transparent',
                   border: 'none',
                   borderBottom: activeViewTab === 'uniqueThreeCol' ? '2px solid #d97706' : '2px solid transparent',
-                  color: activeViewTab === 'uniqueThreeCol' ? '#b45309' : 'var(--muted)',
+                  color: activeViewTab === 'uniqueThreeCol' ? 'var(--warning-ink)' : 'var(--muted)',
                   cursor: 'pointer',
                   display: 'inline-flex',
                   alignItems: 'center',
@@ -2343,7 +2332,7 @@ export default function AdmissionRowWisePage() {
               >
                 <BookOpen size={16} />
                 <span>Course Master (3 Col)</span>
-                <span style={{ fontSize: '11px', padding: '2px 7px', borderRadius: '10px', background: 'rgba(217,119,6,0.1)', color: '#b45309' }}>
+                <span style={{ fontSize: '11px', padding: '2px 7px', borderRadius: '10px', background: 'var(--warning-soft)', color: 'var(--warning-ink)' }}>
                   {uniqueThreeColCoursesList.length.toLocaleString()} Unique
                 </span>
               </button>
@@ -3372,7 +3361,7 @@ export default function AdmissionRowWisePage() {
                 </div>
 
                 {/* Sub-header Banner */}
-                <div style={{ padding: '8px 20px', background: 'rgba(217,119,6,0.04)', borderBottom: '1px solid var(--line)', fontSize: '12px', color: '#b45309', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <div style={{ padding: '8px 20px', background: 'var(--warning-soft)', borderBottom: '1px solid var(--line)', fontSize: '12px', color: 'var(--warning-ink)', display: 'flex', alignItems: 'center', gap: '6px' }}>
                   <BookOpen size={15} />
                   <span>Unique combinations of <strong>ParentGroupName</strong>, <strong>CourseCode</strong>, and <strong>CourseName</strong> (ImmediateParentGroupName omitted; automatically copied to ParentGroupName when ParentGroupName is blank).</span>
                 </div>
@@ -3413,7 +3402,7 @@ export default function AdmissionRowWisePage() {
                                   padding: '2px 7px', 
                                   borderRadius: '4px', 
                                   background: 'rgba(217,119,6,0.1)', 
-                                  color: '#b45309',
+                                  color: 'var(--warning-ink)',
                                   fontSize: '11.5px'
                                 }}>
                                   {item.CourseCode || '—'}

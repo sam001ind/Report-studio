@@ -1,7 +1,9 @@
 import { useEffect, lazy, Suspense } from 'react';
 import { HashRouter as Router, Routes, Route, Navigate, Link, useLocation } from 'react-router-dom';
+import { ShieldAlert, ArrowLeft, LogOut } from 'lucide-react';
 import LandingPage from './pages/LandingPage';
 import ErrorBoundary from './components/ErrorBoundary';
+import ThemeToggle from './components/ThemeToggle';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { ToolCatalogProvider } from './context/ToolCatalogContext';
@@ -43,7 +45,7 @@ const AdminDashboard = lazy(() => import('./pages/AdminDashboard'));
 const LoadingFallback = () => (
   <div style={{
     minHeight: '100vh',
-    width: '100vw',
+    width: '100%',
     display: 'flex',
     flexDirection: 'column',
     alignItems: 'center',
@@ -51,22 +53,36 @@ const LoadingFallback = () => (
     background: 'var(--bg)',
     color: 'var(--muted)',
     fontFamily: 'var(--font-family)',
-    gap: '12px'
+    gap: '14px'
   }}>
-    <div style={{
-      width: '28px',
-      height: '28px',
-      border: '2.5px solid var(--line)',
-      borderTopColor: 'var(--accent)',
-      borderRadius: '50%',
-      animation: 'rsSpin 0.7s linear infinite'
-    }} />
-    <style>{`
-      @keyframes rsSpin {
-        to { transform: rotate(360deg); }
-      }
-    `}</style>
-    <span style={{ fontSize: '12px', fontWeight: 600 }}>Loading Module...</span>
+    <div style={{ position: 'relative', width: '44px', height: '44px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      <div
+        className="spin"
+        style={{
+          position: 'absolute',
+          inset: 0,
+          border: '2.5px solid var(--line)',
+          borderTopColor: 'var(--accent)',
+          borderRadius: '50%'
+        }}
+      />
+      <div
+        className="og-brand-mark"
+        style={{
+          width: '26px',
+          height: '26px',
+          borderRadius: '7px',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          fontSize: '10px',
+          fontWeight: 800
+        }}
+      >
+        OG
+      </div>
+    </div>
+    <span style={{ fontSize: '12.5px', fontWeight: 600, letterSpacing: '0.01em' }}>Loading Module...</span>
   </div>
 );
 
@@ -88,52 +104,66 @@ const ProtectedRoute = ({ children, requiredPermission, toolKey }) => {
 
   if ((toolKey && !toolPermitted) || (!toolKey && !legacyPermitted)) {
     return (
-      <div style={{
-        minHeight: '100vh',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        background: 'var(--bg)',
-        color: 'var(--ink)',
-        padding: '24px',
-        textAlign: 'center',
-        gap: '12px'
-      }}>
-        <h2 style={{ margin: 0 }}>Access Denied</h2>
-        <p style={{ margin: 0, color: 'var(--muted)' }}>
-          Your account ({user.email}) does not have permission to access this module.
-        </p>
-        <div style={{ display: 'flex', gap: '10px', marginTop: '8px' }}>
-          <Link
-            to="/"
+      <div
+        className="og-auth-mesh"
+        style={{
+          minHeight: '100vh',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          color: 'var(--ink)',
+          padding: '68px 20px 28px',
+          position: 'relative'
+        }}
+      >
+        <div style={{ position: 'absolute', top: '16px', right: '20px', zIndex: 5 }}>
+          <ThemeToggle />
+        </div>
+        <div
+          className="card"
+          style={{
+            maxWidth: '460px',
+            width: '100%',
+            textAlign: 'center',
+            padding: '32px 28px',
+            borderRadius: '18px',
+            boxShadow: 'var(--shadow)'
+          }}
+        >
+          <div
             style={{
-              padding: '9px 18px',
-              borderRadius: '8px',
-              border: '1px solid var(--accent)',
-              background: 'var(--accent)',
-              color: '#ffffff',
-              textDecoration: 'none',
-              fontWeight: 600
+              width: '52px',
+              height: '52px',
+              borderRadius: '14px',
+              background: 'var(--danger-soft)',
+              color: 'var(--danger-ink)',
+              border: '1px solid var(--danger)',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              marginBottom: '14px'
             }}
           >
-            Back to Portal
-          </Link>
-          <button
-            type="button"
-            onClick={() => signOut()}
-            style={{
-              padding: '9px 18px',
-              borderRadius: '8px',
-              border: '1px solid var(--line)',
-              background: 'var(--panel)',
-              color: 'var(--ink)',
-              cursor: 'pointer',
-              fontWeight: 600
-            }}
-          >
-            Sign Out
-          </button>
+            <ShieldAlert size={24} />
+          </div>
+          <h2 style={{ margin: '0 0 8px 0', color: 'var(--ink)' }}>Access Denied</h2>
+          <p style={{ margin: '0 0 20px 0', color: 'var(--muted)', fontSize: '13.5px', lineHeight: 1.55 }}>
+            Your account (<strong style={{ color: 'var(--ink)' }}>{user.email}</strong>) does not have permission to access this module.
+          </p>
+          <div style={{ display: 'flex', gap: '10px', justifyContent: 'center', flexWrap: 'wrap' }}>
+            <Link to="/" className="button" style={{ padding: '9px 18px' }}>
+              <ArrowLeft size={14} /> Back to Portal
+            </Link>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => signOut()}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '9px 18px' }}
+            >
+              <LogOut size={14} /> Sign Out
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -164,7 +194,7 @@ const IdleWarningBanner = () => {
       fontSize: '12.5px'
     }}>
       <div style={{ flex: 1 }}>
-        <strong style={{ color: '#d97706', display: 'block', marginBottom: '2px' }}>
+        <strong style={{ color: 'var(--warning-ink)', display: 'block', marginBottom: '2px' }}>
           Inactivity Auto-Lock ({idleWarningSeconds}s)
         </strong>
         Session will lock and wipe encrypted local caches soon.

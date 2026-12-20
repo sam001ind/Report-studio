@@ -37,6 +37,7 @@ import {
 import { supabase } from '../supabaseClient';
 import { useAuth } from '../context/AuthContext';
 import ThemeToggle from '../components/ThemeToggle';
+import useEscapeKey from '../utils/useEscapeKey';
 import { loadSavedLookups } from '../data/admissionLookups';
 import {
   loadEncryptedCollegeEmails,
@@ -207,7 +208,7 @@ const getCourseCategoryStyle = (cInfo, discRole = '') => {
       tag: 'Internship · 2 cr',
       bg: 'rgba(217, 119, 6, 0.13)',
       border: 'rgba(217, 119, 6, 0.36)',
-      color: '#b45309'
+      color: 'var(--warning-ink)'
     };
   }
   if (cInfo.isFoundation) {
@@ -227,7 +228,7 @@ const getCourseCategoryStyle = (cInfo, discRole = '') => {
       tag: `${discRole} · ${cInfo.category} · ${cInfo.subjectCode}`,
       bg: 'rgba(79, 70, 229, 0.12)',
       border: 'rgba(79, 70, 229, 0.34)',
-      color: '#4338ca'
+      color: 'var(--indigo-ink)'
     };
   }
   if (discRole.startsWith('Minor')) {
@@ -237,7 +238,7 @@ const getCourseCategoryStyle = (cInfo, discRole = '') => {
       tag: `${discRole} · ${cInfo.category} · ${cInfo.subjectCode}`,
       bg: 'rgba(13, 148, 136, 0.12)',
       border: 'rgba(13, 148, 136, 0.34)',
-      color: '#0f766e'
+      color: 'var(--teal-ink)'
     };
   }
   return {
@@ -246,7 +247,7 @@ const getCourseCategoryStyle = (cInfo, discRole = '') => {
     tag: `Discipline · ${cInfo.category} · ${cInfo.subjectCode}`,
     bg: 'rgba(100, 116, 139, 0.12)',
     border: 'rgba(100, 116, 139, 0.3)',
-    color: '#475569'
+    color: 'var(--muted)'
   };
 };
 
@@ -743,6 +744,20 @@ const StudentCourseAggregatorPage = () => {
 
   // Bulk Add / Paste Modal
   const [bulkAddOpen, setBulkAddOpen] = useState(false);
+
+  // Close top-most open modal on Escape
+  useEscapeKey(
+    Boolean(selectedStudentKey || rulesModalOpen || permissionsModalOpen || reportsModalOpen || termsModalOpen || sheetsModalOpen || bulkAddOpen),
+    () => {
+      if (rulesModalOpen) setRulesModalOpen(false);
+      else if (permissionsModalOpen) setPermissionsModalOpen(false);
+      else if (reportsModalOpen) setReportsModalOpen(false);
+      else if (termsModalOpen) setTermsModalOpen(false);
+      else if (sheetsModalOpen) setSheetsModalOpen(false);
+      else if (bulkAddOpen) setBulkAddOpen(false);
+      else if (selectedStudentKey) setSelectedStudentKey(null);
+    }
+  );
   const [bulkAddTab, setBulkAddTab] = useState('paste'); // 'paste' | 'single'
   const [pasteText, setPasteText] = useState('');
   const [manualForm, setManualForm] = useState(EMPTY_MANUAL_FORM);
@@ -2289,9 +2304,9 @@ const StudentCourseAggregatorPage = () => {
   return (
     <div style={styles.page}>
       {/* Top Sticky Bar */}
-      <header style={styles.header}>
+      <header className="og-glass-nav" style={{ ...styles.header, backgroundColor: 'var(--glass-nav)' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-          <button type="button" style={styles.btn} onClick={() => navigate('/')}>
+          <button type="button" className="og-back-btn" onClick={() => navigate('/')}>
             <ArrowLeft size={14} /> Portal
           </button>
           <div style={{
@@ -2434,7 +2449,7 @@ const StudentCourseAggregatorPage = () => {
 
           <button
             type="button"
-            style={{ ...styles.btn, borderColor: '#0d9488', color: '#0d9488', backgroundColor: 'rgba(13, 148, 136, 0.08)' }}
+            style={{ ...styles.btn, borderColor: '#0d9488', color: 'var(--teal-ink)', backgroundColor: 'var(--teal-soft)' }}
             onClick={() => setRulesModalOpen(true)}
             title={`Active Profile: ${rulesConfig?.universityName || 'Kannur University'} — ${rulesConfig?.schemeName || ''}`}
           >
@@ -2445,9 +2460,9 @@ const StudentCourseAggregatorPage = () => {
             type="button"
             style={{
               ...styles.btn,
-              borderColor: prnPermissions.length > 0 ? '#059669' : '#be123c',
-              color: prnPermissions.length > 0 ? '#059669' : '#be123c',
-              backgroundColor: prnPermissions.length > 0 ? 'rgba(5, 150, 105, 0.08)' : 'rgba(225, 29, 72, 0.06)'
+              borderColor: prnPermissions.length > 0 ? 'var(--success)' : 'var(--rose-ink)',
+              color: prnPermissions.length > 0 ? 'var(--success-ink)' : 'var(--rose-ink)',
+              backgroundColor: prnPermissions.length > 0 ? 'var(--success-soft)' : 'var(--rose-soft)'
             }}
             onClick={() => openPermissionModalForStudent()}
             title="Manage PRN-level University permissions/exemptions for restricted programme-paper combinations (stored encrypted locally)"
@@ -2458,7 +2473,7 @@ const StudentCourseAggregatorPage = () => {
           {allStudents.length > 0 && (
             <button
               type="button"
-              style={{ ...styles.btn, borderColor: '#0369a1', color: '#0369a1', backgroundColor: 'rgba(2, 132, 199, 0.08)' }}
+              style={{ ...styles.btn, borderColor: 'var(--accent)', color: 'var(--info-ink)', backgroundColor: 'var(--info-soft)' }}
               onClick={() => setReportsModalOpen(true)}
               title="Download targeted FYUGP reports (Missing KKS, Multidisciplinary Degree, Double Major, College Transfers, etc.)"
             >
@@ -2494,7 +2509,7 @@ const StudentCourseAggregatorPage = () => {
             gap: '12px',
             flexWrap: 'wrap',
             fontSize: '12.5px',
-            color: '#92400e'
+            color: 'var(--warning-ink)'
           }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', flex: '1 1 420px' }}>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontWeight: 700 }}>
@@ -2712,7 +2727,7 @@ const StudentCourseAggregatorPage = () => {
                 Detected via Seat Subject (e.g. CHE → MBG)
               </div>
             </div>
-            <div style={{ padding: '10px', borderRadius: '11px', backgroundColor: 'rgba(225, 29, 72, 0.12)', color: '#be123c' }}>
+            <div style={{ padding: '10px', borderRadius: '11px', backgroundColor: 'rgba(225, 29, 72, 0.12)', color: 'var(--rose-ink)' }}>
               <ArrowRightLeft size={20} />
             </div>
           </div>
@@ -3283,7 +3298,7 @@ const StudentCourseAggregatorPage = () => {
                 {[
                   { key: 'ALL', label: `All (${allStudents.length.toLocaleString()})`, activeColor: 'var(--accent)' },
                   { key: 'college_transfer', label: `College Transfers (${transferStats.collegeTransfers.toLocaleString()})`, activeColor: '#d97706' },
-                  { key: 'programme_change', label: `Programme Changes (${transferStats.programmeChanges.toLocaleString()})`, activeColor: '#be123c' },
+                  { key: 'programme_change', label: `Programme Changes (${transferStats.programmeChanges.toLocaleString()})`, activecolor: 'var(--rose-ink)' },
                   { key: 'any_transfer', label: `Any Transfer (${transferStats.anyTransfer.toLocaleString()})`, activeColor: '#7c3aed' }
                 ].map((tab) => {
                   const active = filterTransfer === tab.key;
@@ -3324,7 +3339,7 @@ const StudentCourseAggregatorPage = () => {
                         borderRadius: '999px',
                         backgroundColor: filterEligibility === 'restriction_flagged' ? '#be123c' : 'rgba(225, 29, 72, 0.08)',
                         color: filterEligibility === 'restriction_flagged' ? '#ffffff' : '#be123c',
-                        borderColor: '#be123c'
+                        bordercolor: 'var(--rose-ink)'
                       }}
                     >
                       <ShieldAlert size={12} /> Restriction Flagged ({fyugpSummaryStats.restrictionFlagged.toLocaleString()})
@@ -3342,7 +3357,7 @@ const StudentCourseAggregatorPage = () => {
                         borderRadius: '999px',
                         backgroundColor: filterEligibility === 'restriction_permitted' ? '#047857' : 'rgba(5, 150, 105, 0.08)',
                         color: filterEligibility === 'restriction_permitted' ? '#ffffff' : '#047857',
-                        borderColor: '#047857'
+                        bordercolor: 'var(--success-ink)'
                       }}
                     >
                       <ShieldCheck size={12} /> Univ. Permitted ({fyugpSummaryStats.restrictionPermitted.toLocaleString()})
@@ -3566,9 +3581,9 @@ const StudentCourseAggregatorPage = () => {
                 <span style={{ fontWeight: 700, color: 'var(--muted)' }}>Focus:</span>
                 {[
                   { key: 'ALL', label: 'All Courses', color: 'var(--accent)' },
-                  { key: 'foundation', label: 'Gen. Foundation (AEC/MDC/VAC/SEC)', color: '#0369a1' },
-                  { key: 'discipline', label: 'Major / Minor (DSC/DSE)', color: '#4338ca' },
-                  { key: 'internship', label: 'Internship', color: '#b45309' }
+                  { key: 'foundation', label: 'Gen. Foundation (AEC/MDC/VAC/SEC)', color: 'var(--info-ink)' },
+                  { key: 'discipline', label: 'Major / Minor (DSC/DSE)', color: 'var(--indigo-ink)' },
+                  { key: 'internship', label: 'Internship', color: 'var(--warning-ink)' }
                 ].map((cf) => {
                   const active = courseFocus === cf.key;
                   return (
@@ -4102,7 +4117,7 @@ const StudentCourseAggregatorPage = () => {
                             borderRadius: '999px',
                             backgroundColor: 'rgba(15, 118, 110, 0.11)',
                             border: '1px solid rgba(15, 118, 110, 0.28)',
-                            color: '#0f766e',
+                            color: 'var(--teal-ink)',
                             fontSize: '11.5px',
                             fontWeight: 700
                           }}
@@ -4116,7 +4131,7 @@ const StudentCourseAggregatorPage = () => {
                           borderRadius: '999px',
                           backgroundColor: 'rgba(245, 158, 11, 0.16)',
                           border: '1px solid rgba(245, 158, 11, 0.38)',
-                          color: '#b45309',
+                          color: 'var(--warning-ink)',
                           fontSize: '11.5px',
                           fontWeight: 800
                         }}>
@@ -4129,7 +4144,7 @@ const StudentCourseAggregatorPage = () => {
                           borderRadius: '999px',
                           backgroundColor: 'rgba(225, 29, 72, 0.14)',
                           border: '1px solid rgba(225, 29, 72, 0.34)',
-                          color: '#be123c',
+                          color: 'var(--rose-ink)',
                           fontSize: '11.5px',
                           fontWeight: 800
                         }}>
@@ -4141,7 +4156,7 @@ const StudentCourseAggregatorPage = () => {
                           padding: '4px 10px',
                           borderRadius: '999px',
                           backgroundColor: 'rgba(245, 158, 11, 0.14)',
-                          color: '#b45309',
+                          color: 'var(--warning-ink)',
                           fontSize: '11.5px',
                           fontWeight: 700
                         }}>
@@ -4214,7 +4229,7 @@ const StudentCourseAggregatorPage = () => {
                       fontSize: '12px'
                     }}>
                       {audit.transferInfo.hasCollegeTransfer && (
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: '#92400e', fontWeight: 700 }}>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: 'var(--warning-ink)', fontWeight: 700 }}>
                           <Building2 size={14} color="#d97706" />
                           <span>College Transfer:</span>
                           <span style={{ color: 'var(--ink)' }}>{audit.transferInfo.collegeTransferPath}</span>
@@ -4289,7 +4304,7 @@ const StudentCourseAggregatorPage = () => {
                               {flag.flaggedCourses.map((c) => c.courseCode).join(', ')}
                             </span>
                             {flag.hasUniversityPermission && flag.permission?.orderRef && (
-                              <span style={{ color: '#047857', fontWeight: 700 }}>
+                              <span style={{ color: 'var(--success-ink)', fontWeight: 700 }}>
                                 · Ref: {flag.permission.orderRef}
                               </span>
                             )}
@@ -4345,7 +4360,7 @@ const StudentCourseAggregatorPage = () => {
                                 borderRadius: '999px',
                                 backgroundColor: 'rgba(79, 70, 229, 0.14)',
                                 border: '1px solid rgba(79, 70, 229, 0.32)',
-                                color: '#4338ca',
+                                color: 'var(--indigo-ink)',
                                 fontWeight: 800,
                                 fontSize: '12px'
                               }}
@@ -4364,7 +4379,7 @@ const StudentCourseAggregatorPage = () => {
                                 borderRadius: '999px',
                                 backgroundColor: 'rgba(217, 119, 6, 0.14)',
                                 border: '1px solid rgba(217, 119, 6, 0.34)',
-                                color: '#b45309',
+                                color: 'var(--warning-ink)',
                                 fontWeight: 800,
                                 fontSize: '12px'
                               }}
@@ -4381,7 +4396,7 @@ const StudentCourseAggregatorPage = () => {
                                   borderRadius: '999px',
                                   backgroundColor: 'rgba(13, 148, 136, 0.13)',
                                   border: '1px solid rgba(13, 148, 136, 0.32)',
-                                  color: '#0f766e',
+                                  color: 'var(--teal-ink)',
                                   fontWeight: 800,
                                   fontSize: '12px'
                                 }}
@@ -4443,7 +4458,7 @@ const StudentCourseAggregatorPage = () => {
                                 borderRadius: '999px',
                                 fontWeight: 700,
                                 backgroundColor: 'rgba(217, 119, 6, 0.14)',
-                                color: '#b45309'
+                                color: 'var(--warning-ink)'
                               }}
                             >
                               Double Major (Cl. 14.4)
@@ -4521,7 +4536,7 @@ const StudentCourseAggregatorPage = () => {
                           borderRadius: '7px',
                           backgroundColor: 'rgba(2, 132, 199, 0.08)',
                           border: '1px solid rgba(2, 132, 199, 0.22)',
-                          color: '#0369a1',
+                          color: 'var(--info-ink)',
                           fontSize: '11.5px',
                           fontWeight: 600
                         }}>
@@ -4863,17 +4878,17 @@ const StudentCourseAggregatorPage = () => {
                           {st.seatNumbers.join(' → ') || '-'}
                         </div>
                         {audit?.transferInfo?.currentCollegeLabel && (
-                          <div style={{ fontSize: '11px', color: '#0f766e', fontWeight: 600, marginTop: '2px' }}>
+                          <div style={{ fontSize: '11px', color: 'var(--teal-ink)', fontWeight: 600, marginTop: '2px' }}>
                             {audit.transferInfo.currentCollegeLabel}
                           </div>
                         )}
                         {audit?.transferInfo?.hasCollegeTransfer && (
-                          <div style={{ fontSize: '10.5px', color: '#b45309', fontWeight: 700, marginTop: '2px' }}>
+                          <div style={{ fontSize: '10.5px', color: 'var(--warning-ink)', fontWeight: 700, marginTop: '2px' }}>
                             College Transfer: {audit.transferInfo.collegeTransferPath}
                           </div>
                         )}
                         {audit?.transferInfo?.hasProgrammeChange && (
-                          <div style={{ fontSize: '10.5px', color: '#be123c', fontWeight: 700, marginTop: '2px' }}>
+                          <div style={{ fontSize: '10.5px', color: 'var(--rose-ink)', fontWeight: 700, marginTop: '2px' }}>
                             Programme Change: {audit.transferInfo.programmeChangePath}
                           </div>
                         )}
@@ -4909,16 +4924,16 @@ const StudentCourseAggregatorPage = () => {
                         {audit ? (
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11px' }}>
                             {audit.detectedMajor && audit.detectedMajor.subjectCode !== '-' && (
-                              <div style={{ fontWeight: 800, color: '#4338ca' }}>
+                              <div style={{ fontWeight: 800, color: 'var(--indigo-ink)' }}>
                                 {audit.isDoubleMajor ? 'Major A' : 'Major'}: {audit.detectedMajor.subjectLabel} ({audit.detectedMajor.credits} cr)
                               </div>
                             )}
                             {audit.isDoubleMajor && audit.majorB?.subjectCode !== '-' ? (
-                              <div style={{ fontWeight: 700, color: '#b45309' }}>
+                              <div style={{ fontWeight: 700, color: 'var(--warning-ink)' }}>
                                 Major B: {audit.majorB.subjectLabel} ({audit.majorB.credits} cr)
                               </div>
                             ) : audit.detectedMinors?.length > 0 ? (
-                              <div style={{ fontWeight: 700, color: '#0f766e' }}>
+                              <div style={{ fontWeight: 700, color: 'var(--teal-ink)' }}>
                                 Minor: {audit.detectedMinors.map((m) => `${m.subjectLabel} (${m.credits} cr)`).join(', ')}
                               </div>
                             ) : null}
@@ -5360,12 +5375,12 @@ const StudentCourseAggregatorPage = () => {
                     </div>
                     <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                       {selectedStudentAudit.transferInfo.hasCollegeTransfer && (
-                        <span style={{ padding: '3px 9px', borderRadius: '999px', backgroundColor: 'rgba(245, 158, 11, 0.16)', color: '#b45309', fontSize: '11px', fontWeight: 800 }}>
+                        <span style={{ padding: '3px 9px', borderRadius: '999px', backgroundColor: 'rgba(245, 158, 11, 0.16)', color: 'var(--warning-ink)', fontSize: '11px', fontWeight: 800 }}>
                           College Transfer: {selectedStudentAudit.transferInfo.collegeTransferPath}
                         </span>
                       )}
                       {selectedStudentAudit.transferInfo.hasProgrammeChange && (
-                        <span style={{ padding: '3px 9px', borderRadius: '999px', backgroundColor: 'rgba(225, 29, 72, 0.14)', color: '#be123c', fontSize: '11px', fontWeight: 800 }}>
+                        <span style={{ padding: '3px 9px', borderRadius: '999px', backgroundColor: 'rgba(225, 29, 72, 0.14)', color: 'var(--rose-ink)', fontSize: '11px', fontWeight: 800 }}>
                           Programme Change: {selectedStudentAudit.transferInfo.programmeChangePath}
                         </span>
                       )}
@@ -5503,7 +5518,7 @@ const StudentCourseAggregatorPage = () => {
                         ))}
                       </div>
                       {flag.hasUniversityPermission && flag.permission && (
-                        <div style={{ marginTop: '6px', fontSize: '11.5px', color: '#065f46', fontWeight: 700 }}>
+                        <div style={{ marginTop: '6px', fontSize: '11.5px', color: 'var(--success-ink)', fontWeight: 700 }}>
                           PRN Exemption Recorded
                           {flag.permission.orderRef ? ` · Order/UO Ref: ${flag.permission.orderRef}` : ''}
                           {flag.permission.note ? ` · ${flag.permission.note}` : ''}
@@ -5774,7 +5789,7 @@ const StudentCourseAggregatorPage = () => {
                               fontSize: '10.5px',
                               fontWeight: 700,
                               backgroundColor: 'rgba(2, 132, 199, 0.12)',
-                              color: '#0369a1'
+                              color: 'var(--info-ink)'
                             }}>
                               +{selectedStudentAudit.foundationExtraCredits} extra
                             </span>
@@ -5804,7 +5819,7 @@ const StudentCourseAggregatorPage = () => {
                       <div style={{ fontSize: '10.5px', color: 'var(--muted)', marginBottom: '6px' }}>
                         Total earned: <strong style={{ color: 'var(--ink)' }}>{selectedStudentAudit.foundationTotal} cr</strong> · {selectedStudentAudit.foundationCoursesCount ?? 0} course(s)
                         {selectedStudentAudit.foundationShortfallCredits > 0 && (
-                          <span style={{ color: '#b45309', fontWeight: 700 }}>
+                          <span style={{ color: 'var(--warning-ink)', fontWeight: 700 }}>
                             {' '}· Short {selectedStudentAudit.foundationShortfallCredits} cr
                           </span>
                         )}
@@ -5837,9 +5852,9 @@ const StudentCourseAggregatorPage = () => {
                                 <span style={{ fontSize: '10px', color: 'var(--muted)' }}> ({count})</span>
                               </span>
                               {shortfall > 0 ? (
-                                <span style={{ fontSize: '10px', fontWeight: 800, color: '#b45309' }}>-{shortfall}</span>
+                                <span style={{ fontSize: '10px', fontWeight: 800, color: 'var(--warning-ink)' }}>-{shortfall}</span>
                               ) : extra > 0 ? (
-                                <span style={{ fontSize: '10px', fontWeight: 700, color: '#0369a1' }}>+{extra}</span>
+                                <span style={{ fontSize: '10px', fontWeight: 700, color: 'var(--info-ink)' }}>+{extra}</span>
                               ) : null}
                             </div>
                           );
@@ -5917,7 +5932,7 @@ const StudentCourseAggregatorPage = () => {
                         <div style={{ fontSize: '10.5px', marginTop: '2px' }}>
                           Required: <strong>{selectedStudentAudit.sem1to6EffectiveRequiredCredits ?? selectedStudentAudit.sem1to6Credits}/{selectedStudentRules.EXIT_3YR_MIN_CREDITS} cr</strong>
                           {(selectedStudentAudit.sem1to6ExtraCredits ?? 0) > 0 && (
-                            <> · <span style={{ color: '#0369a1', fontWeight: 700 }}>+{selectedStudentAudit.sem1to6ExtraCredits} extra cr</span></>
+                            <> · <span style={{ color: 'var(--info-ink)', fontWeight: 700 }}>+{selectedStudentAudit.sem1to6ExtraCredits} extra cr</span></>
                           )}
                           {' · '}
                           {selectedStudentAudit.exit3Yr.exceedsMax ? (
@@ -5957,12 +5972,12 @@ const StudentCourseAggregatorPage = () => {
                             <> / <strong>4-Yr max {selectedStudentRules.SLOW_PACE_4YR_MAX_SEMESTERS ?? 10} Sem</strong></>
                           )}
                           {(selectedStudentAudit.exit3Yr.slowPaceMode || selectedStudentAudit.exit4Yr.slowPaceMode) && (
-                            <span style={{ color: '#0369a1', fontWeight: 700 }}> · Active</span>
+                            <span style={{ color: 'var(--info-ink)', fontWeight: 700 }}> · Active</span>
                           )}
                         </div>
                       </div>
                       {Array.isArray(selectedStudentAudit.underloadedSemesters) && selectedStudentAudit.underloadedSemesters.length > 0 && (
-                        <div style={{ marginTop: '4px', fontSize: '10px', color: '#b45309', fontWeight: 600 }}>
+                        <div style={{ marginTop: '4px', fontSize: '10px', color: 'var(--warning-ink)', fontWeight: 600 }}>
                           Slow-pace / underload (&lt;{selectedStudentRules.MIN_SEMESTER_CREDITS ?? 16} cr floor):{' '}
                           {selectedStudentAudit.underloadedSemesters.map((u) => `S${u.semester} (${u.credits} cr)`).join(', ')}
                         </div>
@@ -5970,7 +5985,7 @@ const StudentCourseAggregatorPage = () => {
                       <div style={{ marginTop: '4px', fontSize: '10px', color: 'var(--muted)' }}>
                         Credits based on enrolled unique courses.
                         {(selectedStudentAudit.absentOrFailedCount ?? 0) > 0 && (
-                          <span style={{ display: 'inline-block', marginLeft: '5px', color: '#b45309', fontWeight: 700 }}>
+                          <span style={{ display: 'inline-block', marginLeft: '5px', color: 'var(--warning-ink)', fontWeight: 700 }}>
                             ⚠ {selectedStudentAudit.absentOrFailedCount} course(s) with AB/Fail/0 marks
                           </span>
                         )}
@@ -6073,7 +6088,7 @@ const StudentCourseAggregatorPage = () => {
                               padding: '6px 8px',
                               borderRadius: '7px',
                               backgroundColor: 'rgba(245, 158, 11, 0.12)',
-                              color: '#b45309',
+                              color: 'var(--warning-ink)',
                               fontWeight: 600,
                               lineHeight: 1.4
                             }}>
@@ -6122,7 +6137,7 @@ const StudentCourseAggregatorPage = () => {
                       backgroundColor: 'rgba(245, 158, 11, 0.1)',
                       border: '1px solid rgba(245, 158, 11, 0.28)',
                       fontSize: '11.5px',
-                      color: '#b45309'
+                      color: 'var(--warning-ink)'
                     }}>
                       <strong>Remaining for 3-Year UG Exit ({selectedStudentRules.EXIT_3YR_MIN_CREDITS} cr):</strong> {selectedStudentAudit.exit3Yr.deficits.join(' · ')}
                     </div>
@@ -6141,7 +6156,7 @@ const StudentCourseAggregatorPage = () => {
                     }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
                         <div>
-                          <div style={{ fontSize: '12.5px', fontWeight: 800, color: '#0369a1' }}>
+                          <div style={{ fontSize: '12.5px', fontWeight: 800, color: 'var(--info-ink)' }}>
                             Next-Semester / Sem 6 Course Selection Planner (Exact Credits Needed per Subject)
                           </div>
                           <div style={{ fontSize: '11px', color: 'var(--muted)', marginTop: '2px' }}>
@@ -6153,7 +6168,7 @@ const StudentCourseAggregatorPage = () => {
                             padding: '3px 10px',
                             borderRadius: '999px',
                             backgroundColor: 'rgba(5, 150, 105, 0.13)',
-                            color: '#047857',
+                            color: 'var(--success-ink)',
                             fontSize: '11px',
                             fontWeight: 800
                           }}>
@@ -6171,7 +6186,7 @@ const StudentCourseAggregatorPage = () => {
                           border: '1px solid rgba(13, 148, 136, 0.24)',
                           fontSize: '11.5px'
                         }}>
-                          <div style={{ fontWeight: 800, color: '#0f766e', marginBottom: '4px' }}>
+                          <div style={{ fontWeight: 800, color: 'var(--teal-ink)', marginBottom: '4px' }}>
                             Minor Subject Options ({selectedStudentAudit.exitPlanner.secondaryMinorOptions.length} secondary disciplines detected — choose which to complete in Sem 6):
                           </div>
                           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
@@ -6241,19 +6256,19 @@ const StudentCourseAggregatorPage = () => {
                                       Met ({sn.currentCredits}/{sn.targetCredits} cr){sn.extraNote ? ` · ${sn.extraNote}` : ' ✓'}
                                     </span>
                                   ) : (
-                                    <span style={{ color: '#b45309', fontWeight: 700 }}>
+                                    <span style={{ color: 'var(--warning-ink)', fontWeight: 700 }}>
                                       Need +{sn.neededCredits} cr ({sn.neededCourses}×{selectedStudentRules.DISCIPLINE_COURSE_CREDITS}cr) [{sn.currentCredits}/{sn.targetCredits} cr]{sn.extraNote ? ` · ${sn.extraNote}` : ''}
                                     </span>
                                   )}
                                 </div>
                               ))}
                               {selectedStudentAudit.exitPlanner.foundationNeeds.filter((f) => f.neededCredits > 0).map((f) => (
-                                <div key={`${plan.key}_${f.key}`} style={{ color: '#0369a1', fontWeight: 600 }}>
+                                <div key={`${plan.key}_${f.key}`} style={{ color: 'var(--info-ink)', fontWeight: 600 }}>
                                   <strong>Gen. Foundation ({f.label}):</strong> Need +{f.neededCredits} cr ({f.neededCourses}×{selectedStudentRules.FOUNDATION_COURSE_CREDITS}cr){f.note ? ` · ${f.note}` : ''}
                                 </div>
                               ))}
                               {selectedStudentAudit.exitPlanner.internshipNeededCredits > 0 && (
-                                <div style={{ color: '#b45309', fontWeight: 600 }}>
+                                <div style={{ color: 'var(--warning-ink)', fontWeight: 600 }}>
                                   <strong>Internship:</strong> Need +{selectedStudentAudit.exitPlanner.internshipNeededCredits} cr (1 mandatory internship)
                                 </div>
                               )}
@@ -7380,7 +7395,7 @@ const StudentCourseAggregatorPage = () => {
                                 {inVault ? 'In Vault' : 'Not Loaded'}
                               </span>
                               {p.orderRef && (
-                                <span style={{ color: '#047857', fontWeight: 700 }}>Ref: {p.orderRef}</span>
+                                <span style={{ color: 'var(--success-ink)', fontWeight: 700 }}>Ref: {p.orderRef}</span>
                               )}
                             </div>
                             <div style={{ fontSize: '11.5px', color: 'var(--muted)' }}>
@@ -7397,7 +7412,7 @@ const StudentCourseAggregatorPage = () => {
                             </button>
                             <button
                               type="button"
-                              style={{ ...styles.btn, padding: '4px 9px', fontSize: '11px', color: '#be123c', borderColor: 'rgba(225, 29, 72, 0.35)' }}
+                              style={{ ...styles.btn, padding: '4px 9px', fontSize: '11px', color: 'var(--rose-ink)', borderColor: 'rgba(225, 29, 72, 0.35)' }}
                               onClick={() => handleRevokePermission(p.prn, p.ruleId)}
                             >
                               <Trash2 size={11} /> Revoke

@@ -1,10 +1,10 @@
 import { useState, useMemo, useCallback, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { supabase } from '../supabaseClient';
 import { useAuth } from '../context/AuthContext';
+import ToolTopBar from '../components/ToolTopBar';
+import useEscapeKey from '../utils/useEscapeKey';
 import * as XLSX from 'xlsx';
 import {
-  ArrowLeft,
   Upload,
   FileSpreadsheet,
   Download,
@@ -315,7 +315,6 @@ export const detectEmailDirectoryColumns = (headersList) => {
 };
 
 const VenueDateCourseEmailPage = () => {
-  const navigate = useNavigate();
 
   // Primary Data File
   const [scheduleFile, setScheduleFile] = useState(null);
@@ -359,6 +358,10 @@ const VenueDateCourseEmailPage = () => {
   const [showConfig, setShowConfig] = useState(false);
   const [showEmailModal, setShowEmailModal] = useState(false);
   const [showGuideModal, setShowGuideModal] = useState(false);
+  useEscapeKey(showEmailModal || showGuideModal, () => {
+    if (showGuideModal) setShowGuideModal(false);
+    else if (showEmailModal) setShowEmailModal(false);
+  });
 
   // Filters & Search
   const [searchQuery, setSearchQuery] = useState('');
@@ -846,79 +849,62 @@ const VenueDateCourseEmailPage = () => {
   };
 
   return (
-    <div style={{ padding: '24px 32px', maxWidth: '1440px', margin: '0 auto', color: 'var(--ink)' }}>
-      {/* Top Navigation Bar */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap', gap: '12px' }}>
-        <button
-          onClick={() => navigate('/')}
-          className="secondary"
-          style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '8px 14px', fontSize: '13px' }}
-        >
-          <ArrowLeft size={16} /> Back to Dashboard
-        </button>
+    <div style={{ minHeight: '100vh', background: 'var(--bg)', color: 'var(--ink)' }}>
+      <ToolTopBar
+        title="Venue Date Course College Email Report"
+        subtitle="Compile deduplicated Date, Venue, Course Code, and Course Name combinations paired with official College Email IDs."
+        icon={Building2}
+        maxWidth="1440px"
+        actions={
+          <>
+            <button
+              type="button"
+              className="secondary"
+              onClick={handleLoadSampleData}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', padding: '7px 12px', background: 'var(--accent-soft)', color: 'var(--accent-glow, var(--accent))', borderColor: 'var(--accent)' }}
+            >
+              <RefreshCw size={14} /> Sample Data
+            </button>
 
-        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            className="secondary"
-            onClick={handleLoadSampleData}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13px', background: 'rgba(23,107,135,0.08)', color: 'var(--accent)', borderColor: 'var(--accent)' }}
-          >
-            <RefreshCw size={14} /> Load Sample Data
-          </button>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => setShowEmailModal(true)}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', padding: '7px 12px' }}
+            >
+              <Mail size={14} /> Email Directory ({Object.keys(collegeEmailMap).length / 2})
+            </button>
 
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => setShowEmailModal(true)}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13px' }}
-          >
-            <Mail size={14} /> College Email Directory ({Object.keys(collegeEmailMap).length / 2})
-          </button>
+            <button
+              type="button"
+              className="secondary"
+              onClick={handleDownloadDirectoryTemplate}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', padding: '7px 12px' }}
+            >
+              <Download size={14} /> Template
+            </button>
 
-          <button
-            type="button"
-            className="secondary"
-            onClick={handleDownloadDirectoryTemplate}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13px' }}
-          >
-            <Download size={14} /> Email Template
-          </button>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => setShowConfig(!showConfig)}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', padding: '7px 12px' }}
+            >
+              <Sliders size={14} /> {showConfig ? 'Hide Columns' : 'Columns'}
+            </button>
 
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => setShowConfig(!showConfig)}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13px' }}
-          >
-            <Sliders size={14} /> {showConfig ? 'Hide Columns' : 'Configure Columns'}
-          </button>
-
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => setShowGuideModal(true)}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13px' }}
-          >
-            <HelpCircle size={14} /> Logic Guide
-          </button>
-        </div>
-      </div>
-
-      {/* Page Title & Mission */}
-      <div style={{ marginBottom: '24px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '6px' }}>
-          <div style={{ background: 'rgba(23,107,135,0.1)', padding: '8px', borderRadius: '8px', color: 'var(--accent)' }}>
-            <Building2 size={24} />
-          </div>
-          <h1 style={{ fontSize: '24px', fontWeight: 800, margin: 0, color: 'var(--ink)' }}>
-            Venue Date Course College Email Report
-          </h1>
-        </div>
-        <p style={{ margin: 0, fontSize: '14px', color: 'var(--muted)' }}>
-          Compile deduplicated, unique combinations of <strong>Date</strong>, <strong>Venue</strong>, <strong>Course Code</strong>, and <strong>Course Name</strong> along with the official <strong>College Email ID</strong> of each examination venue for seamless question paper dispatch and circulars.
-        </p>
-      </div>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => setShowGuideModal(true)}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', padding: '7px 12px' }}
+            >
+              <HelpCircle size={14} /> Guide
+            </button>
+          </>
+        }
+      />
+      <div className="og-page-wrap" style={{ maxWidth: '1440px' }}>
 
       {/* Dual File Ingestion Zone */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '20px', marginBottom: '24px' }}>
@@ -1880,6 +1866,7 @@ const VenueDateCourseEmailPage = () => {
         </div>
       )}
 
+      </div>
     </div>
   );
 };

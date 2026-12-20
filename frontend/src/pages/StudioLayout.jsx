@@ -48,7 +48,7 @@ const StudioLayout = () => {
   }, [location.state]);
 
   return (
-    <div style={{ display: 'flex', height: '100vh', width: '100vw', overflow: 'hidden' }}>
+    <div style={{ display: 'flex', height: '100vh', width: '100%', overflow: 'hidden', background: 'var(--bg)', color: 'var(--ink)' }}>
       <Sidebar 
         activePage={activePage} 
         setActivePage={setActivePage} 

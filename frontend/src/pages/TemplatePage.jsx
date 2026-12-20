@@ -1451,7 +1451,7 @@ const TemplatePage = ({ dataset = { columns: [], rows: [] }, initialTemplate }) 
             style={{ 
               padding: templateConfig.orientation === 'landscape' ? '32px 40px' : '40px 48px', 
               background: 'white', 
-              border: '1px solid #cbd5e1', 
+              border: '1px solid var(--line)', 
               borderRadius: '8px', 
               boxShadow: '0 8px 30px rgba(0,0,0,0.08)', 
               minHeight: '750px',

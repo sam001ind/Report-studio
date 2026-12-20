@@ -1195,7 +1195,7 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
             fontWeight: 600,
             backgroundColor: status.type === 'error' ? 'rgba(239, 68, 68, 0.1)' : 'rgba(16, 185, 129, 0.12)',
             border: `1px solid ${status.type === 'error' ? 'rgba(239, 68, 68, 0.3)' : 'rgba(16, 185, 129, 0.3)'}`,
-            color: status.type === 'error' ? '#dc2626' : '#059669'
+            color: status.type === 'error' ? 'var(--danger-ink)' : 'var(--success-ink)'
           }}
         >
           {status.type === 'error' ? <AlertCircle size={15} /> : <CheckCircle2 size={15} />}
@@ -1836,14 +1836,14 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                   <span style={{ padding: '3px 9px', borderRadius: '999px', backgroundColor: 'var(--bg)', border: '1px solid var(--line)' }}>
                     Sem: <strong>{parsed.semester || '-'}</strong> · Level: <strong>{parsed.level || '-'}</strong> · Cr: <strong>{parsed.credits}</strong>
                   </span>
-                  <span style={{ padding: '3px 9px', borderRadius: '999px', backgroundColor: parsed.isInternship ? 'rgba(217, 119, 6, 0.14)' : parsed.isFoundation ? 'rgba(2, 132, 199, 0.14)' : 'rgba(79, 70, 229, 0.14)', fontWeight: 800, color: parsed.isInternship ? '#b45309' : parsed.isFoundation ? '#0369a1' : '#4338ca' }}>
+                  <span style={{ padding: '3px 9px', borderRadius: '999px', backgroundColor: parsed.isInternship ? 'var(--warning-soft)' : parsed.isFoundation ? 'var(--info-soft)' : 'var(--indigo-soft)', fontWeight: 800, color: parsed.isInternship ? 'var(--warning-ink)' : parsed.isFoundation ? 'var(--info-ink)' : 'var(--indigo-ink)' }}>
                     {parsed.isInternship ? 'Internship / OJT' : parsed.isFoundation ? 'Foundation' : 'Discipline'}
                   </span>
                   {parsed.isProject && (
                     <span style={{ padding: '3px 9px', borderRadius: '999px', backgroundColor: 'rgba(124, 58, 237, 0.14)', color: '#6d28d9', fontWeight: 700 }}>Project</span>
                   )}
                   {parsed.isVocational && (
-                    <span style={{ padding: '3px 9px', borderRadius: '999px', backgroundColor: 'rgba(13, 148, 136, 0.14)', color: '#0f766e', fontWeight: 700 }}>Vocational</span>
+                    <span style={{ padding: '3px 9px', borderRadius: '999px', backgroundColor: 'var(--teal-soft)', color: 'var(--teal-ink)', fontWeight: 700 }}>Vocational</span>
                   )}
                 </div>
               );
@@ -1916,7 +1916,7 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                             fontSize: '10.5px',
                             fontWeight: 700,
                             backgroundColor: isExemptInScope ? 'rgba(100,116,139,0.15)' : 'rgba(13,148,136,0.14)',
-                            color: isExemptInScope ? 'var(--muted)' : '#0f766e'
+                            color: isExemptInScope ? 'var(--muted)' : 'var(--teal-ink)'
                           }}>
                             {isExemptInScope
                               ? `Exempt (${ruleScope === 'BASE' ? 'All Streams' : ruleScope})`
@@ -1926,7 +1926,7 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                           </span>
                         </div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '11.5px', fontWeight: 700, color: isExemptInScope ? '#b45309' : 'var(--ink)', cursor: 'pointer' }}>
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '11.5px', fontWeight: 700, color: isExemptInScope ? 'var(--warning-ink)' : 'var(--ink)', cursor: 'pointer' }}>
                             <input
                               type="checkbox"
                               checked={isExemptInScope}
@@ -2105,7 +2105,7 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                                     style={{
                                       border: `1px solid ${isEx ? 'rgba(245, 158, 11, 0.45)' : 'rgba(16, 185, 129, 0.4)'}`,
                                       backgroundColor: isEx ? 'rgba(245, 158, 11, 0.14)' : 'rgba(16, 185, 129, 0.12)',
-                                      color: isEx ? '#b45309' : '#059669',
+                                      color: isEx ? 'var(--warning-ink)' : 'var(--success-ink)',
                                       borderRadius: '999px',
                                       padding: '1px 7px',
                                       fontSize: '10px',
@@ -2804,7 +2804,7 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                         </div>
                         <button
                           type="button"
-                          style={{ ...editorStyles.btn, color: '#be123c', borderColor: 'rgba(225, 29, 72, 0.35)' }}
+                          style={{ ...editorStyles.btn, color: 'var(--rose-ink)', borderColor: 'rgba(225, 29, 72, 0.35)' }}
                           onClick={() => updateDraft((prev) => ({
                             ...prev,
                             courseRestrictionRules: (prev.courseRestrictionRules || []).filter((_, i) => i !== idx)
@@ -2976,7 +2976,7 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                           </div>
                         </div>
                         <div style={{ display: 'flex', alignItems: 'center' }}>
-                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer', color: rule.blocksExit ? '#be123c' : 'var(--ink)' }}>
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer', color: rule.blocksExit ? 'var(--rose-ink)' : 'var(--ink)' }}>
                             <input
                               type="checkbox"
                               checked={Boolean(rule.blocksExit)}
@@ -3268,7 +3268,7 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                 </div>
               </div>
               <div style={{ display: 'flex', alignItems: 'center' }}>
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer', color: newRestrBlocksExit ? '#be123c' : 'var(--ink)' }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer', color: newRestrBlocksExit ? 'var(--rose-ink)' : 'var(--ink)' }}>
                   <input
                     type="checkbox"
                     checked={newRestrBlocksExit}
@@ -3446,7 +3446,7 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                   fontWeight: 700,
                   backgroundColor: res.hasUnpermittedViolation ? 'rgba(225, 29, 72, 0.1)' : 'rgba(5, 150, 105, 0.1)',
                   border: `1px solid ${res.hasUnpermittedViolation ? 'rgba(225, 29, 72, 0.35)' : 'rgba(5, 150, 105, 0.35)'}`,
-                  color: res.hasUnpermittedViolation ? '#be123c' : '#047857'
+                  color: res.hasUnpermittedViolation ? 'var(--rose-ink)' : 'var(--success-ink)'
                 }}>
                   {res.hasUnpermittedViolation
                     ? `FLAGGED — ${res.flags.map((f) => `${f.ruleName} [${f.conflictPairs.join(', ')}]${f.blocksExit ? ' (BLOCKS EXIT)' : ''}`).join(' | ')}`

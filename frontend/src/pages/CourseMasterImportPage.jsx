@@ -1,5 +1,6 @@
 import { useState, useMemo, useEffect } from 'react';
 import { Link } from 'react-router-dom';
+import ThemeToggle from '../components/ThemeToggle';
 import * as XLSX from 'xlsx';
 import JSZip from 'jszip';
 import { 
@@ -1527,7 +1528,7 @@ export default function CourseMasterImportPage() {
   }, [previewRows, page]);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', width: '100vw', overflow: 'hidden', background: 'var(--bg)', color: 'var(--ink)' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', width: '100%', overflow: 'hidden', background: 'var(--bg)', color: 'var(--ink)' }}>
       
       {/* Subject Assignment Modal for Sub-Groups */}
       {editingSubgroup && (
@@ -1654,10 +1655,10 @@ export default function CourseMasterImportPage() {
       )}
 
       {/* Top Header Bar */}
-      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 24px', background: 'var(--panel)', borderBottom: '1px solid var(--line)', zIndex: 20 }}>
+      <header className="og-glass-nav" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 24px', borderBottom: '1px solid var(--line)', zIndex: 20 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-          <Link to="/" style={{ textDecoration: 'none', color: 'var(--accent)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px' }}>
-            <ArrowLeft size={16} /> Back to Portal
+          <Link to="/" className="og-back-btn">
+            <ArrowLeft size={14} /> Portal
           </Link>
           <div style={{ height: '18px', width: '1px', background: 'var(--line)' }} />
           <h2 style={{ fontSize: '16px', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -1694,6 +1695,7 @@ export default function CourseMasterImportPage() {
              exportMode === 'zip_groups' ? 'Download Group ZIP' : 
              exportMode === 'combined_groups' ? 'Download Group Master XLSX' : 'Export Combined XLSX'}
           </button>
+          <ThemeToggle compact />
         </div>
       </header>
 

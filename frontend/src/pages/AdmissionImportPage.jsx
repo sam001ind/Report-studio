@@ -1,5 +1,6 @@
 import { useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
+import ThemeToggle from '../components/ThemeToggle';
 import * as XLSX from 'xlsx';
 import JSZip from 'jszip';
 import { 
@@ -1417,12 +1418,12 @@ export default function AdmissionImportPage() {
   }, [filteredRows, page]);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', width: '100vw', overflow: 'hidden', background: 'var(--bg)', color: 'var(--ink)' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', width: '100%', overflow: 'hidden', background: 'var(--bg)', color: 'var(--ink)' }}>
       {/* Top Header Bar */}
-      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 24px', background: 'var(--panel)', borderBottom: '1px solid var(--line)', zIndex: 20 }}>
+      <header className="og-glass-nav" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 24px', borderBottom: '1px solid var(--line)', zIndex: 20 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-          <Link to="/" style={{ textDecoration: 'none', color: 'var(--accent)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px' }}>
-            <ArrowLeft size={16} /> Back to Portal
+          <Link to="/" className="og-back-btn">
+            <ArrowLeft size={14} /> Portal
           </Link>
           <div style={{ height: '18px', width: '1px', background: 'var(--line)' }} />
           <h2 style={{ fontSize: '16px', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -1486,6 +1487,7 @@ export default function AdmissionImportPage() {
           >
             <Download size={14} /> Export {TARGET_COLUMNS.length}-Col Master XLSX
           </button>
+          <ThemeToggle compact />
         </div>
       </header>
 
@@ -1781,7 +1783,7 @@ export default function AdmissionImportPage() {
                             padding: '8px 10px', 
                             textAlign: 'left', 
                             borderBottom: '1.5px solid var(--line)', 
-                            color: isAdditional ? '#991b1b' : 'var(--ink)', 
+                            color: isAdditional ? 'var(--danger-ink)' : 'var(--ink)', 
                             fontWeight: isAdditional ? 800 : 700,
                             borderRight: isAdditional ? '1px solid rgba(153, 27, 27, 0.25)' : '1px solid var(--line)',
                             background: isAdditional ? 'rgba(153, 27, 27, 0.08)' : 'var(--bg)'
@@ -1789,18 +1791,18 @@ export default function AdmissionImportPage() {
                         >
                           <span style={{ 
                             fontSize: '9px', 
-                            color: isAdditional ? '#991b1b' : 'var(--muted)', 
+                            color: isAdditional ? 'var(--danger-ink)' : 'var(--muted)', 
                             display: 'block', 
                             fontWeight: isAdditional ? 800 : 600 
                           }}>
                             Col {idx + 1} {isAdditional ? '• Additional' : ''}
                           </span>
                           {col ? (
-                            <span style={{ color: isAdditional ? '#991b1b' : 'inherit', fontWeight: isAdditional ? 800 : 700 }}>
+                            <span style={{ color: isAdditional ? 'var(--danger-ink)' : 'inherit', fontWeight: isAdditional ? 800 : 700 }}>
                               {col}
                             </span>
                           ) : (
-                            <span style={{ color: '#991b1b', fontWeight: 800 }}>
+                            <span style={{ color: 'var(--danger-ink)', fontWeight: 800 }}>
                               (Passing Year)
                             </span>
                           )}
@@ -1833,7 +1835,7 @@ export default function AdmissionImportPage() {
                               style={{ 
                                 padding: '5px 8px', 
                                 borderRight: isAdditional ? '1px solid rgba(153, 27, 27, 0.15)' : '1px solid var(--line)',
-                                color: isAdditional ? '#991b1b' : 'var(--ink)',
+                                color: isAdditional ? 'var(--danger-ink)' : 'var(--ink)',
                                 background: isAdditional ? 'rgba(153, 27, 27, 0.03)' : 'transparent',
                                 fontWeight: isAdditional ? 700 : 400
                               }}
@@ -1847,7 +1849,7 @@ export default function AdmissionImportPage() {
                                   border: 'none', 
                                   background: 'transparent', 
                                   fontSize: '11.5px', 
-                                  color: isAdditional ? '#991b1b' : 'inherit',
+                                  color: isAdditional ? 'var(--danger-ink)' : 'inherit',
                                   fontWeight: isAdditional ? 700 : 'inherit',
                                   padding: 0,
                                   fontFamily: 'inherit'

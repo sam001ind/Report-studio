@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useToolCatalog } from '../context/ToolCatalogContext';
 import { CATEGORY_COLOR_PRESETS, hexToTintRgba } from '../utils/categoryConfig';
+import useEscapeKey from '../utils/useEscapeKey';
 
 const styles = {
   overlay: {
@@ -190,6 +191,7 @@ const ColorPickerRow = ({ value, onChange }) => (
 );
 
 const CategoryManagerModal = ({ isOpen, onClose, initialTab = 'categories' }) => {
+  useEscapeKey(isOpen, onClose);
   const {
     customCategories,
     categoryMeta,
@@ -418,7 +420,7 @@ const CategoryManagerModal = ({ isOpen, onClose, initialTab = 'categories' }) =>
               fontSize: '11px',
               fontWeight: 700,
               backgroundColor: cloudStatus === 'synced' ? 'rgba(16, 185, 129, 0.12)' : 'rgba(245, 158, 11, 0.12)',
-              color: cloudStatus === 'synced' ? '#059669' : '#d97706'
+              color: cloudStatus === 'synced' ? 'var(--success-ink)' : 'var(--warning-ink)'
             }}
           >
             {cloudStatus === 'synced' ? <Cloud size={12} /> : <HardDrive size={12} />}
@@ -452,10 +454,10 @@ const CategoryManagerModal = ({ isOpen, onClose, initialTab = 'categories' }) =>
               }`,
               color:
                 feedback.type === 'error'
-                  ? '#dc2626'
+                  ? 'var(--danger-ink)'
                   : feedback.type === 'warning'
-                    ? '#b45309'
-                    : '#059669'
+                    ? 'var(--warning-ink)'
+                    : 'var(--success-ink)'
             }}>
               <span>{feedback.text}</span>
               <button

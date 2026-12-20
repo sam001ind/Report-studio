@@ -8,11 +8,13 @@ const ThemeToggle = ({ style, compact = false }) => {
     <button
       type="button"
       onClick={toggleTheme}
+      className="secondary"
       style={{
-        padding: compact ? '7px' : '7px 12px',
+        height: compact ? '32px' : '34px',
+        padding: compact ? '0 8px' : '0 12px',
         borderRadius: '9px',
         border: '1px solid var(--line)',
-        background: isDark ? 'rgba(56, 189, 248, 0.1)' : 'var(--panel)',
+        background: isDark ? 'rgba(56, 189, 248, 0.12)' : 'var(--panel)',
         color: 'var(--ink)',
         cursor: 'pointer',
         display: 'inline-flex',
@@ -22,6 +24,7 @@ const ThemeToggle = ({ style, compact = false }) => {
         fontSize: '12px',
         fontWeight: 600,
         boxShadow: 'none',
+        flexShrink: 0,
         ...style
       }}
       aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
