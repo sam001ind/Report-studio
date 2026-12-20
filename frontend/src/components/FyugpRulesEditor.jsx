@@ -16,6 +16,7 @@ import {
   GraduationCap,
   GitBranch,
   Layers,
+  ShieldAlert,
   ShieldCheck,
   Building2,
   Copy
@@ -23,6 +24,7 @@ import {
 import {
   DEFAULT_BASE_RULES,
   DEFAULT_COURSE_CLASSIFICATION,
+  DEFAULT_COURSE_RESTRICTION_RULES,
   DEFAULT_PATHWAY_CONFIG,
   PATHWAY_KEYS,
   STREAM_COLOR_PALETTES,
@@ -126,6 +128,7 @@ const TABS = [
   { key: 'streams', label: 'Streams', icon: Tag },
   { key: 'categories', label: 'Course Categories & Codes', icon: Layers },
   { key: 'mandatory', label: 'Mandatory Courses', icon: ShieldCheck },
+  { key: 'restrictions', label: 'Course Restrictions', icon: ShieldAlert },
   { key: 'credits', label: 'Credits, Exits & Gates', icon: GraduationCap },
   { key: 'pathways', label: 'Pathways', icon: GitBranch }
 ];
@@ -188,6 +191,17 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
   // Add new custom university pathway state
   const [newCustomPwLabel, setNewCustomPwLabel] = useState('');
 
+  // Add new programme-course restriction rule state
+  const [newRestrName, setNewRestrName] = useState('');
+  const [newRestrProgCodes, setNewRestrProgCodes] = useState('');
+  const [newRestrProgKws, setNewRestrProgKws] = useState('');
+  const [newRestrExcludeKws, setNewRestrExcludeKws] = useState('');
+  const [newRestrCourseCodes, setNewRestrCourseCodes] = useState('');
+  const [newRestrCategories, setNewRestrCategories] = useState('');
+  const [newRestrBidirectional, setNewRestrBidirectional] = useState(false);
+  const [newRestrClause, setNewRestrClause] = useState('');
+  const [newRestrNote, setNewRestrNote] = useState('');
+
   // Live stream tester
   const [testTerm, setTestTerm] = useState(
     'Bachelor of Science in Botany(with Credits)-Regular-FYUGP-2024-Botany-BSc Year I SEMESTER I'
@@ -201,6 +215,7 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
     new Set([...foundationCategories.map((c) => c.code), ...disciplineCategories])
   );
   const mandatoryCourses = Array.isArray(draft.mandatoryCourses) ? draft.mandatoryCourses : [];
+  const courseRestrictionRules = Array.isArray(draft.courseRestrictionRules) ? draft.courseRestrictionRules : [];
   const pathwayConfig = draft.pathwayConfig || DEFAULT_PATHWAY_CONFIG;
   const customPathways = Array.isArray(draft.customPathways) ? draft.customPathways : [];
 
@@ -2522,6 +2537,283 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
               {renderNumberField('IN_PROGRESS_MULTI_DISC_MIN_EACH_MINOR', 'Major + Multi-Disc: Min Each Minor Cr')}
               {renderNumberField('IN_PROGRESS_MINOR_MIN_B', 'Major + Minor: Min Minor Credits')}
               {renderNumberField('IN_PROGRESS_BALANCED_MULTIDISC_MAX_GAP', 'Balanced Multidisc Max Cr Gap', { hint: 'Max gap between Top 3 subjects' })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'restrictions' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <div style={editorStyles.card}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '8px' }}>
+              <div>
+                <h4 style={{ ...editorStyles.sectionTitle, marginBottom: '2px' }}>
+                  Programme–Course Restriction Rules ({courseRestrictionRules.length})
+                </h4>
+                <p style={{ margin: 0, fontSize: '12px', color: 'var(--muted)' }}>
+                  Flag students enrolled in a programme who select restricted papers from another subject (e.g., <strong>English (ENG)</strong> students taking <strong>Functional English (FNG / FEN)</strong> papers). Individual University exemptions are stored encrypted against each PRN via the <strong>PRN Permissions</strong> button.
+                </p>
+              </div>
+              {draft.id === 'kannur_fyugp_2024' && courseRestrictionRules.length === 0 && (
+                <button
+                  type="button"
+                  style={editorStyles.btn}
+                  onClick={() => updateDraft((prev) => ({
+                    ...prev,
+                    courseRestrictionRules: DEFAULT_COURSE_RESTRICTION_RULES.map((r) => ({ ...r }))
+                  }))}
+                >
+                  <RotateCcw size={13} /> Restore ENG → FNG Default
+                </button>
+              )}
+            </div>
+
+            {courseRestrictionRules.length === 0 ? (
+              <div style={{ padding: '14px', borderRadius: '9px', border: '1px dashed var(--line)', fontSize: '12px', color: 'var(--muted)' }}>
+                No programme–course restriction rules configured for this university profile. Add one below.
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                {courseRestrictionRules.map((rule, idx) => {
+                  const updateRule = (patch) => {
+                    updateDraft((prev) => {
+                      const next = [...(prev.courseRestrictionRules || [])];
+                      next[idx] = { ...next[idx], ...patch };
+                      return { ...prev, courseRestrictionRules: next };
+                    });
+                  };
+                  return (
+                    <div
+                      key={rule.id}
+                      style={{
+                        border: `1px solid ${rule.enabled !== false ? 'rgba(225, 29, 72, 0.28)' : 'var(--line)'}`,
+                        borderRadius: '10px',
+                        padding: '12px',
+                        backgroundColor: 'var(--bg)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '9px',
+                        opacity: rule.enabled !== false ? 1 : 0.72
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: 1, minWidth: '220px' }}>
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontSize: '12px', fontWeight: 700 }}>
+                            <input
+                              type="checkbox"
+                              checked={rule.enabled !== false}
+                              onChange={(e) => updateRule({ enabled: e.target.checked })}
+                            />
+                            Enabled
+                          </label>
+                          <input
+                            type="text"
+                            value={rule.name}
+                            onChange={(e) => updateRule({ name: e.target.value })}
+                            style={{ ...editorStyles.input, fontWeight: 700, flex: 1 }}
+                            aria-label="Restriction rule name"
+                          />
+                          <code style={{ fontSize: '11px', color: 'var(--muted)' }}>{rule.id}</code>
+                        </div>
+                        <button
+                          type="button"
+                          style={{ ...editorStyles.btn, color: '#be123c', borderColor: 'rgba(225, 29, 72, 0.35)' }}
+                          onClick={() => updateDraft((prev) => ({
+                            ...prev,
+                            courseRestrictionRules: (prev.courseRestrictionRules || []).filter((_, i) => i !== idx)
+                          }))}
+                        >
+                          <Trash2 size={13} /> Delete
+                        </button>
+                      </div>
+
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '10px' }}>
+                        <div>
+                          <div style={editorStyles.label}>Programme Subject Codes (Seat Code)</div>
+                          <input
+                            type="text"
+                            value={(rule.programmeSubjectCodes || []).join(', ')}
+                            onChange={(e) => updateRule({ programmeSubjectCodes: splitCsvList(e.target.value, { upper: true }) })}
+                            style={editorStyles.input}
+                            placeholder="ENG"
+                          />
+                        </div>
+                        <div>
+                          <div style={editorStyles.label}>Restricted Course Subject Codes</div>
+                          <input
+                            type="text"
+                            value={(rule.restrictedCourseSubjectCodes || []).join(', ')}
+                            onChange={(e) => updateRule({ restrictedCourseSubjectCodes: splitCsvList(e.target.value, { upper: true }) })}
+                            style={editorStyles.input}
+                            placeholder="FNG, FEN"
+                          />
+                        </div>
+                        <div>
+                          <div style={editorStyles.label}>Programme Name Keywords (fallback)</div>
+                          <input
+                            type="text"
+                            value={(rule.programmeNameKeywords || []).join(', ')}
+                            onChange={(e) => updateRule({ programmeNameKeywords: splitCsvList(e.target.value, { upper: true }) })}
+                            style={editorStyles.input}
+                            placeholder="IN ENGLISH, -ENGLISH-"
+                          />
+                        </div>
+                        <div>
+                          <div style={editorStyles.label}>Exclude Programme Keywords</div>
+                          <input
+                            type="text"
+                            value={(rule.excludeProgrammeKeywords || []).join(', ')}
+                            onChange={(e) => updateRule({ excludeProgrammeKeywords: splitCsvList(e.target.value, { upper: true }) })}
+                            style={editorStyles.input}
+                            placeholder="FUNCTIONAL ENGLISH"
+                          />
+                        </div>
+                        <div>
+                          <div style={editorStyles.label}>Restricted Categories (blank = All)</div>
+                          <input
+                            type="text"
+                            value={(rule.restrictedCourseCategories || []).join(', ')}
+                            onChange={(e) => updateRule({ restrictedCourseCategories: splitCsvList(e.target.value, { upper: true }) })}
+                            style={editorStyles.input}
+                            placeholder="All categories (or e.g. DSC, MDC)"
+                          />
+                        </div>
+                        <div>
+                          <div style={editorStyles.label}>Clause / Regulation Label</div>
+                          <input
+                            type="text"
+                            value={rule.clauseLabel || ''}
+                            onChange={(e) => updateRule({ clauseLabel: e.target.value })}
+                            style={editorStyles.input}
+                            placeholder="University Programme Paper Restriction"
+                          />
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', alignItems: 'center' }}>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontSize: '12px', color: 'var(--ink)' }}>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(rule.bidirectional)}
+                            onChange={(e) => updateRule({ bidirectional: e.target.checked })}
+                          />
+                          Bidirectional (also flag restricted programme taking the source subject)
+                        </label>
+                      </div>
+
+                      <div>
+                        <div style={editorStyles.label}>Explanation / Note</div>
+                        <input
+                          type="text"
+                          value={rule.note || ''}
+                          onChange={(e) => updateRule({ note: e.target.value })}
+                          style={editorStyles.input}
+                          placeholder="Why this combination is restricted unless University permission is granted"
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div style={editorStyles.card}>
+            <h4 style={editorStyles.sectionTitle}>Add New Programme–Course Restriction Rule</h4>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '10px' }}>
+              <div>
+                <div style={editorStyles.label}>Rule Name</div>
+                <input type="text" value={newRestrName} onChange={(e) => setNewRestrName(e.target.value)} style={editorStyles.input} placeholder="e.g. Commerce — No BBA Core" />
+              </div>
+              <div>
+                <div style={editorStyles.label}>Programme Subject Codes</div>
+                <input type="text" value={newRestrProgCodes} onChange={(e) => setNewRestrProgCodes(e.target.value)} style={editorStyles.input} placeholder="e.g. COM" />
+              </div>
+              <div>
+                <div style={editorStyles.label}>Restricted Course Subject Codes</div>
+                <input type="text" value={newRestrCourseCodes} onChange={(e) => setNewRestrCourseCodes(e.target.value)} style={editorStyles.input} placeholder="e.g. BBA, MGT" />
+              </div>
+              <div>
+                <div style={editorStyles.label}>Programme Name Keywords</div>
+                <input type="text" value={newRestrProgKws} onChange={(e) => setNewRestrProgKws(e.target.value)} style={editorStyles.input} placeholder="e.g. IN COMMERCE" />
+              </div>
+              <div>
+                <div style={editorStyles.label}>Exclude Programme Keywords</div>
+                <input type="text" value={newRestrExcludeKws} onChange={(e) => setNewRestrExcludeKws(e.target.value)} style={editorStyles.input} placeholder="e.g. FUNCTIONAL" />
+              </div>
+              <div>
+                <div style={editorStyles.label}>Restricted Categories (blank = All)</div>
+                <input type="text" value={newRestrCategories} onChange={(e) => setNewRestrCategories(e.target.value)} style={editorStyles.input} placeholder="e.g. DSC, MDC" />
+              </div>
+              <div>
+                <div style={editorStyles.label}>Clause Label</div>
+                <input type="text" value={newRestrClause} onChange={(e) => setNewRestrClause(e.target.value)} style={editorStyles.input} placeholder="Optional clause ref" />
+              </div>
+              <div>
+                <div style={editorStyles.label}>Note</div>
+                <input type="text" value={newRestrNote} onChange={(e) => setNewRestrNote(e.target.value)} style={editorStyles.input} placeholder="Short explanation shown in alerts" />
+              </div>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginTop: '10px' }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontSize: '12px' }}>
+                <input
+                  type="checkbox"
+                  checked={newRestrBidirectional}
+                  onChange={(e) => setNewRestrBidirectional(e.target.checked)}
+                />
+                Bidirectional restriction
+              </label>
+              <button
+                type="button"
+                style={editorStyles.primaryBtn}
+                onClick={() => {
+                  const cleanName = newRestrName.trim();
+                  const cleanRestricted = splitCsvList(newRestrCourseCodes, { upper: true });
+                  if (!cleanName || cleanRestricted.length === 0) {
+                    setStatus({ type: 'error', text: 'Provide a Rule Name and at least one Restricted Course Subject Code.' });
+                    return;
+                  }
+                  const existingIds = new Set(courseRestrictionRules.map((r) => r.id));
+                  const baseId = makeSlug(cleanName) || 'restriction';
+                  let id = baseId;
+                  let n = 2;
+                  while (existingIds.has(id)) {
+                    id = `${baseId}_${n}`;
+                    n += 1;
+                  }
+                  updateDraft((prev) => ({
+                    ...prev,
+                    courseRestrictionRules: [
+                      ...(prev.courseRestrictionRules || []),
+                      {
+                        id,
+                        name: cleanName,
+                        enabled: true,
+                        programmeSubjectCodes: splitCsvList(newRestrProgCodes, { upper: true }),
+                        programmeNameKeywords: splitCsvList(newRestrProgKws, { upper: true }),
+                        excludeProgrammeKeywords: splitCsvList(newRestrExcludeKws, { upper: true }),
+                        restrictedCourseSubjectCodes: cleanRestricted,
+                        restrictedCourseCategories: splitCsvList(newRestrCategories, { upper: true }),
+                        bidirectional: newRestrBidirectional,
+                        clauseLabel: newRestrClause.trim(),
+                        note: newRestrNote.trim()
+                      }
+                    ]
+                  }));
+                  setNewRestrName('');
+                  setNewRestrProgCodes('');
+                  setNewRestrProgKws('');
+                  setNewRestrExcludeKws('');
+                  setNewRestrCourseCodes('');
+                  setNewRestrCategories('');
+                  setNewRestrBidirectional(false);
+                  setNewRestrClause('');
+                  setNewRestrNote('');
+                  setStatus({ type: 'success', text: `Added restriction rule "${cleanName}". Click "Save & Apply Rules" to evaluate all students.` });
+                }}
+              >
+                <Plus size={13} /> Add Restriction Rule
+              </button>
             </div>
           </div>
         </div>

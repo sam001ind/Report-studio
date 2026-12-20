@@ -939,8 +939,17 @@ export const saveEntriesToIndexedDb = async (entries = [], userId = null, onProg
   try {
     const db = await openStudentCourseIdb();
     try {
+      const existingPermRec = await new Promise((resolve) => {
+        const tx = db.transaction(STUDENT_COURSE_IDB_STORE, 'readonly');
+        const req = tx.objectStore(STUDENT_COURSE_IDB_STORE).get(STUDENT_COURSE_IDB_PERMISSIONS_KEY);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => resolve(null);
+      });
       await idbTxRun(db, 'readwrite', (store) => {
         store.clear();
+        if (existingPermRec) {
+          store.put(existingPermRec);
+        }
       });
 
       for (let start = 0; start < chunkCount; start += IDB_STREAM_BATCH) {
@@ -1467,6 +1476,140 @@ export const parseStudentCourseBackupBytes = async (
 };
 
 const LOCAL_DISK_VAULT_ENDPOINT = '/__opsgrid/vault/student-courses';
+const STUDENT_COURSE_IDB_PERMISSIONS_KEY = '__prn_permissions__';
+
+export const normalizePrnPermissionRecord = (raw = {}, fallbackRuleId = 'eng_no_fng') => {
+  const prn = String(raw?.prn || raw?.PRN || '').trim().toUpperCase().replace(/\s+/g, '');
+  if (!prn) return null;
+  const rawRuleId = String(raw?.ruleId || fallbackRuleId || '*').trim().toLowerCase();
+  const ruleId = rawRuleId === '*' || rawRuleId === 'all'
+    ? '*'
+    : rawRuleId.replace(/[^a-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 48) || fallbackRuleId;
+  return {
+    prn,
+    ruleId,
+    orderRef: String(raw?.orderRef || raw?.uoRef || raw?.reference || '').trim().slice(0, 80),
+    note: String(raw?.note || raw?.remark || raw?.remarks || '').trim().slice(0, 240),
+    grantedAt: String(raw?.grantedAt || new Date().toISOString())
+  };
+};
+
+export const buildPrnPermissionsMap = (records = []) => {
+  const map = new Map();
+  const list = Array.isArray(records) ? records : [];
+  for (let i = 0; i < list.length; i++) {
+    const rec = normalizePrnPermissionRecord(list[i]);
+    if (!rec) continue;
+    const bucket = map.get(rec.prn);
+    if (bucket) {
+      bucket.push(rec);
+    } else {
+      map.set(rec.prn, [rec]);
+    }
+  }
+  return map;
+};
+
+export const parseBulkPrnPermissionsText = (
+  text = '',
+  defaultRuleId = 'eng_no_fng',
+  defaultOrderRef = '',
+  defaultNote = ''
+) => {
+  const lines = String(text || '').split(/\r?\n/);
+  const seen = new Set();
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    const parts = line.split(/[\t,;]+/).map((p) => p.trim());
+    const prnRaw = String(parts[0] || '').toUpperCase().replace(/\s+/g, '');
+    if (!prnRaw || /^(PRN|REGNO|REGISTER|SLNO|SL\.?NO|#)/i.test(prnRaw)) continue;
+    const rec = normalizePrnPermissionRecord(
+      {
+        prn: prnRaw,
+        ruleId: defaultRuleId,
+        orderRef: parts[1] || defaultOrderRef || '',
+        note: parts.slice(2).join(', ') || defaultNote || '',
+        grantedAt: new Date().toISOString()
+      },
+      defaultRuleId
+    );
+    if (!rec) continue;
+    const key = `${rec.prn}||${rec.ruleId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(rec);
+  }
+  return out;
+};
+
+export const loadPrnCoursePermissions = async (userId = null) => {
+  if (!isSessionVaultUnlocked()) {
+    return { ok: false, permissions: [], error: 'Session vault is locked.' };
+  }
+  try {
+    const db = await openStudentCourseIdb();
+    try {
+      const rec = await new Promise((resolve, reject) => {
+        const tx = db.transaction(STUDENT_COURSE_IDB_STORE, 'readonly');
+        const req = tx.objectStore(STUDENT_COURSE_IDB_STORE).get(STUDENT_COURSE_IDB_PERMISSIONS_KEY);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => reject(req.error);
+      });
+      if (!rec || !rec.envelope || (userId && rec.userId && rec.userId !== userId)) {
+        return { ok: true, permissions: [] };
+      }
+      const decrypted = await decryptPersistentPayload('prn_permissions', rec.envelope);
+      const list = Array.isArray(decrypted)
+        ? decrypted.map((item) => normalizePrnPermissionRecord(item)).filter(Boolean)
+        : [];
+      return { ok: true, permissions: list, savedAt: String(rec.savedAt || '') };
+    } finally {
+      db.close();
+    }
+  } catch (err) {
+    return { ok: false, permissions: [], error: err?.message || 'Failed loading PRN permissions.' };
+  }
+};
+
+export const savePrnCoursePermissions = async (permissions = [], userId = null) => {
+  if (!isSessionVaultUnlocked()) {
+    return { ok: false, permissions: [], error: 'Session vault is locked.' };
+  }
+  const seen = new Map();
+  const list = Array.isArray(permissions) ? permissions : [];
+  for (let i = 0; i < list.length; i++) {
+    const rec = normalizePrnPermissionRecord(list[i]);
+    if (!rec) continue;
+    seen.set(`${rec.prn}||${rec.ruleId}`, rec);
+  }
+  const cleaned = Array.from(seen.values());
+  try {
+    const envelope = await encryptPersistentPayload('prn_permissions', cleaned);
+    if (!envelope) {
+      return { ok: false, permissions: [], error: 'Failed encrypting PRN permissions.' };
+    }
+    const savedAt = new Date().toISOString();
+    const db = await openStudentCourseIdb();
+    try {
+      await idbTxRun(db, 'readwrite', (store) => {
+        store.put({
+          key: STUDENT_COURSE_IDB_PERMISSIONS_KEY,
+          userId: userId || '',
+          count: cleaned.length,
+          savedAt,
+          envelope
+        });
+      });
+    } finally {
+      db.close();
+    }
+    return { ok: true, count: cleaned.length, savedAt, permissions: cleaned };
+  } catch (err) {
+    return { ok: false, permissions: [], error: err?.message || 'Failed saving PRN permissions.' };
+  }
+};
 
 export const isLocalDiskVaultHost = () => {
   if (typeof window === 'undefined') return false;

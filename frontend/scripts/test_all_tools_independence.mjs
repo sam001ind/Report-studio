@@ -101,6 +101,7 @@ import {
   mergeStudentCourseEntries,
   aggregateCoursesByStudent,
   buildAggregatedStudentWorkbook,
+  buildFyugpAuditReportWorkbook,
   toCompactCourseTuple,
   fromCompactCourseTuple,
   parseDelimitedCourseText,
@@ -120,7 +121,9 @@ import {
   getStudentCourseStorageMode,
   saveEntriesToIndexedDb,
   appendEntriesToIndexedDb,
-  loadEntriesFromIndexedDb
+  loadEntriesFromIndexedDb,
+  buildPrnPermissionsMap,
+  parseBulkPrnPermissionsText
 } from '../src/utils/studentCourseStorage.js';
 import {
   buildSchedulerExportData,
@@ -6484,6 +6487,100 @@ await test('Local vault backup parser reports monotonic progress and supports Ab
   const cancelled = await parseStudentCourseBackupBytes(bytes, null, { signal: ac.signal });
   assert.equal(cancelled.aborted, true);
   assert.equal(cancelled.entries.length, 0);
+});
+
+await test('Programme-course restriction flags ENG taking FNG, excludes FNG programme/transfers, honors PRN permissions, and exports Excel columns', async () => {
+  const { evaluateStudentFyugpEligibility } = await import('../src/utils/fyugpAuditHelpers.js');
+  const { DEFAULT_FYUGP_RULES_CONFIG } = await import('../src/data/fyugpRulesConfig.js');
+  const mkC = (courseCode, courseName, seatNumber, programTermName, marks = '40') => ({
+    courseCode,
+    courseName,
+    seatNumber,
+    programTermName,
+    entries: [{ marks, amMaxMarks: '50', atMaxMarks: '50', remark: 'Pass' }]
+  });
+
+  // 1. BA English (ENG) student studying Functional English papers -> FLAGGED_VIOLATION
+  const engViolator = {
+    studentKey: '2024012600111111',
+    prn: '2024012600111111',
+    seatNumber: 'SS24ENGR001',
+    seatNumbers: ['SS24ENGR001'],
+    programTerms: ['Bachelor of Arts in English(with Credits)-Regular-FYUGP-2024-English-BA Year I SEMESTER I'],
+    courses: [
+      mkC('KU1DSCENG101', 'English Literature I', 'SS24ENGR001', 'Bachelor of Arts in English(with Credits)-Regular-FYUGP-2024-English-BA Year I SEMESTER I'),
+      mkC('KU1DSCFNG101', 'Communicative Grammar', 'SS24ENGR001', 'Bachelor of Arts in English(with Credits)-Regular-FYUGP-2024-English-BA Year I SEMESTER I'),
+      mkC('KU2MDCFNG102', 'Functional Usage', 'SS24ENGR001', 'Bachelor of Arts in English(with Credits)-Regular-FYUGP-2024-English-BA Year I SEMESTER II')
+    ]
+  };
+  const vAudit = evaluateStudentFyugpEligibility(engViolator, null, null, DEFAULT_FYUGP_RULES_CONFIG, null);
+  assert.equal(vAudit.courseRestrictions.status, 'FLAGGED_VIOLATION');
+  assert.equal(vAudit.courseRestrictions.hasUnpermittedViolation, true);
+  assert.equal(vAudit.courseRestrictions.flaggedCourseCodes.length, 2);
+
+  // 2. BA Functional English (FNG) student taking FNG papers -> CLEAR (must not false-positive on "English" substring)
+  const fngStudent = {
+    studentKey: '2024012600222222',
+    prn: '2024012600222222',
+    seatNumber: 'SS24FNGR005',
+    seatNumbers: ['SS24FNGR005'],
+    programTerms: ['Bachelor of Arts in Functional English(with Credits)-Regular-FYUGP-2024-Functional English-BA Year I SEMESTER I'],
+    courses: [
+      mkC('KU1DSCFNG101', 'Functional English I', 'SS24FNGR005', 'Bachelor of Arts in Functional English(with Credits)-Regular-FYUGP-2024-Functional English-BA Year I SEMESTER I')
+    ]
+  };
+  const fAudit = evaluateStudentFyugpEligibility(fngStudent, null, null, DEFAULT_FYUGP_RULES_CONFIG, null);
+  assert.equal(fAudit.courseRestrictions.status, 'CLEAR');
+  assert.equal(fAudit.courseRestrictions.hasAnyFlag, false);
+
+  // 3. Programme transfer ENG (Sem 1) -> FNG (Sem 3): FNG taken after transfer must NOT be flagged
+  const transferred = {
+    studentKey: '2024012600333333',
+    prn: '2024012600333333',
+    seatNumber: 'SS24FNGR012',
+    seatNumbers: ['SS24ENGR010', 'SS24FNGR012'],
+    programTerms: [
+      'Bachelor of Arts in English(with Credits)-Regular-FYUGP-2024-English-BA Year I SEMESTER I',
+      'Bachelor of Arts in Functional English(with Credits)-Regular-FYUGP-2024-Functional English-BA Year II SEMESTER III'
+    ],
+    termsBreakdown: [
+      { semesterBadge: 'Yr I · Sem I', seatNumbers: ['SS24ENGR010'], programTermName: 'Bachelor of Arts in English(with Credits)-Regular-FYUGP-2024-English-BA Year I SEMESTER I' },
+      { semesterBadge: 'Yr II · Sem III', seatNumbers: ['SS24FNGR012'], programTermName: 'Bachelor of Arts in Functional English(with Credits)-Regular-FYUGP-2024-Functional English-BA Year II SEMESTER III' }
+    ],
+    courses: [
+      mkC('KU1DSCENG101', 'English Literature I', 'SS24ENGR010', 'Bachelor of Arts in English(with Credits)-Regular-FYUGP-2024-English-BA Year I SEMESTER I'),
+      mkC('KU3DSCFNG201', 'Functional English III', 'SS24FNGR012', 'Bachelor of Arts in Functional English(with Credits)-Regular-FYUGP-2024-Functional English-BA Year II SEMESTER III')
+    ]
+  };
+  const tAudit = evaluateStudentFyugpEligibility(transferred, null, null, DEFAULT_FYUGP_RULES_CONFIG, null);
+  assert.equal(tAudit.courseRestrictions.status, 'CLEAR');
+
+  // 4. Bulk PRN permission parsing & UNIVERSITY_PERMITTED exemption flagging
+  const parsedPerms = parseBulkPrnPermissionsText(
+    'PRN, OrderRef, Note\n2024012600111111, UO/2026/45, Special Syndicate Approval\n2024012600999999',
+    'eng_no_fng'
+  );
+  assert.equal(parsedPerms.length, 2);
+  assert.equal(parsedPerms[0].orderRef, 'UO/2026/45');
+  assert.equal(parsedPerms[0].note, 'Special Syndicate Approval');
+  const permMap = buildPrnPermissionsMap(parsedPerms);
+  const pAudit = evaluateStudentFyugpEligibility(engViolator, null, null, DEFAULT_FYUGP_RULES_CONFIG, permMap);
+  assert.equal(pAudit.courseRestrictions.status, 'UNIVERSITY_PERMITTED');
+  assert.equal(pAudit.courseRestrictions.hasPermittedExemption, true);
+  assert.equal(pAudit.courseRestrictions.hasUnpermittedViolation, false);
+  assert.equal(pAudit.courseRestrictions.flags[0].permission.orderRef, 'UO/2026/45');
+
+  // 5. Excel export includes restriction status, flagged courses, and PRN permission reference
+  const wb = buildFyugpAuditReportWorkbook([engViolator, fngStudent], {
+    reportTitle: 'Restriction Audit Test',
+    rulesConfig: DEFAULT_FYUGP_RULES_CONFIG,
+    prnPermissionsMap: permMap
+  });
+  const sheetRows = XLSX.utils.sheet_to_json(wb.Sheets.Students_Audit_List);
+  assert.equal(sheetRows[0]['Programme-Paper Restriction Status'], 'University Permitted (PRN Flagged)');
+  assert.ok(String(sheetRows[0]['Restricted / Flagged Courses']).includes('KU1DSCFNG101'));
+  assert.ok(String(sheetRows[0]['University Permission (PRN Ref / Remarks)']).includes('UO/2026/45'));
+  assert.equal(sheetRows[1]['Programme-Paper Restriction Status'], 'Clear');
 });
 
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);
