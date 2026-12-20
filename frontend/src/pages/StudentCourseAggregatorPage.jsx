@@ -384,8 +384,11 @@ const StudentCourseAggregatorPage = () => {
   const rawEntriesRef = useRef([]);
   const hasLocalMutationRef = useRef(false);
   const mutationQueueRef = useRef(Promise.resolve());
+  const loadSeqRef = useRef(0);
+  const loadAbortRef = useRef(null);
+  const maxLoadPctRef = useRef(0);
   const [loadingInitial, setLoadingInitial] = useState(true);
-  const [fetchProgress, setFetchProgress] = useState(null); // { done, total } | null
+  const [fetchProgress, setFetchProgress] = useState(null); // { pct, stage, done, total } | null
   const [isProcessing, setIsProcessing] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncProgress, setSyncProgress] = useState(null); // { done, total } | null
@@ -631,20 +634,48 @@ const StudentCourseAggregatorPage = () => {
     return { ...res, diskOk: Boolean(diskRes?.ok) };
   }, [user?.id, syncDiskVaultSnapshot]);
 
+  const reportFetchProgress = useCallback((seq, nextPct, stage, done = 0, total = 0) => {
+    if (loadSeqRef.current !== seq) return;
+    const clamped = Math.min(100, Math.max(0, Math.round(Number(nextPct) || 0)));
+    const stablePct = Math.max(maxLoadPctRef.current, clamped);
+    maxLoadPctRef.current = stablePct;
+    setFetchProgress((prev) => {
+      if (
+        prev &&
+        prev.pct === stablePct &&
+        prev.stage === stage &&
+        prev.done === done &&
+        prev.total === total
+      ) {
+        return prev;
+      }
+      return { pct: stablePct, stage, done, total };
+    });
+  }, []);
+
   const loadSavedEntries = useCallback(async (force = false) => {
     if (!vaultReady) return;
+    if (loadAbortRef.current) {
+      loadAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
+    const seq = ++loadSeqRef.current;
+    maxLoadPctRef.current = 0;
+
     setLoadingInitial(true);
-    setFetchProgress(null);
+    setFetchProgress({ pct: 0, done: 0, total: 0, stage: 'Checking local vault...' });
 
     const token = user?.id ? await getSessionAccessToken() : '';
-    const [idbRes, metaRes] = await Promise.all([
-      loadEntriesFromIndexedDb(user?.id, (prog) => {
-        setFetchProgress(prog);
-      }),
+    if (loadSeqRef.current !== seq || controller.signal.aborted) return;
+
+    const [idbMeta, metaRes] = await Promise.all([
+      getIndexedDbBackupMeta(user?.id),
       user?.id && token
         ? getLocalDiskVaultMeta(user.id, token)
         : Promise.resolve({ ok: false, available: false, exists: false, count: 0, savedAt: '' })
     ]);
+    if (loadSeqRef.current !== seq || controller.signal.aborted) return;
 
     if (metaRes?.available) {
       setDiskVaultAvailable(true);
@@ -653,76 +684,149 @@ const StudentCourseAggregatorPage = () => {
       setDiskVaultAvailable(false);
     }
 
-    let loaded = idbRes.entries || [];
-    let resolvedSource = 'local_indexeddb';
-    let loadedSavedAt = idbRes.savedAt || '';
-
-    const idbTime = loadedSavedAt ? Date.parse(loadedSavedAt) : 0;
-    const diskTime = metaRes?.savedAt ? Date.parse(metaRes.savedAt) : 0;
+    const idbCount = Number(idbMeta?.count || 0);
+    const idbTime = idbMeta?.savedAt ? Date.parse(idbMeta.savedAt) : 0;
     const diskHasData = Boolean(metaRes?.available && metaRes?.exists && metaRes.count > 0);
-    const diskIsNewer =
-      diskHasData &&
-      loaded.length > 0 &&
-      ((Number.isFinite(diskTime) && Number.isFinite(idbTime) && diskTime > idbTime + 1000) ||
-        (!idbTime && metaRes.count > loaded.length));
+    const diskTime = metaRes?.savedAt ? Date.parse(metaRes.savedAt) : 0;
+    const idbIsStrictlyNewer =
+      idbCount > 0 &&
+      Number.isFinite(idbTime) &&
+      Number.isFinite(diskTime) &&
+      idbTime > diskTime + 1000 &&
+      idbCount >= metaRes.count;
+    const preferDisk = diskHasData && !idbIsStrictlyNewer;
 
-    if (diskHasData && (loaded.length === 0 || diskIsNewer)) {
-      const diskRes = await loadEntriesFromLocalDiskVault(user.id, token, (prog) => {
-        setFetchProgress(prog);
-      });
+    const makeScaledProgress = (stageLabel, expectedTotal) => (prog) => {
+      const t = Math.max(Number(prog?.total || 0), Number(expectedTotal || 0), 1);
+      const d = Math.min(Number(prog?.done || 0), t);
+      const scaled = 4 + Math.round((d / t) * 88); // 4% -> 92%
+      reportFetchProgress(seq, scaled, stageLabel, d, t);
+    };
+
+    let loaded = [];
+    let resolvedSource = 'local_indexeddb';
+    let loadedSavedAt = '';
+    let skippedChunks = 0;
+
+    if (preferDisk) {
+      reportFetchProgress(seq, 3, 'Loading encrypted local vault...', 0, metaRes.count);
+      const diskRes = await loadEntriesFromLocalDiskVault(
+        user.id,
+        token,
+        makeScaledProgress('Loading encrypted local vault...', metaRes.count),
+        { signal: controller.signal }
+      );
+      if (loadSeqRef.current !== seq || controller.signal.aborted || diskRes?.aborted) return;
+
       if (diskRes?.ok && diskRes.entries.length > 0) {
         loaded = diskRes.entries;
         loadedSavedAt = diskRes.savedAt || metaRes.savedAt || '';
         resolvedSource = 'local_disk_vault';
-        // Only warm IndexedDB asynchronously for moderate datasets so initial load stays instant
+        // Warm IndexedDB asynchronously for moderate datasets so initial load stays instant
         if (loaded.length <= 100000) {
           saveEntriesToIndexedDb(loaded, user.id)
             .then((mirrorRes) => {
-              if (mirrorRes?.ok) {
+              if (mirrorRes?.ok && loadSeqRef.current === seq) {
                 setIdbBackupMeta({ count: mirrorRes.count, savedAt: mirrorRes.savedAt });
               }
             })
             .catch(() => {});
           saveEncryptedStudentCourses(loaded).catch(() => {});
         }
-      } else if (diskRes?.error && loaded.length === 0) {
+      } else if (idbCount > 0) {
+        const idbFallback = await loadEntriesFromIndexedDb(
+          user?.id,
+          makeScaledProgress('Loading browser vault...', idbCount),
+          { signal: controller.signal }
+        );
+        if (loadSeqRef.current !== seq || controller.signal.aborted || idbFallback?.aborted) return;
+        loaded = idbFallback.entries || [];
+        loadedSavedAt = idbFallback.savedAt || '';
+        skippedChunks = idbFallback.skippedChunks || 0;
+        resolvedSource = 'local_indexeddb';
+      } else if (diskRes?.error) {
         setBanner({
           type: 'error',
           text: `${diskRes.error}. You can re-load your .rsbackup.json.gz file to rebuild the local disk vault.`
         });
       }
-    } else if (loaded.length > 0 && metaRes?.available && !diskIsNewer) {
-      // Auto-populate or update Mac disk vault when IndexedDB has data not yet synced to disk
-      const needsDiskSync =
-        !metaRes.exists ||
-        (metaRes.count !== loaded.length &&
-          (!Number.isFinite(idbTime) || !Number.isFinite(diskTime) || idbTime > diskTime + 1000));
-      if (needsDiskSync) {
-        const syncRes = await saveEntriesToLocalDiskVault(loaded, user.id, token);
-        if (syncRes?.ok) {
-          setDiskVaultMeta({ count: syncRes.count, savedAt: syncRes.savedAt });
+    } else if (idbCount > 0) {
+      reportFetchProgress(seq, 3, 'Decrypting local vault...', 0, idbCount);
+      const idbRes = await loadEntriesFromIndexedDb(
+        user?.id,
+        makeScaledProgress('Decrypting local vault...', idbCount),
+        { signal: controller.signal }
+      );
+      if (loadSeqRef.current !== seq || controller.signal.aborted || idbRes?.aborted) return;
+
+      loaded = idbRes.entries || [];
+      loadedSavedAt = idbRes.savedAt || '';
+      skippedChunks = idbRes.skippedChunks || 0;
+      resolvedSource = 'local_indexeddb';
+
+      if (diskHasData && (loaded.length === 0 || metaRes.count > loaded.length)) {
+        const diskRes = await loadEntriesFromLocalDiskVault(
+          user.id,
+          token,
+          makeScaledProgress('Loading encrypted local vault...', metaRes.count),
+          { signal: controller.signal }
+        );
+        if (loadSeqRef.current !== seq || controller.signal.aborted || diskRes?.aborted) return;
+        if (diskRes?.ok && diskRes.entries.length > 0) {
+          loaded = diskRes.entries;
+          loadedSavedAt = diskRes.savedAt || metaRes.savedAt || '';
+          resolvedSource = 'local_disk_vault';
+          skippedChunks = 0;
+        }
+      } else if (loaded.length > 0 && metaRes?.available) {
+        const needsDiskSync = !metaRes.exists || metaRes.count !== loaded.length;
+        if (needsDiskSync) {
+          // Sync to Mac disk vault in background so initial load never stalls
+          saveEntriesToLocalDiskVault(loaded, user.id, token)
+            .then((syncRes) => {
+              if (syncRes?.ok && loadSeqRef.current === seq) {
+                setDiskVaultMeta({ count: syncRes.count, savedAt: syncRes.savedAt });
+                setSyncSource('local_disk_vault');
+              }
+            })
+            .catch(() => {});
+        } else {
           resolvedSource = 'local_disk_vault';
         }
-      } else {
-        resolvedSource = 'local_disk_vault';
       }
     }
 
     if (loaded.length === 0) {
       const vaultEntries = await loadEncryptedStudentCourses();
+      if (loadSeqRef.current !== seq || controller.signal.aborted) return;
       if (vaultEntries.length > 0) {
         loaded = vaultEntries;
         resolvedSource = 'encrypted_cache';
-        // Upgrade older <=5k localStorage cache automatically into persistent IndexedDB + Mac disk vault
-        await saveEntriesToIndexedDb(loaded, user?.id);
+        // Upgrade older <=5k localStorage cache into persistent IndexedDB + Mac disk vault in background
+        saveEntriesToIndexedDb(loaded, user?.id).catch(() => {});
         if (metaRes?.available) {
-          const syncRes = await saveEntriesToLocalDiskVault(loaded, user.id, token);
-          if (syncRes?.ok) {
-            setDiskVaultMeta({ count: syncRes.count, savedAt: syncRes.savedAt });
-            resolvedSource = 'local_disk_vault';
-          }
+          saveEntriesToLocalDiskVault(loaded, user.id, token)
+            .then((syncRes) => {
+              if (syncRes?.ok && loadSeqRef.current === seq) {
+                setDiskVaultMeta({ count: syncRes.count, savedAt: syncRes.savedAt });
+                setSyncSource('local_disk_vault');
+              }
+            })
+            .catch(() => {});
         }
       }
+    }
+
+    if (loaded.length > 0) {
+      reportFetchProgress(seq, 96, 'Indexing student records...', loaded.length, loaded.length);
+      await new Promise((resolve) => {
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(() => setTimeout(resolve, 0));
+        } else {
+          setTimeout(resolve, 0);
+        }
+      });
+      if (loadSeqRef.current !== seq || controller.signal.aborted) return;
     }
 
     if (force || !hasLocalMutationRef.current) {
@@ -733,25 +837,33 @@ const StudentCourseAggregatorPage = () => {
         setIdbBackupMeta({ count: loaded.length, savedAt: loadedSavedAt });
         setShowDropzone(false);
       } else {
-        const meta = await getIndexedDbBackupMeta(user?.id);
-        setIdbBackupMeta(meta);
+        setIdbBackupMeta(idbMeta || { count: 0, savedAt: '' });
         setShowDropzone(true);
       }
-      if (idbRes.skippedChunks > 0 && resolvedSource !== 'local_disk_vault') {
+      if (skippedChunks > 0 && resolvedSource !== 'local_disk_vault') {
         setBanner({
           type: 'info',
-          text: `${idbRes.skippedChunks} older temporary session backup chunk(s) could not be decrypted after tab restart. Re-load your .rsbackup.json.gz file or re-upload to refresh persistent local storage.`
+          text: `${skippedChunks} older temporary session backup chunk(s) could not be decrypted after tab restart. Re-load your .rsbackup.json.gz file or re-upload to refresh persistent local storage.`
         });
       }
     }
+    if (loadAbortRef.current === controller) {
+      loadAbortRef.current = null;
+    }
     setFetchProgress(null);
     setLoadingInitial(false);
-  }, [user?.id, vaultReady, getSessionAccessToken]);
+  }, [user?.id, vaultReady, getSessionAccessToken, reportFetchProgress]);
 
   useEffect(() => {
-    if (vaultReady) {
-      loadSavedEntries(false);
-    }
+    if (!vaultReady) return undefined;
+    loadSavedEntries(false);
+    return () => {
+      loadSeqRef.current += 1;
+      if (loadAbortRef.current) {
+        loadAbortRef.current.abort();
+        loadAbortRef.current = null;
+      }
+    };
   }, [vaultReady, loadSavedEntries]);
 
   const handleDownloadLocalBackupFile = async () => {
@@ -1882,7 +1994,11 @@ const StudentCourseAggregatorPage = () => {
   };
 
   const computeProgressPct = (prog) => {
-    if (!prog || !Number.isFinite(prog.total) || prog.total <= 0) return null;
+    if (!prog) return null;
+    if (typeof prog.pct === 'number' && Number.isFinite(prog.pct)) {
+      return Math.min(100, Math.max(0, Math.round(prog.pct)));
+    }
+    if (!Number.isFinite(prog.total) || prog.total <= 0) return null;
     const raw = Math.round((Number(prog.done || 0) / Number(prog.total)) * 100);
     return Math.min(100, Math.max(0, raw));
   };
@@ -2075,17 +2191,19 @@ const StudentCourseAggregatorPage = () => {
               >
                 {storagePillInfo.progressPct !== null ? (
                   <span
+                    key="pill-det"
                     style={{
                       display: 'block',
                       height: '100%',
                       width: `${storagePillInfo.progressPct}%`,
                       borderRadius: '999px',
                       backgroundColor: storagePillInfo.tone,
-                      transition: 'width 180ms ease-out'
+                      transition: 'width 120ms linear'
                     }}
                   />
                 ) : (
                   <span
+                    key="pill-indet"
                     className="og-progress-indeterminate"
                     style={{ backgroundColor: storagePillInfo.tone }}
                   />
@@ -3496,6 +3614,7 @@ const StudentCourseAggregatorPage = () => {
                   />
                   {fetchProgressPct !== null ? (
                     <circle
+                      key="ring-det"
                       cx="46"
                       cy="46"
                       r="38"
@@ -3506,10 +3625,11 @@ const StudentCourseAggregatorPage = () => {
                       strokeDasharray={vaultRingCircumference}
                       strokeDashoffset={vaultRingCircumference * (1 - fetchProgressPct / 100)}
                       transform="rotate(-90 46 46)"
-                      style={{ transition: 'stroke-dashoffset 180ms ease-out' }}
+                      style={{ transition: 'stroke-dashoffset 120ms linear' }}
                     />
                   ) : (
                     <circle
+                      key="ring-indet"
                       cx="46"
                       cy="46"
                       r="38"
@@ -3562,17 +3682,19 @@ const StudentCourseAggregatorPage = () => {
                 >
                   {fetchProgressPct !== null ? (
                     <div
+                      key="bar-det"
                       className="og-progress-shimmer"
                       style={{
                         height: '100%',
                         width: `${fetchProgressPct}%`,
                         borderRadius: '999px',
                         background: 'linear-gradient(90deg, var(--accent), var(--accent-glow))',
-                        transition: 'width 180ms ease-out'
+                        transition: 'width 120ms linear'
                       }}
                     />
                   ) : (
                     <div
+                      key="bar-indet"
                       className="og-progress-indeterminate"
                       style={{
                         background: 'linear-gradient(90deg, var(--accent), var(--accent-glow))'
@@ -3592,11 +3714,12 @@ const StudentCourseAggregatorPage = () => {
                   }}
                 >
                   <span>
-                    {fetchProgressPct !== null
-                      ? fetchProgressPct >= 100
-                        ? 'Finalizing local vault...'
-                        : 'Loading encrypted local vault...'
-                      : 'Decrypting local vault...'}
+                    {fetchProgress?.stage ||
+                      (fetchProgressPct !== null
+                        ? fetchProgressPct >= 100
+                          ? 'Finalizing local vault...'
+                          : 'Loading encrypted local vault...'
+                        : 'Checking local vault...')}
                   </span>
                   <span
                     style={{
