@@ -24,7 +24,6 @@ import {
 import {
   DEFAULT_BASE_RULES,
   DEFAULT_COURSE_CLASSIFICATION,
-  DEFAULT_COURSE_RESTRICTION_RULES,
   DEFAULT_PATHWAY_CONFIG,
   PATHWAY_KEYS,
   STREAM_COLOR_PALETTES,
@@ -39,7 +38,13 @@ import {
   setActiveUniversityProfile,
   upsertUniversityProfile
 } from '../data/fyugpRulesConfig';
-import { detectProgrammeStream, resolveKannurSubjectName } from '../utils/fyugpAuditHelpers';
+import { loadSubjectIdentifications, buildSubjectCodeMap } from '../data/subjectIdentificationData';
+import {
+  classifyFyugpCourse,
+  detectProgrammeStream,
+  evaluateStudentCourseRestrictions,
+  resolveKannurSubjectName
+} from '../utils/fyugpAuditHelpers';
 
 const editorStyles = {
   container: {
@@ -201,14 +206,31 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
   const [newRestrExcludeKws, setNewRestrExcludeKws] = useState('');
   const [newRestrCategories, setNewRestrCategories] = useState('');
   const [newRestrExcludeCategories, setNewRestrExcludeCategories] = useState(['AEC']);
+  const [newRestrApplyStreams, setNewRestrApplyStreams] = useState([]);
+  const [newRestrApplySemesters, setNewRestrApplySemesters] = useState([]);
+  const [newRestrBlocksExit, setNewRestrBlocksExit] = useState(false);
   const [newRestrBidirectional, setNewRestrBidirectional] = useState(true);
   const [newRestrClause, setNewRestrClause] = useState('');
   const [newRestrNote, setNewRestrNote] = useState('');
+
+  // Subject Master Directory (user-maintained, zero hardcoded lists)
+  const [subjectDirectory] = useState(() => {
+    const list = loadSubjectIdentifications();
+    return Array.isArray(list) ? list : [];
+  });
+  const subjectCodeMap = buildSubjectCodeMap(subjectDirectory);
 
   // Live stream tester
   const [testTerm, setTestTerm] = useState(
     'Bachelor of Science in Botany(with Credits)-Regular-FYUGP-2024-Botany-BSc Year I SEMESTER I'
   );
+  // Live course code parser tester (Tab 2)
+  const [testCourseCode, setTestCourseCode] = useState('KU1DSCBOT101');
+  const [testCourseTitle, setTestCourseTitle] = useState('');
+  // Live restriction rule tester (Tab 4)
+  const [testRestrProgCode, setTestRestrProgCode] = useState('');
+  const [testRestrCourseCode, setTestRestrCourseCode] = useState('');
+  const [testRestrStream, setTestRestrStream] = useState('');
 
   const foundationCategories =
     draft.courseClassification?.foundationCategories || DEFAULT_COURSE_CLASSIFICATION.foundationCategories;
@@ -1073,6 +1095,40 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
           </div>
         </div>
 
+        {/* Active Profile Live Summary Strip */}
+        <div style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          gap: '8px',
+          alignItems: 'center',
+          paddingTop: '8px',
+          borderTop: '1px solid var(--line)',
+          fontSize: '11px',
+          color: 'var(--muted)'
+        }}>
+          <span style={{ padding: '2px 8px', borderRadius: '999px', backgroundColor: 'var(--panel)', border: '1px solid var(--line)' }}>
+            Streams: <strong style={{ color: 'var(--ink)' }}>{(draft.streams || []).filter((s) => s.enabled !== false).length}</strong>
+          </span>
+          <span style={{ padding: '2px 8px', borderRadius: '999px', backgroundColor: 'var(--panel)', border: '1px solid var(--line)' }}>
+            Foundation: <strong style={{ color: 'var(--ink)' }}>{draft.baseRules?.FOUNDATION_TOTAL_CREDITS ?? 0} cr ({foundationCategories.length} baskets)</strong>
+          </span>
+          <span style={{ padding: '2px 8px', borderRadius: '999px', backgroundColor: 'var(--panel)', border: '1px solid var(--line)' }}>
+            3-Yr / 4-Yr Exit: <strong style={{ color: 'var(--ink)' }}>{draft.baseRules?.ENABLE_3YR_EXIT === false ? 'Off' : `${draft.baseRules?.EXIT_3YR_MIN_CREDITS ?? 0} cr`} / {draft.baseRules?.ENABLE_4YR_EXIT === false ? 'Off' : `${draft.baseRules?.EXIT_4YR_MIN_CREDITS ?? 0} cr`}</strong>
+          </span>
+          <span style={{ padding: '2px 8px', borderRadius: '999px', backgroundColor: 'var(--panel)', border: '1px solid var(--line)' }}>
+            Internship: <strong style={{ color: 'var(--ink)' }}>{draft.baseRules?.INTERNSHIP_REQUIRED === false ? 'Optional' : `${draft.baseRules?.INTERNSHIP_CREDITS ?? 0} cr${(draft.baseRules?.INTERNSHIP_DUE_BY_SEMESTER ?? 0) > 0 ? ` by S${draft.baseRules.INTERNSHIP_DUE_BY_SEMESTER}` : ''}`}</strong>
+          </span>
+          <span style={{ padding: '2px 8px', borderRadius: '999px', backgroundColor: 'var(--panel)', border: '1px solid var(--line)' }}>
+            Mandatory: <strong style={{ color: 'var(--ink)' }}>{mandatoryCourses.filter((r) => r.enabled !== false).length}</strong>
+          </span>
+          <span style={{ padding: '2px 8px', borderRadius: '999px', backgroundColor: 'var(--panel)', border: '1px solid var(--line)' }}>
+            Restrictions: <strong style={{ color: 'var(--ink)' }}>{courseRestrictionRules.filter((r) => r.enabled !== false).length}</strong>
+          </span>
+          <span style={{ padding: '2px 8px', borderRadius: '999px', backgroundColor: 'var(--panel)', border: '1px solid var(--line)' }}>
+            Stream Overrides: <strong style={{ color: '#0d9488' }}>{Object.keys(draft.streamOverrides || {}).filter((k) => Object.keys(draft.streamOverrides[k] || {}).length > 0).length}</strong>
+          </span>
+        </div>
+
         {showNewProfile && (
           <div style={{
             paddingTop: '10px',
@@ -1167,11 +1223,20 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
               }}
             >
               <Icon size={13} /> {tab.label}
-              {tab.key === 'mandatory' && (
-                <span style={{ fontSize: '10.5px', opacity: 0.85 }}>({mandatoryCourses.length})</span>
+              {tab.key === 'streams' && (
+                <span style={{ fontSize: '10.5px', opacity: 0.85 }}>({(draft.streams || []).length})</span>
               )}
               {tab.key === 'categories' && (
                 <span style={{ fontSize: '10.5px', opacity: 0.85 }}>({foundationCategories.length})</span>
+              )}
+              {tab.key === 'mandatory' && (
+                <span style={{ fontSize: '10.5px', opacity: 0.85 }}>({mandatoryCourses.length})</span>
+              )}
+              {tab.key === 'restrictions' && (
+                <span style={{ fontSize: '10.5px', opacity: 0.85 }}>({courseRestrictionRules.length})</span>
+              )}
+              {tab.key === 'pathways' && (
+                <span style={{ fontSize: '10.5px', opacity: 0.85 }}>({PATHWAY_KEYS.filter((k) => pathwayConfig[k]?.enabled !== false).length + customPathways.filter((p) => p.enabled !== false).length})</span>
               )}
             </button>
           );
@@ -1262,34 +1327,49 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                       </select>
                     </div>
 
-                    <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
-                      <button
-                        type="button"
-                        disabled={idx === 0}
-                        onClick={() => moveStream(idx, -1)}
-                        title="Move priority up"
-                        style={{ ...editorStyles.btn, padding: '5px', opacity: idx === 0 ? 0.4 : 1 }}
-                      >
-                        <ArrowUp size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={idx === draft.streams.length - 1}
-                        onClick={() => moveStream(idx, 1)}
-                        title="Move priority down"
-                        style={{ ...editorStyles.btn, padding: '5px', opacity: idx === draft.streams.length - 1 ? 0.4 : 1 }}
-                      >
-                        <ArrowDown size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={draft.streams.length <= 1}
-                        onClick={() => removeStream(idx)}
-                        title="Remove stream"
-                        style={{ ...editorStyles.btn, padding: '5px', color: '#dc2626', opacity: draft.streams.length <= 1 ? 0.4 : 1 }}
-                      >
-                        <Trash2 size={13} />
-                      </button>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'flex-end' }}>
+                      <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+                        <button
+                          type="button"
+                          onClick={() => { setRuleScope(stream.id); setActiveTab('credits'); }}
+                          title={`Configure credit & exit overrides for ${stream.id}`}
+                          style={{ ...editorStyles.btn, padding: '4px 8px', fontSize: '10.5px', borderColor: '#0d9488', color: '#0d9488' }}
+                        >
+                          Rules →
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => moveStream(idx, -1)}
+                          title="Move priority up"
+                          style={{ ...editorStyles.btn, padding: '5px', opacity: idx === 0 ? 0.4 : 1 }}
+                        >
+                          <ArrowUp size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === draft.streams.length - 1}
+                          onClick={() => moveStream(idx, 1)}
+                          title="Move priority down"
+                          style={{ ...editorStyles.btn, padding: '5px', opacity: idx === draft.streams.length - 1 ? 0.4 : 1 }}
+                        >
+                          <ArrowDown size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={draft.streams.length <= 1}
+                          onClick={() => removeStream(idx)}
+                          title="Remove stream"
+                          style={{ ...editorStyles.btn, padding: '5px', color: '#dc2626', opacity: draft.streams.length <= 1 ? 0.4 : 1 }}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                      <span style={{ fontSize: '10px', color: Object.keys(draft.streamOverrides?.[stream.id] || {}).length > 0 ? '#0d9488' : 'var(--muted)', fontWeight: 700 }}>
+                        {Object.keys(draft.streamOverrides?.[stream.id] || {}).length > 0
+                          ? `${Object.keys(draft.streamOverrides[stream.id]).length} custom override(s)`
+                          : 'Inherits base rules'}
+                      </span>
                     </div>
                   </div>
                 );
@@ -1720,6 +1800,55 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
               </div>
             </div>
           </div>
+
+          <div style={editorStyles.card}>
+            <h4 style={editorStyles.sectionTitle}>Live Course Code Parser Tester</h4>
+            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(180px, 1fr) minmax(200px, 1.4fr)', gap: '8px' }}>
+              <input
+                type="text"
+                value={testCourseCode}
+                onChange={(e) => setTestCourseCode(e.target.value)}
+                placeholder="Paste any course code (e.g. KU1DSCBOT101)"
+                style={{ ...editorStyles.input, fontFamily: 'monospace', fontWeight: 700 }}
+              />
+              <input
+                type="text"
+                value={testCourseTitle}
+                onChange={(e) => setTestCourseTitle(e.target.value)}
+                placeholder="Optional course title (for keyword matching)"
+                style={editorStyles.input}
+              />
+            </div>
+            {(() => {
+              const parsed = classifyFyugpCourse(
+                { courseCode: testCourseCode, courseName: testCourseTitle, programTermName: '' },
+                subjectCodeMap,
+                draft
+              );
+              return (
+                <div style={{ marginTop: '9px', display: 'flex', flexWrap: 'wrap', gap: '7px', alignItems: 'center', fontSize: '12px' }}>
+                  <span style={{ padding: '3px 9px', borderRadius: '999px', backgroundColor: 'var(--bg)', border: '1px solid var(--line)' }}>
+                    Category: <strong style={{ color: 'var(--ink)' }}>{parsed.category || 'Unknown'}</strong>
+                  </span>
+                  <span style={{ padding: '3px 9px', borderRadius: '999px', backgroundColor: 'var(--bg)', border: '1px solid var(--line)' }}>
+                    Subject: <strong style={{ color: 'var(--ink)' }}>{parsed.subjectLabel || parsed.subjectCode || '-'}</strong>
+                  </span>
+                  <span style={{ padding: '3px 9px', borderRadius: '999px', backgroundColor: 'var(--bg)', border: '1px solid var(--line)' }}>
+                    Sem: <strong>{parsed.semester || '-'}</strong> · Level: <strong>{parsed.level || '-'}</strong> · Cr: <strong>{parsed.credits}</strong>
+                  </span>
+                  <span style={{ padding: '3px 9px', borderRadius: '999px', backgroundColor: parsed.isInternship ? 'rgba(217, 119, 6, 0.14)' : parsed.isFoundation ? 'rgba(2, 132, 199, 0.14)' : 'rgba(79, 70, 229, 0.14)', fontWeight: 800, color: parsed.isInternship ? '#b45309' : parsed.isFoundation ? '#0369a1' : '#4338ca' }}>
+                    {parsed.isInternship ? 'Internship / OJT' : parsed.isFoundation ? 'Foundation' : 'Discipline'}
+                  </span>
+                  {parsed.isProject && (
+                    <span style={{ padding: '3px 9px', borderRadius: '999px', backgroundColor: 'rgba(124, 58, 237, 0.14)', color: '#6d28d9', fontWeight: 700 }}>Project</span>
+                  )}
+                  {parsed.isVocational && (
+                    <span style={{ padding: '3px 9px', borderRadius: '999px', backgroundColor: 'rgba(13, 148, 136, 0.14)', color: '#0f766e', fontWeight: 700 }}>Vocational</span>
+                  )}
+                </div>
+              );
+            })()}
+          </div>
         </div>
       )}
 
@@ -2081,6 +2210,7 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
             <h4 style={editorStyles.sectionTitle}>3-Year &amp; 4-Year Exit Credit Targets &amp; Toggleable Gates</h4>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '16px', marginBottom: '12px', padding: '9px 12px', borderRadius: '9px', backgroundColor: 'var(--bg)', border: '1px solid var(--line)' }}>
               {[
+                { key: 'ENABLE_3YR_EXIT', label: 'Enable 3-Year UG Exit' },
                 { key: 'ENABLE_4YR_EXIT', label: 'Enable 4-Year UG Exit' },
                 { key: 'ENABLE_HONOURS_ENTRY', label: 'Enable 4th-Year Honours Gate' },
                 { key: 'ENABLE_RESEARCH_ENTRY', label: 'Enable Honours w/ Research Gate' },
@@ -2104,7 +2234,10 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
               {renderNumberField('EXIT_4YR_SEM78_CREDITS', 'Sem 7–8 Min Credits')}
               {renderNumberField('EXIT_4YR_MAX_CREDITS', '4-Yr Exit Max Extra Credits')}
               {renderNumberField('MAX_YEARS_DURATION', 'Max Duration (Years)')}
-              {renderNumberField('FAST_TRACK_3YR_SEMESTERS', '3-Yr Fast-Track (N−1 Sem)', { hint: 'Cl. 7.3: 5 for 6-sem track' })}
+              {renderNumberField('STANDARD_3YR_SEMESTERS', 'Standard 3-Yr Semesters (N)', { hint: 'Default 6 semesters' })}
+              {renderNumberField('STANDARD_4YR_SEMESTERS', 'Standard 4-Yr Semesters (N)', { hint: 'Default 8 semesters' })}
+              {renderNumberField('CGPA_SCALE', 'CGPA Scale', { step: 0.5, hint: 'e.g. 10 (India) or 4' })}
+              {renderNumberField('FAST_TRACK_3YR_SEMESTERS', '3-Yr Fast-Track (N−1 Sem)', { hint: '5 for 6-sem track' })}
               {renderNumberField('FAST_TRACK_4YR_SEMESTERS', '4-Yr Fast-Track (N−1 Sem)', { hint: 'Cl. 7.3: 7 for 8-sem track' })}
               {renderNumberField('SLOW_PACE_3YR_MAX_SEMESTERS', '3-Yr Slow-Pace Max (N+2 Sem)', { hint: 'Cl. 7.5: 8 for 6-sem track' })}
               {renderNumberField('SLOW_PACE_4YR_MAX_SEMESTERS', '4-Yr Slow-Pace Max (N+2 Sem)', { hint: 'Cl. 7.5: 10 for 8-sem track' })}
@@ -2143,6 +2276,7 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                     onChange={(e) => setRuleValue('REQUIRE_HONOURS_PROJECT_FOR_4YR', e.target.checked, { isBoolean: true })}
                   />
                   Require Project Cr for 4-Yr Exit
+                  {isRuleOverridden('REQUIRE_HONOURS_PROJECT_FOR_4YR') && <span style={{ color: '#0d9488', fontWeight: 800 }}>•</span>}
                 </label>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', paddingTop: '18px' }}>
@@ -2152,7 +2286,8 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                     checked={getRuleValue('CCA_IMPROVEMENT_ALLOWED') === true}
                     onChange={(e) => setRuleValue('CCA_IMPROVEMENT_ALLOWED', e.target.checked, { isBoolean: true })}
                   />
-                  CCA Improvement Allowed (Cl. 22.3)
+                  CCA Improvement Allowed
+                  {isRuleOverridden('CCA_IMPROVEMENT_ALLOWED') && <span style={{ color: '#0d9488', fontWeight: 800 }}>•</span>}
                 </label>
               </div>
             </div>
@@ -2548,32 +2683,18 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
       {activeTab === 'restrictions' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           <div style={editorStyles.card}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '8px' }}>
-              <div>
-                <h4 style={{ ...editorStyles.sectionTitle, marginBottom: '2px' }}>
-                  Programme–Course Restriction Rules ({courseRestrictionRules.length})
-                </h4>
-                <p style={{ margin: 0, fontSize: '12px', color: 'var(--muted)' }}>
-                  Create generic <strong>Pair (Both Ways / One-Way)</strong> rules (e.g. <code>ENG ↔ FNG, FEN</code>) or <strong>Mutually Exclusive Subject Groups</strong> (e.g. <code>ENG, FNG/FEN, HIN</code> — every pair restricted in all directions). General language <code>AEC</code> courses are excluded by default to avoid false positives. Individual PRN exemptions are stored encrypted via <strong>PRN Permissions</strong>.
-                </p>
-              </div>
-              {draft.id === 'kannur_fyugp_2024' && courseRestrictionRules.length === 0 && (
-                <button
-                  type="button"
-                  style={editorStyles.btn}
-                  onClick={() => updateDraft((prev) => ({
-                    ...prev,
-                    courseRestrictionRules: DEFAULT_COURSE_RESTRICTION_RULES.map((r) => ({ ...r }))
-                  }))}
-                >
-                  <RotateCcw size={13} /> Restore ENG ↔ FNG Default
-                </button>
-              )}
+            <div style={{ marginBottom: '8px' }}>
+              <h4 style={{ ...editorStyles.sectionTitle, marginBottom: '2px' }}>
+                Programme–Course Restriction Rules ({courseRestrictionRules.length})
+              </h4>
+              <p style={{ margin: 0, fontSize: '12px', color: 'var(--muted)' }}>
+                Configure generic <strong>Pair (Both Ways / One-Way)</strong> or <strong>Mutually Exclusive Subject Group</strong> rules across any subject codes, streams, semesters, and course categories. Rules you delete are never auto-restored. Individual PRN exemptions are stored encrypted via <strong>PRN Permissions</strong>.
+              </p>
             </div>
 
             {courseRestrictionRules.length === 0 ? (
-              <div style={{ padding: '14px', borderRadius: '9px', border: '1px dashed var(--line)', fontSize: '12px', color: 'var(--muted)' }}>
-                No programme–course restriction rules configured for this university profile. Add one or use a quick preset below.
+              <div style={{ padding: '16px', borderRadius: '9px', border: '1px dashed var(--line)', fontSize: '12px', color: 'var(--muted)', textAlign: 'center' }}>
+                No programme–course restriction rules configured for this university profile. Add a rule below when needed.
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
@@ -2586,12 +2707,20 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                     });
                   };
                   const isGroup = rule.mode === 'mutual_group';
-                  const toggleRuleCategoryList = (field, catCode) => {
+                  const toggleRuleListItem = (field, item) => {
                     const current = Array.isArray(rule[field]) ? rule[field] : [];
-                    const exists = current.includes(catCode);
+                    const exists = current.includes(item);
                     updateRule({
-                      [field]: exists ? current.filter((c) => c !== catCode) : [...current, catCode]
+                      [field]: exists ? current.filter((x) => x !== item) : [...current, item]
                     });
+                  };
+                  const appendSubjectCode = (field, code) => {
+                    const clean = String(code || '').trim().toUpperCase();
+                    if (!clean) return;
+                    const current = Array.isArray(rule[field]) ? rule[field] : [];
+                    if (!current.includes(clean)) {
+                      updateRule({ [field]: [...current, clean] });
+                    }
                   };
                   const renderCodeChips = (codes = []) => {
                     const cleaned = codes.filter(Boolean);
@@ -2602,7 +2731,7 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                           const label = rawTok
                             .split('/')
                             .map((c) => {
-                              const n = resolveKannurSubjectName(c);
+                              const n = resolveKannurSubjectName(c, subjectCodeMap);
                               return n && n !== c ? `${c} (${n})` : c;
                             })
                             .join(' / ');
@@ -2637,6 +2766,8 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                   }
                   const exclCats = Array.isArray(rule.excludeCourseCategories) ? rule.excludeCourseCategories : [];
                   const onlyCats = Array.isArray(rule.restrictedCourseCategories) ? rule.restrictedCourseCategories : [];
+                  const ruleStreams = Array.isArray(rule.applyToStreams) ? rule.applyToStreams : [];
+                  const ruleSems = Array.isArray(rule.applyToSemesters) ? rule.applyToSemesters : [];
 
                   return (
                     <div
@@ -2714,15 +2845,30 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                       {isGroup ? (
                         <div>
                           <div style={editorStyles.label}>
-                            Mutually Exclusive Subjects (comma-separated; use <code>/</code> to group aliases like <code>FNG/FEN</code>)
+                            Mutually Exclusive Subjects (comma-separated; use <code>/</code> to group aliases)
                           </div>
-                          <input
-                            type="text"
-                            value={(rule.groupMembers || []).join(', ')}
-                            onChange={(e) => updateRule({ groupMembers: splitCsvList(e.target.value, { upper: true }) })}
-                            style={editorStyles.input}
-                            placeholder="ENG, FNG/FEN, HIN"
-                          />
+                          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                            <input
+                              type="text"
+                              value={(rule.groupMembers || []).join(', ')}
+                              onChange={(e) => updateRule({ groupMembers: splitCsvList(e.target.value, { upper: true }) })}
+                              style={{ ...editorStyles.input, flex: '1 1 260px' }}
+                              placeholder="Subject codes separated by commas (e.g. SUB1, SUB2/ALT2, SUB3)"
+                            />
+                            {subjectDirectory.length > 0 && (
+                              <select
+                                value=""
+                                onChange={(e) => appendSubjectCode('groupMembers', e.target.value)}
+                                style={{ ...editorStyles.input, width: '185px' }}
+                                aria-label="Add subject to mutual group"
+                              >
+                                <option value="">+ Pick Subject...</option>
+                                {subjectDirectory.map((s) => (
+                                  <option key={s.code} value={s.code}>{s.code} — {s.name}</option>
+                                ))}
+                              </select>
+                            )}
+                          </div>
                           {renderCodeChips(groupTokens)}
                           {mutualPairPreview.length > 0 && (
                             <div style={{ marginTop: '6px', fontSize: '11px', color: '#9f1239', fontWeight: 700 }}>
@@ -2732,27 +2878,57 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                         </div>
                       ) : (
                         <>
-                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '10px' }}>
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '10px' }}>
                             <div>
                               <div style={editorStyles.label}>Side A Subject Codes (Programme / Seat Code)</div>
-                              <input
-                                type="text"
-                                value={(rule.programmeSubjectCodes || []).join(', ')}
-                                onChange={(e) => updateRule({ programmeSubjectCodes: splitCsvList(e.target.value, { upper: true }) })}
-                                style={editorStyles.input}
-                                placeholder="ENG"
-                              />
+                              <div style={{ display: 'flex', gap: '6px' }}>
+                                <input
+                                  type="text"
+                                  value={(rule.programmeSubjectCodes || []).join(', ')}
+                                  onChange={(e) => updateRule({ programmeSubjectCodes: splitCsvList(e.target.value, { upper: true }) })}
+                                  style={{ ...editorStyles.input, flex: 1 }}
+                                  placeholder="Subject A code(s)"
+                                />
+                                {subjectDirectory.length > 0 && (
+                                  <select
+                                    value=""
+                                    onChange={(e) => appendSubjectCode('programmeSubjectCodes', e.target.value)}
+                                    style={{ ...editorStyles.input, width: '130px' }}
+                                    aria-label="Pick Side A subject"
+                                  >
+                                    <option value="">+ Pick...</option>
+                                    {subjectDirectory.map((s) => (
+                                      <option key={s.code} value={s.code}>{s.code} — {s.name}</option>
+                                    ))}
+                                  </select>
+                                )}
+                              </div>
                               {renderCodeChips(rule.programmeSubjectCodes || [])}
                             </div>
                             <div>
                               <div style={editorStyles.label}>Side B Restricted Paper Subject Codes</div>
-                              <input
-                                type="text"
-                                value={(rule.restrictedCourseSubjectCodes || []).join(', ')}
-                                onChange={(e) => updateRule({ restrictedCourseSubjectCodes: splitCsvList(e.target.value, { upper: true }) })}
-                                style={editorStyles.input}
-                                placeholder="FNG, FEN, HIN"
-                              />
+                              <div style={{ display: 'flex', gap: '6px' }}>
+                                <input
+                                  type="text"
+                                  value={(rule.restrictedCourseSubjectCodes || []).join(', ')}
+                                  onChange={(e) => updateRule({ restrictedCourseSubjectCodes: splitCsvList(e.target.value, { upper: true }) })}
+                                  style={{ ...editorStyles.input, flex: 1 }}
+                                  placeholder="Subject B code(s)"
+                                />
+                                {subjectDirectory.length > 0 && (
+                                  <select
+                                    value=""
+                                    onChange={(e) => appendSubjectCode('restrictedCourseSubjectCodes', e.target.value)}
+                                    style={{ ...editorStyles.input, width: '130px' }}
+                                    aria-label="Pick Side B subject"
+                                  >
+                                    <option value="">+ Pick...</option>
+                                    {subjectDirectory.map((s) => (
+                                      <option key={s.code} value={s.code}>{s.code} — {s.name}</option>
+                                    ))}
+                                  </select>
+                                )}
+                              </div>
                               {renderCodeChips(rule.restrictedCourseSubjectCodes || [])}
                             </div>
                           </div>
@@ -2767,24 +2943,68 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                         </>
                       )}
 
+                      {/* Scope Conditions: Streams, Semesters & Exit Block */}
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '10px', padding: '9px 11px', borderRadius: '8px', border: '1px solid var(--line)', backgroundColor: 'var(--panel)' }}>
+                        <div>
+                          <div style={editorStyles.label}>Applicable Streams (unchecked = All)</div>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '4px' }}>
+                            {(draft.streams || []).map((s) => (
+                              <label key={s.id} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11.5px', cursor: 'pointer' }}>
+                                <input
+                                  type="checkbox"
+                                  checked={ruleStreams.includes(s.id)}
+                                  onChange={() => toggleRuleListItem('applyToStreams', s.id)}
+                                />
+                                {s.id}
+                              </label>
+                            ))}
+                          </div>
+                        </div>
+                        <div>
+                          <div style={editorStyles.label}>Applicable Semesters (unchecked = All)</div>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '4px' }}>
+                            {[1, 2, 3, 4, 5, 6, 7, 8].map((sem) => (
+                              <label key={sem} style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', fontSize: '11px', cursor: 'pointer' }}>
+                                <input
+                                  type="checkbox"
+                                  checked={ruleSems.includes(sem)}
+                                  onChange={() => toggleRuleListItem('applyToSemesters', sem)}
+                                />
+                                S{sem}
+                              </label>
+                            ))}
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center' }}>
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer', color: rule.blocksExit ? '#be123c' : 'var(--ink)' }}>
+                            <input
+                              type="checkbox"
+                              checked={Boolean(rule.blocksExit)}
+                              onChange={(e) => updateRule({ blocksExit: e.target.checked })}
+                            />
+                            Block Degree Exit unless PRN Permitted
+                          </label>
+                        </div>
+                      </div>
+
                       {/* Category Checkboxes */}
                       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '10px', padding: '9px 11px', borderRadius: '8px', border: '1px solid var(--line)', backgroundColor: 'var(--panel)' }}>
                         <div>
-                          <div style={editorStyles.label}>Exclude Course Categories (Recommended: AEC)</div>
+                          <div style={editorStyles.label}>Exclude Course Categories</div>
                           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '4px' }}>
                             {foundationCategories.map((fc) => (
                               <label key={fc.code} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11.5px', cursor: 'pointer' }}>
                                 <input
                                   type="checkbox"
                                   checked={exclCats.includes(fc.code)}
-                                  onChange={() => toggleRuleCategoryList('excludeCourseCategories', fc.code)}
+                                  onChange={() => toggleRuleListItem('excludeCourseCategories', fc.code)}
                                 />
                                 {fc.code}
                               </label>
                             ))}
                           </div>
                           <div style={{ fontSize: '10.5px', color: 'var(--muted)', marginTop: '3px' }}>
-                            Excluding AEC prevents flagging mandatory general language papers (e.g. KU1AECENG101).
+                            Check general foundation baskets (e.g. AEC) to exclude mandatory common language papers.
                           </div>
                         </div>
                         <div>
@@ -2795,7 +3015,7 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                                 <input
                                   type="checkbox"
                                   checked={onlyCats.includes(cat)}
-                                  onChange={() => toggleRuleCategoryList('restrictedCourseCategories', cat)}
+                                  onChange={() => toggleRuleListItem('restrictedCourseCategories', cat)}
                                 />
                                 {cat}
                               </label>
@@ -2884,41 +3104,8 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
           </div>
 
           <div style={editorStyles.card}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
+            <div style={{ marginBottom: '10px' }}>
               <h4 style={{ ...editorStyles.sectionTitle, marginBottom: 0 }}>Add New Programme–Course Restriction Rule</h4>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                <button
-                  type="button"
-                  style={editorStyles.btn}
-                  onClick={() => {
-                    setNewRestrMode('pair');
-                    setNewRestrName('English ↔ Functional English (Mutual Restriction)');
-                    setNewRestrProgCodes('ENG');
-                    setNewRestrCourseCodes('FNG, FEN');
-                    setNewRestrBidirectional(true);
-                    setNewRestrExcludeCategories(['AEC']);
-                    setNewRestrClause('University Programme Paper Restriction');
-                    setNewRestrNote('English students cannot study Functional English papers and vice versa (excluding AEC).');
-                  }}
-                >
-                  Preset: ENG ↔ FNG
-                </button>
-                <button
-                  type="button"
-                  style={editorStyles.btn}
-                  onClick={() => {
-                    setNewRestrMode('mutual_group');
-                    setNewRestrName('English ↔ Functional English ↔ Hindi (Mutual Group)');
-                    setNewRestrGroupMembers('ENG, FNG/FEN, HIN');
-                    setNewRestrBidirectional(true);
-                    setNewRestrExcludeCategories(['AEC']);
-                    setNewRestrClause('University Mutual Language Restriction');
-                    setNewRestrNote('Students of English, Functional English, or Hindi cannot study papers of the other subjects in this group (excluding AEC).');
-                  }}
-                >
-                  Preset: ENG ↔ FNG/FEN ↔ HIN
-                </button>
-              </div>
             </div>
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center', marginBottom: '10px' }}>
@@ -2942,22 +3129,88 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '10px' }}>
               <div>
                 <div style={editorStyles.label}>Rule Name</div>
-                <input type="text" value={newRestrName} onChange={(e) => setNewRestrName(e.target.value)} style={editorStyles.input} placeholder="e.g. ENG ↔ FNG ↔ HIN" />
+                <input type="text" value={newRestrName} onChange={(e) => setNewRestrName(e.target.value)} style={editorStyles.input} placeholder="e.g. Mutual Language Restriction" />
               </div>
               {newRestrMode === 'mutual_group' ? (
                 <div style={{ gridColumn: 'span 2' }}>
                   <div style={editorStyles.label}>Mutually Exclusive Subjects (comma-separated, <code>/</code> for aliases)</div>
-                  <input type="text" value={newRestrGroupMembers} onChange={(e) => setNewRestrGroupMembers(e.target.value)} style={editorStyles.input} placeholder="e.g. ENG, FNG/FEN, HIN" />
+                  <div style={{ display: 'flex', gap: '6px' }}>
+                    <input
+                      type="text"
+                      value={newRestrGroupMembers}
+                      onChange={(e) => setNewRestrGroupMembers(e.target.value)}
+                      style={{ ...editorStyles.input, flex: 1 }}
+                      placeholder="e.g. SUB1, SUB2/ALT2, SUB3"
+                    />
+                    {subjectDirectory.length > 0 && (
+                      <select
+                        value=""
+                        onChange={(e) => {
+                          const code = e.target.value;
+                          if (!code) return;
+                          const cur = splitCsvList(newRestrGroupMembers, { upper: true });
+                          if (!cur.includes(code)) setNewRestrGroupMembers([...cur, code].join(', '));
+                        }}
+                        style={{ ...editorStyles.input, width: '165px' }}
+                        aria-label="Pick subject for new group"
+                      >
+                        <option value="">+ Pick Subject...</option>
+                        {subjectDirectory.map((s) => (
+                          <option key={s.code} value={s.code}>{s.code} — {s.name}</option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
                 </div>
               ) : (
                 <>
                   <div>
                     <div style={editorStyles.label}>Side A Subject Codes</div>
-                    <input type="text" value={newRestrProgCodes} onChange={(e) => setNewRestrProgCodes(e.target.value)} style={editorStyles.input} placeholder="e.g. ENG" />
+                    <div style={{ display: 'flex', gap: '6px' }}>
+                      <input type="text" value={newRestrProgCodes} onChange={(e) => setNewRestrProgCodes(e.target.value)} style={{ ...editorStyles.input, flex: 1 }} placeholder="Subject A code(s)" />
+                      {subjectDirectory.length > 0 && (
+                        <select
+                          value=""
+                          onChange={(e) => {
+                            const code = e.target.value;
+                            if (!code) return;
+                            const cur = splitCsvList(newRestrProgCodes, { upper: true });
+                            if (!cur.includes(code)) setNewRestrProgCodes([...cur, code].join(', '));
+                          }}
+                          style={{ ...editorStyles.input, width: '115px' }}
+                          aria-label="Pick Side A subject"
+                        >
+                          <option value="">+ Pick...</option>
+                          {subjectDirectory.map((s) => (
+                            <option key={s.code} value={s.code}>{s.code} — {s.name}</option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
                   </div>
                   <div>
                     <div style={editorStyles.label}>Side B Restricted Subject Codes</div>
-                    <input type="text" value={newRestrCourseCodes} onChange={(e) => setNewRestrCourseCodes(e.target.value)} style={editorStyles.input} placeholder="e.g. FNG, FEN, HIN" />
+                    <div style={{ display: 'flex', gap: '6px' }}>
+                      <input type="text" value={newRestrCourseCodes} onChange={(e) => setNewRestrCourseCodes(e.target.value)} style={{ ...editorStyles.input, flex: 1 }} placeholder="Subject B code(s)" />
+                      {subjectDirectory.length > 0 && (
+                        <select
+                          value=""
+                          onChange={(e) => {
+                            const code = e.target.value;
+                            if (!code) return;
+                            const cur = splitCsvList(newRestrCourseCodes, { upper: true });
+                            if (!cur.includes(code)) setNewRestrCourseCodes([...cur, code].join(', '));
+                          }}
+                          style={{ ...editorStyles.input, width: '115px' }}
+                          aria-label="Pick Side B subject"
+                        >
+                          <option value="">+ Pick...</option>
+                          {subjectDirectory.map((s) => (
+                            <option key={s.code} value={s.code}>{s.code} — {s.name}</option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
                   </div>
                 </>
               )}
@@ -2972,6 +3225,57 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
               <div>
                 <div style={editorStyles.label}>Note</div>
                 <input type="text" value={newRestrNote} onChange={(e) => setNewRestrNote(e.target.value)} style={editorStyles.input} placeholder="Short explanation shown in alerts" />
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '10px', marginTop: '10px', padding: '9px 11px', borderRadius: '8px', border: '1px solid var(--line)', backgroundColor: 'var(--bg)' }}>
+              <div>
+                <div style={editorStyles.label}>Applicable Streams (unchecked = All)</div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '4px' }}>
+                  {(draft.streams || []).map((s) => (
+                    <label key={s.id} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11.5px', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={newRestrApplyStreams.includes(s.id)}
+                        onChange={() =>
+                          setNewRestrApplyStreams((prev) =>
+                            prev.includes(s.id) ? prev.filter((x) => x !== s.id) : [...prev, s.id]
+                          )
+                        }
+                      />
+                      {s.id}
+                    </label>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <div style={editorStyles.label}>Applicable Semesters (unchecked = All)</div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '4px' }}>
+                  {[1, 2, 3, 4, 5, 6, 7, 8].map((sem) => (
+                    <label key={sem} style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', fontSize: '11px', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={newRestrApplySemesters.includes(sem)}
+                        onChange={() =>
+                          setNewRestrApplySemesters((prev) =>
+                            prev.includes(sem) ? prev.filter((x) => x !== sem) : [...prev, sem]
+                          )
+                        }
+                      />
+                      S{sem}
+                    </label>
+                  ))}
+                </div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center' }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer', color: newRestrBlocksExit ? '#be123c' : 'var(--ink)' }}>
+                  <input
+                    type="checkbox"
+                    checked={newRestrBlocksExit}
+                    onChange={(e) => setNewRestrBlocksExit(e.target.checked)}
+                  />
+                  Block Degree Exit unless PRN Permitted
+                </label>
               </div>
             </div>
 
@@ -3018,7 +3322,7 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                     return;
                   }
                   if (newRestrMode === 'mutual_group' && cleanGroup.length < 2) {
-                    setStatus({ type: 'error', text: 'Provide at least 2 comma-separated subjects in the Mutually Exclusive Group (e.g. ENG, FNG/FEN, HIN).' });
+                    setStatus({ type: 'error', text: 'Provide at least 2 comma-separated subjects in the Mutually Exclusive Group.' });
                     return;
                   }
                   if (newRestrMode === 'pair' && cleanRestricted.length === 0) {
@@ -3051,6 +3355,9 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                         groupMembers: newRestrMode === 'mutual_group' ? cleanGroup : [],
                         restrictedCourseCategories: splitCsvList(newRestrCategories, { upper: true }),
                         excludeCourseCategories: [...newRestrExcludeCategories],
+                        applyToStreams: [...newRestrApplyStreams],
+                        applyToSemesters: [...newRestrApplySemesters].sort((a, b) => a - b),
+                        blocksExit: newRestrBlocksExit,
                         bidirectional: newRestrMode === 'mutual_group' ? true : newRestrBidirectional,
                         clauseLabel: newRestrClause.trim(),
                         note: newRestrNote.trim()
@@ -3065,6 +3372,9 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                   setNewRestrGroupMembers('');
                   setNewRestrCategories('');
                   setNewRestrExcludeCategories(['AEC']);
+                  setNewRestrApplyStreams([]);
+                  setNewRestrApplySemesters([]);
+                  setNewRestrBlocksExit(false);
                   setNewRestrBidirectional(true);
                   setNewRestrClause('');
                   setNewRestrNote('');
@@ -3074,6 +3384,80 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                 <Plus size={13} /> Add Restriction Rule
               </button>
             </div>
+          </div>
+
+          <div style={editorStyles.card}>
+            <h4 style={editorStyles.sectionTitle}>Live Restriction Rule Tester</h4>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '8px' }}>
+              <div>
+                <label style={editorStyles.fieldLabel}>Student Programme Subject Code</label>
+                <input
+                  type="text"
+                  value={testRestrProgCode}
+                  onChange={(e) => setTestRestrProgCode(e.target.value.toUpperCase())}
+                  placeholder="e.g. ENG"
+                  style={editorStyles.input}
+                />
+              </div>
+              <div>
+                <label style={editorStyles.fieldLabel}>Course Code Selected</label>
+                <input
+                  type="text"
+                  value={testRestrCourseCode}
+                  onChange={(e) => setTestRestrCourseCode(e.target.value.toUpperCase())}
+                  placeholder="e.g. KU1DSCFNG101"
+                  style={{ ...editorStyles.input, fontFamily: 'monospace' }}
+                />
+              </div>
+              <div>
+                <label style={editorStyles.fieldLabel}>Stream (optional)</label>
+                <select
+                  value={testRestrStream}
+                  onChange={(e) => setTestRestrStream(e.target.value)}
+                  style={editorStyles.input}
+                >
+                  <option value="">Any Stream</option>
+                  {(draft.streams || []).map((s) => (
+                    <option key={s.id} value={s.id}>{s.id}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            {testRestrProgCode.trim() && testRestrCourseCode.trim() ? (() => {
+              const pCode = testRestrProgCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+              const cObj = { courseCode: testRestrCourseCode.trim(), courseName: '', seatNumber: `XX24${pCode}R001`, programTermName: '' };
+              const cInfo = classifyFyugpCourse(cObj, subjectCodeMap, draft, testRestrStream);
+              const res = evaluateStudentCourseRestrictions(
+                { prn: 'TEST_PRN', programTerms: [] },
+                [{ course: cObj, info: cInfo }],
+                { currentSeatProgrammeCode: pCode, hasProgrammeChange: false },
+                draft,
+                null,
+                pCode,
+                subjectCodeMap,
+                testRestrStream || (draft.streams?.[0]?.id || '')
+              );
+              return (
+                <div style={{
+                  marginTop: '9px',
+                  padding: '8px 11px',
+                  borderRadius: '8px',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  backgroundColor: res.hasUnpermittedViolation ? 'rgba(225, 29, 72, 0.1)' : 'rgba(5, 150, 105, 0.1)',
+                  border: `1px solid ${res.hasUnpermittedViolation ? 'rgba(225, 29, 72, 0.35)' : 'rgba(5, 150, 105, 0.35)'}`,
+                  color: res.hasUnpermittedViolation ? '#be123c' : '#047857'
+                }}>
+                  {res.hasUnpermittedViolation
+                    ? `FLAGGED — ${res.flags.map((f) => `${f.ruleName} [${f.conflictPairs.join(', ')}]${f.blocksExit ? ' (BLOCKS EXIT)' : ''}`).join(' | ')}`
+                    : `CLEAR — No active restriction rule blocks ${pCode} taking ${testRestrCourseCode.trim()} (${cInfo.category || 'N/A'}, S${cInfo.semester || '-'})`}
+                </div>
+              );
+            })() : (
+              <div style={{ marginTop: '8px', fontSize: '11.5px', color: 'var(--muted)' }}>
+                Enter a Student Programme Subject Code and Course Code above to test your rules live.
+              </div>
+            )}
           </div>
         </div>
       )}
