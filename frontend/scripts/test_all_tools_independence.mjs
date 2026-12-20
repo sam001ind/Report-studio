@@ -7017,6 +7017,144 @@ await test('Multi-rule restrictions: 3-subject mutual_group, multi-restricted pa
   assert.equal(botTransferSafe.courseRestrictions.status, 'CLEAR');
 });
 
+await test('Excel export hardening: control char stripping, 32k truncation, >50k raw cap notice, and FYUGP analytical summary workbooks', async () => {
+  const {
+    safeExcelCell,
+    sanitizeSheetRows,
+    DEFAULT_MAX_RAW_DETAIL_ROWS,
+    buildAggregatedStudentWorkbook,
+    buildFyugpAuditReportWorkbook,
+    buildFyugpCollegeSummaryWorkbook,
+    buildFyugpSubjectSummaryWorkbook
+  } = await import('../src/utils/studentCourseHelpers.js');
+
+  assert.equal(DEFAULT_MAX_RAW_DETAIL_ROWS, 50000);
+
+  // 1. Control chars stripped & >32,767-char strings truncated safely
+  const dirty = `Hello\x00\x08\x0B\x0C\x1FWorld`;
+  assert.equal(safeExcelCell(dirty), 'HelloWorld');
+  assert.equal(safeExcelCell(42), 42);
+  assert.equal(safeExcelCell(null), '');
+  assert.equal(safeExcelCell(true), true);
+
+  const huge = 'X'.repeat(40000);
+  const truncated = safeExcelCell(huge);
+  assert.ok(truncated.length <= 32000, `Expected truncated length <= 32000, got ${truncated.length}`);
+  assert.ok(truncated.endsWith('... [truncated]'));
+
+  const sanitized = sanitizeSheetRows([{ a: dirty, b: huge, c: 99 }]);
+  assert.equal(sanitized[0].a, 'HelloWorld');
+  assert.ok(sanitized[0].b.length <= 32000);
+  assert.equal(sanitized[0].c, 99);
+
+  // 2. Sample students spanning two colleges & two major subjects
+  const sampleStudents = [
+    {
+      studentKey: '2024012600110001',
+      prn: '2024012600110001',
+      seatNumber: 'SS24BOTR001',
+      seatNumbers: ['SS24BOTR001'],
+      faculties: ['Science'],
+      programTerms: ['BSc Botany-Regular-FYUGP-2024 SEMESTER I'],
+      coursesSummary: huge,
+      termsBreakdown: [
+        {
+          programTermName: 'BSc Botany-Regular-FYUGP-2024 SEMESTER I',
+          semesterBadge: 'Yr I · Sem I',
+          seatNumbers: ['SS24BOTR001'],
+          faculties: ['Science'],
+          courses: [
+            { courseCode: 'KU1DSCBOT101', courseName: `Plant Diversity\x00`, marksSummary: '80/100' }
+          ]
+        }
+      ],
+      courses: [
+        {
+          courseCode: 'KU1DSCBOT101',
+          courseName: `Plant Diversity\x00`,
+          seatNumber: 'SS24BOTR001',
+          programTermName: 'BSc Botany-Regular-FYUGP-2024 SEMESTER I',
+          entries: [{ marks: '40', amMaxMarks: '50', atMaxMarks: '50', remark: 'Pass' }]
+        }
+      ]
+    },
+    {
+      studentKey: '2024012600110002',
+      prn: '2024012600110002',
+      seatNumber: 'PP24ENGR002',
+      seatNumbers: ['PP24ENGR002'],
+      faculties: ['Humanities'],
+      programTerms: ['BA English-Regular-FYUGP-2024 SEMESTER I'],
+      courses: [
+        {
+          courseCode: 'KU1DSCENG101',
+          courseName: 'British Literature',
+          seatNumber: 'PP24ENGR002',
+          programTermName: 'BA English-Regular-FYUGP-2024 SEMESTER I',
+          entries: [{ marks: '0', amMaxMarks: '50', atMaxMarks: '50', remark: 'AB' }]
+        }
+      ]
+    }
+  ];
+
+  // 3. >50,000 raw entries triggers Raw_Records_Notice instead of Full_Consolidated_Records
+  const oversizedRaw = new Array(50001).fill({ prn: '2024012600110001', courseCode: 'KU1DSCBOT101' });
+  const bigWb = buildAggregatedStudentWorkbook(sampleStudents, oversizedRaw, {
+    includeFyugpAudit: true
+  });
+  assert.ok(bigWb.SheetNames.includes('Student_Courses_Summary'));
+  assert.ok(bigWb.SheetNames.includes('Term_Wise_Breakdown'));
+  assert.ok(bigWb.SheetNames.includes('Raw_Records_Notice'));
+  assert.ok(!bigWb.SheetNames.includes('Full_Consolidated_Records'));
+  assert.ok(bigWb.SheetNames.includes('FYUGP_Eligibility_Audit'));
+  const noticeRows = XLSX.utils.sheet_to_json(bigWb.Sheets.Raw_Records_Notice, { header: 1 });
+  assert.equal(noticeRows[1][1], 50001);
+  const bigBytes = XLSX.write(bigWb, { bookType: 'xlsx', type: 'array', compression: true });
+  assert.ok(bigBytes.byteLength > 0);
+
+  // 4. College-Wise & Major Subject-Wise Summary Workbooks
+  const collegeMap = { SS: 'Sree Narayana College', PP: 'Payyanur College' };
+  const subjectMap = { BOT: 'Botany', ENG: 'English' };
+  const collegeWb = buildFyugpCollegeSummaryWorkbook(sampleStudents, { collegeMap, subjectMap });
+  assert.deepEqual(collegeWb.SheetNames, ['Report_Summary', 'College_Wise_Summary']);
+  const colRows = XLSX.utils.sheet_to_json(collegeWb.Sheets.College_Wise_Summary);
+  assert.equal(colRows.length, 2);
+  const ssRow = colRows.find((r) => r['College Code'] === 'SS');
+  const ppRow = colRows.find((r) => r['College Code'] === 'PP');
+  assert.equal(ssRow['Total Students'], 1);
+  assert.equal(ppRow['Total Students'], 1);
+  assert.equal(ppRow['Absent / Fail Students'], 1);
+
+  const subjectWb = buildFyugpSubjectSummaryWorkbook(sampleStudents, { collegeMap, subjectMap });
+  assert.deepEqual(subjectWb.SheetNames, ['Report_Summary', 'Major_Subject_Summary']);
+  const subjRows = XLSX.utils.sheet_to_json(subjectWb.Sheets.Major_Subject_Summary);
+  assert.equal(subjRows.length, 2);
+  assert.ok(subjRows.some((r) => r['Subject Code'] === 'BOT' && r['Total Students'] === 1));
+  assert.ok(subjRows.some((r) => r['Subject Code'] === 'ENG' && r['Total Students'] === 1));
+
+  // 5. 4-sheet Master FYUGP Audit Workbook with includeAggregates: true
+  const masterWb = buildFyugpAuditReportWorkbook(sampleStudents, {
+    reportTitle: 'Master FYUGP Audit',
+    collegeMap,
+    subjectMap,
+    includeAggregates: true
+  });
+  assert.deepEqual(masterWb.SheetNames, [
+    'Report_Summary',
+    'Students_Audit_List',
+    'College_Wise_Summary',
+    'Major_Subject_Summary'
+  ]);
+  const auditRows = XLSX.utils.sheet_to_json(masterWb.Sheets.Students_Audit_List);
+  assert.equal(auditRows.length, 2);
+  assert.ok('Absent/Fail Courses' in auditRows[0]);
+  assert.ok('Pace Status' in auditRows[0]);
+  assert.ok('Underloaded Semesters' in auditRows[0]);
+  assert.ok('Blocks Exit Violation' in auditRows[0]);
+  const masterBytes = XLSX.write(masterWb, { bookType: 'xlsx', type: 'array', compression: true });
+  assert.ok(masterBytes.byteLength > 0);
+});
+
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);
 
 
