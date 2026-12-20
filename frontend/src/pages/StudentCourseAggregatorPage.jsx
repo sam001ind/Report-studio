@@ -30,7 +30,9 @@ import {
   Database,
   Building2,
   ArrowRightLeft,
-  SlidersHorizontal
+  SlidersHorizontal,
+  ShieldAlert,
+  ShieldCheck
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import { useAuth } from '../context/AuthContext';
@@ -74,7 +76,11 @@ import {
   getLocalDiskVaultMeta,
   saveEntriesToLocalDiskVault,
   loadEntriesFromLocalDiskVault,
-  clearLocalDiskVault
+  clearLocalDiskVault,
+  loadPrnCoursePermissions,
+  savePrnCoursePermissions,
+  buildPrnPermissionsMap,
+  parseBulkPrnPermissionsText
 } from '../utils/studentCourseStorage';
 import {
   classifyFyugpCourse,
@@ -532,6 +538,157 @@ const StudentCourseAggregatorPage = () => {
   const [selectedSheetsForDelete, setSelectedSheetsForDelete] = useState([]);
   const [confirmDeleteSheet, setConfirmDeleteSheet] = useState(null);
   const [confirmInlineBulkDeleteSheets, setConfirmInlineBulkDeleteSheets] = useState(false);
+
+  // Encrypted Local PRN University Permission (Exemption) Manager
+  const [prnPermissions, setPrnPermissions] = useState([]);
+  const [permissionsModalOpen, setPermissionsModalOpen] = useState(false);
+  const [permMode, setPermMode] = useState('single'); // 'single' | 'bulk'
+  const [permSearch, setPermSearch] = useState('');
+  const [permDraftPrn, setPermDraftPrn] = useState('');
+  const [permDraftRuleId, setPermDraftRuleId] = useState('eng_no_fng');
+  const [permDraftOrderRef, setPermDraftOrderRef] = useState('');
+  const [permDraftNote, setPermDraftNote] = useState('');
+  const [permBulkText, setPermBulkText] = useState('');
+  const permImportInputRef = useRef(null);
+
+  const prnPermissionsMap = useMemo(
+    () => buildPrnPermissionsMap(prnPermissions),
+    [prnPermissions]
+  );
+
+  useEffect(() => {
+    if (!vaultReady) return undefined;
+    let active = true;
+    loadPrnCoursePermissions(user?.id).then((res) => {
+      if (active && res?.ok && Array.isArray(res.permissions)) {
+        setPrnPermissions(res.permissions);
+      }
+    });
+    return () => { active = false; };
+  }, [user?.id, vaultReady]);
+
+  const persistPermissionsList = async (nextList, successMsg) => {
+    const res = await savePrnCoursePermissions(nextList, user?.id);
+    if (res?.ok) {
+      setPrnPermissions(res.permissions);
+      if (successMsg) setBanner({ type: 'success', text: successMsg });
+      return true;
+    }
+    setBanner({ type: 'error', text: res?.error || 'Failed saving PRN permissions locally.' });
+    return false;
+  };
+
+  const openPermissionModalForStudent = (prn = '', ruleId = '', existingPerm = null) => {
+    const fallbackRuleId =
+      ruleId ||
+      rulesConfig?.courseRestrictionRules?.find((r) => r.enabled !== false)?.id ||
+      'eng_no_fng';
+    setPermMode('single');
+    setPermDraftPrn(String(prn || '').trim().toUpperCase());
+    setPermDraftRuleId(existingPerm?.ruleId || fallbackRuleId);
+    setPermDraftOrderRef(existingPerm?.orderRef || '');
+    setPermDraftNote(existingPerm?.note || '');
+    setPermissionsModalOpen(true);
+  };
+
+  const handleSaveSinglePermission = async (e) => {
+    e?.preventDefault?.();
+    const cleanPrn = String(permDraftPrn || '').trim().toUpperCase().replace(/\s+/g, '');
+    if (!cleanPrn) {
+      setBanner({ type: 'error', text: 'Enter a valid PRN to flag University permission.' });
+      return;
+    }
+    const targetRule = permDraftRuleId || 'eng_no_fng';
+    const nextRec = {
+      prn: cleanPrn,
+      ruleId: targetRule,
+      orderRef: String(permDraftOrderRef || '').trim(),
+      note: String(permDraftNote || '').trim(),
+      grantedAt: new Date().toISOString()
+    };
+    const filtered = prnPermissions.filter((p) => !(p.prn === cleanPrn && p.ruleId === targetRule));
+    const ok = await persistPermissionsList(
+      [nextRec, ...filtered],
+      `University permission flagged for PRN ${cleanPrn}${nextRec.orderRef ? ` (Ref: ${nextRec.orderRef})` : ''}.`
+    );
+    if (ok) {
+      setPermDraftPrn('');
+      setPermDraftOrderRef('');
+      setPermDraftNote('');
+    }
+  };
+
+  const handleBulkSavePermissions = async () => {
+    const parsed = parseBulkPrnPermissionsText(
+      permBulkText,
+      permDraftRuleId || 'eng_no_fng',
+      permDraftOrderRef,
+      permDraftNote
+    );
+    if (parsed.length === 0) {
+      setBanner({ type: 'error', text: 'No valid PRNs found in pasted text.' });
+      return;
+    }
+    const mergedMap = new Map();
+    for (const p of prnPermissions) mergedMap.set(`${p.prn}||${p.ruleId}`, p);
+    for (const p of parsed) mergedMap.set(`${p.prn}||${p.ruleId}`, p);
+    const ok = await persistPermissionsList(
+      Array.from(mergedMap.values()),
+      `Saved ${parsed.length} University permission exemption(s) locally.`
+    );
+    if (ok) {
+      setPermBulkText('');
+      setPermMode('single');
+    }
+  };
+
+  const handleRevokePermission = async (prn, ruleId) => {
+    const next = prnPermissions.filter((p) => !(p.prn === prn && p.ruleId === ruleId));
+    await persistPermissionsList(next, `Removed University permission flag for PRN ${prn}.`);
+  };
+
+  const handleExportPermissionsJson = () => {
+    const blob = new Blob([JSON.stringify({ version: 1, permissions: prnPermissions }, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `university_prn_permissions_${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportPermissionsJson = async (file) => {
+    if (!file) return;
+    try {
+      const txt = await file.text();
+      const parsed = JSON.parse(txt);
+      const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.permissions) ? parsed.permissions : null;
+      if (!list) {
+        setBanner({ type: 'error', text: 'Invalid PRN permissions JSON file.' });
+        return;
+      }
+      const mergedMap = new Map();
+      for (const p of prnPermissions) mergedMap.set(`${p.prn}||${p.ruleId}`, p);
+      for (const p of list) {
+        const prn = String(p?.prn || '').trim().toUpperCase().replace(/\s+/g, '');
+        if (!prn) continue;
+        const ruleId = String(p?.ruleId || 'eng_no_fng').trim().toLowerCase() || 'eng_no_fng';
+        mergedMap.set(`${prn}||${ruleId}`, {
+          prn,
+          ruleId,
+          orderRef: String(p?.orderRef || '').trim(),
+          note: String(p?.note || '').trim(),
+          grantedAt: String(p?.grantedAt || new Date().toISOString())
+        });
+      }
+      await persistPermissionsList(
+        Array.from(mergedMap.values()),
+        `Imported ${list.length} PRN permission record(s) into encrypted local vault.`
+      );
+    } catch (err) {
+      setBanner({ type: 'error', text: err?.message || 'Failed importing PRN permissions JSON.' });
+    }
+  };
 
   const recordSheetUploads = useCallback((sheetNames = []) => {
     const names = Array.from(new Set((sheetNames || []).filter(Boolean)));
@@ -1479,7 +1636,10 @@ const StudentCourseAggregatorPage = () => {
       customPathways: {},
       foundationDeficit: 0,
       missingIntern: 0,
-      missingKks: 0
+      missingKks: 0,
+      restrictionFlagged: 0,
+      restrictionPermitted: 0,
+      restrictionAny: 0
     };
     const customPwDefs = Array.isArray(rulesConfig?.customPathways) ? rulesConfig.customPathways : [];
     for (let k = 0; k < customPwDefs.length; k++) {
@@ -1487,9 +1647,14 @@ const StudentCourseAggregatorPage = () => {
     }
     for (let i = 0; i < allStudents.length; i++) {
       const st = allStudents[i];
-      const audit = evaluateStudentFyugpEligibility(st, subjectCodeMap, collegeNameMap, rulesConfig);
+      const audit = evaluateStudentFyugpEligibility(st, subjectCodeMap, collegeNameMap, rulesConfig, prnPermissionsMap);
       const aRules = audit.appliedRules || rulesConfig.baseRules;
       map.set(st.studentKey, audit);
+      if (audit.courseRestrictions?.hasAnyFlag) {
+        stats.restrictionAny += 1;
+        if (audit.courseRestrictions.hasUnpermittedViolation) stats.restrictionFlagged += 1;
+        else if (audit.courseRestrictions.hasPermittedExemption) stats.restrictionPermitted += 1;
+      }
       if (tagCounts[audit.programmeTag] !== undefined) tagCounts[audit.programmeTag] += 1;
       else tagCounts.Other += 1;
       if (audit.exit3Yr.eligible) stats.exit3Eligible += 1;
@@ -1558,7 +1723,7 @@ const StudentCourseAggregatorPage = () => {
       majorSubjectOptions: Array.from(majorCounts.values()).sort(sortByCount),
       minorSubjectOptions: Array.from(minorCounts.values()).sort(sortByCount)
     };
-  }, [allStudents, subjectCodeMap, collegeNameMap, rulesConfig, enabledStreamIds]);
+  }, [allStudents, subjectCodeMap, collegeNameMap, rulesConfig, prnPermissionsMap, enabledStreamIds]);
 
   const filteredStudents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -1608,6 +1773,9 @@ const StudentCourseAggregatorPage = () => {
         if (filterEligibility === 'foundation_deficit' && audit.foundationTotal >= aRules.FOUNDATION_TOTAL_CREDITS) return false;
         if (filterEligibility === 'missing_intern' && (aRules.INTERNSHIP_REQUIRED === false || audit.internshipCredits >= aRules.INTERNSHIP_CREDITS)) return false;
         if (filterEligibility === 'missing_kks' && audit.allMandatory3YrMet !== false) return false;
+        if (filterEligibility === 'restriction_flagged' && !audit.courseRestrictions?.hasUnpermittedViolation) return false;
+        if (filterEligibility === 'restriction_permitted' && !audit.courseRestrictions?.hasPermittedExemption) return false;
+        if (filterEligibility === 'restriction_any' && !audit.courseRestrictions?.hasAnyFlag) return false;
 
         if (filterMajorSubject !== 'ALL') {
           const matchesMajorA = audit.detectedMajor?.subjectCode === filterMajorSubject;
@@ -1935,7 +2103,9 @@ const StudentCourseAggregatorPage = () => {
       includeFyugpAudit: true,
       collegeMap: collegeNameMap,
       subjectMap: subjectCodeMap,
-      rulesConfig
+      rulesConfig,
+      prnPermissionsMap,
+      auditMap: fyugpAuditMap
     });
     const stamp = new Date().toISOString().slice(0, 10);
     XLSX.writeFile(wb, `${filePrefix}_${stamp}.xlsx`);
@@ -1951,6 +2121,9 @@ const StudentCourseAggregatorPage = () => {
         if (!audit) return false;
         const aRules = audit.appliedRules || rulesConfig.baseRules;
         if (reportKey === 'missing_kks') return audit.allMandatory3YrMet === false;
+        if (reportKey === 'restriction_flagged') return Boolean(audit.courseRestrictions?.hasUnpermittedViolation);
+        if (reportKey === 'restriction_permitted') return Boolean(audit.courseRestrictions?.hasPermittedExemption);
+        if (reportKey === 'restriction_any') return Boolean(audit.courseRestrictions?.hasAnyFlag);
         if (reportKey === 'missing_intern') return aRules.INTERNSHIP_REQUIRED !== false && audit.internshipCredits < aRules.INTERNSHIP_CREDITS;
         if (reportKey === 'foundation_deficit') return audit.foundationTotal < aRules.FOUNDATION_TOTAL_CREDITS;
         if (reportKey === 'exit3_eligible') return audit.exit3Yr.eligible;
@@ -1979,7 +2152,8 @@ const StudentCourseAggregatorPage = () => {
       collegeMap: collegeNameMap,
       subjectMap: subjectCodeMap,
       auditMap: fyugpAuditMap,
-      rulesConfig
+      rulesConfig,
+      prnPermissionsMap
     });
     const stamp = new Date().toISOString().slice(0, 10);
     XLSX.writeFile(wb, `${fileSlug}_${stamp}.xlsx`);
@@ -2265,6 +2439,20 @@ const StudentCourseAggregatorPage = () => {
             title={`Active Profile: ${rulesConfig?.universityName || 'Kannur University'} — ${rulesConfig?.schemeName || ''}`}
           >
             <SlidersHorizontal size={14} /> Rules: {rulesConfig?.universityName || 'Kannur University'}
+          </button>
+
+          <button
+            type="button"
+            style={{
+              ...styles.btn,
+              borderColor: prnPermissions.length > 0 ? '#059669' : '#be123c',
+              color: prnPermissions.length > 0 ? '#059669' : '#be123c',
+              backgroundColor: prnPermissions.length > 0 ? 'rgba(5, 150, 105, 0.08)' : 'rgba(225, 29, 72, 0.06)'
+            }}
+            onClick={() => openPermissionModalForStudent()}
+            title="Manage PRN-level University permissions/exemptions for restricted programme-paper combinations (stored encrypted locally)"
+          >
+            <ShieldCheck size={14} /> PRN Permissions ({prnPermissions.length})
           </button>
 
           {allStudents.length > 0 && (
@@ -3121,6 +3309,48 @@ const StudentCourseAggregatorPage = () => {
 
                 <span style={{ width: '1px', height: '18px', backgroundColor: 'var(--line)', margin: '0 4px' }} />
 
+                {fyugpSummaryStats.restrictionAny > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFilterEligibility(filterEligibility === 'restriction_flagged' ? 'ALL' : 'restriction_flagged');
+                        setPage(1);
+                      }}
+                      style={{
+                        ...styles.btn,
+                        padding: '5px 11px',
+                        fontSize: '12px',
+                        borderRadius: '999px',
+                        backgroundColor: filterEligibility === 'restriction_flagged' ? '#be123c' : 'rgba(225, 29, 72, 0.08)',
+                        color: filterEligibility === 'restriction_flagged' ? '#ffffff' : '#be123c',
+                        borderColor: '#be123c'
+                      }}
+                    >
+                      <ShieldAlert size={12} /> Restriction Flagged ({fyugpSummaryStats.restrictionFlagged.toLocaleString()})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFilterEligibility(filterEligibility === 'restriction_permitted' ? 'ALL' : 'restriction_permitted');
+                        setPage(1);
+                      }}
+                      style={{
+                        ...styles.btn,
+                        padding: '5px 11px',
+                        fontSize: '12px',
+                        borderRadius: '999px',
+                        backgroundColor: filterEligibility === 'restriction_permitted' ? '#047857' : 'rgba(5, 150, 105, 0.08)',
+                        color: filterEligibility === 'restriction_permitted' ? '#ffffff' : '#047857',
+                        borderColor: '#047857'
+                      }}
+                    >
+                      <ShieldCheck size={12} /> Univ. Permitted ({fyugpSummaryStats.restrictionPermitted.toLocaleString()})
+                    </button>
+                    <span style={{ width: '1px', height: '18px', backgroundColor: 'var(--line)', margin: '0 4px' }} />
+                  </>
+                )}
+
                 {enabledStreamIds.map((streamKey) => {
                   const active = filterProgrammeTag === streamKey;
                   const sSty = getProgrammeTagStyle(streamKey, rulesConfig);
@@ -3275,6 +3505,9 @@ const StudentCourseAggregatorPage = () => {
                 <option value="foundation_deficit">Foundation Deficit &lt;{rulesConfig?.baseRules?.FOUNDATION_TOTAL_CREDITS ?? 39} cr ({fyugpSummaryStats.foundationDeficit.toLocaleString()})</option>
                 <option value="missing_intern">Missing Internship {rulesConfig?.baseRules?.INTERNSHIP_CREDITS ?? 2} cr ({fyugpSummaryStats.missingIntern.toLocaleString()})</option>
                 <option value="missing_kks">Missing Mandatory Courses ({fyugpSummaryStats.missingKks.toLocaleString()})</option>
+                <option value="restriction_flagged">⚠ Restriction Flagged ({fyugpSummaryStats.restrictionFlagged.toLocaleString()})</option>
+                <option value="restriction_permitted">✓ Univ. Permitted — PRN ({fyugpSummaryStats.restrictionPermitted.toLocaleString()})</option>
+                <option value="restriction_any">All Paper Restrictions ({fyugpSummaryStats.restrictionAny.toLocaleString()})</option>
               </select>
 
                 <button
@@ -3997,6 +4230,86 @@ const StudentCourseAggregatorPage = () => {
                     </div>
                   )}
 
+                  {/* Programme-Course Restriction Flag / University Permission Strip */}
+                  {audit?.courseRestrictions?.hasAnyFlag && (
+                    <div style={{
+                      padding: '9px 18px',
+                      borderBottom: `1px solid ${audit.courseRestrictions.hasUnpermittedViolation ? 'rgba(225, 29, 72, 0.32)' : 'rgba(5, 150, 105, 0.32)'}`,
+                      backgroundColor: audit.courseRestrictions.hasUnpermittedViolation ? 'rgba(225, 29, 72, 0.08)' : 'rgba(5, 150, 105, 0.08)',
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '10px',
+                      fontSize: '12px'
+                    }}>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', flex: 1, minWidth: '240px' }}>
+                        {audit.courseRestrictions.flags.map((flag) => (
+                          <div
+                            key={flag.ruleId}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              flexWrap: 'wrap',
+                              gap: '6px',
+                              color: flag.hasUniversityPermission ? '#065f46' : '#9f1239',
+                              fontWeight: 700
+                            }}
+                          >
+                            {flag.hasUniversityPermission
+                              ? <ShieldCheck size={14} color="#059669" />
+                              : <ShieldAlert size={14} color="#be123c" />}
+                            <span>
+                              {flag.hasUniversityPermission
+                                ? 'University Permission Flagged (PRN):'
+                                : 'Restriction Flagged:'}
+                            </span>
+                            <span style={{ color: 'var(--ink)' }}>{flag.ruleName}</span>
+                            <span style={{
+                              padding: '1px 7px',
+                              borderRadius: '999px',
+                              backgroundColor: flag.hasUniversityPermission ? 'rgba(5, 150, 105, 0.14)' : 'rgba(225, 29, 72, 0.14)',
+                              fontFamily: 'monospace',
+                              fontSize: '11px',
+                              fontWeight: 800
+                            }}>
+                              {flag.flaggedCourses.map((c) => c.courseCode).join(', ')}
+                            </span>
+                            {flag.hasUniversityPermission && flag.permission?.orderRef && (
+                              <span style={{ color: '#047857', fontWeight: 700 }}>
+                                · Ref: {flag.permission.orderRef}
+                              </span>
+                            )}
+                            {flag.hasUniversityPermission && flag.permission?.note && (
+                              <span style={{ color: 'var(--muted)', fontWeight: 600 }}>
+                                ({flag.permission.note})
+                              </span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        style={{
+                          ...styles.btn,
+                          padding: '4px 10px',
+                          fontSize: '11.5px',
+                          borderColor: audit.courseRestrictions.hasUnpermittedViolation ? '#be123c' : '#059669',
+                          color: audit.courseRestrictions.hasUnpermittedViolation ? '#be123c' : '#047857'
+                        }}
+                        onClick={() => {
+                          const primaryFlag =
+                            audit.courseRestrictions.flags.find((f) => !f.hasUniversityPermission) ||
+                            audit.courseRestrictions.flags[0];
+                          openPermissionModalForStudent(st.prn, primaryFlag?.ruleId, primaryFlag?.permission || null);
+                        }}
+                      >
+                        <ShieldCheck size={12} />
+                        {audit.courseRestrictions.hasUnpermittedViolation ? 'Mark University Permitted' : 'Edit / Revoke'}
+                      </button>
+                    </div>
+                  )}
+
                   {/* Compact FYUGP Credit, Major/Minor & Eligibility Strip */}
                   {audit && (
                     <div style={{
@@ -4221,13 +4534,22 @@ const StudentCourseAggregatorPage = () => {
                         if (!matchesFocus(cInfo)) return null;
                         const discRole = cInfo.isDiscipline ? (audit?.disciplineRoleByCode?.[cInfo.subjectCode] || '') : '';
                         const catStyle = getCourseCategoryStyle(cInfo, discRole);
+                        const normCourseCode = normalizeFyugpCourseCode(course.courseCode);
+                        const isRestrictedCourse = Boolean(
+                          normCourseCode && audit?.courseRestrictions?.flaggedCourseCodeSet?.has(normCourseCode)
+                        );
+                        const isCoursePermitted = isRestrictedCourse && !audit?.courseRestrictions?.flags?.some(
+                          (f) => !f.hasUniversityPermission && f.flaggedCourses.some((fc) => fc.normalizedCode === normCourseCode)
+                        );
                         return (
                           <div
                             key={`${course.courseKey}_${semesterBadge}`}
                             style={{
-                              backgroundColor: 'var(--panel)',
-                              border: `1px solid ${catStyle.border}`,
-                              borderLeft: `3.5px solid ${catStyle.color}`,
+                              backgroundColor: isRestrictedCourse
+                                ? (isCoursePermitted ? 'rgba(5, 150, 105, 0.05)' : 'rgba(225, 29, 72, 0.05)')
+                                : 'var(--panel)',
+                              border: `1px solid ${isRestrictedCourse ? (isCoursePermitted ? '#059669' : '#be123c') : catStyle.border}`,
+                              borderLeft: `3.5px solid ${isRestrictedCourse ? (isCoursePermitted ? '#059669' : '#be123c') : catStyle.color}`,
                               borderRadius: '8px',
                               padding: '8px 11px',
                               display: 'flex',
@@ -4250,6 +4572,18 @@ const StudentCourseAggregatorPage = () => {
                                 }}>
                                   {catStyle.tag}
                                 </span>
+                                {isRestrictedCourse && (
+                                  <span style={{
+                                    padding: '1px 7px',
+                                    borderRadius: '999px',
+                                    backgroundColor: isCoursePermitted ? 'rgba(5, 150, 105, 0.16)' : 'rgba(225, 29, 72, 0.16)',
+                                    color: isCoursePermitted ? '#047857' : '#be123c',
+                                    fontSize: '10px',
+                                    fontWeight: 800
+                                  }}>
+                                    {isCoursePermitted ? 'Univ. Permitted' : 'Restricted Paper'}
+                                  </span>
+                                )}
                                 {semesterBadge && (
                                   <span style={{
                                     padding: '1px 6px',
@@ -5061,6 +5395,97 @@ const StudentCourseAggregatorPage = () => {
                       </div>
                     ))}
                   </div>
+                </div>
+              )}
+
+              {/* Programme-Course Restriction & University Permission Card (Student Detail Modal) */}
+              {selectedStudentAudit?.courseRestrictions?.hasAnyFlag && (
+                <div style={{
+                  border: `1px solid ${selectedStudentAudit.courseRestrictions.hasUnpermittedViolation ? 'rgba(225, 29, 72, 0.35)' : 'rgba(5, 150, 105, 0.35)'}`,
+                  borderRadius: '12px',
+                  padding: '13px 16px',
+                  marginBottom: '14px',
+                  backgroundColor: selectedStudentAudit.courseRestrictions.hasUnpermittedViolation ? 'rgba(225, 29, 72, 0.06)' : 'rgba(5, 150, 105, 0.06)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '8px'
+                }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                    <div style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '7px',
+                      fontSize: '13px',
+                      fontWeight: 800,
+                      color: selectedStudentAudit.courseRestrictions.hasUnpermittedViolation ? '#9f1239' : '#065f46'
+                    }}>
+                      {selectedStudentAudit.courseRestrictions.hasUnpermittedViolation
+                        ? <ShieldAlert size={16} />
+                        : <ShieldCheck size={16} />}
+                      <span>
+                        {selectedStudentAudit.courseRestrictions.hasUnpermittedViolation
+                          ? 'Programme–Course Restriction Flagged (No University Permission)'
+                          : 'University Permission Flagged Against PRN'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      style={{ ...styles.btn, padding: '4px 10px', fontSize: '11.5px' }}
+                      onClick={() => {
+                        const primaryFlag =
+                          selectedStudentAudit.courseRestrictions.flags.find((f) => !f.hasUniversityPermission) ||
+                          selectedStudentAudit.courseRestrictions.flags[0];
+                        openPermissionModalForStudent(selectedStudent.prn, primaryFlag?.ruleId, primaryFlag?.permission || null);
+                      }}
+                    >
+                      <ShieldCheck size={12} />
+                      {selectedStudentAudit.courseRestrictions.hasUnpermittedViolation ? 'Grant University Permission' : 'Edit / Revoke Permission'}
+                    </button>
+                  </div>
+                  {selectedStudentAudit.courseRestrictions.flags.map((flag) => (
+                    <div
+                      key={flag.ruleId}
+                      style={{
+                        backgroundColor: 'var(--panel)',
+                        border: '1px solid var(--line)',
+                        borderRadius: '9px',
+                        padding: '9px 12px',
+                        fontSize: '12px'
+                      }}
+                    >
+                      <div style={{ fontWeight: 700, color: 'var(--ink)' }}>
+                        {flag.ruleName} {flag.clauseLabel ? `(${flag.clauseLabel})` : ''}
+                      </div>
+                      {flag.note && (
+                        <div style={{ fontSize: '11.5px', color: 'var(--muted)', marginTop: '2px' }}>{flag.note}</div>
+                      )}
+                      <div style={{ marginTop: '6px', display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                        {flag.flaggedCourses.map((fc) => (
+                          <span
+                            key={fc.normalizedCode}
+                            style={{
+                              padding: '2px 8px',
+                              borderRadius: '999px',
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              backgroundColor: flag.hasUniversityPermission ? 'rgba(5, 150, 105, 0.14)' : 'rgba(225, 29, 72, 0.13)',
+                              color: flag.hasUniversityPermission ? '#047857' : '#be123c'
+                            }}
+                          >
+                            {fc.courseCode} {fc.courseName ? `— ${fc.courseName}` : ''}
+                            {fc.semester > 0 ? ` [Sem ${fc.semester}]` : ''}
+                          </span>
+                        ))}
+                      </div>
+                      {flag.hasUniversityPermission && flag.permission && (
+                        <div style={{ marginTop: '6px', fontSize: '11.5px', color: '#065f46', fontWeight: 700 }}>
+                          PRN Exemption Recorded
+                          {flag.permission.orderRef ? ` · Order/UO Ref: ${flag.permission.orderRef}` : ''}
+                          {flag.permission.note ? ` · ${flag.permission.note}` : ''}
+                        </div>
+                      )}
+                    </div>
+                  ))}
                 </div>
               )}
 
@@ -6553,7 +6978,10 @@ const StudentCourseAggregatorPage = () => {
                     { key: 'missing_kks', title: `Students Missing Mandatory Courses (${rulesConfig?.universityName || 'Configured Rules'})`, slug: 'Missing_Mandatory_Course_Students', count: fyugpSummaryStats.missingKks, filterType: 'eligibility' },
                     { key: 'missing_intern', title: `Students Missing Mandatory Internship (${rulesConfig?.baseRules?.INTERNSHIP_CREDITS ?? 2} cr by Sem ${rulesConfig?.courseClassification?.internship?.dueBySemester ?? 5})`, slug: 'Missing_Internship_Students', count: fyugpSummaryStats.missingIntern, filterType: 'eligibility' },
                     { key: 'foundation_deficit', title: `Students with General Foundation Deficit (< ${rulesConfig?.baseRules?.FOUNDATION_TOTAL_CREDITS ?? 39} cr)`, slug: 'Foundation_Deficit_Students', count: fyugpSummaryStats.foundationDeficit, filterType: 'eligibility' },
-                    { key: 'exit3_deficit', title: '3-Year UG Exit Pending / Deficit Students', slug: '3Yr_Exit_Deficit_Students', count: fyugpSummaryStats.exit3Deficit, filterType: 'eligibility' }
+                    { key: 'exit3_deficit', title: '3-Year UG Exit Pending / Deficit Students', slug: '3Yr_Exit_Deficit_Students', count: fyugpSummaryStats.exit3Deficit, filterType: 'eligibility' },
+                    { key: 'restriction_flagged', title: 'Programme–Paper Restriction Flagged Students (No Permission)', slug: 'Restriction_Flagged_Students', count: fyugpSummaryStats.restrictionFlagged, filterType: 'eligibility' },
+                    { key: 'restriction_permitted', title: 'University Permitted Students (PRN Flagged)', slug: 'University_Permitted_PRN_Students', count: fyugpSummaryStats.restrictionPermitted, filterType: 'eligibility' },
+                    { key: 'restriction_any', title: 'All Programme–Paper Conflict Students (Flagged + Permitted)', slug: 'All_Programme_Paper_Conflicts', count: fyugpSummaryStats.restrictionAny, filterType: 'eligibility' }
                   ]
                 },
                 {
@@ -6680,6 +7108,291 @@ const StudentCourseAggregatorPage = () => {
                 Tip: Combine College, Major, Minor, or Stream filters on screen and use <strong>Current On-Screen Filtered Students</strong> for custom slices.
               </span>
               <button type="button" style={styles.btn} onClick={() => setReportsModalOpen(false)}>
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Encrypted Local PRN University Permissions Modal */}
+      {permissionsModalOpen && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(7, 12, 20, 0.7)',
+            backdropFilter: 'blur(4px)',
+            zIndex: 3800,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px'
+          }}
+          onClick={() => setPermissionsModalOpen(false)}
+        >
+          <div
+            style={{
+              backgroundColor: 'var(--panel)',
+              border: '1px solid var(--line)',
+              borderRadius: '16px',
+              width: '820px',
+              maxWidth: '96vw',
+              maxHeight: '90vh',
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+              boxShadow: '0 24px 60px rgba(0,0,0,0.4)'
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{
+              padding: '15px 20px',
+              borderBottom: '1px solid var(--line)',
+              backgroundColor: 'var(--surface-subtle, var(--bg))',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '12px'
+            }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <ShieldCheck size={18} color="#059669" /> University Permissions (PRN Exemptions)
+                </h3>
+                <p style={{ margin: '3px 0 0 0', fontSize: '12px', color: 'var(--muted)' }}>
+                  Flag PRNs granted special University permission for restricted papers (e.g. English students studying Functional English). Stored encrypted locally in IndexedDB.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPermissionsModalOpen(false)}
+                style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer', padding: '4px' }}
+              >
+                <X size={19} />
+              </button>
+            </div>
+
+            <div style={{ padding: '16px 20px', overflowY: 'auto', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                <div style={{ display: 'flex', gap: '6px' }}>
+                  <button
+                    type="button"
+                    style={permMode === 'single' ? styles.primaryBtn : styles.btn}
+                    onClick={() => setPermMode('single')}
+                  >
+                    <Plus size={13} /> Single PRN
+                  </button>
+                  <button
+                    type="button"
+                    style={permMode === 'bulk' ? styles.primaryBtn : styles.btn}
+                    onClick={() => setPermMode('bulk')}
+                  >
+                    <Layers size={13} /> Bulk Paste PRNs
+                  </button>
+                </div>
+
+                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                  <input
+                    ref={permImportInputRef}
+                    type="file"
+                    accept=".json"
+                    style={{ display: 'none' }}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleImportPermissionsJson(f);
+                      e.target.value = '';
+                    }}
+                  />
+                  <button type="button" style={styles.btn} onClick={() => permImportInputRef.current?.click()}>
+                    <UploadCloud size={13} /> Import JSON
+                  </button>
+                  <button
+                    type="button"
+                    style={styles.btn}
+                    disabled={prnPermissions.length === 0}
+                    onClick={handleExportPermissionsJson}
+                  >
+                    <Download size={13} /> Export JSON
+                  </button>
+                </div>
+              </div>
+
+              <div style={{ padding: '12px 14px', borderRadius: '11px', border: '1px solid var(--line)', backgroundColor: 'var(--bg)', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '10px' }}>
+                  {permMode === 'single' && (
+                    <div>
+                      <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', marginBottom: '4px' }}>PRN *</div>
+                      <input
+                        type="text"
+                        value={permDraftPrn}
+                        onChange={(e) => setPermDraftPrn(e.target.value)}
+                        placeholder="e.g. 2024012600012345"
+                        style={styles.input}
+                      />
+                    </div>
+                  )}
+                  <div>
+                    <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', marginBottom: '4px' }}>Restriction Rule</div>
+                    <select
+                      value={permDraftRuleId}
+                      onChange={(e) => setPermDraftRuleId(e.target.value)}
+                      style={styles.input}
+                    >
+                      {(rulesConfig?.courseRestrictionRules || []).map((r) => (
+                        <option key={r.id} value={r.id}>{r.name}</option>
+                      ))}
+                      <option value="*">All Restriction Rules (*)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', marginBottom: '4px' }}>UO / Order Reference</div>
+                    <input
+                      type="text"
+                      value={permDraftOrderRef}
+                      onChange={(e) => setPermDraftOrderRef(e.target.value)}
+                      placeholder="e.g. UO No. 1234/2026"
+                      style={styles.input}
+                    />
+                  </div>
+                  <div>
+                    <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', marginBottom: '4px' }}>Remarks / Note</div>
+                    <input
+                      type="text"
+                      value={permDraftNote}
+                      onChange={(e) => setPermDraftNote(e.target.value)}
+                      placeholder="e.g. Special permission approved"
+                      style={styles.input}
+                    />
+                  </div>
+                </div>
+
+                {permMode === 'bulk' ? (
+                  <>
+                    <textarea
+                      rows={4}
+                      value={permBulkText}
+                      onChange={(e) => setPermBulkText(e.target.value)}
+                      placeholder={'Paste one PRN per line (or PRN, UO Ref, Remark):\n2024012600012345, UO/2026/101, Approved\n2024012600067890'}
+                      style={{ ...styles.input, width: '100%', fontFamily: 'monospace', fontSize: '12px', resize: 'vertical' }}
+                    />
+                    <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                      <button type="button" style={styles.primaryBtn} onClick={handleBulkSavePermissions}>
+                        <ShieldCheck size={13} /> Save Bulk PRN Permissions
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                    <button type="button" style={styles.primaryBtn} onClick={handleSaveSinglePermission}>
+                      <ShieldCheck size={13} /> Flag University Permission
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                <div style={{ fontSize: '12.5px', fontWeight: 800, color: 'var(--ink)' }}>
+                  Saved PRN Permissions ({prnPermissions.length})
+                </div>
+                <input
+                  type="text"
+                  value={permSearch}
+                  onChange={(e) => setPermSearch(e.target.value)}
+                  placeholder="Search PRN, UO ref, note..."
+                  style={{ ...styles.input, maxWidth: '240px', padding: '6px 10px', fontSize: '12px' }}
+                />
+              </div>
+
+              {prnPermissions.length === 0 ? (
+                <div style={{ padding: '18px', borderRadius: '10px', border: '1px dashed var(--line)', textAlign: 'center', fontSize: '12.5px', color: 'var(--muted)' }}>
+                  No PRN exemptions saved yet. Add a PRN above or click &ldquo;Mark University Permitted&rdquo; on any flagged student card.
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  {prnPermissions
+                    .filter((p) => {
+                      const q = permSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        p.prn.toLowerCase().includes(q) ||
+                        (p.orderRef || '').toLowerCase().includes(q) ||
+                        (p.note || '').toLowerCase().includes(q) ||
+                        (p.ruleId || '').toLowerCase().includes(q)
+                      );
+                    })
+                    .map((p) => {
+                      const ruleLabel = p.ruleId === '*'
+                        ? 'All Restriction Rules'
+                        : (rulesConfig?.courseRestrictionRules || []).find((r) => r.id === p.ruleId)?.name || p.ruleId;
+                      const inVault = allStudents.some((st) => String(st.prn || '').toUpperCase() === p.prn);
+                      return (
+                        <div
+                          key={`${p.prn}||${p.ruleId}`}
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: '10px',
+                            flexWrap: 'wrap',
+                            padding: '9px 12px',
+                            borderRadius: '9px',
+                            border: '1px solid var(--line)',
+                            backgroundColor: 'var(--bg)',
+                            fontSize: '12px'
+                          }}
+                        >
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                              <code style={{ fontWeight: 800, color: 'var(--ink)' }}>{p.prn}</code>
+                              <span style={{
+                                padding: '1px 7px',
+                                borderRadius: '999px',
+                                fontSize: '10.5px',
+                                fontWeight: 700,
+                                backgroundColor: inVault ? 'rgba(5, 150, 105, 0.14)' : 'var(--surface-subtle)',
+                                color: inVault ? '#047857' : 'var(--muted)'
+                              }}>
+                                {inVault ? 'In Vault' : 'Not Loaded'}
+                              </span>
+                              {p.orderRef && (
+                                <span style={{ color: '#047857', fontWeight: 700 }}>Ref: {p.orderRef}</span>
+                              )}
+                            </div>
+                            <div style={{ fontSize: '11.5px', color: 'var(--muted)' }}>
+                              {ruleLabel}{p.note ? ` · ${p.note}` : ''}
+                            </div>
+                          </div>
+                          <div style={{ display: 'flex', gap: '6px' }}>
+                            <button
+                              type="button"
+                              style={{ ...styles.btn, padding: '4px 9px', fontSize: '11px' }}
+                              onClick={() => openPermissionModalForStudent(p.prn, p.ruleId, p)}
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              style={{ ...styles.btn, padding: '4px 9px', fontSize: '11px', color: '#be123c', borderColor: 'rgba(225, 29, 72, 0.35)' }}
+                              onClick={() => handleRevokePermission(p.prn, p.ruleId)}
+                            >
+                              <Trash2 size={11} /> Revoke
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                </div>
+              )}
+            </div>
+
+            <div style={{
+              padding: '12px 20px',
+              borderTop: '1px solid var(--line)',
+              backgroundColor: 'var(--surface-subtle, var(--bg))',
+              display: 'flex',
+              justifyContent: 'flex-end'
+            }}>
+              <button type="button" style={styles.btn} onClick={() => setPermissionsModalOpen(false)}>
                 Close
               </button>
             </div>

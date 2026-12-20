@@ -244,6 +244,37 @@ export const DEFAULT_MANDATORY_COURSES = [
   }
 ];
 
+export const DEFAULT_COURSE_RESTRICTION_RULES = [
+  {
+    id: 'eng_no_fng',
+    name: 'English Programme — No Functional English Papers',
+    enabled: true,
+    programmeSubjectCodes: ['ENG'],
+    programmeNameKeywords: ['IN ENGLISH', '-ENGLISH-', 'BA ENGLISH', 'ENGLISH STUDIES'],
+    excludeProgrammeKeywords: ['FUNCTIONAL ENGLISH'],
+    restrictedCourseSubjectCodes: ['FNG', 'FEN'],
+    restrictedCourseCategories: [], // [] = all categories (DSC, DSE, MDC, AEC, VAC, SEC, etc.)
+    bidirectional: false,
+    clauseLabel: 'University Programme Paper Restriction',
+    note: 'Students of Programme English cannot study papers pertaining to Functional English unless granted University permission.'
+  }
+];
+
+const cloneCourseRestrictionRules = (list = DEFAULT_COURSE_RESTRICTION_RULES) =>
+  (Array.isArray(list) ? list : []).map((rule) => ({
+    id: String(rule.id || ''),
+    name: String(rule.name || ''),
+    enabled: rule.enabled !== false,
+    programmeSubjectCodes: Array.isArray(rule.programmeSubjectCodes) ? [...rule.programmeSubjectCodes] : [],
+    programmeNameKeywords: Array.isArray(rule.programmeNameKeywords) ? [...rule.programmeNameKeywords] : [],
+    excludeProgrammeKeywords: Array.isArray(rule.excludeProgrammeKeywords) ? [...rule.excludeProgrammeKeywords] : [],
+    restrictedCourseSubjectCodes: Array.isArray(rule.restrictedCourseSubjectCodes) ? [...rule.restrictedCourseSubjectCodes] : [],
+    restrictedCourseCategories: Array.isArray(rule.restrictedCourseCategories) ? [...rule.restrictedCourseCategories] : [],
+    bidirectional: Boolean(rule.bidirectional),
+    clauseLabel: String(rule.clauseLabel || ''),
+    note: String(rule.note || '')
+  }));
+
 const cloneCourseClassification = (cc = DEFAULT_COURSE_CLASSIFICATION) => ({
   universityPrefixes: Array.isArray(cc?.universityPrefixes) ? [...cc.universityPrefixes] : ['KU', 'NG'],
   allowAnyTwoLetterPrefix: cc?.allowAnyTwoLetterPrefix !== false,
@@ -337,6 +368,7 @@ export const DEFAULT_FYUGP_RULES_CONFIG = {
   streams: DEFAULT_STREAMS.map((s) => ({ ...s, keywords: [...s.keywords] })),
   courseClassification: cloneCourseClassification(DEFAULT_COURSE_CLASSIFICATION),
   mandatoryCourses: cloneMandatoryCourses(DEFAULT_MANDATORY_COURSES),
+  courseRestrictionRules: cloneCourseRestrictionRules(DEFAULT_COURSE_RESTRICTION_RULES),
   pathwayConfig: clonePathwayConfig(DEFAULT_PATHWAY_CONFIG),
   customPathways: [],
   baseRules: cloneBaseRules(DEFAULT_BASE_RULES),
@@ -794,6 +826,54 @@ const sanitizeRulePatch = (
   return out;
 };
 
+const sanitizeCourseRestrictionRules = (rawList, validCategorySet = new Set()) => {
+  if (!Array.isArray(rawList)) return [];
+  const seenIds = new Set();
+  const out = [];
+  for (let i = 0; i < rawList.length; i++) {
+    const item = rawList[i];
+    if (!item || typeof item !== 'object') continue;
+    const baseId = sanitizeSlugId(item.id || item.name, `restriction_${i + 1}`);
+    let id = baseId;
+    let suffix = 2;
+    while (seenIds.has(id)) {
+      id = `${baseId}_${suffix}`;
+      suffix += 1;
+    }
+    seenIds.add(id);
+    const name = String(item.name || id).trim().slice(0, 100) || id;
+    const programmeSubjectCodes = sanitizeKeywordList(item.programmeSubjectCodes, { upper: true })
+      .map((c) => c.replace(/[^A-Z0-9]/g, '').slice(0, 12))
+      .filter(Boolean);
+    const programmeNameKeywords = sanitizeKeywordList(item.programmeNameKeywords, { upper: true });
+    const excludeProgrammeKeywords = sanitizeKeywordList(item.excludeProgrammeKeywords, { upper: true });
+    const restrictedCourseSubjectCodes = sanitizeKeywordList(item.restrictedCourseSubjectCodes, { upper: true })
+      .map((c) => c.replace(/[^A-Z0-9]/g, '').slice(0, 12))
+      .filter(Boolean);
+    const restrictedCourseCategories = (
+      Array.isArray(item.restrictedCourseCategories) || typeof item.restrictedCourseCategories === 'string'
+        ? sanitizeKeywordList(item.restrictedCourseCategories, { upper: true })
+            .map((c) => sanitizeCategoryCode(c))
+            .filter((c) => c && (validCategorySet.size === 0 || validCategorySet.has(c)))
+        : []
+    );
+    out.push({
+      id,
+      name,
+      enabled: item.enabled !== false,
+      programmeSubjectCodes,
+      programmeNameKeywords,
+      excludeProgrammeKeywords,
+      restrictedCourseSubjectCodes,
+      restrictedCourseCategories,
+      bidirectional: Boolean(item.bidirectional),
+      clauseLabel: String(item.clauseLabel || '').trim().slice(0, 100),
+      note: String(item.note || '').trim().slice(0, 300)
+    });
+  }
+  return out;
+};
+
 export const sanitizeFyugpRulesConfig = (raw = null) => {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return {
@@ -804,6 +884,7 @@ export const sanitizeFyugpRulesConfig = (raw = null) => {
       streams: DEFAULT_STREAMS.map((s) => ({ ...s, keywords: [...s.keywords] })),
       courseClassification: cloneCourseClassification(DEFAULT_COURSE_CLASSIFICATION),
       mandatoryCourses: cloneMandatoryCourses(DEFAULT_MANDATORY_COURSES),
+      courseRestrictionRules: cloneCourseRestrictionRules(DEFAULT_COURSE_RESTRICTION_RULES),
       pathwayConfig: clonePathwayConfig(DEFAULT_PATHWAY_CONFIG),
       customPathways: [],
       baseRules: cloneBaseRules(DEFAULT_BASE_RULES),
@@ -991,6 +1072,13 @@ export const sanitizeFyugpRulesConfig = (raw = null) => {
     }
   }
 
+  // 3b. Course restriction rules (auto-seed Kannur default rule when absent on Kannur profiles)
+  const courseRestrictionRules = Array.isArray(raw.courseRestrictionRules)
+    ? sanitizeCourseRestrictionRules(raw.courseRestrictionRules, validCategorySet)
+    : id === DEFAULT_PROFILE_ID || /kannur/i.test(universityName)
+      ? cloneCourseRestrictionRules(DEFAULT_COURSE_RESTRICTION_RULES)
+      : [];
+
   return {
     version: 2,
     id,
@@ -999,6 +1087,7 @@ export const sanitizeFyugpRulesConfig = (raw = null) => {
     streams,
     courseClassification,
     mandatoryCourses,
+    courseRestrictionRules,
     pathwayConfig,
     customPathways,
     baseRules,
@@ -1125,6 +1214,7 @@ export const createUniversityProfile = (
         }
       },
       mandatoryCourses: [],
+      courseRestrictionRules: [],
       pathwayConfig: clonePathwayConfig(DEFAULT_PATHWAY_CONFIG),
       baseRules: {
         ...cloneBaseRules(DEFAULT_BASE_RULES),
@@ -1190,6 +1280,7 @@ export const createUniversityProfile = (
         clauseLabel: 'NEP Mandatory VAC'
       }
     ],
+    courseRestrictionRules: [],
     pathwayConfig: clonePathwayConfig(DEFAULT_PATHWAY_CONFIG),
     baseRules: {
       ...cloneBaseRules(DEFAULT_BASE_RULES),

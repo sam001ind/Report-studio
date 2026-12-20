@@ -1214,10 +1214,37 @@ const buildDynamicFoundationAndMandatoryCols = (audit, cfg, { reportStyle = fals
   return cols;
 };
 
+const buildRestrictionExportCols = (audit) => {
+  const cr = audit?.courseRestrictions;
+  if (!cr || !cr.hasAnyFlag) {
+    return {
+      'Programme-Paper Restriction Status': audit ? 'Clear' : '',
+      'Restricted / Flagged Courses': audit ? '-' : '',
+      'University Permission (PRN Ref / Remarks)': audit ? '-' : ''
+    };
+  }
+  const status = cr.hasUnpermittedViolation
+    ? 'FLAGGED — Restricted Paper'
+    : 'University Permitted (PRN Flagged)';
+  const refParts = cr.flags.map((f) => {
+    if (f.hasUniversityPermission && f.permission) {
+      const p = f.permission;
+      const head = p.orderRef ? `Permitted (${p.orderRef})` : 'Permitted';
+      return p.note ? `${head} — ${p.note}` : head;
+    }
+    return `No University Permission (${f.ruleName})`;
+  });
+  return {
+    'Programme-Paper Restriction Status': status,
+    'Restricted / Flagged Courses': cr.flaggedCourseCodes.join(', ') || '-',
+    'University Permission (PRN Ref / Remarks)': refParts.join(' | ') || '-'
+  };
+};
+
 export const buildAggregatedStudentWorkbook = (
   students = [],
   rawEntries = [],
-  { includeFyugpAudit = false, collegeMap = null, subjectMap = null, rulesConfig = null } = {}
+  { includeFyugpAudit = false, collegeMap = null, subjectMap = null, rulesConfig = null, prnPermissionsMap = null, auditMap = null } = {}
 ) => {
   const wb = XLSX.utils.book_new();
   const activeCfg = rulesConfig || getActiveFyugpRulesConfig();
@@ -1353,10 +1380,13 @@ export const buildAggregatedStudentWorkbook = (
   if (includeFyugpAudit) {
     const baseR = activeCfg?.baseRules || {};
     const auditRows = students.map((st, idx) => {
-      const audit = evaluateStudentFyugpEligibility(st, subjectMap, collegeMap, activeCfg);
+      const audit =
+        (auditMap && auditMap.get(st.studentKey)) ||
+        evaluateStudentFyugpEligibility(st, subjectMap, collegeMap, activeCfg, prnPermissionsMap);
       const tInfo = audit.transferInfo || {};
       const aRules = audit.appliedRules || baseR;
       const dynCols = buildDynamicFoundationAndMandatoryCols(audit, activeCfg);
+      const restrictionCols = buildRestrictionExportCols(audit);
       const honoursColLabel = `4-Yr Honours Entry (${aRules.HONOURS_RULE_LABEL === 'Clause 10.3.1' ? 'Cl. 10.3.1' : (aRules.HONOURS_RULE_LABEL || 'Cl. 10.3.1')})`;
       return {
         'Sl No': idx + 1,
@@ -1420,7 +1450,8 @@ export const buildAggregatedStudentWorkbook = (
         'Deficits / Remarks':
           audit.exit3Yr.deficits.length > 0
             ? audit.exit3Yr.deficits.join('; ')
-            : 'All 3-Yr UG Exit criteria satisfied'
+            : 'All 3-Yr UG Exit criteria satisfied',
+        ...restrictionCols
       };
     });
 
@@ -1469,7 +1500,7 @@ export const buildAggregatedStudentWorkbook = (
  */
 export const buildFyugpAuditReportWorkbook = (
   students = [],
-  { reportTitle = 'FYUGP Eligibility & Pathway Report', collegeMap = null, subjectMap = null, auditMap = null, rulesConfig = null } = {}
+  { reportTitle = 'FYUGP Eligibility & Pathway Report', collegeMap = null, subjectMap = null, auditMap = null, rulesConfig = null, prnPermissionsMap = null } = {}
 ) => {
   const wb = XLSX.utils.book_new();
   const activeCfg = rulesConfig || getActiveFyugpRulesConfig();
@@ -1480,14 +1511,19 @@ export const buildFyugpAuditReportWorkbook = (
   streamCounts.set('Other', 0);
   const pathwayCounts = new Map();
   const collegeSet = new Set();
+  let restrictionFlaggedCount = 0;
+  let restrictionPermittedCount = 0;
 
   const rows = students.map((st, idx) => {
     const audit =
       (auditMap && auditMap.get(st.studentKey)) ||
-      evaluateStudentFyugpEligibility(st, subjectMap, collegeMap, activeCfg);
+      evaluateStudentFyugpEligibility(st, subjectMap, collegeMap, activeCfg, prnPermissionsMap);
     const tInfo = audit.transferInfo || {};
     const aRules = audit.appliedRules || activeCfg?.baseRules || {};
     const dynCols = buildDynamicFoundationAndMandatoryCols(audit, activeCfg, { reportStyle: true });
+    const restrictionCols = buildRestrictionExportCols(audit);
+    if (audit.courseRestrictions?.hasUnpermittedViolation) restrictionFlaggedCount += 1;
+    else if (audit.courseRestrictions?.hasPermittedExemption) restrictionPermittedCount += 1;
 
     const tagKey = streamCounts.has(audit.programmeTag) ? audit.programmeTag : 'Other';
     streamCounts.set(tagKey, (streamCounts.get(tagKey) || 0) + 1);
@@ -1550,7 +1586,8 @@ export const buildFyugpAuditReportWorkbook = (
       'Deficits / Remarks':
         audit.exit3Yr.deficits.length > 0
           ? audit.exit3Yr.deficits.join('; ')
-          : 'All 3-Yr UG Exit criteria satisfied'
+          : 'All 3-Yr UG Exit criteria satisfied',
+      ...restrictionCols
     };
   });
 
@@ -1561,6 +1598,8 @@ export const buildFyugpAuditReportWorkbook = (
     ['Generated On', new Date().toLocaleString()],
     ['Total Students in Report', students.length],
     ['Distinct Colleges Represented', collegeSet.size],
+    ['Restriction Flagged (No Permission)', restrictionFlaggedCount],
+    ['University Permitted (PRN Flagged)', restrictionPermittedCount],
     [],
     ['Programme Stream Breakdown', 'Students'],
     ...Array.from(streamCounts.entries()),
