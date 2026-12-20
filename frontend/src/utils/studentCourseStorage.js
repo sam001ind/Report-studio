@@ -1228,3 +1228,148 @@ export const parseStudentCourseBackupBytes = async (input) => {
     savedAt: parsed.savedAt || ''
   };
 };
+
+const LOCAL_DISK_VAULT_ENDPOINT = '/__opsgrid/vault/student-courses';
+
+export const isLocalDiskVaultHost = () => {
+  if (typeof window === 'undefined') return false;
+  const host = window.location.hostname;
+  return host === 'localhost' || host === '127.0.0.1';
+};
+
+const buildDiskVaultHeaders = (userId, accessToken, extra = {}) => ({
+  'X-OpsGrid-Vault': '1',
+  'X-OpsGrid-User': String(userId || ''),
+  Authorization: `Bearer ${String(accessToken || '')}`,
+  ...extra
+});
+
+export const getLocalDiskVaultMeta = async (userId = null, accessToken = '') => {
+  if (!isLocalDiskVaultHost() || !userId || !accessToken) {
+    return { ok: false, available: false, exists: false, count: 0, savedAt: '' };
+  }
+  try {
+    const res = await fetch(`${LOCAL_DISK_VAULT_ENDPOINT}/meta`, {
+      method: 'GET',
+      headers: buildDiskVaultHeaders(userId, accessToken),
+      cache: 'no-store'
+    });
+    if (!res.ok) {
+      return { ok: false, available: false, exists: false, count: 0, savedAt: '' };
+    }
+    const data = await res.json();
+    if (!data?.available) {
+      return { ok: false, available: false, exists: false, count: 0, savedAt: '' };
+    }
+    return {
+      ok: true,
+      available: true,
+      exists: Boolean(data.exists),
+      count: Number(data.count || 0) || 0,
+      savedAt: String(data.savedAt || ''),
+      byteLength: Number(data.byteLength || 0) || 0
+    };
+  } catch {
+    return { ok: false, available: false, exists: false, count: 0, savedAt: '' };
+  }
+};
+
+export const saveEntriesToLocalDiskVault = async (
+  entries = [],
+  userId = null,
+  accessToken = ''
+) => {
+  if (!isLocalDiskVaultHost() || !userId || !accessToken) {
+    return { ok: false, unsupported: true };
+  }
+  try {
+    const list = Array.isArray(entries) ? entries : [];
+    const { blob, count } = await buildStudentCourseBackupBlob(list);
+    const buffer = await blob.arrayBuffer();
+    const res = await fetch(LOCAL_DISK_VAULT_ENDPOINT, {
+      method: 'POST',
+      headers: buildDiskVaultHeaders(userId, accessToken, {
+        'Content-Type': 'application/octet-stream',
+        'X-Vault-Count': String(count)
+      }),
+      body: buffer,
+      cache: 'no-store'
+    });
+    if (!res.ok) {
+      return { ok: false, error: `Disk vault save failed (HTTP ${res.status})` };
+    }
+    const data = await res.json();
+    return {
+      ok: true,
+      count: Number(data?.count ?? count) || 0,
+      savedAt: String(data?.savedAt || ''),
+      byteLength: Number(data?.byteLength || buffer.byteLength) || 0
+    };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Failed saving to local disk vault.' };
+  }
+};
+
+export const loadEntriesFromLocalDiskVault = async (userId = null, accessToken = '') => {
+  if (!isLocalDiskVaultHost() || !userId || !accessToken) {
+    return { ok: false, unsupported: true, available: false, exists: false, entries: [], count: 0, savedAt: '' };
+  }
+  try {
+    const res = await fetch(LOCAL_DISK_VAULT_ENDPOINT, {
+      method: 'GET',
+      headers: buildDiskVaultHeaders(userId, accessToken),
+      cache: 'no-store'
+    });
+    if (res.status === 204) {
+      return { ok: true, available: true, exists: false, entries: [], count: 0, savedAt: '' };
+    }
+    if (!res.ok) {
+      return {
+        ok: false,
+        available: res.status !== 404,
+        exists: res.status === 422,
+        entries: [],
+        count: 0,
+        savedAt: '',
+        error: `Disk vault read failed (HTTP ${res.status})`
+      };
+    }
+    const savedAt = String(res.headers.get('X-Vault-Saved-At') || '');
+    const buf = await res.arrayBuffer();
+    const parsed = await parseStudentCourseBackupBytes(buf);
+    return {
+      ok: true,
+      available: true,
+      exists: true,
+      entries: parsed.entries,
+      count: parsed.count,
+      savedAt: savedAt || parsed.savedAt || ''
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      available: false,
+      exists: false,
+      entries: [],
+      count: 0,
+      savedAt: '',
+      error: err?.message || 'Failed reading local disk vault.'
+    };
+  }
+};
+
+export const clearLocalDiskVault = async (userId = null, accessToken = '') => {
+  if (!isLocalDiskVaultHost() || !userId || !accessToken) {
+    return { ok: false, unsupported: true };
+  }
+  try {
+    const res = await fetch(LOCAL_DISK_VAULT_ENDPOINT, {
+      method: 'DELETE',
+      headers: buildDiskVaultHeaders(userId, accessToken),
+      cache: 'no-store'
+    });
+    return { ok: res.ok };
+  } catch {
+    return { ok: false };
+  }
+};
