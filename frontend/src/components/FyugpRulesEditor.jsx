@@ -126,7 +126,283 @@ const editorStyles = {
     fontWeight: 700,
     color: 'var(--muted)',
     marginBottom: '4px'
+  },
+  label: {
+    display: 'block',
+    fontSize: '11px',
+    fontWeight: 700,
+    color: 'var(--muted)',
+    marginBottom: '4px'
   }
+};
+
+const formatSubjectTokenLabel = (rawTok, subjectCodeMap) =>
+  String(rawTok || '')
+    .split('/')
+    .map((part) => part.trim().toUpperCase())
+    .filter(Boolean)
+    .map((code) => {
+      const name = resolveKannurSubjectName(code, subjectCodeMap);
+      return name && name !== code ? `${code} · ${name}` : code;
+    })
+    .join(' / ');
+
+const computeMutualPairList = (members = []) => {
+  const clean = members.filter(Boolean);
+  const pairs = [];
+  for (let a = 0; a < clean.length; a++) {
+    for (let b = a + 1; b < clean.length; b++) {
+      pairs.push(`${clean[a]} ↔ ${clean[b]}`);
+    }
+  }
+  return pairs;
+};
+
+const computePairRulePreview = (progCodes = [], restrictedCodes = [], bidirectional = true) => {
+  const aList = progCodes.filter(Boolean);
+  const bList = restrictedCodes.filter(Boolean);
+  if (aList.length === 0 || bList.length === 0) return [];
+  const out = [];
+  for (const a of aList) {
+    for (const b of bList) {
+      out.push(`${a} ${bidirectional ? '↔' : '→'} ${b}`);
+    }
+  }
+  return out;
+};
+
+const sanitizeSubjectToken = (raw = '', allowAliases = false) => {
+  const cleaned = String(raw || '').trim().toUpperCase();
+  if (!cleaned) return '';
+  if (allowAliases) {
+    return cleaned
+      .split('/')
+      .map((p) => p.replace(/[^A-Z0-9]/g, '').slice(0, 12))
+      .filter(Boolean)
+      .join('/');
+  }
+  return cleaned.replace(/[^A-Z0-9]/g, '').slice(0, 12);
+};
+
+const SubjectTagPicker = ({
+  label,
+  helperText,
+  codes = [],
+  onChange,
+  subjectDirectory = [],
+  subjectCodeMap = {},
+  allowAliases = false,
+  tone = 'accent',
+  placeholder = 'Type code(s), e.g. FNG, HIN'
+}) => {
+  const [draftInput, setDraftInput] = useState('');
+  const palette =
+    tone === 'rose'
+      ? { bg: 'var(--rose-soft)', border: 'rgba(225, 29, 72, 0.35)', text: 'var(--rose-ink)' }
+      : tone === 'teal'
+        ? { bg: 'var(--teal-soft)', border: 'rgba(13, 148, 136, 0.35)', text: 'var(--teal-ink)' }
+        : { bg: 'var(--accent-soft)', border: 'rgba(13, 110, 138, 0.35)', text: 'var(--accent-glow, var(--accent))' };
+
+  const cleanCodes = Array.isArray(codes) ? codes.filter(Boolean) : [];
+
+  const commitTokens = (rawText) => {
+    const incoming = String(rawText || '')
+      .split(/[\n,;]+/)
+      .map((tok) => sanitizeSubjectToken(tok, allowAliases))
+      .filter(Boolean);
+    if (incoming.length === 0) return;
+    const next = [...cleanCodes];
+    for (const tok of incoming) {
+      if (!next.includes(tok)) next.push(tok);
+    }
+    onChange(next);
+    setDraftInput('');
+  };
+
+  const addSingleCode = (code) => {
+    const tok = sanitizeSubjectToken(code, allowAliases);
+    if (!tok) return;
+    if (!cleanCodes.includes(tok)) onChange([...cleanCodes, tok]);
+  };
+
+  const removeCode = (tok) => {
+    onChange(cleanCodes.filter((c) => c !== tok));
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+        <span style={{ ...editorStyles.fieldLabel, marginBottom: 0 }}>{label}</span>
+        {cleanCodes.length > 0 && (
+          <button
+            type="button"
+            onClick={() => onChange([])}
+            style={{
+              background: 'none',
+              border: 'none',
+              color: 'var(--muted)',
+              fontSize: '10.5px',
+              fontWeight: 600,
+              cursor: 'pointer',
+              padding: '0 2px',
+              boxShadow: 'none'
+            }}
+          >
+            Clear ({cleanCodes.length})
+          </button>
+        )}
+      </div>
+
+      {/* Selected Pills */}
+      <div
+        style={{
+          minHeight: '36px',
+          padding: '6px 8px',
+          borderRadius: '8px',
+          border: '1px solid var(--line)',
+          backgroundColor: 'var(--panel)',
+          display: 'flex',
+          flexWrap: 'wrap',
+          gap: '5px',
+          alignItems: 'center'
+        }}
+      >
+        {cleanCodes.length === 0 ? (
+          <span style={{ fontSize: '11.5px', color: 'var(--muted)', fontStyle: 'italic' }}>
+            None added yet — pick from dropdown or type below
+          </span>
+        ) : (
+          cleanCodes.map((tok) => (
+            <span
+              key={tok}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                padding: '3px 8px',
+                borderRadius: '999px',
+                backgroundColor: palette.bg,
+                border: `1px solid ${palette.border}`,
+                color: palette.text,
+                fontSize: '11px',
+                fontWeight: 700,
+                lineHeight: 1.25
+              }}
+            >
+              <span>{formatSubjectTokenLabel(tok, subjectCodeMap)}</span>
+              <button
+                type="button"
+                onClick={() => removeCode(tok)}
+                aria-label={`Remove ${tok}`}
+                title={`Remove ${tok}`}
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  color: 'inherit',
+                  padding: 0,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  opacity: 0.75,
+                  boxShadow: 'none'
+                }}
+              >
+                <X size={12} />
+              </button>
+            </span>
+          ))
+        )}
+      </div>
+
+      {/* Pick from Master + Type & Add */}
+      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+        {subjectDirectory.length > 0 && (
+          <select
+            value=""
+            onChange={(e) => {
+              if (e.target.value) addSingleCode(e.target.value);
+            }}
+            style={{ ...editorStyles.input, flex: '1 1 175px', minWidth: '150px', backgroundColor: 'var(--panel)' }}
+            aria-label={`Pick subject for ${label}`}
+          >
+            <option value="">+ Pick from Subject Master...</option>
+            {subjectDirectory.map((s) => (
+              <option key={s.code} value={s.code}>
+                {s.code} — {s.name}
+              </option>
+            ))}
+          </select>
+        )}
+        <div style={{ display: 'flex', gap: '5px', flex: '1 1 175px', minWidth: '150px' }}>
+          <input
+            type="text"
+            value={draftInput}
+            onChange={(e) => setDraftInput(e.target.value.toUpperCase())}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ',') {
+                e.preventDefault();
+                commitTokens(draftInput);
+              }
+            }}
+            placeholder={placeholder}
+            style={{ ...editorStyles.input, flex: 1, backgroundColor: 'var(--panel)' }}
+            aria-label={`Type subject code for ${label}`}
+          />
+          <button
+            type="button"
+            style={{
+              ...editorStyles.btn,
+              padding: '6px 10px',
+              whiteSpace: 'nowrap',
+              opacity: draftInput.trim() ? 1 : 0.6
+            }}
+            onClick={() => commitTokens(draftInput)}
+          >
+            <Plus size={12} /> Add
+          </button>
+        </div>
+      </div>
+
+      {helperText && (
+        <div style={{ fontSize: '10.5px', color: 'var(--muted)', lineHeight: 1.35 }}>
+          {helperText}
+        </div>
+      )}
+    </div>
+  );
+};
+
+const TogglePill = ({ active, label, onClick, tone = 'accent' }) => {
+  const activeStyle =
+    tone === 'rose'
+      ? { bg: '#e11d48', border: '#e11d48', color: '#ffffff' }
+      : tone === 'amber'
+        ? { bg: '#d97706', border: '#d97706', color: '#ffffff' }
+        : { bg: 'var(--accent)', border: 'var(--accent)', color: '#ffffff' };
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      style={{
+        padding: '4px 10px',
+        borderRadius: '999px',
+        fontSize: '11px',
+        fontWeight: 700,
+        cursor: 'pointer',
+        border: `1px solid ${active ? activeStyle.border : 'var(--line)'}`,
+        backgroundColor: active ? activeStyle.bg : 'var(--panel)',
+        color: active ? activeStyle.color : 'var(--muted)',
+        boxShadow: 'none',
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: '4px'
+      }}
+    >
+      {active && <CheckCircle2 size={11} />}
+      <span>{label}</span>
+    </button>
+  );
 };
 
 const TABS = [
@@ -199,12 +475,10 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
   // Add new programme-course restriction rule state
   const [newRestrName, setNewRestrName] = useState('');
   const [newRestrMode, setNewRestrMode] = useState('pair'); // 'pair' | 'mutual_group'
-  const [newRestrProgCodes, setNewRestrProgCodes] = useState('');
-  const [newRestrCourseCodes, setNewRestrCourseCodes] = useState('');
-  const [newRestrGroupMembers, setNewRestrGroupMembers] = useState('');
-  const [newRestrProgKws, setNewRestrProgKws] = useState('');
-  const [newRestrExcludeKws, setNewRestrExcludeKws] = useState('');
-  const [newRestrCategories, setNewRestrCategories] = useState('');
+  const [newRestrProgCodes, setNewRestrProgCodes] = useState([]);
+  const [newRestrCourseCodes, setNewRestrCourseCodes] = useState([]);
+  const [newRestrGroupMembers, setNewRestrGroupMembers] = useState([]);
+  const [newRestrCategories, setNewRestrCategories] = useState([]);
   const [newRestrExcludeCategories, setNewRestrExcludeCategories] = useState(['AEC']);
   const [newRestrApplyStreams, setNewRestrApplyStreams] = useState([]);
   const [newRestrApplySemesters, setNewRestrApplySemesters] = useState([]);
@@ -212,6 +486,7 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
   const [newRestrBidirectional, setNewRestrBidirectional] = useState(true);
   const [newRestrClause, setNewRestrClause] = useState('');
   const [newRestrNote, setNewRestrNote] = useState('');
+  const [newRestrFeedback, setNewRestrFeedback] = useState(null); // { type: 'error' | 'success', text }
 
   // Subject Master Directory (user-maintained, zero hardcoded lists)
   const [subjectDirectory] = useState(() => {
@@ -2680,24 +2955,153 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
         </div>
       )}
 
-      {activeTab === 'restrictions' && (
+      {activeTab === 'restrictions' && (() => {
+        const autoRuleName =
+          newRestrMode === 'mutual_group'
+            ? (newRestrGroupMembers.length >= 2
+              ? `Mutually Exclusive: ${newRestrGroupMembers.join(', ')}`
+              : '')
+            : (newRestrProgCodes.length > 0 && newRestrCourseCodes.length > 0
+              ? `${newRestrProgCodes.join('/')} ${newRestrBidirectional ? '↔' : '→'} ${newRestrCourseCodes.join(', ')}`
+              : '');
+
+        const newPairPreview =
+          newRestrMode === 'mutual_group'
+            ? computeMutualPairList(newRestrGroupMembers)
+            : computePairRulePreview(newRestrProgCodes, newRestrCourseCodes, newRestrBidirectional);
+
+        const switchNewMode = (nextMode) => {
+          if (nextMode === newRestrMode) return;
+          if (nextMode === 'mutual_group') {
+            // Carry over any already-picked subjects from Pair mode into Group mode
+            const combined = Array.from(new Set([...newRestrProgCodes, ...newRestrCourseCodes]));
+            if (combined.length > 0 && newRestrGroupMembers.length === 0) {
+              setNewRestrGroupMembers(combined);
+            }
+            setNewRestrBidirectional(true);
+          } else {
+            // Carry over any already-picked subjects from Group mode into Pair mode
+            if (newRestrGroupMembers.length > 0 && newRestrProgCodes.length === 0 && newRestrCourseCodes.length === 0) {
+              setNewRestrProgCodes([newRestrGroupMembers[0]]);
+              setNewRestrCourseCodes(newRestrGroupMembers.slice(1));
+            }
+          }
+          setNewRestrMode(nextMode);
+          setNewRestrFeedback(null);
+        };
+
+        const handleAddRestrictionRule = () => {
+          const cleanName = (newRestrName.trim() || autoRuleName).trim();
+          const cleanGroup = newRestrGroupMembers.filter(Boolean);
+          const cleanProg = newRestrProgCodes.filter(Boolean);
+          const cleanRestricted = newRestrCourseCodes.filter(Boolean);
+
+          if (newRestrMode === 'mutual_group') {
+            if (cleanGroup.length < 2) {
+              setNewRestrFeedback({
+                type: 'error',
+                text: 'Add at least 2 subjects to create a Mutually Exclusive Group rule.'
+              });
+              return;
+            }
+          } else {
+            if (cleanProg.length === 0) {
+              setNewRestrFeedback({
+                type: 'error',
+                text: 'Add at least 1 Student Programme subject under step 1 (e.g. ENG).'
+              });
+              return;
+            }
+            if (cleanRestricted.length === 0) {
+              setNewRestrFeedback({
+                type: 'error',
+                text: 'Add at least 1 Restricted Paper Subject under step 2 (e.g. FNG, HIN).'
+              });
+              return;
+            }
+          }
+
+          if (!cleanName) {
+            setNewRestrFeedback({ type: 'error', text: 'Provide a Rule Name.' });
+            return;
+          }
+
+          const existingIds = new Set(courseRestrictionRules.map((r) => r.id));
+          const baseId = makeSlug(cleanName) || 'restriction';
+          let id = baseId;
+          let n = 2;
+          while (existingIds.has(id)) {
+            id = `${baseId}_${n}`;
+            n += 1;
+          }
+
+          updateDraft((prev) => ({
+            ...prev,
+            courseRestrictionRules: [
+              ...(prev.courseRestrictionRules || []),
+              {
+                id,
+                name: cleanName,
+                enabled: true,
+                mode: newRestrMode,
+                programmeSubjectCodes: newRestrMode === 'pair' ? cleanProg : [],
+                programmeNameKeywords: [],
+                excludeProgrammeKeywords: [],
+                restrictedCourseSubjectCodes: newRestrMode === 'pair' ? cleanRestricted : [],
+                restrictedProgrammeNameKeywords: [],
+                restrictedExcludeProgrammeKeywords: [],
+                groupMembers: newRestrMode === 'mutual_group' ? cleanGroup : [],
+                restrictedCourseCategories: [...newRestrCategories],
+                excludeCourseCategories: [...newRestrExcludeCategories],
+                applyToStreams: [...newRestrApplyStreams],
+                applyToSemesters: [...newRestrApplySemesters].sort((a, b) => a - b),
+                blocksExit: newRestrBlocksExit,
+                bidirectional: newRestrMode === 'mutual_group' ? true : newRestrBidirectional,
+                clauseLabel: newRestrClause.trim(),
+                note: newRestrNote.trim()
+              }
+            ]
+          }));
+
+          setNewRestrName('');
+          setNewRestrProgCodes([]);
+          setNewRestrCourseCodes([]);
+          setNewRestrGroupMembers([]);
+          setNewRestrCategories([]);
+          setNewRestrExcludeCategories(['AEC']);
+          setNewRestrApplyStreams([]);
+          setNewRestrApplySemesters([]);
+          setNewRestrBlocksExit(false);
+          setNewRestrBidirectional(true);
+          setNewRestrClause('');
+          setNewRestrNote('');
+          setNewRestrFeedback({
+            type: 'success',
+            text: `Added "${cleanName}". Click "Save & Apply Rules" below to apply it across all students.`
+          });
+        };
+
+        return (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          {/* EXISTING RULES */}
           <div style={editorStyles.card}>
-            <div style={{ marginBottom: '8px' }}>
-              <h4 style={{ ...editorStyles.sectionTitle, marginBottom: '2px' }}>
-                Programme–Course Restriction Rules ({courseRestrictionRules.length})
-              </h4>
-              <p style={{ margin: 0, fontSize: '12px', color: 'var(--muted)' }}>
-                Configure generic <strong>Pair (Both Ways / One-Way)</strong> or <strong>Mutually Exclusive Subject Group</strong> rules across any subject codes, streams, semesters, and course categories. Rules you delete are never auto-restored. Individual PRN exemptions are stored encrypted via <strong>PRN Permissions</strong>.
-              </p>
+            <div style={{ marginBottom: '10px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '8px' }}>
+              <div>
+                <h4 style={{ ...editorStyles.sectionTitle, marginBottom: '2px' }}>
+                  Active Programme–Course Restriction Rules ({courseRestrictionRules.length})
+                </h4>
+                <p style={{ margin: 0, fontSize: '12px', color: 'var(--muted)' }}>
+                  Each rule blocks restricted subject combinations unless a student has an encrypted <strong>PRN Permission</strong>. Rules you delete are never auto-restored.
+                </p>
+              </div>
             </div>
 
             {courseRestrictionRules.length === 0 ? (
-              <div style={{ padding: '16px', borderRadius: '9px', border: '1px dashed var(--line)', fontSize: '12px', color: 'var(--muted)', textAlign: 'center' }}>
-                No programme–course restriction rules configured for this university profile. Add a rule below when needed.
+              <div style={{ padding: '18px', borderRadius: '9px', border: '1px dashed var(--line)', fontSize: '12.5px', color: 'var(--muted)', textAlign: 'center', backgroundColor: 'var(--bg)' }}>
+                No programme–course restriction rules configured for this university profile yet. Use the builder below to add your first rule.
               </div>
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                 {courseRestrictionRules.map((rule, idx) => {
                   const updateRule = (patch) => {
                     updateDraft((prev) => {
@@ -2714,56 +3118,12 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                       [field]: exists ? current.filter((x) => x !== item) : [...current, item]
                     });
                   };
-                  const appendSubjectCode = (field, code) => {
-                    const clean = String(code || '').trim().toUpperCase();
-                    if (!clean) return;
-                    const current = Array.isArray(rule[field]) ? rule[field] : [];
-                    if (!current.includes(clean)) {
-                      updateRule({ [field]: [...current, clean] });
-                    }
-                  };
-                  const renderCodeChips = (codes = []) => {
-                    const cleaned = codes.filter(Boolean);
-                    if (cleaned.length === 0) return null;
-                    return (
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', marginTop: '5px' }}>
-                        {cleaned.map((rawTok) => {
-                          const label = rawTok
-                            .split('/')
-                            .map((c) => {
-                              const n = resolveKannurSubjectName(c, subjectCodeMap);
-                              return n && n !== c ? `${c} (${n})` : c;
-                            })
-                            .join(' / ');
-                          return (
-                            <span
-                              key={rawTok}
-                              style={{
-                                padding: '1px 7px',
-                                borderRadius: '999px',
-                                fontSize: '10.5px',
-                                fontWeight: 700,
-                                backgroundColor: 'var(--panel)',
-                                border: '1px solid var(--line)',
-                                color: 'var(--muted)'
-                              }}
-                            >
-                              {label}
-                            </span>
-                          );
-                        })}
-                      </div>
-                    );
-                  };
                   const groupTokens = (rule.groupMembers || []).filter(Boolean);
-                  const mutualPairPreview = [];
-                  if (isGroup && groupTokens.length >= 2) {
-                    for (let a = 0; a < groupTokens.length; a++) {
-                      for (let b = a + 1; b < groupTokens.length; b++) {
-                        mutualPairPreview.push(`${groupTokens[a]} ↔ ${groupTokens[b]}`);
-                      }
-                    }
-                  }
+                  const progTokens = (rule.programmeSubjectCodes || []).filter(Boolean);
+                  const restrTokens = (rule.restrictedCourseSubjectCodes || []).filter(Boolean);
+                  const pairPreview = isGroup
+                    ? computeMutualPairList(groupTokens)
+                    : computePairRulePreview(progTokens, restrTokens, rule.bidirectional !== false);
                   const exclCats = Array.isArray(rule.excludeCourseCategories) ? rule.excludeCourseCategories : [];
                   const onlyCats = Array.isArray(rule.restrictedCourseCategories) ? rule.restrictedCourseCategories : [];
                   const ruleStreams = Array.isArray(rule.applyToStreams) ? rule.applyToStreams : [];
@@ -2773,34 +3133,35 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                     <div
                       key={rule.id}
                       style={{
-                        border: `1px solid ${rule.enabled !== false ? 'rgba(225, 29, 72, 0.28)' : 'var(--line)'}`,
-                        borderRadius: '10px',
-                        padding: '12px',
+                        border: `1px solid ${rule.enabled !== false ? 'rgba(225, 29, 72, 0.30)' : 'var(--line)'}`,
+                        borderRadius: '12px',
+                        padding: '14px',
                         backgroundColor: 'var(--bg)',
                         display: 'flex',
                         flexDirection: 'column',
-                        gap: '10px',
+                        gap: '12px',
                         opacity: rule.enabled !== false ? 1 : 0.72
                       }}
                     >
+                      {/* Rule Header */}
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: 1, minWidth: '220px' }}>
-                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontSize: '12px', fontWeight: 700 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: '1 1 260px' }}>
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', cursor: 'pointer', fontSize: '12px', fontWeight: 700, whiteSpace: 'nowrap' }}>
                             <input
                               type="checkbox"
                               checked={rule.enabled !== false}
                               onChange={(e) => updateRule({ enabled: e.target.checked })}
                             />
-                            Enabled
+                            On
                           </label>
                           <input
                             type="text"
                             value={rule.name}
                             onChange={(e) => updateRule({ name: e.target.value })}
-                            style={{ ...editorStyles.input, fontWeight: 700, flex: 1 }}
+                            style={{ ...editorStyles.input, fontWeight: 700, flex: 1, backgroundColor: 'var(--panel)' }}
                             aria-label="Restriction rule name"
                           />
-                          <code style={{ fontSize: '11px', color: 'var(--muted)' }}>{rule.id}</code>
+                          <code style={{ fontSize: '10.5px', color: 'var(--muted)', whiteSpace: 'nowrap' }}>{rule.id}</code>
                         </div>
                         <button
                           type="button"
@@ -2814,282 +3175,249 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                         </button>
                       </div>
 
-                      {/* Rule Mode Toggle */}
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
-                        <span style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--muted)' }}>Mode:</span>
+                      {/* Mode & Direction Controls */}
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
+                        <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)' }}>Rule Type:</span>
                         <button
                           type="button"
-                          style={isGroup ? editorStyles.btn : editorStyles.primaryBtn}
-                          onClick={() => updateRule({ mode: 'pair' })}
+                          style={{ ...(isGroup ? editorStyles.btn : editorStyles.primaryBtn), padding: '5px 10px', fontSize: '11.5px' }}
+                          onClick={() => {
+                            if (!isGroup) return;
+                            updateRule({
+                              mode: 'pair',
+                              programmeSubjectCodes: progTokens.length > 0 ? progTokens : groupTokens.slice(0, 1),
+                              restrictedCourseSubjectCodes: restrTokens.length > 0 ? restrTokens : groupTokens.slice(1)
+                            });
+                          }}
                         >
-                          Side A ↔ Side B (Pair)
+                          Programme → Restricted Papers
                         </button>
                         <button
                           type="button"
-                          style={isGroup ? editorStyles.primaryBtn : editorStyles.btn}
+                          style={{ ...(isGroup ? editorStyles.primaryBtn : editorStyles.btn), padding: '5px 10px', fontSize: '11.5px' }}
                           onClick={() => {
+                            if (isGroup) return;
                             const seeded =
                               groupTokens.length > 0
                                 ? groupTokens
-                                : [
-                                    (rule.programmeSubjectCodes || []).join('/'),
-                                    (rule.restrictedCourseSubjectCodes || []).join('/')
-                                  ].filter(Boolean);
+                                : Array.from(new Set([...progTokens, ...restrTokens]));
                             updateRule({ mode: 'mutual_group', groupMembers: seeded, bidirectional: true });
                           }}
                         >
-                          Mutually Exclusive Group (All Pairs Both Ways)
+                          Mutually Exclusive Group
                         </button>
+
+                        {!isGroup && (
+                          <div style={{ display: 'inline-flex', gap: '4px', marginLeft: 'auto', flexWrap: 'wrap' }}>
+                            <TogglePill
+                              active={rule.bidirectional !== false}
+                              label="↔ Both Ways"
+                              onClick={() => updateRule({ bidirectional: true })}
+                              tone="rose"
+                            />
+                            <TogglePill
+                              active={rule.bidirectional === false}
+                              label="→ One-Way Only"
+                              onClick={() => updateRule({ bidirectional: false })}
+                              tone="amber"
+                            />
+                          </div>
+                        )}
                       </div>
 
+                      {/* Subject Pickers */}
                       {isGroup ? (
-                        <div>
-                          <div style={editorStyles.label}>
-                            Mutually Exclusive Subjects (comma-separated; use <code>/</code> to group aliases)
-                          </div>
-                          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                            <input
-                              type="text"
-                              value={(rule.groupMembers || []).join(', ')}
-                              onChange={(e) => updateRule({ groupMembers: splitCsvList(e.target.value, { upper: true }) })}
-                              style={{ ...editorStyles.input, flex: '1 1 260px' }}
-                              placeholder="Subject codes separated by commas (e.g. SUB1, SUB2/ALT2, SUB3)"
-                            />
-                            {subjectDirectory.length > 0 && (
-                              <select
-                                value=""
-                                onChange={(e) => appendSubjectCode('groupMembers', e.target.value)}
-                                style={{ ...editorStyles.input, width: '185px' }}
-                                aria-label="Add subject to mutual group"
-                              >
-                                <option value="">+ Pick Subject...</option>
-                                {subjectDirectory.map((s) => (
-                                  <option key={s.code} value={s.code}>{s.code} — {s.name}</option>
-                                ))}
-                              </select>
-                            )}
-                          </div>
-                          {renderCodeChips(groupTokens)}
-                          {mutualPairPreview.length > 0 && (
-                            <div style={{ marginTop: '6px', fontSize: '11px', color: '#9f1239', fontWeight: 700 }}>
-                              Blocked pairs (both ways): {mutualPairPreview.join(' · ')}
-                            </div>
-                          )}
-                        </div>
+                        <SubjectTagPicker
+                          label="Mutually Exclusive Subjects (Pick 2 or more)"
+                          helperText="Every subject in this list is blocked from taking papers of every other subject in this list (both ways). Use / to group alias codes like FNG/FEN."
+                          codes={groupTokens}
+                          onChange={(next) => updateRule({ groupMembers: next })}
+                          subjectDirectory={subjectDirectory}
+                          subjectCodeMap={subjectCodeMap}
+                          allowAliases
+                          tone="rose"
+                          placeholder="Type code(s), e.g. FNG/FEN, HIN"
+                        />
                       ) : (
-                        <>
-                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '10px' }}>
-                            <div>
-                              <div style={editorStyles.label}>Side A Subject Codes (Programme / Seat Code)</div>
-                              <div style={{ display: 'flex', gap: '6px' }}>
-                                <input
-                                  type="text"
-                                  value={(rule.programmeSubjectCodes || []).join(', ')}
-                                  onChange={(e) => updateRule({ programmeSubjectCodes: splitCsvList(e.target.value, { upper: true }) })}
-                                  style={{ ...editorStyles.input, flex: 1 }}
-                                  placeholder="Subject A code(s)"
-                                />
-                                {subjectDirectory.length > 0 && (
-                                  <select
-                                    value=""
-                                    onChange={(e) => appendSubjectCode('programmeSubjectCodes', e.target.value)}
-                                    style={{ ...editorStyles.input, width: '130px' }}
-                                    aria-label="Pick Side A subject"
-                                  >
-                                    <option value="">+ Pick...</option>
-                                    {subjectDirectory.map((s) => (
-                                      <option key={s.code} value={s.code}>{s.code} — {s.name}</option>
-                                    ))}
-                                  </select>
-                                )}
-                              </div>
-                              {renderCodeChips(rule.programmeSubjectCodes || [])}
-                            </div>
-                            <div>
-                              <div style={editorStyles.label}>Side B Restricted Paper Subject Codes</div>
-                              <div style={{ display: 'flex', gap: '6px' }}>
-                                <input
-                                  type="text"
-                                  value={(rule.restrictedCourseSubjectCodes || []).join(', ')}
-                                  onChange={(e) => updateRule({ restrictedCourseSubjectCodes: splitCsvList(e.target.value, { upper: true }) })}
-                                  style={{ ...editorStyles.input, flex: 1 }}
-                                  placeholder="Subject B code(s)"
-                                />
-                                {subjectDirectory.length > 0 && (
-                                  <select
-                                    value=""
-                                    onChange={(e) => appendSubjectCode('restrictedCourseSubjectCodes', e.target.value)}
-                                    style={{ ...editorStyles.input, width: '130px' }}
-                                    aria-label="Pick Side B subject"
-                                  >
-                                    <option value="">+ Pick...</option>
-                                    {subjectDirectory.map((s) => (
-                                      <option key={s.code} value={s.code}>{s.code} — {s.name}</option>
-                                    ))}
-                                  </select>
-                                )}
-                              </div>
-                              {renderCodeChips(rule.restrictedCourseSubjectCodes || [])}
-                            </div>
-                          </div>
-                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '7px', cursor: 'pointer', fontSize: '12px', fontWeight: 700, color: 'var(--ink)' }}>
-                            <input
-                              type="checkbox"
-                              checked={rule.bidirectional !== false}
-                              onChange={(e) => updateRule({ bidirectional: e.target.checked })}
-                            />
-                            Both Ways (Bidirectional — Side A cannot take Side B papers AND Side B cannot take Side A papers)
-                          </label>
-                        </>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))', gap: '12px' }}>
+                          <SubjectTagPicker
+                            label="1. Student Programme(s)"
+                            helperText="Students admitted to these programme codes (e.g. ENG)."
+                            codes={progTokens}
+                            onChange={(next) => updateRule({ programmeSubjectCodes: next })}
+                            subjectDirectory={subjectDirectory}
+                            subjectCodeMap={subjectCodeMap}
+                            tone="accent"
+                            placeholder="e.g. ENG"
+                          />
+                          <SubjectTagPicker
+                            label="2. Restricted Paper Subject(s) — Multiple Allowed"
+                            helperText="Students above cannot take papers from any of these subjects."
+                            codes={restrTokens}
+                            onChange={(next) => updateRule({ restrictedCourseSubjectCodes: next })}
+                            subjectDirectory={subjectDirectory}
+                            subjectCodeMap={subjectCodeMap}
+                            tone="rose"
+                            placeholder="e.g. FNG, FEN, HIN"
+                          />
+                        </div>
                       )}
 
-                      {/* Scope Conditions: Streams, Semesters & Exit Block */}
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '10px', padding: '9px 11px', borderRadius: '8px', border: '1px solid var(--line)', backgroundColor: 'var(--panel)' }}>
-                        <div>
-                          <div style={editorStyles.label}>Applicable Streams (unchecked = All)</div>
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '4px' }}>
-                            {(draft.streams || []).map((s) => (
-                              <label key={s.id} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11.5px', cursor: 'pointer' }}>
-                                <input
-                                  type="checkbox"
-                                  checked={ruleStreams.includes(s.id)}
-                                  onChange={() => toggleRuleListItem('applyToStreams', s.id)}
-                                />
-                                {s.id}
-                              </label>
-                            ))}
-                          </div>
+                      {/* Live Blocked Pairs Summary */}
+                      {pairPreview.length > 0 && (
+                        <div style={{
+                          padding: '7px 10px',
+                          borderRadius: '8px',
+                          backgroundColor: 'var(--rose-soft)',
+                          border: '1px solid rgba(225, 29, 72, 0.25)',
+                          color: 'var(--rose-ink)',
+                          fontSize: '11.5px',
+                          fontWeight: 700,
+                          lineHeight: 1.45
+                        }}>
+                          Blocked pairs ({pairPreview.length}): {pairPreview.join('  ·  ')}
+                          {exclCats.length > 0 && (
+                            <span style={{ color: 'var(--muted)', fontWeight: 600 }}> · Excluding: {exclCats.join(', ')}</span>
+                          )}
+                          {rule.blocksExit && (
+                            <span style={{ marginLeft: '8px', padding: '1px 6px', borderRadius: '999px', backgroundColor: '#e11d48', color: '#ffffff', fontSize: '10px' }}>
+                              Blocks Exit
+                            </span>
+                          )}
                         </div>
-                        <div>
-                          <div style={editorStyles.label}>Applicable Semesters (unchecked = All)</div>
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '4px' }}>
-                            {[1, 2, 3, 4, 5, 6, 7, 8].map((sem) => (
-                              <label key={sem} style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', fontSize: '11px', cursor: 'pointer' }}>
-                                <input
-                                  type="checkbox"
-                                  checked={ruleSems.includes(sem)}
-                                  onChange={() => toggleRuleListItem('applyToSemesters', sem)}
-                                />
-                                S{sem}
-                              </label>
-                            ))}
-                          </div>
-                        </div>
-                        <div style={{ display: 'flex', alignItems: 'center' }}>
-                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer', color: rule.blocksExit ? 'var(--rose-ink)' : 'var(--ink)' }}>
-                            <input
-                              type="checkbox"
-                              checked={Boolean(rule.blocksExit)}
-                              onChange={(e) => updateRule({ blocksExit: e.target.checked })}
-                            />
-                            Block Degree Exit unless PRN Permitted
-                          </label>
-                        </div>
-                      </div>
+                      )}
 
-                      {/* Category Checkboxes */}
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '10px', padding: '9px 11px', borderRadius: '8px', border: '1px solid var(--line)', backgroundColor: 'var(--panel)' }}>
+                      {/* Category & Scope Pills */}
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: '10px', padding: '10px 12px', borderRadius: '9px', border: '1px solid var(--line)', backgroundColor: 'var(--panel)' }}>
                         <div>
-                          <div style={editorStyles.label}>Exclude Course Categories</div>
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '4px' }}>
+                          <div style={editorStyles.fieldLabel}>Exclude Categories (ignored)</div>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
                             {foundationCategories.map((fc) => (
-                              <label key={fc.code} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11.5px', cursor: 'pointer' }}>
-                                <input
-                                  type="checkbox"
-                                  checked={exclCats.includes(fc.code)}
-                                  onChange={() => toggleRuleListItem('excludeCourseCategories', fc.code)}
-                                />
-                                {fc.code}
-                              </label>
+                              <TogglePill
+                                key={fc.code}
+                                active={exclCats.includes(fc.code)}
+                                label={fc.code}
+                                onClick={() => toggleRuleListItem('excludeCourseCategories', fc.code)}
+                                tone="amber"
+                              />
                             ))}
-                          </div>
-                          <div style={{ fontSize: '10.5px', color: 'var(--muted)', marginTop: '3px' }}>
-                            Check general foundation baskets (e.g. AEC) to exclude mandatory common language papers.
                           </div>
                         </div>
                         <div>
-                          <div style={editorStyles.label}>Restrict Only Specific Categories (unchecked = all non-excluded)</div>
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '4px' }}>
+                          <div style={editorStyles.fieldLabel}>Restrict Only Categories (none = all non-excluded)</div>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
                             {allSelectableCategories.map((cat) => (
-                              <label key={cat} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11.5px', cursor: 'pointer' }}>
-                                <input
-                                  type="checkbox"
-                                  checked={onlyCats.includes(cat)}
-                                  onChange={() => toggleRuleListItem('restrictedCourseCategories', cat)}
-                                />
-                                {cat}
-                              </label>
+                              <TogglePill
+                                key={cat}
+                                active={onlyCats.includes(cat)}
+                                label={cat}
+                                onClick={() => toggleRuleListItem('restrictedCourseCategories', cat)}
+                              />
+                            ))}
+                          </div>
+                        </div>
+                        <div>
+                          <div style={editorStyles.fieldLabel}>Applicable Streams (none = All)</div>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
+                            {(draft.streams || []).map((s) => (
+                              <TogglePill
+                                key={s.id}
+                                active={ruleStreams.includes(s.id)}
+                                label={s.id}
+                                onClick={() => toggleRuleListItem('applyToStreams', s.id)}
+                              />
+                            ))}
+                          </div>
+                        </div>
+                        <div>
+                          <div style={editorStyles.fieldLabel}>Applicable Semesters (none = All)</div>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
+                            {[1, 2, 3, 4, 5, 6, 7, 8].map((sem) => (
+                              <TogglePill
+                                key={sem}
+                                active={ruleSems.includes(sem)}
+                                label={`S${sem}`}
+                                onClick={() => toggleRuleListItem('applyToSemesters', sem)}
+                              />
                             ))}
                           </div>
                         </div>
                       </div>
 
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '10px' }}>
-                        <div>
-                          <div style={editorStyles.label}>Clause / Regulation Label</div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'flex-end' }}>
+                        <div style={{ flex: '1 1 200px' }}>
+                          <div style={editorStyles.fieldLabel}>Clause / Regulation Label</div>
                           <input
                             type="text"
                             value={rule.clauseLabel || ''}
                             onChange={(e) => updateRule({ clauseLabel: e.target.value })}
-                            style={editorStyles.input}
-                            placeholder="University Programme Paper Restriction"
+                            style={{ ...editorStyles.input, backgroundColor: 'var(--panel)' }}
+                            placeholder="Optional clause ref"
                           />
                         </div>
-                        <div>
-                          <div style={editorStyles.label}>Explanation / Note</div>
+                        <div style={{ flex: '2 1 260px' }}>
+                          <div style={editorStyles.fieldLabel}>Explanation / Note</div>
                           <input
                             type="text"
                             value={rule.note || ''}
                             onChange={(e) => updateRule({ note: e.target.value })}
-                            style={editorStyles.input}
-                            placeholder="Why this combination is restricted unless University permission is granted"
+                            style={{ ...editorStyles.input, backgroundColor: 'var(--panel)' }}
+                            placeholder="Shown in student alert banners"
                           />
                         </div>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer', paddingBottom: '7px', color: rule.blocksExit ? 'var(--rose-ink)' : 'var(--ink)' }}>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(rule.blocksExit)}
+                            onChange={(e) => updateRule({ blocksExit: e.target.checked })}
+                          />
+                          Block Exit unless Permitted
+                        </label>
                       </div>
 
                       {!isGroup && (
                         <details style={{ fontSize: '11.5px', color: 'var(--muted)' }}>
                           <summary style={{ cursor: 'pointer', fontWeight: 700, color: 'var(--muted)' }}>
-                            Advanced Programme Name Keywords (optional fallback when seat codes are absent)
+                            Advanced Name Keywords (optional fallback when seat numbers lack subject codes)
                           </summary>
                           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '10px', marginTop: '8px' }}>
                             <div>
-                              <div style={editorStyles.label}>Side A Name Keywords</div>
+                              <div style={editorStyles.fieldLabel}>Programme Name Keywords</div>
                               <input
                                 type="text"
                                 value={(rule.programmeNameKeywords || []).join(', ')}
                                 onChange={(e) => updateRule({ programmeNameKeywords: splitCsvList(e.target.value, { upper: true }) })}
-                                style={editorStyles.input}
-                                placeholder="Auto-resolved from subject master"
+                                style={{ ...editorStyles.input, backgroundColor: 'var(--panel)' }}
+                                placeholder="Auto-resolved from Subject Master"
                               />
                             </div>
                             <div>
-                              <div style={editorStyles.label}>Side A Exclude Keywords</div>
+                              <div style={editorStyles.fieldLabel}>Programme Exclude Keywords</div>
                               <input
                                 type="text"
                                 value={(rule.excludeProgrammeKeywords || []).join(', ')}
                                 onChange={(e) => updateRule({ excludeProgrammeKeywords: splitCsvList(e.target.value, { upper: true }) })}
-                                style={editorStyles.input}
+                                style={{ ...editorStyles.input, backgroundColor: 'var(--panel)' }}
                                 placeholder="Auto-excluded if overlapping"
                               />
                             </div>
                             <div>
-                              <div style={editorStyles.label}>Side B Name Keywords</div>
+                              <div style={editorStyles.fieldLabel}>Restricted Name Keywords</div>
                               <input
                                 type="text"
                                 value={(rule.restrictedProgrammeNameKeywords || []).join(', ')}
                                 onChange={(e) => updateRule({ restrictedProgrammeNameKeywords: splitCsvList(e.target.value, { upper: true }) })}
-                                style={editorStyles.input}
-                                placeholder="Auto-resolved from subject master"
+                                style={{ ...editorStyles.input, backgroundColor: 'var(--panel)' }}
+                                placeholder="Auto-resolved from Subject Master"
                               />
                             </div>
                             <div>
-                              <div style={editorStyles.label}>Side B Exclude Keywords</div>
+                              <div style={editorStyles.fieldLabel}>Restricted Exclude Keywords</div>
                               <input
                                 type="text"
                                 value={(rule.restrictedExcludeProgrammeKeywords || []).join(', ')}
                                 onChange={(e) => updateRule({ restrictedExcludeProgrammeKeywords: splitCsvList(e.target.value, { upper: true }) })}
-                                style={editorStyles.input}
+                                style={{ ...editorStyles.input, backgroundColor: 'var(--panel)' }}
                                 placeholder="Auto-excluded if overlapping"
                               />
                             </div>
@@ -3103,301 +3431,342 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
             )}
           </div>
 
-          <div style={editorStyles.card}>
-            <div style={{ marginBottom: '10px' }}>
-              <h4 style={{ ...editorStyles.sectionTitle, marginBottom: 0 }}>Add New Programme–Course Restriction Rule</h4>
+          {/* ADD NEW RULE BUILDER */}
+          <div style={{ ...editorStyles.card, border: '1.5px solid var(--accent)' }}>
+            <div style={{ marginBottom: '12px' }}>
+              <h4 style={{ ...editorStyles.sectionTitle, marginBottom: '3px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <Plus size={15} color="var(--accent)" /> Add New Programme–Course Restriction Rule
+              </h4>
+              <p style={{ margin: 0, fontSize: '12px', color: 'var(--muted)' }}>
+                Pick your rule type, add as many subjects as you need using the dropdown or typing codes, preview the exact blocked pairs, then click <strong>Add Restriction Rule</strong>.
+              </p>
             </div>
 
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center', marginBottom: '10px' }}>
-              <span style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--muted)' }}>Rule Type:</span>
+            {/* Two Clear Mode Selector Cards */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))', gap: '10px', marginBottom: '14px' }}>
               <button
                 type="button"
-                style={newRestrMode === 'pair' ? editorStyles.primaryBtn : editorStyles.btn}
-                onClick={() => setNewRestrMode('pair')}
+                onClick={() => switchNewMode('pair')}
+                style={{
+                  textAlign: 'left',
+                  padding: '11px 13px',
+                  borderRadius: '10px',
+                  cursor: 'pointer',
+                  border: `1.5px solid ${newRestrMode === 'pair' ? 'var(--accent)' : 'var(--line)'}`,
+                  backgroundColor: newRestrMode === 'pair' ? 'var(--accent-soft)' : 'var(--bg)',
+                  color: 'var(--ink)',
+                  boxShadow: 'none'
+                }}
               >
-                Pair (Side A ↔ Side B)
+                <div style={{ fontSize: '12.5px', fontWeight: 800, color: newRestrMode === 'pair' ? 'var(--accent-glow, var(--accent))' : 'var(--ink)', marginBottom: '3px' }}>
+                  Programme → Restricted Papers
+                </div>
+                <div style={{ fontSize: '11px', color: 'var(--muted)', lineHeight: 1.4, fontWeight: 500 }}>
+                  Students in chosen programme(s) cannot take papers from chosen restricted subject(s). Supports One-Way or Both-Ways.
+                </div>
               </button>
+
               <button
                 type="button"
-                style={newRestrMode === 'mutual_group' ? editorStyles.primaryBtn : editorStyles.btn}
-                onClick={() => { setNewRestrMode('mutual_group'); setNewRestrBidirectional(true); }}
+                onClick={() => switchNewMode('mutual_group')}
+                style={{
+                  textAlign: 'left',
+                  padding: '11px 13px',
+                  borderRadius: '10px',
+                  cursor: 'pointer',
+                  border: `1.5px solid ${newRestrMode === 'mutual_group' ? '#e11d48' : 'var(--line)'}`,
+                  backgroundColor: newRestrMode === 'mutual_group' ? 'var(--rose-soft)' : 'var(--bg)',
+                  color: 'var(--ink)',
+                  boxShadow: 'none'
+                }}
               >
-                Mutually Exclusive Group (All Pairs Both Ways)
+                <div style={{ fontSize: '12.5px', fontWeight: 800, color: newRestrMode === 'mutual_group' ? 'var(--rose-ink)' : 'var(--ink)', marginBottom: '3px' }}>
+                  Mutually Exclusive Group (Multi-Subject)
+                </div>
+                <div style={{ fontSize: '11px', color: 'var(--muted)', lineHeight: 1.4, fontWeight: 500 }}>
+                  Pick 2+ subjects — no subject in the group can take papers from any other subject in the group (all pairs blocked both ways).
+                </div>
               </button>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '10px' }}>
-              <div>
-                <div style={editorStyles.label}>Rule Name</div>
-                <input type="text" value={newRestrName} onChange={(e) => setNewRestrName(e.target.value)} style={editorStyles.input} placeholder="e.g. Mutual Language Restriction" />
-              </div>
+            {/* Subject Selection Area */}
+            <div style={{ padding: '12px', borderRadius: '10px', border: '1px solid var(--line)', backgroundColor: 'var(--bg)', marginBottom: '12px' }}>
               {newRestrMode === 'mutual_group' ? (
-                <div style={{ gridColumn: 'span 2' }}>
-                  <div style={editorStyles.label}>Mutually Exclusive Subjects (comma-separated, <code>/</code> for aliases)</div>
-                  <div style={{ display: 'flex', gap: '6px' }}>
-                    <input
-                      type="text"
-                      value={newRestrGroupMembers}
-                      onChange={(e) => setNewRestrGroupMembers(e.target.value)}
-                      style={{ ...editorStyles.input, flex: 1 }}
-                      placeholder="e.g. SUB1, SUB2/ALT2, SUB3"
+                <SubjectTagPicker
+                  label="Mutually Exclusive Subjects (Pick 2 or more)"
+                  helperText="Tip: Use / to group equivalent alias codes together (e.g. FNG/FEN). All distinct subjects in this list block each other in both directions."
+                  codes={newRestrGroupMembers}
+                  onChange={(next) => { setNewRestrGroupMembers(next); setNewRestrFeedback(null); }}
+                  subjectDirectory={subjectDirectory}
+                  subjectCodeMap={subjectCodeMap}
+                  allowAliases
+                  tone="rose"
+                  placeholder="Type code(s), e.g. ENG, FNG/FEN, HIN"
+                />
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))', gap: '14px' }}>
+                    <SubjectTagPicker
+                      label="1. Student Programme(s)"
+                      helperText="Which programme(s) does this rule apply to? (e.g. ENG)"
+                      codes={newRestrProgCodes}
+                      onChange={(next) => { setNewRestrProgCodes(next); setNewRestrFeedback(null); }}
+                      subjectDirectory={subjectDirectory}
+                      subjectCodeMap={subjectCodeMap}
+                      tone="accent"
+                      placeholder="e.g. ENG"
                     />
-                    {subjectDirectory.length > 0 && (
-                      <select
-                        value=""
-                        onChange={(e) => {
-                          const code = e.target.value;
-                          if (!code) return;
-                          const cur = splitCsvList(newRestrGroupMembers, { upper: true });
-                          if (!cur.includes(code)) setNewRestrGroupMembers([...cur, code].join(', '));
-                        }}
-                        style={{ ...editorStyles.input, width: '165px' }}
-                        aria-label="Pick subject for new group"
-                      >
-                        <option value="">+ Pick Subject...</option>
-                        {subjectDirectory.map((s) => (
-                          <option key={s.code} value={s.code}>{s.code} — {s.name}</option>
-                        ))}
-                      </select>
-                    )}
+                    <SubjectTagPicker
+                      label="2. Restricted Paper Subject(s) — Multiple Allowed"
+                      helperText="Pick or type 1, 2, or more subjects that cannot be taken (press Enter or + Add after each)."
+                      codes={newRestrCourseCodes}
+                      onChange={(next) => { setNewRestrCourseCodes(next); setNewRestrFeedback(null); }}
+                      subjectDirectory={subjectDirectory}
+                      subjectCodeMap={subjectCodeMap}
+                      tone="rose"
+                      placeholder="e.g. FNG, FEN, HIN"
+                    />
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', paddingTop: '8px', borderTop: '1px dashed var(--line)' }}>
+                    <span style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--muted)' }}>Direction:</span>
+                    <TogglePill
+                      active={newRestrBidirectional}
+                      label="↔ Both Ways (Bidirectional)"
+                      onClick={() => setNewRestrBidirectional(true)}
+                      tone="rose"
+                    />
+                    <TogglePill
+                      active={!newRestrBidirectional}
+                      label="→ One-Way Only"
+                      onClick={() => setNewRestrBidirectional(false)}
+                      tone="amber"
+                    />
+                    <span style={{ fontSize: '11px', color: 'var(--muted)' }}>
+                      {newRestrBidirectional
+                        ? 'Blocks Programme → Restricted AND Restricted → Programme.'
+                        : 'Only blocks Programme → Restricted papers.'}
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Live Preview Box */}
+            <div style={{
+              padding: '10px 12px',
+              borderRadius: '9px',
+              border: `1px solid ${newPairPreview.length > 0 ? 'rgba(225, 29, 72, 0.30)' : 'var(--line)'}`,
+              backgroundColor: newPairPreview.length > 0 ? 'var(--rose-soft)' : 'var(--surface-subtle)',
+              marginBottom: '12px',
+              fontSize: '12px'
+            }}>
+              {newPairPreview.length > 0 ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                  <div style={{ fontWeight: 800, color: 'var(--rose-ink)' }}>
+                    Rule Preview — {newPairPreview.length} restricted pair{newPairPreview.length === 1 ? '' : 's'}
+                    {newRestrMode === 'mutual_group' ? ' (all pairs both ways)' : (newRestrBidirectional ? ' (both ways)' : ' (one-way)')}
+                  </div>
+                  <div style={{ fontWeight: 700, color: 'var(--ink)', lineHeight: 1.5 }}>
+                    {newPairPreview.join('   ·   ')}
+                  </div>
+                  <div style={{ fontSize: '11px', color: 'var(--muted)' }}>
+                    Categories: {newRestrCategories.length > 0 ? `Only ${newRestrCategories.join(', ')}` : 'All non-excluded'}
+                    {newRestrExcludeCategories.length > 0 ? ` · Excluding ${newRestrExcludeCategories.join(', ')}` : ''}
+                    {newRestrApplyStreams.length > 0 ? ` · Streams: ${newRestrApplyStreams.join(', ')}` : ' · All streams'}
+                    {newRestrApplySemesters.length > 0 ? ` · Sem: S${newRestrApplySemesters.join(', S')}` : ''}
+                    {newRestrBlocksExit ? ' · Blocks Degree Exit' : ''}
                   </div>
                 </div>
               ) : (
-                <>
-                  <div>
-                    <div style={editorStyles.label}>Side A Subject Codes</div>
-                    <div style={{ display: 'flex', gap: '6px' }}>
-                      <input type="text" value={newRestrProgCodes} onChange={(e) => setNewRestrProgCodes(e.target.value)} style={{ ...editorStyles.input, flex: 1 }} placeholder="Subject A code(s)" />
-                      {subjectDirectory.length > 0 && (
-                        <select
-                          value=""
-                          onChange={(e) => {
-                            const code = e.target.value;
-                            if (!code) return;
-                            const cur = splitCsvList(newRestrProgCodes, { upper: true });
-                            if (!cur.includes(code)) setNewRestrProgCodes([...cur, code].join(', '));
-                          }}
-                          style={{ ...editorStyles.input, width: '115px' }}
-                          aria-label="Pick Side A subject"
-                        >
-                          <option value="">+ Pick...</option>
-                          {subjectDirectory.map((s) => (
-                            <option key={s.code} value={s.code}>{s.code} — {s.name}</option>
-                          ))}
-                        </select>
-                      )}
-                    </div>
-                  </div>
-                  <div>
-                    <div style={editorStyles.label}>Side B Restricted Subject Codes</div>
-                    <div style={{ display: 'flex', gap: '6px' }}>
-                      <input type="text" value={newRestrCourseCodes} onChange={(e) => setNewRestrCourseCodes(e.target.value)} style={{ ...editorStyles.input, flex: 1 }} placeholder="Subject B code(s)" />
-                      {subjectDirectory.length > 0 && (
-                        <select
-                          value=""
-                          onChange={(e) => {
-                            const code = e.target.value;
-                            if (!code) return;
-                            const cur = splitCsvList(newRestrCourseCodes, { upper: true });
-                            if (!cur.includes(code)) setNewRestrCourseCodes([...cur, code].join(', '));
-                          }}
-                          style={{ ...editorStyles.input, width: '115px' }}
-                          aria-label="Pick Side B subject"
-                        >
-                          <option value="">+ Pick...</option>
-                          {subjectDirectory.map((s) => (
-                            <option key={s.code} value={s.code}>{s.code} — {s.name}</option>
-                          ))}
-                        </select>
-                      )}
-                    </div>
-                  </div>
-                </>
+                <span style={{ color: 'var(--muted)', fontSize: '11.5px' }}>
+                  {newRestrMode === 'mutual_group'
+                    ? 'Add at least 2 subjects above to preview every blocked pair.'
+                    : 'Add at least 1 Student Programme and 1 Restricted Paper Subject above to preview this rule.'}
+                </span>
               )}
-              <div>
-                <div style={editorStyles.label}>Restrict Only Categories (blank = All non-excluded)</div>
-                <input type="text" value={newRestrCategories} onChange={(e) => setNewRestrCategories(e.target.value)} style={editorStyles.input} placeholder="e.g. DSC, MDC" />
-              </div>
-              <div>
-                <div style={editorStyles.label}>Clause Label</div>
-                <input type="text" value={newRestrClause} onChange={(e) => setNewRestrClause(e.target.value)} style={editorStyles.input} placeholder="Optional clause ref" />
-              </div>
-              <div>
-                <div style={editorStyles.label}>Note</div>
-                <input type="text" value={newRestrNote} onChange={(e) => setNewRestrNote(e.target.value)} style={editorStyles.input} placeholder="Short explanation shown in alerts" />
-              </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '10px', marginTop: '10px', padding: '9px 11px', borderRadius: '8px', border: '1px solid var(--line)', backgroundColor: 'var(--bg)' }}>
+            {/* Category & Scope Pills */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: '10px', padding: '10px 12px', borderRadius: '9px', border: '1px solid var(--line)', backgroundColor: 'var(--bg)', marginBottom: '12px' }}>
               <div>
-                <div style={editorStyles.label}>Applicable Streams (unchecked = All)</div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '4px' }}>
-                  {(draft.streams || []).map((s) => (
-                    <label key={s.id} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11.5px', cursor: 'pointer' }}>
-                      <input
-                        type="checkbox"
-                        checked={newRestrApplyStreams.includes(s.id)}
-                        onChange={() =>
-                          setNewRestrApplyStreams((prev) =>
-                            prev.includes(s.id) ? prev.filter((x) => x !== s.id) : [...prev, s.id]
-                          )
-                        }
-                      />
-                      {s.id}
-                    </label>
-                  ))}
-                </div>
-              </div>
-              <div>
-                <div style={editorStyles.label}>Applicable Semesters (unchecked = All)</div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '4px' }}>
-                  {[1, 2, 3, 4, 5, 6, 7, 8].map((sem) => (
-                    <label key={sem} style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', fontSize: '11px', cursor: 'pointer' }}>
-                      <input
-                        type="checkbox"
-                        checked={newRestrApplySemesters.includes(sem)}
-                        onChange={() =>
-                          setNewRestrApplySemesters((prev) =>
-                            prev.includes(sem) ? prev.filter((x) => x !== sem) : [...prev, sem]
-                          )
-                        }
-                      />
-                      S{sem}
-                    </label>
-                  ))}
-                </div>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center' }}>
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer', color: newRestrBlocksExit ? 'var(--rose-ink)' : 'var(--ink)' }}>
-                  <input
-                    type="checkbox"
-                    checked={newRestrBlocksExit}
-                    onChange={(e) => setNewRestrBlocksExit(e.target.checked)}
-                  />
-                  Block Degree Exit unless PRN Permitted
-                </label>
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginTop: '10px' }}>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '14px', alignItems: 'center' }}>
-                {newRestrMode === 'pair' && (
-                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontSize: '12px', fontWeight: 700 }}>
-                    <input
-                      type="checkbox"
-                      checked={newRestrBidirectional}
-                      onChange={(e) => setNewRestrBidirectional(e.target.checked)}
-                    />
-                    Both Ways (Bidirectional)
-                  </label>
-                )}
-                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '12px' }}>
-                  <span style={{ color: 'var(--muted)', fontWeight: 700 }}>Exclude:</span>
+                <div style={editorStyles.fieldLabel}>Exclude Categories (ignored)</div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
                   {foundationCategories.map((fc) => (
-                    <label key={fc.code} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', cursor: 'pointer' }}>
-                      <input
-                        type="checkbox"
-                        checked={newRestrExcludeCategories.includes(fc.code)}
-                        onChange={() => {
-                          setNewRestrExcludeCategories((prev) =>
-                            prev.includes(fc.code) ? prev.filter((c) => c !== fc.code) : [...prev, fc.code]
-                          );
-                        }}
-                      />
-                      {fc.code}
-                    </label>
+                    <TogglePill
+                      key={fc.code}
+                      active={newRestrExcludeCategories.includes(fc.code)}
+                      label={fc.code}
+                      onClick={() => setNewRestrExcludeCategories((prev) => (
+                        prev.includes(fc.code) ? prev.filter((c) => c !== fc.code) : [...prev, fc.code]
+                      ))}
+                      tone="amber"
+                    />
                   ))}
                 </div>
               </div>
+              <div>
+                <div style={editorStyles.fieldLabel}>Restrict Only Categories (none = all non-excluded)</div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
+                  {allSelectableCategories.map((cat) => (
+                    <TogglePill
+                      key={cat}
+                      active={newRestrCategories.includes(cat)}
+                      label={cat}
+                      onClick={() => setNewRestrCategories((prev) => (
+                        prev.includes(cat) ? prev.filter((c) => c !== cat) : [...prev, cat]
+                      ))}
+                    />
+                  ))}
+                </div>
+              </div>
+              <div>
+                <div style={editorStyles.fieldLabel}>Applicable Streams (none = All)</div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
+                  {(draft.streams || []).map((s) => (
+                    <TogglePill
+                      key={s.id}
+                      active={newRestrApplyStreams.includes(s.id)}
+                      label={s.id}
+                      onClick={() => setNewRestrApplyStreams((prev) => (
+                        prev.includes(s.id) ? prev.filter((x) => x !== s.id) : [...prev, s.id]
+                      ))}
+                    />
+                  ))}
+                </div>
+              </div>
+              <div>
+                <div style={editorStyles.fieldLabel}>Applicable Semesters (none = All)</div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
+                  {[1, 2, 3, 4, 5, 6, 7, 8].map((sem) => (
+                    <TogglePill
+                      key={sem}
+                      active={newRestrApplySemesters.includes(sem)}
+                      label={`S${sem}`}
+                      onClick={() => setNewRestrApplySemesters((prev) => (
+                        prev.includes(sem) ? prev.filter((x) => x !== sem) : [...prev, sem]
+                      ))}
+                    />
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Optional Metadata */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '10px', marginBottom: '12px' }}>
+              <div>
+                <div style={editorStyles.fieldLabel}>Rule Name (optional — auto-named if blank)</div>
+                <input
+                  type="text"
+                  value={newRestrName}
+                  onChange={(e) => setNewRestrName(e.target.value)}
+                  style={{ ...editorStyles.input, backgroundColor: 'var(--panel)' }}
+                  placeholder={autoRuleName || 'e.g. Language Mutual Restriction'}
+                />
+              </div>
+              <div>
+                <div style={editorStyles.fieldLabel}>Clause / Regulation Ref (optional)</div>
+                <input
+                  type="text"
+                  value={newRestrClause}
+                  onChange={(e) => setNewRestrClause(e.target.value)}
+                  style={{ ...editorStyles.input, backgroundColor: 'var(--panel)' }}
+                  placeholder="e.g. UO/2025/123"
+                />
+              </div>
+              <div>
+                <div style={editorStyles.fieldLabel}>Note Shown in Alerts (optional)</div>
+                <input
+                  type="text"
+                  value={newRestrNote}
+                  onChange={(e) => setNewRestrNote(e.target.value)}
+                  style={{ ...editorStyles.input, backgroundColor: 'var(--panel)' }}
+                  placeholder="Short reason for the restriction"
+                />
+              </div>
+            </div>
+
+            {/* Inline Feedback + Action Bar */}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, cursor: 'pointer', color: newRestrBlocksExit ? 'var(--rose-ink)' : 'var(--ink)' }}>
+                <input
+                  type="checkbox"
+                  checked={newRestrBlocksExit}
+                  onChange={(e) => setNewRestrBlocksExit(e.target.checked)}
+                />
+                Block Degree Exit unless PRN Permitted
+              </label>
+
               <button
                 type="button"
                 style={editorStyles.primaryBtn}
-                onClick={() => {
-                  const cleanName = newRestrName.trim();
-                  const cleanGroup = splitCsvList(newRestrGroupMembers, { upper: true });
-                  const cleanProg = splitCsvList(newRestrProgCodes, { upper: true });
-                  const cleanRestricted = splitCsvList(newRestrCourseCodes, { upper: true });
-                  if (!cleanName) {
-                    setStatus({ type: 'error', text: 'Provide a Rule Name.' });
-                    return;
-                  }
-                  if (newRestrMode === 'mutual_group' && cleanGroup.length < 2) {
-                    setStatus({ type: 'error', text: 'Provide at least 2 comma-separated subjects in the Mutually Exclusive Group.' });
-                    return;
-                  }
-                  if (newRestrMode === 'pair' && cleanRestricted.length === 0) {
-                    setStatus({ type: 'error', text: 'Provide at least one Side B Restricted Course Subject Code.' });
-                    return;
-                  }
-                  const existingIds = new Set(courseRestrictionRules.map((r) => r.id));
-                  const baseId = makeSlug(cleanName) || 'restriction';
-                  let id = baseId;
-                  let n = 2;
-                  while (existingIds.has(id)) {
-                    id = `${baseId}_${n}`;
-                    n += 1;
-                  }
-                  updateDraft((prev) => ({
-                    ...prev,
-                    courseRestrictionRules: [
-                      ...(prev.courseRestrictionRules || []),
-                      {
-                        id,
-                        name: cleanName,
-                        enabled: true,
-                        mode: newRestrMode,
-                        programmeSubjectCodes: newRestrMode === 'pair' ? cleanProg : [],
-                        programmeNameKeywords: splitCsvList(newRestrProgKws, { upper: true }),
-                        excludeProgrammeKeywords: splitCsvList(newRestrExcludeKws, { upper: true }),
-                        restrictedCourseSubjectCodes: newRestrMode === 'pair' ? cleanRestricted : [],
-                        restrictedProgrammeNameKeywords: [],
-                        restrictedExcludeProgrammeKeywords: [],
-                        groupMembers: newRestrMode === 'mutual_group' ? cleanGroup : [],
-                        restrictedCourseCategories: splitCsvList(newRestrCategories, { upper: true }),
-                        excludeCourseCategories: [...newRestrExcludeCategories],
-                        applyToStreams: [...newRestrApplyStreams],
-                        applyToSemesters: [...newRestrApplySemesters].sort((a, b) => a - b),
-                        blocksExit: newRestrBlocksExit,
-                        bidirectional: newRestrMode === 'mutual_group' ? true : newRestrBidirectional,
-                        clauseLabel: newRestrClause.trim(),
-                        note: newRestrNote.trim()
-                      }
-                    ]
-                  }));
-                  setNewRestrName('');
-                  setNewRestrProgCodes('');
-                  setNewRestrProgKws('');
-                  setNewRestrExcludeKws('');
-                  setNewRestrCourseCodes('');
-                  setNewRestrGroupMembers('');
-                  setNewRestrCategories('');
-                  setNewRestrExcludeCategories(['AEC']);
-                  setNewRestrApplyStreams([]);
-                  setNewRestrApplySemesters([]);
-                  setNewRestrBlocksExit(false);
-                  setNewRestrBidirectional(true);
-                  setNewRestrClause('');
-                  setNewRestrNote('');
-                  setStatus({ type: 'success', text: `Added restriction rule "${cleanName}". Click "Save & Apply Rules" to evaluate all students.` });
-                }}
+                onClick={handleAddRestrictionRule}
               >
-                <Plus size={13} /> Add Restriction Rule
+                <Plus size={14} /> Add Restriction Rule
               </button>
             </div>
+
+            {newRestrFeedback && (
+              <div
+                role="status"
+                style={{
+                  marginTop: '10px',
+                  padding: '8px 11px',
+                  borderRadius: '8px',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '8px',
+                  backgroundColor: newRestrFeedback.type === 'error' ? 'var(--danger-soft)' : 'var(--success-soft)',
+                  border: `1px solid ${newRestrFeedback.type === 'error' ? 'rgba(239, 68, 68, 0.35)' : 'rgba(16, 185, 129, 0.35)'}`,
+                  color: newRestrFeedback.type === 'error' ? 'var(--danger-ink)' : 'var(--success-ink)'
+                }}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                  {newRestrFeedback.type === 'error' ? <AlertCircle size={14} /> : <CheckCircle2 size={14} />}
+                  {newRestrFeedback.text}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setNewRestrFeedback(null)}
+                  style={{ background: 'none', border: 'none', color: 'inherit', padding: '2px', cursor: 'pointer', boxShadow: 'none' }}
+                  aria-label="Dismiss feedback"
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            )}
           </div>
 
+          {/* LIVE TESTER */}
           <div style={editorStyles.card}>
             <h4 style={editorStyles.sectionTitle}>Live Restriction Rule Tester</h4>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '8px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '8px' }}>
               <div>
                 <label style={editorStyles.fieldLabel}>Student Programme Subject Code</label>
-                <input
-                  type="text"
-                  value={testRestrProgCode}
-                  onChange={(e) => setTestRestrProgCode(e.target.value.toUpperCase())}
-                  placeholder="e.g. ENG"
-                  style={editorStyles.input}
-                />
+                <div style={{ display: 'flex', gap: '5px' }}>
+                  <input
+                    type="text"
+                    value={testRestrProgCode}
+                    onChange={(e) => setTestRestrProgCode(e.target.value.toUpperCase())}
+                    placeholder="e.g. ENG"
+                    style={{ ...editorStyles.input, flex: 1 }}
+                  />
+                  {subjectDirectory.length > 0 && (
+                    <select
+                      value=""
+                      onChange={(e) => e.target.value && setTestRestrProgCode(e.target.value)}
+                      style={{ ...editorStyles.input, width: '92px' }}
+                      aria-label="Pick test programme subject"
+                    >
+                      <option value="">Pick</option>
+                      {subjectDirectory.map((s) => (
+                        <option key={s.code} value={s.code}>{s.code} — {s.name}</option>
+                      ))}
+                    </select>
+                  )}
+                </div>
               </div>
               <div>
                 <label style={editorStyles.fieldLabel}>Course Code Selected</label>
@@ -3437,6 +3806,22 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                 subjectCodeMap,
                 testRestrStream || (draft.streams?.[0]?.id || '')
               );
+              const enabledRules = courseRestrictionRules.filter((r) => r.enabled !== false);
+              let clearHint = '';
+              if (!res.hasUnpermittedViolation) {
+                if (enabledRules.length === 0) {
+                  clearHint = ' (no enabled rules yet)';
+                } else {
+                  const excludedBy = enabledRules.filter((r) =>
+                    Array.isArray(r.excludeCourseCategories) &&
+                    cInfo.category &&
+                    r.excludeCourseCategories.includes(cInfo.category)
+                  );
+                  if (excludedBy.length > 0) {
+                    clearHint = ` — category ${cInfo.category} is excluded by: ${excludedBy.map((r) => r.name).join(', ')}`;
+                  }
+                }
+              }
               return (
                 <div style={{
                   marginTop: '9px',
@@ -3444,21 +3829,56 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                   borderRadius: '8px',
                   fontSize: '12px',
                   fontWeight: 700,
-                  backgroundColor: res.hasUnpermittedViolation ? 'rgba(225, 29, 72, 0.1)' : 'rgba(5, 150, 105, 0.1)',
+                  backgroundColor: res.hasUnpermittedViolation ? 'var(--rose-soft)' : 'var(--success-soft)',
                   border: `1px solid ${res.hasUnpermittedViolation ? 'rgba(225, 29, 72, 0.35)' : 'rgba(5, 150, 105, 0.35)'}`,
                   color: res.hasUnpermittedViolation ? 'var(--rose-ink)' : 'var(--success-ink)'
                 }}>
                   {res.hasUnpermittedViolation
                     ? `FLAGGED — ${res.flags.map((f) => `${f.ruleName} [${f.conflictPairs.join(', ')}]${f.blocksExit ? ' (BLOCKS EXIT)' : ''}`).join(' | ')}`
-                    : `CLEAR — No active restriction rule blocks ${pCode} taking ${testRestrCourseCode.trim()} (${cInfo.category || 'N/A'}, S${cInfo.semester || '-'})`}
+                    : `CLEAR — ${pCode} taking ${testRestrCourseCode.trim()} (${cInfo.category || 'N/A'}, S${cInfo.semester || '-'}) is allowed${clearHint}`}
                 </div>
               );
             })() : (
               <div style={{ marginTop: '8px', fontSize: '11.5px', color: 'var(--muted)' }}>
-                Enter a Student Programme Subject Code and Course Code above to test your rules live.
+                Enter or pick a Student Programme Subject Code and Course Code above to test all active rules live.
               </div>
             )}
           </div>
+        </div>
+        );
+      })()}
+
+      {/* Sticky Unsaved Changes Bar */}
+      {isDirty && (
+        <div
+          style={{
+            position: 'sticky',
+            bottom: 0,
+            zIndex: 20,
+            marginTop: '6px',
+            padding: '10px 14px',
+            borderRadius: '11px',
+            backgroundColor: 'var(--panel-elevated, var(--panel))',
+            border: '1.5px solid var(--accent)',
+            boxShadow: '0 8px 24px rgba(0, 0, 0, 0.22)',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '12px',
+            flexWrap: 'wrap'
+          }}
+        >
+          <span style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--ink)', display: 'inline-flex', alignItems: 'center', gap: '7px' }}>
+            <AlertCircle size={15} color="var(--warning)" />
+            You have unsaved rule changes — click <strong>Save &amp; Apply Rules</strong> to update student evaluations.
+          </span>
+          <button
+            type="button"
+            style={editorStyles.primaryBtn}
+            onClick={handleSave}
+          >
+            <Save size={14} /> Save &amp; Apply Rules
+          </button>
         </div>
       )}
     </div>
