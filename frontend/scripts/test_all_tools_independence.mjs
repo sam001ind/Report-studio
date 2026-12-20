@@ -6161,6 +6161,79 @@ await test('Custom university profile supports custom prefixes, foundation categ
   assert.deepEqual(migratedLegacy.mandatoryCourses[0].explicitCourseCodes, ['KU4MDCENG299']);
 });
 
+await test('Foundation required vs extra credits, shortfall tracking, internship metadata/marks, cap headroom, and AB/Fail count', async () => {
+  const { evaluateStudentFyugpEligibility } = await import('../src/utils/fyugpAuditHelpers.js');
+  const mkCourse = (courseCode, courseName, term, entries = []) => ({
+    courseCode,
+    courseName,
+    programTermName: term,
+    entries
+  });
+
+  // Matches user example: AEC 12/12 (4x3), MDC 15/9 (5x3 incl. KU3MDCARB203), VAC 12/9 (4x3), SEC 6/9 (2x3),
+  // Internship 2 cr (KU5INTERN301, 46/50 in Sem 5), DSC 84 cr (21x4) => Total Sem 1-6 = 45 + 2 + 84 = 131 cr
+  const courses = [
+    // AEC (12 cr)
+    mkCourse('KU1AECENG101', 'English 1', 'BA-FYUGP-2024 SEMESTER I'),
+    mkCourse('KU1AECMAL102', 'Malayalam 1', 'BA-FYUGP-2024 SEMESTER I'),
+    mkCourse('KU2AECENG103', 'English 2', 'BA-FYUGP-2024 SEMESTER II'),
+    mkCourse('KU2AECMAL104', 'Malayalam 2', 'BA-FYUGP-2024 SEMESTER II'),
+    // MDC (15 cr = +6 extra)
+    mkCourse('KU1MDCECO101', 'MDC 1', 'BA-FYUGP-2024 SEMESTER I'),
+    mkCourse('KU2MDCHIS102', 'MDC 2', 'BA-FYUGP-2024 SEMESTER II'),
+    mkCourse('KU3MDCARB203', 'Arabic KKS', 'BA-FYUGP-2024 SEMESTER III'),
+    mkCourse('KU3MDCECO204', 'Extra MDC 1', 'BA-FYUGP-2024 SEMESTER III', [{ remark: 'AB' }]),
+    mkCourse('KU4MDCHIS205', 'Extra MDC 2', 'BA-FYUGP-2024 SEMESTER IV'),
+    // VAC (12 cr = +3 extra)
+    mkCourse('KU3VACCOM201', 'VAC 1', 'BA-FYUGP-2024 SEMESTER III'),
+    mkCourse('KU4VACCOM202', 'VAC 2', 'BA-FYUGP-2024 SEMESTER IV'),
+    mkCourse('KU4VACCOM203', 'VAC 3', 'BA-FYUGP-2024 SEMESTER IV'),
+    mkCourse('KU5VACCOM301', 'Extra VAC', 'BA-FYUGP-2024 SEMESTER V'),
+    // SEC (6 cr = -3 short!)
+    mkCourse('KU4SECCOM201', 'SEC 1', 'BA-FYUGP-2024 SEMESTER IV'),
+    mkCourse('KU5SECCOM301', 'SEC 2', 'BA-FYUGP-2024 SEMESTER V'),
+    // Internship (2 cr, 46/50 in Sem 5)
+    mkCourse('KU5INTERN301', 'Internship', 'BA-FYUGP-2024 SEMESTER V', [
+      { teachingLearningMethod: 'PR', assessmentType: 'ESE', assessmentMethod: 'PR', marks: '46', atMaxMarks: '50' }
+    ]),
+    // DSC (84 cr = 21 x 4)
+    ...Array.from({ length: 21 }, (_, idx) =>
+      mkCourse(`KU${Math.min(5, Math.floor(idx / 5) + 1)}DSCCOM${101 + idx}`, `Core ${idx + 1}`, `BA-FYUGP-2024 SEMESTER ${['I', 'II', 'III', 'IV', 'V'][Math.min(4, Math.floor(idx / 5))]}`)
+    )
+  ];
+
+  const audit = evaluateStudentFyugpEligibility({
+    prn: '2024012600099999',
+    programTerms: ['BA Commerce-Regular-FYUGP-2024 SEMESTER V'],
+    courses
+  });
+
+  assert.equal(audit.foundationTotal, 45);
+  assert.equal(audit.foundationCoursesCount, 15);
+  assert.equal(audit.foundationRequiredEarned, 36);
+  assert.equal(audit.foundationExtraCredits, 9);
+  assert.equal(audit.foundationShortfallCredits, 3);
+  assert.equal(audit.hasKks, true);
+
+  const mdcCat = audit.foundationCategories.find((c) => c.code === 'MDC');
+  const secCat = audit.foundationCategories.find((c) => c.code === 'SEC');
+  assert.equal(mdcCat.count, 5);
+  assert.equal(mdcCat.extraCredits, 6);
+  assert.equal(secCat.count, 2);
+  assert.equal(secCat.shortfallCredits, 3);
+
+  assert.equal(audit.sem1to6Credits, 131);
+  assert.equal(audit.sem1to6EffectiveRequiredCredits, 122); // 36 found req + 2 intern + 84 disc
+  assert.equal(audit.sem1to6ExtraCredits, 9);
+  assert.equal(audit.sem1to6HeadroomCredits, 49); // 180 - 131
+  assert.equal(audit.internshipCourses.length, 1);
+  assert.equal(audit.internshipCourses[0].courseCode, 'KU5INTERN301');
+  assert.equal(audit.internshipCourses[0].onTime, true);
+  assert.equal(audit.internshipMarksSummary.obtained, 46);
+  assert.equal(audit.internshipMarksSummary.max, 50);
+  assert.equal(audit.absentOrFailedCount, 1);
+});
+
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);
 
 

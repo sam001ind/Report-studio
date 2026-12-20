@@ -721,12 +721,14 @@ export const evaluateStudentFyugpEligibility = (
     streamOverride && streamOverride.FOUNDATION_COURSE_CREDITS !== undefined;
   const seenCourseCodes = new Set();
 
-  // Initialize dynamic foundation credit & count maps for all configured categories
+  // Initialize dynamic foundation credit, count & course-list maps for all configured categories
   const foundationCredits = {};
   const foundationCounts = {};
-  const foundationCategories = ctx.foundationList.map((fc) => {
+  const foundationCoursesByCat = {};
+  const foundationCategoriesRaw = ctx.foundationList.map((fc) => {
     foundationCredits[fc.code] = 0;
     foundationCounts[fc.code] = 0;
+    foundationCoursesByCat[fc.code] = [];
     const minCredits =
       rules.FOUNDATION_BREAKDOWN?.[fc.code] !== undefined
         ? rules.FOUNDATION_BREAKDOWN[fc.code]
@@ -753,8 +755,12 @@ export const evaluateStudentFyugpEligibility = (
   let internshipCredits = 0;
   let internshipCompletedBySem5 = false;
   let internshipCount = 0;
+  let internshipMarksObtained = 0;
+  let internshipMarksMax = 0;
+  const internshipCourses = [];
 
   let sem1to6Credits = 0;
+  let sem1to6DisciplineCredits = 0;
   let sem7to8Credits = 0;
   let totalCredits = 0;
   let totalDisciplineCredits = 0;
@@ -762,6 +768,10 @@ export const evaluateStudentFyugpEligibility = (
 
   let sem1to6Obtained = 0;
   let sem1to6Max = 0;
+  let absentOrFailedCount = 0;
+  let markedCoursesCount = 0;
+  let noMarksCount = 0;
+  const AB_FAIL_RE = /\b(AB|ABSENT|FAIL|FAILED|MP|MALPRACTICE)\b/i;
   const semestersPresent = new Set();
 
   const discMap = new Map();
@@ -786,9 +796,22 @@ export const evaluateStudentFyugpEligibility = (
     }
 
     const markInfo = computeCourseMarksSummary(course, info, rules);
-    if (markInfo.hasMarks && info.semester <= 6) {
-      sem1to6Obtained += markInfo.obtained;
-      sem1to6Max += markInfo.max;
+    if (markInfo.hasMarks) {
+      markedCoursesCount += 1;
+      if (info.semester <= 6) {
+        sem1to6Obtained += markInfo.obtained;
+        sem1to6Max += markInfo.max;
+      }
+    } else {
+      noMarksCount += 1;
+    }
+
+    const rawEntries = Array.isArray(course.entries) ? course.entries : [];
+    const hasAbOrFailRemark = rawEntries.some(
+      (en) => AB_FAIL_RE.test(String(en?.remark || '')) || AB_FAIL_RE.test(String(en?.marks || ''))
+    );
+    if (hasAbOrFailRemark || (markInfo.hasMarks && markInfo.obtained === 0)) {
+      absentOrFailedCount += 1;
     }
 
     // Record mandatory rule matches regardless of course category!
@@ -808,22 +831,47 @@ export const evaluateStudentFyugpEligibility = (
     }
 
     if (info.isInternship) {
+      const onTime = info.semester === 0 || info.semester <= ctx.dueBySemester;
       internshipCredits += info.credits;
       internshipCount += 1;
-      if (info.semester === 0 || info.semester <= ctx.dueBySemester) {
+      if (onTime) {
         internshipCompletedBySem5 = true;
       }
+      if (markInfo.hasMarks) {
+        internshipMarksObtained += markInfo.obtained;
+        internshipMarksMax += markInfo.max;
+      }
+      internshipCourses.push({
+        courseCode: course.courseCode || '',
+        courseName: course.courseName || '',
+        semester: info.semester,
+        credits: info.credits,
+        obtainedMarks: markInfo.hasMarks ? markInfo.obtained : null,
+        maxMarks: markInfo.hasMarks ? markInfo.max : null,
+        hasMarks: markInfo.hasMarks,
+        onTime
+      });
       continue;
     }
 
     if (info.isFoundation) {
       foundationCredits[info.category] = (foundationCredits[info.category] || 0) + info.credits;
       foundationCounts[info.category] = (foundationCounts[info.category] || 0) + 1;
+      if (!foundationCoursesByCat[info.category]) foundationCoursesByCat[info.category] = [];
+      foundationCoursesByCat[info.category].push({
+        courseCode: course.courseCode || '',
+        courseName: course.courseName || '',
+        semester: info.semester,
+        credits: info.credits
+      });
       continue;
     }
 
     totalDisciplineCredits += info.credits;
     totalDisciplineCourses += 1;
+    if (info.semester < 7) {
+      sem1to6DisciplineCredits += info.credits;
+    }
     let dRec = discMap.get(info.subjectCode);
     if (!dRec) {
       dRec = {
@@ -850,6 +898,53 @@ export const evaluateStudentFyugpEligibility = (
   }
 
   const foundationTotal = Object.values(foundationCredits).reduce((sum, v) => sum + (Number(v) || 0), 0);
+  const foundationCoursesCount = Object.values(foundationCounts).reduce((sum, v) => sum + (Number(v) || 0), 0);
+  const foundationCategories = foundationCategoriesRaw.map((fc) => {
+    const earned = foundationCredits[fc.code] || 0;
+    const count = foundationCounts[fc.code] || 0;
+    const requiredEarned = Math.min(earned, fc.minCredits);
+    const extraCredits = Math.max(0, earned - fc.minCredits);
+    const shortfallCredits = Math.max(0, fc.minCredits - earned);
+    return {
+      ...fc,
+      earned,
+      count,
+      requiredEarned,
+      extraCredits,
+      shortfallCredits,
+      courses: foundationCoursesByCat[fc.code] || []
+    };
+  });
+  const foundationRequiredEarned =
+    foundationCategories.length > 0
+      ? Math.min(
+          rules.FOUNDATION_TOTAL_CREDITS,
+          foundationCategories.reduce((sum, fc) => sum + fc.requiredEarned, 0)
+        )
+      : Math.min(rules.FOUNDATION_TOTAL_CREDITS, foundationTotal);
+  const foundationExtraCredits = Math.max(0, foundationTotal - foundationRequiredEarned);
+  const foundationShortfallCredits = Math.max(
+    foundationCategories.reduce((sum, fc) => sum + fc.shortfallCredits, 0),
+    Math.max(0, rules.FOUNDATION_TOTAL_CREDITS - foundationTotal)
+  );
+  const internshipRequiredEarned =
+    rules.INTERNSHIP_REQUIRED === false ? 0 : Math.min(internshipCredits, rules.INTERNSHIP_CREDITS);
+  const internshipExtraCredits = Math.max(0, internshipCredits - internshipRequiredEarned);
+  const sem1to6EffectiveRequiredCredits = Math.min(
+    sem1to6Credits,
+    rules.EXIT_3YR_MIN_CREDITS,
+    foundationRequiredEarned +
+      internshipRequiredEarned +
+      Math.min(sem1to6DisciplineCredits, rules.DISCIPLINE_3YR_MIN_CREDITS)
+  );
+  const sem1to6ExtraCredits = Math.max(0, sem1to6Credits - sem1to6EffectiveRequiredCredits);
+  const sem1to6HeadroomCredits = Math.max(0, rules.EXIT_3YR_MAX_CREDITS - sem1to6Credits);
+  const sem1to8HeadroomCredits = Math.max(0, rules.EXIT_4YR_MAX_CREDITS - totalCredits);
+  const internshipMarksSummary = {
+    obtained: internshipMarksObtained,
+    max: internshipMarksMax,
+    hasMarks: internshipMarksMax > 0
+  };
 
   // Build generalized mandatory course statuses
   const disabledMandatorySet = new Set(Array.isArray(rules.disabledMandatoryRuleIds) ? rules.disabledMandatoryRuleIds : []);
@@ -1438,8 +1533,16 @@ export const evaluateStudentFyugpEligibility = (
     transferInfo,
     totalCredits,
     sem1to6Credits,
+    sem1to6EffectiveRequiredCredits,
+    sem1to6ExtraCredits,
+    sem1to6HeadroomCredits,
+    sem1to8HeadroomCredits,
     sem7to8Credits,
     foundationTotal,
+    foundationCoursesCount,
+    foundationRequiredEarned,
+    foundationExtraCredits,
+    foundationShortfallCredits,
     foundationCategories,
     foundationCredits,
     foundationCounts,
@@ -1450,8 +1553,15 @@ export const evaluateStudentFyugpEligibility = (
     hasKks,
     kksCourses,
     internshipCredits,
+    internshipRequiredEarned,
+    internshipExtraCredits,
     internshipCount,
     internshipCompletedBySem5,
+    internshipCourses,
+    internshipMarksSummary,
+    absentOrFailedCount,
+    markedCoursesCount,
+    noMarksCount,
     totalDisciplineCredits,
     totalDisciplineCourses,
     disciplines,
