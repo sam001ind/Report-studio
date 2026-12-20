@@ -720,6 +720,57 @@ const inferAdmissionYearFromPrn = (prn = '') => {
   return m ? parseInt(m[1], 10) : null;
 };
 
+const parseSubjectGroupMembers = (rawMembers = []) => {
+  const out = [];
+  const list = Array.isArray(rawMembers) ? rawMembers : [];
+  for (let i = 0; i < list.length; i++) {
+    const raw = String(list[i] || '').trim().toUpperCase();
+    if (!raw) continue;
+    const aliases = Array.from(
+      new Set(
+        raw
+          .split('/')
+          .map((p) => p.replace(/[^A-Z0-9]/g, ''))
+          .filter(Boolean)
+      )
+    );
+    if (aliases.length > 0) {
+      out.push(aliases);
+    }
+  }
+  return out;
+};
+
+const buildAutoKeywordsForCodes = (codes = [], customSubjectMap = null) => {
+  const seen = new Set();
+  const out = [];
+  for (let i = 0; i < codes.length; i++) {
+    const code = String(codes[i] || '').trim().toUpperCase();
+    if (!code) continue;
+    const resolved = String(resolveKannurSubjectName(code, customSubjectMap) || '').trim().toUpperCase();
+    if (!resolved || resolved === code || seen.has(resolved)) continue;
+    seen.add(resolved);
+    out.push(resolved);
+  }
+  return out;
+};
+
+const buildExcludeKeywordsForSide = (selfKeywords = [], otherKeywords = []) => {
+  const excludes = new Set();
+  for (let i = 0; i < selfKeywords.length; i++) {
+    const selfKw = String(selfKeywords[i] || '').trim().toUpperCase();
+    if (!selfKw) continue;
+    for (let j = 0; j < otherKeywords.length; j++) {
+      const otherKw = String(otherKeywords[j] || '').trim().toUpperCase();
+      if (!otherKw || otherKw === selfKw) continue;
+      if (otherKw.length > selfKw.length && otherKw.includes(selfKw)) {
+        excludes.add(otherKw);
+      }
+    }
+  }
+  return Array.from(excludes);
+};
+
 const matchesRestrictionProgramme = ({
   progCodesSet,
   nameKeywords = [],
@@ -774,7 +825,8 @@ export const evaluateStudentCourseRestrictions = (
   transferInfo = null,
   rulesConfig = null,
   prnPermissionsMap = null,
-  detectedMajorCode = ''
+  detectedMajorCode = '',
+  customSubjectMap = null
 ) => {
   const cfg = rulesConfig ? rulesConfig : getActiveFyugpRulesConfig();
   const rulesList = Array.isArray(cfg?.courseRestrictionRules)
@@ -799,67 +851,94 @@ export const evaluateStudentCourseRestrictions = (
 
   const allTermNamesText = Array.isArray(student.programTerms) ? student.programTerms.join(' | ') : '';
   const defaultSeatProgCode = String(transferInfo?.currentSeatProgrammeCode || '').trim().toUpperCase();
+  const fallbackMajor = transferInfo?.hasProgrammeChange ? '' : detectedMajorCode;
   const flags = [];
   const allFlaggedCodes = [];
   const flaggedCourseCodeSet = new Set();
 
+  const recordMatch = (matchedByCode, conflictPairsSet, rawCourse, info, seatRaw, subjCode, studentProgLabel) => {
+    const code =
+      normalizeFyugpCourseCode(rawCourse?.courseCode || '') ||
+      String(rawCourse?.courseCode || rawCourse?.courseName || '').trim().toUpperCase();
+    if (!code || matchedByCode.has(code)) return;
+    const conflictPair = studentProgLabel ? `${studentProgLabel} → ${subjCode}` : subjCode;
+    if (conflictPair) conflictPairsSet.add(conflictPair);
+    matchedByCode.set(code, {
+      courseCode: String(rawCourse?.courseCode || code).trim(),
+      normalizedCode: code,
+      courseName: String(rawCourse?.courseName || '').trim(),
+      subjectCode: subjCode,
+      category: String(info?.category || '').trim(),
+      semester: Number(info?.semester || 0),
+      seatNumber: String(seatRaw || '').trim(),
+      programTermName: String(rawCourse?.programTermName || '').trim(),
+      conflictPair
+    });
+  };
+
   for (let rIdx = 0; rIdx < rulesList.length; rIdx++) {
     const rule = rulesList[rIdx];
-    const progCodes = Array.isArray(rule.programmeSubjectCodes)
-      ? rule.programmeSubjectCodes.map((c) => String(c || '').trim().toUpperCase()).filter(Boolean)
-      : [];
-    const restrictedCodes = Array.isArray(rule.restrictedCourseSubjectCodes)
-      ? rule.restrictedCourseSubjectCodes.map((c) => String(c || '').trim().toUpperCase()).filter(Boolean)
-      : [];
-    if (restrictedCodes.length === 0 && !rule.bidirectional) continue;
-
-    const progCodesSet = new Set(progCodes);
-    const restrictedCodesSet = new Set(restrictedCodes);
-    const nameKeywords = Array.isArray(rule.programmeNameKeywords)
-      ? rule.programmeNameKeywords.map((k) => String(k || '').trim().toUpperCase()).filter(Boolean)
-      : [];
-    const excludeKeywords = Array.isArray(rule.excludeProgrammeKeywords)
-      ? rule.excludeProgrammeKeywords.map((k) => String(k || '').trim().toUpperCase()).filter(Boolean)
-      : [];
+    const mode = rule.mode === 'mutual_group' ? 'mutual_group' : 'pair';
     const categoryFilter = Array.isArray(rule.restrictedCourseCategories) && rule.restrictedCourseCategories.length > 0
-      ? new Set(rule.restrictedCourseCategories.map((c) => String(c || '').trim().toUpperCase()))
+      ? new Set(rule.restrictedCourseCategories.map((c) => String(c || '').trim().toUpperCase()).filter(Boolean))
+      : null;
+    const excludeCategorySet = Array.isArray(rule.excludeCourseCategories) && rule.excludeCourseCategories.length > 0
+      ? new Set(rule.excludeCourseCategories.map((c) => String(c || '').trim().toUpperCase()).filter(Boolean))
       : null;
 
-    const directions = [
-      {
-        direction: 'forward',
-        srcProgSet: progCodesSet,
-        srcNameKws: nameKeywords,
-        srcExcludeKws: excludeKeywords,
-        targetCourseSet: restrictedCodesSet,
-        targetCodesList: restrictedCodes
-      }
-    ];
-    if (rule.bidirectional && progCodes.length > 0 && restrictedCodes.length > 0) {
-      directions.push({
-        direction: 'reverse',
-        srcProgSet: restrictedCodesSet,
-        srcNameKws: [],
-        srcExcludeKws: [],
-        targetCourseSet: progCodesSet,
-        targetCodesList: progCodes
-      });
-    }
+    const categoryAllowed = (cat = '') => {
+      const upperCat = String(cat || '').trim().toUpperCase();
+      if (excludeCategorySet && upperCat && excludeCategorySet.has(upperCat)) return false;
+      if (categoryFilter && !categoryFilter.has(upperCat)) return false;
+      return true;
+    };
 
     const matchedByCode = new Map();
-    let matchedDirection = 'forward';
-    let matchedRestrictedList = restrictedCodes;
+    const conflictPairsSet = new Set();
+    let matchedDirection = mode === 'mutual_group' ? 'mutual_group' : 'forward';
+    let matchedRestrictedList;
 
-    for (let dIdx = 0; dIdx < directions.length; dIdx++) {
-      const dir = directions[dIdx];
-      if (dir.targetCourseSet.size === 0) continue;
+    if (mode === 'mutual_group') {
+      const rawMembers =
+        Array.isArray(rule.groupMembers) && rule.groupMembers.length > 0
+          ? rule.groupMembers
+          : [
+              ...(Array.isArray(rule.programmeSubjectCodes) ? rule.programmeSubjectCodes : []),
+              ...(Array.isArray(rule.restrictedCourseSubjectCodes) ? rule.restrictedCourseSubjectCodes : [])
+            ];
+      const memberGroups = parseSubjectGroupMembers(rawMembers);
+      if (memberGroups.length < 2) continue;
+
+      const allCodesFlat = memberGroups.flat();
+      matchedRestrictedList = allCodesFlat;
+
+      const memberMeta = memberGroups.map((aliases) => {
+        const autoKws = buildAutoKeywordsForCodes(aliases, customSubjectMap);
+        return {
+          aliases,
+          label: aliases.join('/'),
+          codeSet: new Set(aliases),
+          nameKeywords: autoKws,
+          excludeKeywords: []
+        };
+      });
+      for (let m = 0; m < memberMeta.length; m++) {
+        const othersKws = [];
+        for (let j = 0; j < memberMeta.length; j++) {
+          if (j !== m) othersKws.push(...memberMeta[j].nameKeywords);
+        }
+        memberMeta[m].excludeKeywords = buildExcludeKeywordsForSide(memberMeta[m].nameKeywords, othersKws);
+      }
+
       for (let cIdx = 0; cIdx < classifiedCourses.length; cIdx++) {
         const entry = classifiedCourses[cIdx];
         const info = entry?.info || entry;
         const rawCourse = entry?.course || entry;
         const subjCode = String(info?.subjectCode || '').trim().toUpperCase();
-        if (!subjCode || !dir.targetCourseSet.has(subjCode)) continue;
-        if (categoryFilter && !categoryFilter.has(String(info?.category || '').trim().toUpperCase())) continue;
+        if (!subjCode || !categoryAllowed(info?.category)) continue;
+
+        const courseGroupIdx = memberMeta.findIndex((mm) => mm.codeSet.has(subjCode));
+        if (courseGroupIdx === -1) continue;
 
         const seatRaw = rawCourse?.seatNumber || '';
         const parsedCourseSeat = seatRaw ? parseSeatNumber(seatRaw, null, null) : null;
@@ -868,36 +947,166 @@ export const evaluateStudentCourseRestrictions = (
           : defaultSeatProgCode;
         const courseTermName = String(rawCourse?.programTermName || allTermNamesText || '');
 
-        const inProgramme = matchesRestrictionProgramme({
-          progCodesSet: dir.srcProgSet,
-          nameKeywords: dir.srcNameKws,
-          excludeKeywords: dir.srcExcludeKws,
-          seatProgCode: courseSeatProgCode,
-          termName: courseTermName,
-          fallbackMajorCode: transferInfo?.hasProgrammeChange ? '' : detectedMajorCode
-        });
-        if (!inProgramme) continue;
+        let studentGroupIdx = -1;
+        let matchedStudentCode = '';
+        if (courseSeatProgCode) {
+          studentGroupIdx = memberMeta.findIndex((mm) => mm.codeSet.has(courseSeatProgCode));
+          matchedStudentCode = courseSeatProgCode;
+        } else {
+          // Pick best (longest matching) non-excluded keyword across group members
+          let bestLen = -1;
+          const upperTerm = courseTermName.toUpperCase();
+          if (upperTerm) {
+            for (let m = 0; m < memberMeta.length; m++) {
+              const mm = memberMeta[m];
+              if (mm.excludeKeywords.some((ek) => ek && upperTerm.includes(ek))) continue;
+              for (let k = 0; k < mm.nameKeywords.length; k++) {
+                const kw = mm.nameKeywords[k];
+                if (kw && upperTerm.includes(kw) && kw.length > bestLen) {
+                  bestLen = kw.length;
+                  studentGroupIdx = m;
+                  matchedStudentCode = mm.label;
+                }
+              }
+            }
+          }
+          if (studentGroupIdx === -1 && fallbackMajor) {
+            const cleanMaj = String(fallbackMajor).trim().toUpperCase();
+            studentGroupIdx = memberMeta.findIndex((mm) => mm.codeSet.has(cleanMaj));
+            matchedStudentCode = cleanMaj;
+          }
+        }
 
-        const code = normalizeFyugpCourseCode(rawCourse?.courseCode || '') || String(rawCourse?.courseCode || rawCourse?.courseName || '').trim().toUpperCase();
-        if (!code || matchedByCode.has(code)) continue;
-        matchedDirection = dir.direction;
-        matchedRestrictedList = dir.targetCodesList;
-        matchedByCode.set(code, {
-          courseCode: String(rawCourse?.courseCode || code).trim(),
-          normalizedCode: code,
-          courseName: String(rawCourse?.courseName || '').trim(),
-          subjectCode: subjCode,
-          category: String(info?.category || '').trim(),
-          semester: Number(info?.semester || 0),
-          seatNumber: String(seatRaw || '').trim(),
-          programTermName: String(rawCourse?.programTermName || '').trim()
+        if (studentGroupIdx !== -1 && studentGroupIdx !== courseGroupIdx) {
+          recordMatch(
+            matchedByCode,
+            conflictPairsSet,
+            rawCourse,
+            info,
+            seatRaw,
+            subjCode,
+            matchedStudentCode || memberMeta[studentGroupIdx].label
+          );
+        }
+      }
+    } else {
+      const progCodes = Array.isArray(rule.programmeSubjectCodes)
+        ? rule.programmeSubjectCodes.map((c) => String(c || '').trim().toUpperCase()).filter(Boolean)
+        : [];
+      const restrictedCodes = Array.isArray(rule.restrictedCourseSubjectCodes)
+        ? rule.restrictedCourseSubjectCodes.map((c) => String(c || '').trim().toUpperCase()).filter(Boolean)
+        : [];
+      if (restrictedCodes.length === 0 && !rule.bidirectional) continue;
+
+      const progCodesSet = new Set(progCodes);
+      const restrictedCodesSet = new Set(restrictedCodes);
+      const sideAAutoKws = buildAutoKeywordsForCodes(progCodes, customSubjectMap);
+      const sideBAutoKws = buildAutoKeywordsForCodes(restrictedCodes, customSubjectMap);
+
+      const explicitAKws = Array.isArray(rule.programmeNameKeywords)
+        ? rule.programmeNameKeywords.map((k) => String(k || '').trim().toUpperCase()).filter(Boolean)
+        : [];
+      const explicitBKws = Array.isArray(rule.restrictedProgrammeNameKeywords)
+        ? rule.restrictedProgrammeNameKeywords.map((k) => String(k || '').trim().toUpperCase()).filter(Boolean)
+        : [];
+
+      const sideAKws = explicitAKws.length > 0 ? explicitAKws : sideAAutoKws;
+      const sideBKws = explicitBKws.length > 0 ? explicitBKws : sideBAutoKws;
+
+      const sideAExcludes = Array.from(
+        new Set([
+          ...(Array.isArray(rule.excludeProgrammeKeywords)
+            ? rule.excludeProgrammeKeywords.map((k) => String(k || '').trim().toUpperCase()).filter(Boolean)
+            : []),
+          ...buildExcludeKeywordsForSide([...sideAKws, ...sideAAutoKws], [...sideBKws, ...sideBAutoKws])
+        ])
+      );
+      const sideBExcludes = Array.from(
+        new Set([
+          ...(Array.isArray(rule.restrictedExcludeProgrammeKeywords)
+            ? rule.restrictedExcludeProgrammeKeywords.map((k) => String(k || '').trim().toUpperCase()).filter(Boolean)
+            : []),
+          ...buildExcludeKeywordsForSide([...sideBKws, ...sideBAutoKws], [...sideAKws, ...sideAAutoKws])
+        ])
+      );
+
+      const directions = [
+        {
+          direction: 'forward',
+          srcProgSet: progCodesSet,
+          srcLabel: progCodes.join('/'),
+          srcNameKws: sideAKws,
+          srcExcludeKws: sideAExcludes,
+          targetCourseSet: restrictedCodesSet,
+          targetCodesList: restrictedCodes
+        }
+      ];
+      if (rule.bidirectional && progCodes.length > 0 && restrictedCodes.length > 0) {
+        directions.push({
+          direction: 'reverse',
+          srcProgSet: restrictedCodesSet,
+          srcLabel: restrictedCodes.join('/'),
+          srcNameKws: sideBKws,
+          srcExcludeKws: sideBExcludes,
+          targetCourseSet: progCodesSet,
+          targetCodesList: progCodes
         });
       }
-      if (matchedByCode.size > 0) break;
+
+      matchedRestrictedList = rule.bidirectional
+        ? Array.from(new Set([...progCodes, ...restrictedCodes]))
+        : restrictedCodes;
+
+      let sawForward = false;
+      let sawReverse = false;
+
+      for (let dIdx = 0; dIdx < directions.length; dIdx++) {
+        const dir = directions[dIdx];
+        if (dir.targetCourseSet.size === 0) continue;
+        for (let cIdx = 0; cIdx < classifiedCourses.length; cIdx++) {
+          const entry = classifiedCourses[cIdx];
+          const info = entry?.info || entry;
+          const rawCourse = entry?.course || entry;
+          const subjCode = String(info?.subjectCode || '').trim().toUpperCase();
+          if (!subjCode || !dir.targetCourseSet.has(subjCode)) continue;
+          if (!categoryAllowed(info?.category)) continue;
+
+          const seatRaw = rawCourse?.seatNumber || '';
+          const parsedCourseSeat = seatRaw ? parseSeatNumber(seatRaw, null, null) : null;
+          const courseSeatProgCode = parsedCourseSeat?.parsed
+            ? String(parsedCourseSeat.programmeCode || '').trim().toUpperCase()
+            : defaultSeatProgCode;
+          const courseTermName = String(rawCourse?.programTermName || allTermNamesText || '');
+
+          const inProgramme = matchesRestrictionProgramme({
+            progCodesSet: dir.srcProgSet,
+            nameKeywords: dir.srcNameKws,
+            excludeKeywords: dir.srcExcludeKws,
+            seatProgCode: courseSeatProgCode,
+            termName: courseTermName,
+            fallbackMajorCode: fallbackMajor
+          });
+          if (!inProgramme) continue;
+
+          const srcProgLabel =
+            courseSeatProgCode && dir.srcProgSet.has(courseSeatProgCode)
+              ? courseSeatProgCode
+              : dir.srcLabel;
+          const beforeSize = matchedByCode.size;
+          recordMatch(matchedByCode, conflictPairsSet, rawCourse, info, seatRaw, subjCode, srcProgLabel);
+          if (matchedByCode.size > beforeSize) {
+            if (dir.direction === 'forward') sawForward = true;
+            else sawReverse = true;
+          }
+        }
+      }
+      matchedDirection = sawForward && sawReverse ? 'both' : sawReverse ? 'reverse' : 'forward';
+      if (!rule.bidirectional) matchedRestrictedList = restrictedCodes;
     }
 
     if (matchedByCode.size === 0) continue;
     const flaggedCourses = Array.from(matchedByCode.values());
+    const conflictPairs = Array.from(conflictPairsSet);
     const perm = lookupPrnPermissionForRule(student.prn, rule.id, prnPermissionsMap);
     for (let k = 0; k < flaggedCourses.length; k++) {
       const nc = flaggedCourses[k].normalizedCode;
@@ -909,9 +1118,11 @@ export const evaluateStudentCourseRestrictions = (
     flags.push({
       ruleId: rule.id,
       ruleName: rule.name,
+      mode,
       clauseLabel: rule.clauseLabel || '',
       note: rule.note || '',
       direction: matchedDirection,
+      conflictPairs,
       restrictedSubjectCodes: matchedRestrictedList,
       flaggedCourses,
       hasUniversityPermission: Boolean(perm),
@@ -1579,7 +1790,8 @@ export const evaluateStudentFyugpEligibility = (
     transferInfo,
     cfg,
     prnPermissionsMap,
-    majorA?.subjectCode !== '-' ? majorA.subjectCode : ''
+    majorA?.subjectCode !== '-' ? majorA.subjectCode : '',
+    customSubjectMap
   );
   const admissionYear =
     inferAdmissionYearFromPrn(student.prn) ||

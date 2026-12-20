@@ -4265,6 +4265,19 @@ const StudentCourseAggregatorPage = () => {
                                 : 'Restriction Flagged:'}
                             </span>
                             <span style={{ color: 'var(--ink)' }}>{flag.ruleName}</span>
+                            {Array.isArray(flag.conflictPairs) && flag.conflictPairs.length > 0 && (
+                              <span style={{
+                                padding: '1px 6px',
+                                borderRadius: '999px',
+                                backgroundColor: 'var(--panel)',
+                                border: '1px solid var(--line)',
+                                fontSize: '10.5px',
+                                fontWeight: 700,
+                                color: flag.hasUniversityPermission ? '#047857' : '#be123c'
+                              }}>
+                                {flag.conflictPairs.join(', ')}
+                              </span>
+                            )}
                             <span style={{
                               padding: '1px 7px',
                               borderRadius: '999px',
@@ -5453,8 +5466,20 @@ const StudentCourseAggregatorPage = () => {
                         fontSize: '12px'
                       }}
                     >
-                      <div style={{ fontWeight: 700, color: 'var(--ink)' }}>
-                        {flag.ruleName} {flag.clauseLabel ? `(${flag.clauseLabel})` : ''}
+                      <div style={{ fontWeight: 700, color: 'var(--ink)', display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
+                        <span>{flag.ruleName} {flag.clauseLabel ? `(${flag.clauseLabel})` : ''}</span>
+                        {Array.isArray(flag.conflictPairs) && flag.conflictPairs.length > 0 && (
+                          <span style={{
+                            padding: '1px 7px',
+                            borderRadius: '999px',
+                            fontSize: '10.5px',
+                            fontWeight: 800,
+                            backgroundColor: flag.hasUniversityPermission ? 'rgba(5, 150, 105, 0.14)' : 'rgba(225, 29, 72, 0.13)',
+                            color: flag.hasUniversityPermission ? '#047857' : '#be123c'
+                          }}>
+                            {flag.conflictPairs.join(', ')}
+                          </span>
+                        )}
                       </div>
                       {flag.note && (
                         <div style={{ fontSize: '11.5px', color: 'var(--muted)', marginTop: '2px' }}>{flag.note}</div>

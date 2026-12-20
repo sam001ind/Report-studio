@@ -247,16 +247,21 @@ export const DEFAULT_MANDATORY_COURSES = [
 export const DEFAULT_COURSE_RESTRICTION_RULES = [
   {
     id: 'eng_no_fng',
-    name: 'English Programme — No Functional English Papers',
+    name: 'English ↔ Functional English (Mutual Restriction)',
     enabled: true,
+    mode: 'pair', // 'pair' | 'mutual_group'
     programmeSubjectCodes: ['ENG'],
     programmeNameKeywords: ['IN ENGLISH', '-ENGLISH-', 'BA ENGLISH', 'ENGLISH STUDIES'],
     excludeProgrammeKeywords: ['FUNCTIONAL ENGLISH'],
     restrictedCourseSubjectCodes: ['FNG', 'FEN'],
-    restrictedCourseCategories: [], // [] = all categories (DSC, DSE, MDC, AEC, VAC, SEC, etc.)
-    bidirectional: false,
+    restrictedProgrammeNameKeywords: ['FUNCTIONAL ENGLISH'],
+    restrictedExcludeProgrammeKeywords: [],
+    groupMembers: [], // used when mode === 'mutual_group', e.g. ['ENG', 'FNG/FEN', 'HIN']
+    restrictedCourseCategories: [], // [] = all non-excluded categories
+    excludeCourseCategories: ['AEC'], // exclude general language AEC foundation by default
+    bidirectional: true,
     clauseLabel: 'University Programme Paper Restriction',
-    note: 'Students of Programme English cannot study papers pertaining to Functional English unless granted University permission.'
+    note: 'Students of English cannot study Functional English papers and vice versa (excluding general AEC), unless granted University permission.'
   }
 ];
 
@@ -265,12 +270,17 @@ const cloneCourseRestrictionRules = (list = DEFAULT_COURSE_RESTRICTION_RULES) =>
     id: String(rule.id || ''),
     name: String(rule.name || ''),
     enabled: rule.enabled !== false,
+    mode: rule.mode === 'mutual_group' ? 'mutual_group' : 'pair',
     programmeSubjectCodes: Array.isArray(rule.programmeSubjectCodes) ? [...rule.programmeSubjectCodes] : [],
     programmeNameKeywords: Array.isArray(rule.programmeNameKeywords) ? [...rule.programmeNameKeywords] : [],
     excludeProgrammeKeywords: Array.isArray(rule.excludeProgrammeKeywords) ? [...rule.excludeProgrammeKeywords] : [],
     restrictedCourseSubjectCodes: Array.isArray(rule.restrictedCourseSubjectCodes) ? [...rule.restrictedCourseSubjectCodes] : [],
+    restrictedProgrammeNameKeywords: Array.isArray(rule.restrictedProgrammeNameKeywords) ? [...rule.restrictedProgrammeNameKeywords] : [],
+    restrictedExcludeProgrammeKeywords: Array.isArray(rule.restrictedExcludeProgrammeKeywords) ? [...rule.restrictedExcludeProgrammeKeywords] : [],
+    groupMembers: Array.isArray(rule.groupMembers) ? [...rule.groupMembers] : [],
     restrictedCourseCategories: Array.isArray(rule.restrictedCourseCategories) ? [...rule.restrictedCourseCategories] : [],
-    bidirectional: Boolean(rule.bidirectional),
+    excludeCourseCategories: Array.isArray(rule.excludeCourseCategories) ? [...rule.excludeCourseCategories] : [],
+    bidirectional: rule.bidirectional !== false,
     clauseLabel: String(rule.clauseLabel || ''),
     note: String(rule.note || '')
   }));
@@ -847,8 +857,20 @@ const sanitizeCourseRestrictionRules = (rawList, validCategorySet = new Set()) =
       .filter(Boolean);
     const programmeNameKeywords = sanitizeKeywordList(item.programmeNameKeywords, { upper: true });
     const excludeProgrammeKeywords = sanitizeKeywordList(item.excludeProgrammeKeywords, { upper: true });
+    const mode = item.mode === 'mutual_group' ? 'mutual_group' : 'pair';
     const restrictedCourseSubjectCodes = sanitizeKeywordList(item.restrictedCourseSubjectCodes, { upper: true })
       .map((c) => c.replace(/[^A-Z0-9]/g, '').slice(0, 12))
+      .filter(Boolean);
+    const restrictedProgrammeNameKeywords = sanitizeKeywordList(item.restrictedProgrammeNameKeywords, { upper: true });
+    const restrictedExcludeProgrammeKeywords = sanitizeKeywordList(item.restrictedExcludeProgrammeKeywords, { upper: true });
+    const groupMembers = sanitizeKeywordList(item.groupMembers, { upper: true })
+      .map((tok) =>
+        tok
+          .split('/')
+          .map((p) => p.replace(/[^A-Z0-9]/g, '').slice(0, 12))
+          .filter(Boolean)
+          .join('/')
+      )
       .filter(Boolean);
     const restrictedCourseCategories = (
       Array.isArray(item.restrictedCourseCategories) || typeof item.restrictedCourseCategories === 'string'
@@ -857,16 +879,35 @@ const sanitizeCourseRestrictionRules = (rawList, validCategorySet = new Set()) =
             .filter((c) => c && (validCategorySet.size === 0 || validCategorySet.has(c)))
         : []
     );
+    const excludeCourseCategories = (
+      Array.isArray(item.excludeCourseCategories) || typeof item.excludeCourseCategories === 'string'
+        ? sanitizeKeywordList(item.excludeCourseCategories, { upper: true })
+            .map((c) => sanitizeCategoryCode(c))
+            .filter((c) => c && (validCategorySet.size === 0 || validCategorySet.has(c)))
+        : item.id === 'eng_no_fng'
+          ? ['AEC']
+          : []
+    );
+    const legacyEngUnchanged =
+      item.id === 'eng_no_fng' &&
+      item.mode === undefined &&
+      item.bidirectional === false &&
+      item.excludeCourseCategories === undefined;
     out.push({
       id,
       name,
       enabled: item.enabled !== false,
+      mode,
       programmeSubjectCodes,
       programmeNameKeywords,
       excludeProgrammeKeywords,
       restrictedCourseSubjectCodes,
+      restrictedProgrammeNameKeywords,
+      restrictedExcludeProgrammeKeywords,
+      groupMembers,
       restrictedCourseCategories,
-      bidirectional: Boolean(item.bidirectional),
+      excludeCourseCategories,
+      bidirectional: legacyEngUnchanged ? false : item.bidirectional !== false,
       clauseLabel: String(item.clauseLabel || '').trim().slice(0, 100),
       note: String(item.note || '').trim().slice(0, 300)
     });

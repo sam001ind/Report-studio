@@ -6583,6 +6583,169 @@ await test('Programme-course restriction flags ENG taking FNG, excludes FNG prog
   assert.equal(sheetRows[1]['Programme-Paper Restriction Status'], 'Clear');
 });
 
+await test('Generic bidirectional pair and mutual_group restrictions (ENG <-> FNG/FEN <-> HIN) exclude AEC and handle name-only fallback', async () => {
+  const { evaluateStudentFyugpEligibility } = await import('../src/utils/fyugpAuditHelpers.js');
+  const { DEFAULT_FYUGP_RULES_CONFIG, sanitizeFyugpRulesConfig } = await import('../src/data/fyugpRulesConfig.js');
+  const mkC = (courseCode, courseName, seatNumber, programTermName) => ({
+    courseCode,
+    courseName,
+    seatNumber,
+    programTermName,
+    entries: [{ marks: '40', amMaxMarks: '50', atMaxMarks: '50', remark: 'Pass' }]
+  });
+
+  // 1. Default Kannur ENG <-> FNG/FEN is bidirectional and excludes AEC by default
+  const fngTakingEngDsc = {
+    studentKey: '2024012600444441',
+    prn: '2024012600444441',
+    seatNumber: 'SS24FNGR010',
+    seatNumbers: ['SS24FNGR010'],
+    programTerms: ['Bachelor of Arts in Functional English(with Credits)-Regular-FYUGP-2024-Functional English-BA Year I SEMESTER I'],
+    courses: [
+      mkC('KU1DSCENG101', 'English Lit I', 'SS24FNGR010', 'Bachelor of Arts in Functional English(with Credits)-Regular-FYUGP-2024-Functional English-BA Year I SEMESTER I')
+    ]
+  };
+  const revAudit = evaluateStudentFyugpEligibility(fngTakingEngDsc, null, null, DEFAULT_FYUGP_RULES_CONFIG, null);
+  assert.equal(revAudit.courseRestrictions.status, 'FLAGGED_VIOLATION');
+  assert.ok(revAudit.courseRestrictions.flags[0].conflictPairs.includes('FNG → ENG'));
+
+  const fngTakingEngAec = {
+    studentKey: '2024012600444442',
+    prn: '2024012600444442',
+    seatNumber: 'SS24FNGR011',
+    seatNumbers: ['SS24FNGR011'],
+    programTerms: ['Bachelor of Arts in Functional English(with Credits)-Regular-FYUGP-2024-Functional English-BA Year I SEMESTER I'],
+    courses: [
+      mkC('KU1AECENG101', 'General English AEC', 'SS24FNGR011', 'Bachelor of Arts in Functional English(with Credits)-Regular-FYUGP-2024-Functional English-BA Year I SEMESTER I'),
+      mkC('KU1DSCFNG101', 'Functional English I', 'SS24FNGR011', 'Bachelor of Arts in Functional English(with Credits)-Regular-FYUGP-2024-Functional English-BA Year I SEMESTER I')
+    ]
+  };
+  const aecAudit = evaluateStudentFyugpEligibility(fngTakingEngAec, null, null, DEFAULT_FYUGP_RULES_CONFIG, null);
+  assert.equal(aecAudit.courseRestrictions.status, 'CLEAR');
+
+  // 2. Multi-subject mutual_group: ENG <-> FNG/FEN <-> HIN (all pairs both ways)
+  const groupCfg = sanitizeFyugpRulesConfig({
+    ...DEFAULT_FYUGP_RULES_CONFIG,
+    courseRestrictionRules: [
+      {
+        id: 'lang_mutual_group',
+        name: 'ENG / FNG / HIN Mutual Restriction',
+        enabled: true,
+        mode: 'mutual_group',
+        groupMembers: ['ENG', 'FNG/FEN', 'HIN'],
+        excludeCourseCategories: ['AEC']
+      }
+    ]
+  });
+
+  const fngTakingHin = {
+    studentKey: '2024012600444443',
+    prn: '2024012600444443',
+    seatNumber: 'SS24FNGR020',
+    seatNumbers: ['SS24FNGR020'],
+    programTerms: ['Bachelor of Arts in Functional English(with Credits)-Regular-FYUGP-2024-Functional English-BA Year I SEMESTER I'],
+    courses: [
+      mkC('KU1DSCHIN101', 'Hindi Prose', 'SS24FNGR020', 'Bachelor of Arts in Functional English(with Credits)-Regular-FYUGP-2024-Functional English-BA Year I SEMESTER I')
+    ]
+  };
+  const fngHinAudit = evaluateStudentFyugpEligibility(fngTakingHin, null, null, groupCfg, null);
+  assert.equal(fngHinAudit.courseRestrictions.status, 'FLAGGED_VIOLATION');
+  assert.ok(fngHinAudit.courseRestrictions.flags[0].conflictPairs.includes('FNG → HIN'));
+
+  const hinTakingFngNoSeat = {
+    studentKey: '2024012600444444',
+    prn: '2024012600444444',
+    seatNumber: '',
+    seatNumbers: [],
+    programTerms: ['Bachelor of Arts in Hindi(with Credits)-Regular-FYUGP-2024-Hindi-BA Year I SEMESTER I'],
+    courses: [
+      mkC('KU1MDCFNG102', 'Functional English Usage', '', 'Bachelor of Arts in Hindi(with Credits)-Regular-FYUGP-2024-Hindi-BA Year I SEMESTER I')
+    ]
+  };
+  const hinFngAudit = evaluateStudentFyugpEligibility(hinTakingFngNoSeat, null, null, groupCfg, null);
+  assert.equal(hinFngAudit.courseRestrictions.status, 'FLAGGED_VIOLATION');
+  assert.ok(hinFngAudit.courseRestrictions.flags[0].conflictPairs.includes('HIN → FNG'));
+
+  // Same alias member (FNG/FEN) must NOT flag against itself!
+  const fngTakingFenAlias = {
+    studentKey: '2024012600444445',
+    prn: '2024012600444445',
+    seatNumber: '',
+    seatNumbers: [],
+    programTerms: ['Bachelor of Arts in Functional English(with Credits)-Regular-FYUGP-2024-Functional English-BA Year I SEMESTER I'],
+    courses: [
+      mkC('KU1DSCFEN101', 'Functional English Alias', '', 'Bachelor of Arts in Functional English(with Credits)-Regular-FYUGP-2024-Functional English-BA Year I SEMESTER I')
+    ]
+  };
+  const aliasAudit = evaluateStudentFyugpEligibility(fngTakingFenAlias, null, null, groupCfg, null);
+  assert.equal(aliasAudit.courseRestrictions.status, 'CLEAR');
+
+  // 3. Name-only fallback must distinguish Functional English from English cleanly
+  const fngNoSeatTakingEng = {
+    studentKey: '2024012600444446',
+    prn: '2024012600444446',
+    seatNumber: '',
+    seatNumbers: [],
+    programTerms: ['Bachelor of Arts in Functional English(with Credits)-Regular-FYUGP-2024-Functional English-BA Year I SEMESTER I'],
+    courses: [
+      mkC('KU1DSCENG101', 'English Lit', '', 'Bachelor of Arts in Functional English(with Credits)-Regular-FYUGP-2024-Functional English-BA Year I SEMESTER I')
+    ]
+  };
+  const noSeatRevAudit = evaluateStudentFyugpEligibility(fngNoSeatTakingEng, null, null, groupCfg, null);
+  assert.equal(noSeatRevAudit.courseRestrictions.status, 'FLAGGED_VIOLATION');
+  assert.ok(noSeatRevAudit.courseRestrictions.flags[0].conflictPairs.includes('FNG/FEN → ENG'));
+
+  // 4. Pair with multiple restricted subjects (ENG <-> FNG, FEN, HIN)
+  const multiPairCfg = sanitizeFyugpRulesConfig({
+    ...DEFAULT_FYUGP_RULES_CONFIG,
+    courseRestrictionRules: [
+      {
+        id: 'eng_vs_multi',
+        name: 'ENG vs FNG/HIN',
+        enabled: true,
+        mode: 'pair',
+        programmeSubjectCodes: ['ENG'],
+        restrictedCourseSubjectCodes: ['FNG', 'FEN', 'HIN'],
+        bidirectional: true,
+        excludeCourseCategories: ['AEC']
+      }
+    ]
+  });
+  const engTakingHin = {
+    studentKey: '2024012600444447',
+    prn: '2024012600444447',
+    seatNumber: 'SS24ENGR050',
+    seatNumbers: ['SS24ENGR050'],
+    programTerms: ['Bachelor of Arts in English(with Credits)-Regular-FYUGP-2024-English-BA Year I SEMESTER I'],
+    courses: [
+      mkC('KU2DSCHIN101', 'Hindi Poetry', 'SS24ENGR050', 'Bachelor of Arts in English(with Credits)-Regular-FYUGP-2024-English-BA Year I SEMESTER II')
+    ]
+  };
+  const mpAudit = evaluateStudentFyugpEligibility(engTakingHin, null, null, multiPairCfg, null);
+  assert.equal(mpAudit.courseRestrictions.status, 'FLAGGED_VIOLATION');
+  assert.ok(mpAudit.courseRestrictions.flags[0].conflictPairs.includes('ENG → HIN'));
+
+  // 5. Explicit empty excludeCourseCategories must stay empty (not re-default to AEC)
+  const noExcludeCfg = sanitizeFyugpRulesConfig({
+    ...DEFAULT_FYUGP_RULES_CONFIG,
+    courseRestrictionRules: [
+      {
+        id: 'eng_no_fng',
+        name: 'Strict Include AEC',
+        enabled: true,
+        mode: 'pair',
+        programmeSubjectCodes: ['ENG'],
+        restrictedCourseSubjectCodes: ['FNG', 'FEN'],
+        bidirectional: true,
+        excludeCourseCategories: []
+      }
+    ]
+  });
+  assert.deepEqual(noExcludeCfg.courseRestrictionRules[0].excludeCourseCategories, []);
+  const strictAecAudit = evaluateStudentFyugpEligibility(fngTakingEngAec, null, null, noExcludeCfg, null);
+  assert.equal(strictAecAudit.courseRestrictions.status, 'FLAGGED_VIOLATION');
+});
+
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);
 
 

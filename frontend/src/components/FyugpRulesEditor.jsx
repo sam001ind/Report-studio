@@ -39,7 +39,7 @@ import {
   setActiveUniversityProfile,
   upsertUniversityProfile
 } from '../data/fyugpRulesConfig';
-import { detectProgrammeStream } from '../utils/fyugpAuditHelpers';
+import { detectProgrammeStream, resolveKannurSubjectName } from '../utils/fyugpAuditHelpers';
 
 const editorStyles = {
   container: {
@@ -193,12 +193,15 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
 
   // Add new programme-course restriction rule state
   const [newRestrName, setNewRestrName] = useState('');
+  const [newRestrMode, setNewRestrMode] = useState('pair'); // 'pair' | 'mutual_group'
   const [newRestrProgCodes, setNewRestrProgCodes] = useState('');
+  const [newRestrCourseCodes, setNewRestrCourseCodes] = useState('');
+  const [newRestrGroupMembers, setNewRestrGroupMembers] = useState('');
   const [newRestrProgKws, setNewRestrProgKws] = useState('');
   const [newRestrExcludeKws, setNewRestrExcludeKws] = useState('');
-  const [newRestrCourseCodes, setNewRestrCourseCodes] = useState('');
   const [newRestrCategories, setNewRestrCategories] = useState('');
-  const [newRestrBidirectional, setNewRestrBidirectional] = useState(false);
+  const [newRestrExcludeCategories, setNewRestrExcludeCategories] = useState(['AEC']);
+  const [newRestrBidirectional, setNewRestrBidirectional] = useState(true);
   const [newRestrClause, setNewRestrClause] = useState('');
   const [newRestrNote, setNewRestrNote] = useState('');
 
@@ -2551,7 +2554,7 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                   Programme–Course Restriction Rules ({courseRestrictionRules.length})
                 </h4>
                 <p style={{ margin: 0, fontSize: '12px', color: 'var(--muted)' }}>
-                  Flag students enrolled in a programme who select restricted papers from another subject (e.g., <strong>English (ENG)</strong> students taking <strong>Functional English (FNG / FEN)</strong> papers). Individual University exemptions are stored encrypted against each PRN via the <strong>PRN Permissions</strong> button.
+                  Create generic <strong>Pair (Both Ways / One-Way)</strong> rules (e.g. <code>ENG ↔ FNG, FEN</code>) or <strong>Mutually Exclusive Subject Groups</strong> (e.g. <code>ENG, FNG/FEN, HIN</code> — every pair restricted in all directions). General language <code>AEC</code> courses are excluded by default to avoid false positives. Individual PRN exemptions are stored encrypted via <strong>PRN Permissions</strong>.
                 </p>
               </div>
               {draft.id === 'kannur_fyugp_2024' && courseRestrictionRules.length === 0 && (
@@ -2563,14 +2566,14 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                     courseRestrictionRules: DEFAULT_COURSE_RESTRICTION_RULES.map((r) => ({ ...r }))
                   }))}
                 >
-                  <RotateCcw size={13} /> Restore ENG → FNG Default
+                  <RotateCcw size={13} /> Restore ENG ↔ FNG Default
                 </button>
               )}
             </div>
 
             {courseRestrictionRules.length === 0 ? (
               <div style={{ padding: '14px', borderRadius: '9px', border: '1px dashed var(--line)', fontSize: '12px', color: 'var(--muted)' }}>
-                No programme–course restriction rules configured for this university profile. Add one below.
+                No programme–course restriction rules configured for this university profile. Add one or use a quick preset below.
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
@@ -2582,6 +2585,59 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                       return { ...prev, courseRestrictionRules: next };
                     });
                   };
+                  const isGroup = rule.mode === 'mutual_group';
+                  const toggleRuleCategoryList = (field, catCode) => {
+                    const current = Array.isArray(rule[field]) ? rule[field] : [];
+                    const exists = current.includes(catCode);
+                    updateRule({
+                      [field]: exists ? current.filter((c) => c !== catCode) : [...current, catCode]
+                    });
+                  };
+                  const renderCodeChips = (codes = []) => {
+                    const cleaned = codes.filter(Boolean);
+                    if (cleaned.length === 0) return null;
+                    return (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', marginTop: '5px' }}>
+                        {cleaned.map((rawTok) => {
+                          const label = rawTok
+                            .split('/')
+                            .map((c) => {
+                              const n = resolveKannurSubjectName(c);
+                              return n && n !== c ? `${c} (${n})` : c;
+                            })
+                            .join(' / ');
+                          return (
+                            <span
+                              key={rawTok}
+                              style={{
+                                padding: '1px 7px',
+                                borderRadius: '999px',
+                                fontSize: '10.5px',
+                                fontWeight: 700,
+                                backgroundColor: 'var(--panel)',
+                                border: '1px solid var(--line)',
+                                color: 'var(--muted)'
+                              }}
+                            >
+                              {label}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    );
+                  };
+                  const groupTokens = (rule.groupMembers || []).filter(Boolean);
+                  const mutualPairPreview = [];
+                  if (isGroup && groupTokens.length >= 2) {
+                    for (let a = 0; a < groupTokens.length; a++) {
+                      for (let b = a + 1; b < groupTokens.length; b++) {
+                        mutualPairPreview.push(`${groupTokens[a]} ↔ ${groupTokens[b]}`);
+                      }
+                    }
+                  }
+                  const exclCats = Array.isArray(rule.excludeCourseCategories) ? rule.excludeCourseCategories : [];
+                  const onlyCats = Array.isArray(rule.restrictedCourseCategories) ? rule.restrictedCourseCategories : [];
+
                   return (
                     <div
                       key={rule.id}
@@ -2592,7 +2648,7 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                         backgroundColor: 'var(--bg)',
                         display: 'flex',
                         flexDirection: 'column',
-                        gap: '9px',
+                        gap: '10px',
                         opacity: rule.enabled !== false ? 1 : 0.72
                       }}
                     >
@@ -2627,57 +2683,128 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                         </button>
                       </div>
 
+                      {/* Rule Mode Toggle */}
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
+                        <span style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--muted)' }}>Mode:</span>
+                        <button
+                          type="button"
+                          style={isGroup ? editorStyles.btn : editorStyles.primaryBtn}
+                          onClick={() => updateRule({ mode: 'pair' })}
+                        >
+                          Side A ↔ Side B (Pair)
+                        </button>
+                        <button
+                          type="button"
+                          style={isGroup ? editorStyles.primaryBtn : editorStyles.btn}
+                          onClick={() => {
+                            const seeded =
+                              groupTokens.length > 0
+                                ? groupTokens
+                                : [
+                                    (rule.programmeSubjectCodes || []).join('/'),
+                                    (rule.restrictedCourseSubjectCodes || []).join('/')
+                                  ].filter(Boolean);
+                            updateRule({ mode: 'mutual_group', groupMembers: seeded, bidirectional: true });
+                          }}
+                        >
+                          Mutually Exclusive Group (All Pairs Both Ways)
+                        </button>
+                      </div>
+
+                      {isGroup ? (
+                        <div>
+                          <div style={editorStyles.label}>
+                            Mutually Exclusive Subjects (comma-separated; use <code>/</code> to group aliases like <code>FNG/FEN</code>)
+                          </div>
+                          <input
+                            type="text"
+                            value={(rule.groupMembers || []).join(', ')}
+                            onChange={(e) => updateRule({ groupMembers: splitCsvList(e.target.value, { upper: true }) })}
+                            style={editorStyles.input}
+                            placeholder="ENG, FNG/FEN, HIN"
+                          />
+                          {renderCodeChips(groupTokens)}
+                          {mutualPairPreview.length > 0 && (
+                            <div style={{ marginTop: '6px', fontSize: '11px', color: '#9f1239', fontWeight: 700 }}>
+                              Blocked pairs (both ways): {mutualPairPreview.join(' · ')}
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <>
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '10px' }}>
+                            <div>
+                              <div style={editorStyles.label}>Side A Subject Codes (Programme / Seat Code)</div>
+                              <input
+                                type="text"
+                                value={(rule.programmeSubjectCodes || []).join(', ')}
+                                onChange={(e) => updateRule({ programmeSubjectCodes: splitCsvList(e.target.value, { upper: true }) })}
+                                style={editorStyles.input}
+                                placeholder="ENG"
+                              />
+                              {renderCodeChips(rule.programmeSubjectCodes || [])}
+                            </div>
+                            <div>
+                              <div style={editorStyles.label}>Side B Restricted Paper Subject Codes</div>
+                              <input
+                                type="text"
+                                value={(rule.restrictedCourseSubjectCodes || []).join(', ')}
+                                onChange={(e) => updateRule({ restrictedCourseSubjectCodes: splitCsvList(e.target.value, { upper: true }) })}
+                                style={editorStyles.input}
+                                placeholder="FNG, FEN, HIN"
+                              />
+                              {renderCodeChips(rule.restrictedCourseSubjectCodes || [])}
+                            </div>
+                          </div>
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '7px', cursor: 'pointer', fontSize: '12px', fontWeight: 700, color: 'var(--ink)' }}>
+                            <input
+                              type="checkbox"
+                              checked={rule.bidirectional !== false}
+                              onChange={(e) => updateRule({ bidirectional: e.target.checked })}
+                            />
+                            Both Ways (Bidirectional — Side A cannot take Side B papers AND Side B cannot take Side A papers)
+                          </label>
+                        </>
+                      )}
+
+                      {/* Category Checkboxes */}
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '10px', padding: '9px 11px', borderRadius: '8px', border: '1px solid var(--line)', backgroundColor: 'var(--panel)' }}>
+                        <div>
+                          <div style={editorStyles.label}>Exclude Course Categories (Recommended: AEC)</div>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '4px' }}>
+                            {foundationCategories.map((fc) => (
+                              <label key={fc.code} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11.5px', cursor: 'pointer' }}>
+                                <input
+                                  type="checkbox"
+                                  checked={exclCats.includes(fc.code)}
+                                  onChange={() => toggleRuleCategoryList('excludeCourseCategories', fc.code)}
+                                />
+                                {fc.code}
+                              </label>
+                            ))}
+                          </div>
+                          <div style={{ fontSize: '10.5px', color: 'var(--muted)', marginTop: '3px' }}>
+                            Excluding AEC prevents flagging mandatory general language papers (e.g. KU1AECENG101).
+                          </div>
+                        </div>
+                        <div>
+                          <div style={editorStyles.label}>Restrict Only Specific Categories (unchecked = all non-excluded)</div>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '4px' }}>
+                            {allSelectableCategories.map((cat) => (
+                              <label key={cat} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11.5px', cursor: 'pointer' }}>
+                                <input
+                                  type="checkbox"
+                                  checked={onlyCats.includes(cat)}
+                                  onChange={() => toggleRuleCategoryList('restrictedCourseCategories', cat)}
+                                />
+                                {cat}
+                              </label>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+
                       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '10px' }}>
-                        <div>
-                          <div style={editorStyles.label}>Programme Subject Codes (Seat Code)</div>
-                          <input
-                            type="text"
-                            value={(rule.programmeSubjectCodes || []).join(', ')}
-                            onChange={(e) => updateRule({ programmeSubjectCodes: splitCsvList(e.target.value, { upper: true }) })}
-                            style={editorStyles.input}
-                            placeholder="ENG"
-                          />
-                        </div>
-                        <div>
-                          <div style={editorStyles.label}>Restricted Course Subject Codes</div>
-                          <input
-                            type="text"
-                            value={(rule.restrictedCourseSubjectCodes || []).join(', ')}
-                            onChange={(e) => updateRule({ restrictedCourseSubjectCodes: splitCsvList(e.target.value, { upper: true }) })}
-                            style={editorStyles.input}
-                            placeholder="FNG, FEN"
-                          />
-                        </div>
-                        <div>
-                          <div style={editorStyles.label}>Programme Name Keywords (fallback)</div>
-                          <input
-                            type="text"
-                            value={(rule.programmeNameKeywords || []).join(', ')}
-                            onChange={(e) => updateRule({ programmeNameKeywords: splitCsvList(e.target.value, { upper: true }) })}
-                            style={editorStyles.input}
-                            placeholder="IN ENGLISH, -ENGLISH-"
-                          />
-                        </div>
-                        <div>
-                          <div style={editorStyles.label}>Exclude Programme Keywords</div>
-                          <input
-                            type="text"
-                            value={(rule.excludeProgrammeKeywords || []).join(', ')}
-                            onChange={(e) => updateRule({ excludeProgrammeKeywords: splitCsvList(e.target.value, { upper: true }) })}
-                            style={editorStyles.input}
-                            placeholder="FUNCTIONAL ENGLISH"
-                          />
-                        </div>
-                        <div>
-                          <div style={editorStyles.label}>Restricted Categories (blank = All)</div>
-                          <input
-                            type="text"
-                            value={(rule.restrictedCourseCategories || []).join(', ')}
-                            onChange={(e) => updateRule({ restrictedCourseCategories: splitCsvList(e.target.value, { upper: true }) })}
-                            style={editorStyles.input}
-                            placeholder="All categories (or e.g. DSC, MDC)"
-                          />
-                        </div>
                         <div>
                           <div style={editorStyles.label}>Clause / Regulation Label</div>
                           <input
@@ -2688,29 +2815,67 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                             placeholder="University Programme Paper Restriction"
                           />
                         </div>
-                      </div>
-
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', alignItems: 'center' }}>
-                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontSize: '12px', color: 'var(--ink)' }}>
+                        <div>
+                          <div style={editorStyles.label}>Explanation / Note</div>
                           <input
-                            type="checkbox"
-                            checked={Boolean(rule.bidirectional)}
-                            onChange={(e) => updateRule({ bidirectional: e.target.checked })}
+                            type="text"
+                            value={rule.note || ''}
+                            onChange={(e) => updateRule({ note: e.target.value })}
+                            style={editorStyles.input}
+                            placeholder="Why this combination is restricted unless University permission is granted"
                           />
-                          Bidirectional (also flag restricted programme taking the source subject)
-                        </label>
+                        </div>
                       </div>
 
-                      <div>
-                        <div style={editorStyles.label}>Explanation / Note</div>
-                        <input
-                          type="text"
-                          value={rule.note || ''}
-                          onChange={(e) => updateRule({ note: e.target.value })}
-                          style={editorStyles.input}
-                          placeholder="Why this combination is restricted unless University permission is granted"
-                        />
-                      </div>
+                      {!isGroup && (
+                        <details style={{ fontSize: '11.5px', color: 'var(--muted)' }}>
+                          <summary style={{ cursor: 'pointer', fontWeight: 700, color: 'var(--muted)' }}>
+                            Advanced Programme Name Keywords (optional fallback when seat codes are absent)
+                          </summary>
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '10px', marginTop: '8px' }}>
+                            <div>
+                              <div style={editorStyles.label}>Side A Name Keywords</div>
+                              <input
+                                type="text"
+                                value={(rule.programmeNameKeywords || []).join(', ')}
+                                onChange={(e) => updateRule({ programmeNameKeywords: splitCsvList(e.target.value, { upper: true }) })}
+                                style={editorStyles.input}
+                                placeholder="Auto-resolved from subject master"
+                              />
+                            </div>
+                            <div>
+                              <div style={editorStyles.label}>Side A Exclude Keywords</div>
+                              <input
+                                type="text"
+                                value={(rule.excludeProgrammeKeywords || []).join(', ')}
+                                onChange={(e) => updateRule({ excludeProgrammeKeywords: splitCsvList(e.target.value, { upper: true }) })}
+                                style={editorStyles.input}
+                                placeholder="Auto-excluded if overlapping"
+                              />
+                            </div>
+                            <div>
+                              <div style={editorStyles.label}>Side B Name Keywords</div>
+                              <input
+                                type="text"
+                                value={(rule.restrictedProgrammeNameKeywords || []).join(', ')}
+                                onChange={(e) => updateRule({ restrictedProgrammeNameKeywords: splitCsvList(e.target.value, { upper: true }) })}
+                                style={editorStyles.input}
+                                placeholder="Auto-resolved from subject master"
+                              />
+                            </div>
+                            <div>
+                              <div style={editorStyles.label}>Side B Exclude Keywords</div>
+                              <input
+                                type="text"
+                                value={(rule.restrictedExcludeProgrammeKeywords || []).join(', ')}
+                                onChange={(e) => updateRule({ restrictedExcludeProgrammeKeywords: splitCsvList(e.target.value, { upper: true }) })}
+                                style={editorStyles.input}
+                                placeholder="Auto-excluded if overlapping"
+                              />
+                            </div>
+                          </div>
+                        </details>
+                      )}
                     </div>
                   );
                 })}
@@ -2719,30 +2884,85 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
           </div>
 
           <div style={editorStyles.card}>
-            <h4 style={editorStyles.sectionTitle}>Add New Programme–Course Restriction Rule</h4>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
+              <h4 style={{ ...editorStyles.sectionTitle, marginBottom: 0 }}>Add New Programme–Course Restriction Rule</h4>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                <button
+                  type="button"
+                  style={editorStyles.btn}
+                  onClick={() => {
+                    setNewRestrMode('pair');
+                    setNewRestrName('English ↔ Functional English (Mutual Restriction)');
+                    setNewRestrProgCodes('ENG');
+                    setNewRestrCourseCodes('FNG, FEN');
+                    setNewRestrBidirectional(true);
+                    setNewRestrExcludeCategories(['AEC']);
+                    setNewRestrClause('University Programme Paper Restriction');
+                    setNewRestrNote('English students cannot study Functional English papers and vice versa (excluding AEC).');
+                  }}
+                >
+                  Preset: ENG ↔ FNG
+                </button>
+                <button
+                  type="button"
+                  style={editorStyles.btn}
+                  onClick={() => {
+                    setNewRestrMode('mutual_group');
+                    setNewRestrName('English ↔ Functional English ↔ Hindi (Mutual Group)');
+                    setNewRestrGroupMembers('ENG, FNG/FEN, HIN');
+                    setNewRestrBidirectional(true);
+                    setNewRestrExcludeCategories(['AEC']);
+                    setNewRestrClause('University Mutual Language Restriction');
+                    setNewRestrNote('Students of English, Functional English, or Hindi cannot study papers of the other subjects in this group (excluding AEC).');
+                  }}
+                >
+                  Preset: ENG ↔ FNG/FEN ↔ HIN
+                </button>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center', marginBottom: '10px' }}>
+              <span style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--muted)' }}>Rule Type:</span>
+              <button
+                type="button"
+                style={newRestrMode === 'pair' ? editorStyles.primaryBtn : editorStyles.btn}
+                onClick={() => setNewRestrMode('pair')}
+              >
+                Pair (Side A ↔ Side B)
+              </button>
+              <button
+                type="button"
+                style={newRestrMode === 'mutual_group' ? editorStyles.primaryBtn : editorStyles.btn}
+                onClick={() => { setNewRestrMode('mutual_group'); setNewRestrBidirectional(true); }}
+              >
+                Mutually Exclusive Group (All Pairs Both Ways)
+              </button>
+            </div>
+
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '10px' }}>
               <div>
                 <div style={editorStyles.label}>Rule Name</div>
-                <input type="text" value={newRestrName} onChange={(e) => setNewRestrName(e.target.value)} style={editorStyles.input} placeholder="e.g. Commerce — No BBA Core" />
+                <input type="text" value={newRestrName} onChange={(e) => setNewRestrName(e.target.value)} style={editorStyles.input} placeholder="e.g. ENG ↔ FNG ↔ HIN" />
               </div>
+              {newRestrMode === 'mutual_group' ? (
+                <div style={{ gridColumn: 'span 2' }}>
+                  <div style={editorStyles.label}>Mutually Exclusive Subjects (comma-separated, <code>/</code> for aliases)</div>
+                  <input type="text" value={newRestrGroupMembers} onChange={(e) => setNewRestrGroupMembers(e.target.value)} style={editorStyles.input} placeholder="e.g. ENG, FNG/FEN, HIN" />
+                </div>
+              ) : (
+                <>
+                  <div>
+                    <div style={editorStyles.label}>Side A Subject Codes</div>
+                    <input type="text" value={newRestrProgCodes} onChange={(e) => setNewRestrProgCodes(e.target.value)} style={editorStyles.input} placeholder="e.g. ENG" />
+                  </div>
+                  <div>
+                    <div style={editorStyles.label}>Side B Restricted Subject Codes</div>
+                    <input type="text" value={newRestrCourseCodes} onChange={(e) => setNewRestrCourseCodes(e.target.value)} style={editorStyles.input} placeholder="e.g. FNG, FEN, HIN" />
+                  </div>
+                </>
+              )}
               <div>
-                <div style={editorStyles.label}>Programme Subject Codes</div>
-                <input type="text" value={newRestrProgCodes} onChange={(e) => setNewRestrProgCodes(e.target.value)} style={editorStyles.input} placeholder="e.g. COM" />
-              </div>
-              <div>
-                <div style={editorStyles.label}>Restricted Course Subject Codes</div>
-                <input type="text" value={newRestrCourseCodes} onChange={(e) => setNewRestrCourseCodes(e.target.value)} style={editorStyles.input} placeholder="e.g. BBA, MGT" />
-              </div>
-              <div>
-                <div style={editorStyles.label}>Programme Name Keywords</div>
-                <input type="text" value={newRestrProgKws} onChange={(e) => setNewRestrProgKws(e.target.value)} style={editorStyles.input} placeholder="e.g. IN COMMERCE" />
-              </div>
-              <div>
-                <div style={editorStyles.label}>Exclude Programme Keywords</div>
-                <input type="text" value={newRestrExcludeKws} onChange={(e) => setNewRestrExcludeKws(e.target.value)} style={editorStyles.input} placeholder="e.g. FUNCTIONAL" />
-              </div>
-              <div>
-                <div style={editorStyles.label}>Restricted Categories (blank = All)</div>
+                <div style={editorStyles.label}>Restrict Only Categories (blank = All non-excluded)</div>
                 <input type="text" value={newRestrCategories} onChange={(e) => setNewRestrCategories(e.target.value)} style={editorStyles.input} placeholder="e.g. DSC, MDC" />
               </div>
               <div>
@@ -2754,23 +2974,55 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                 <input type="text" value={newRestrNote} onChange={(e) => setNewRestrNote(e.target.value)} style={editorStyles.input} placeholder="Short explanation shown in alerts" />
               </div>
             </div>
+
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginTop: '10px' }}>
-              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontSize: '12px' }}>
-                <input
-                  type="checkbox"
-                  checked={newRestrBidirectional}
-                  onChange={(e) => setNewRestrBidirectional(e.target.checked)}
-                />
-                Bidirectional restriction
-              </label>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '14px', alignItems: 'center' }}>
+                {newRestrMode === 'pair' && (
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontSize: '12px', fontWeight: 700 }}>
+                    <input
+                      type="checkbox"
+                      checked={newRestrBidirectional}
+                      onChange={(e) => setNewRestrBidirectional(e.target.checked)}
+                    />
+                    Both Ways (Bidirectional)
+                  </label>
+                )}
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '12px' }}>
+                  <span style={{ color: 'var(--muted)', fontWeight: 700 }}>Exclude:</span>
+                  {foundationCategories.map((fc) => (
+                    <label key={fc.code} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={newRestrExcludeCategories.includes(fc.code)}
+                        onChange={() => {
+                          setNewRestrExcludeCategories((prev) =>
+                            prev.includes(fc.code) ? prev.filter((c) => c !== fc.code) : [...prev, fc.code]
+                          );
+                        }}
+                      />
+                      {fc.code}
+                    </label>
+                  ))}
+                </div>
+              </div>
               <button
                 type="button"
                 style={editorStyles.primaryBtn}
                 onClick={() => {
                   const cleanName = newRestrName.trim();
+                  const cleanGroup = splitCsvList(newRestrGroupMembers, { upper: true });
+                  const cleanProg = splitCsvList(newRestrProgCodes, { upper: true });
                   const cleanRestricted = splitCsvList(newRestrCourseCodes, { upper: true });
-                  if (!cleanName || cleanRestricted.length === 0) {
-                    setStatus({ type: 'error', text: 'Provide a Rule Name and at least one Restricted Course Subject Code.' });
+                  if (!cleanName) {
+                    setStatus({ type: 'error', text: 'Provide a Rule Name.' });
+                    return;
+                  }
+                  if (newRestrMode === 'mutual_group' && cleanGroup.length < 2) {
+                    setStatus({ type: 'error', text: 'Provide at least 2 comma-separated subjects in the Mutually Exclusive Group (e.g. ENG, FNG/FEN, HIN).' });
+                    return;
+                  }
+                  if (newRestrMode === 'pair' && cleanRestricted.length === 0) {
+                    setStatus({ type: 'error', text: 'Provide at least one Side B Restricted Course Subject Code.' });
                     return;
                   }
                   const existingIds = new Set(courseRestrictionRules.map((r) => r.id));
@@ -2789,12 +3041,17 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                         id,
                         name: cleanName,
                         enabled: true,
-                        programmeSubjectCodes: splitCsvList(newRestrProgCodes, { upper: true }),
+                        mode: newRestrMode,
+                        programmeSubjectCodes: newRestrMode === 'pair' ? cleanProg : [],
                         programmeNameKeywords: splitCsvList(newRestrProgKws, { upper: true }),
                         excludeProgrammeKeywords: splitCsvList(newRestrExcludeKws, { upper: true }),
-                        restrictedCourseSubjectCodes: cleanRestricted,
+                        restrictedCourseSubjectCodes: newRestrMode === 'pair' ? cleanRestricted : [],
+                        restrictedProgrammeNameKeywords: [],
+                        restrictedExcludeProgrammeKeywords: [],
+                        groupMembers: newRestrMode === 'mutual_group' ? cleanGroup : [],
                         restrictedCourseCategories: splitCsvList(newRestrCategories, { upper: true }),
-                        bidirectional: newRestrBidirectional,
+                        excludeCourseCategories: [...newRestrExcludeCategories],
+                        bidirectional: newRestrMode === 'mutual_group' ? true : newRestrBidirectional,
                         clauseLabel: newRestrClause.trim(),
                         note: newRestrNote.trim()
                       }
@@ -2805,8 +3062,10 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                   setNewRestrProgKws('');
                   setNewRestrExcludeKws('');
                   setNewRestrCourseCodes('');
+                  setNewRestrGroupMembers('');
                   setNewRestrCategories('');
-                  setNewRestrBidirectional(false);
+                  setNewRestrExcludeCategories(['AEC']);
+                  setNewRestrBidirectional(true);
                   setNewRestrClause('');
                   setNewRestrNote('');
                   setStatus({ type: 'success', text: `Added restriction rule "${cleanName}". Click "Save & Apply Rules" to evaluate all students.` });
