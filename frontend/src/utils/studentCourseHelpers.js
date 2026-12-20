@@ -1227,12 +1227,15 @@ const buildRestrictionExportCols = (audit) => {
     ? 'FLAGGED — Restricted Paper'
     : 'University Permitted (PRN Flagged)';
   const refParts = cr.flags.map((f) => {
+    const pairPrefix = Array.isArray(f.conflictPairs) && f.conflictPairs.length > 0
+      ? `${f.conflictPairs.join(', ')}: `
+      : '';
     if (f.hasUniversityPermission && f.permission) {
       const p = f.permission;
       const head = p.orderRef ? `Permitted (${p.orderRef})` : 'Permitted';
-      return p.note ? `${head} — ${p.note}` : head;
+      return p.note ? `${pairPrefix}${head} — ${p.note}` : `${pairPrefix}${head}`;
     }
-    return `No University Permission (${f.ruleName})`;
+    return `No University Permission (${pairPrefix}${f.ruleName})`;
   });
   return {
     'Programme-Paper Restriction Status': status,
