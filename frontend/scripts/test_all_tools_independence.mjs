@@ -5838,6 +5838,136 @@ await test('Supports custom stream addition, priority reordering, per-stream ove
   assert.equal(fallbackCfg.kks.semesterNumber, 3);
 });
 
+await test('Audits real Kannur edge-case course codes, trailing-colon dedup, term semester precedence, and custom rule enforcement', async () => {
+  const {
+    DEFAULT_FYUGP_RULES_CONFIG,
+    sanitizeFyugpRulesConfig
+  } = await import('../src/data/fyugpRulesConfig.js');
+  const {
+    classifyFyugpCourse,
+    evaluateStudentFyugpEligibility
+  } = await import('../src/utils/fyugpAuditHelpers.js');
+
+  // 1. Space inside code
+  const malSpace = classifyFyugpCourse({ courseCode: 'KU3DSCMAL 201', courseName: 'Malayalam', programTermName: 'BA Year II SEMESTER III' });
+  assert.equal(malSpace.category, 'DSC');
+  assert.equal(malSpace.subjectCode, 'MAL');
+  assert.equal(malSpace.level, 201);
+  assert.equal(malSpace.semester, 3);
+
+  // 2. Digit between category and subject code
+  const aecDigit = classifyFyugpCourse({ courseCode: 'KU1AEC2ENG101', courseName: 'English', programTermName: 'BA Year I SEMESTER I' });
+  assert.equal(aecDigit.category, 'AEC');
+  assert.equal(aecDigit.subjectCode, 'ENG');
+  assert.equal(aecDigit.level, 101);
+  assert.equal(aecDigit.isFoundation, true);
+
+  const aecDigit2 = classifyFyugpCourse({ courseCode: 'KU2AEC4ENG102', courseName: 'English', programTermName: 'BA Year I SEMESTER II' });
+  assert.equal(aecDigit2.category, 'AEC');
+  assert.equal(aecDigit2.subjectCode, 'ENG');
+  assert.equal(aecDigit2.level, 102);
+
+  // 3. Suffix markers (C) and trailing punctuation
+  const secC = classifyFyugpCourse({ courseCode: 'KU4SECFNG201(C)', courseName: 'Functional English', programTermName: 'BA Year II SEMESTER IV' });
+  assert.equal(secC.category, 'SEC');
+  assert.equal(secC.subjectCode, 'FNG');
+  assert.equal(secC.level, 201);
+
+  const bbaHash = classifyFyugpCourse({ courseCode: 'KU1DSCBBA103#', courseName: 'BBA', programTermName: 'BBA Year I SEMESTER I' });
+  assert.equal(bbaHash.category, 'DSC');
+  assert.equal(bbaHash.subjectCode, 'BBA');
+  assert.equal(bbaHash.level, 103);
+
+  // 4. Placeholder KU007VACMBGXXXXXXX in SEMESTER III must count in Sem 1-6, NOT Sem 7-8
+  const placeholder = classifyFyugpCourse({
+    courseCode: 'KU007VACMBGXXXXXXX',
+    courseName: 'VAC Course',
+    programTermName: 'BSc Year II SEMESTER III'
+  });
+  assert.equal(placeholder.category, 'VAC');
+  assert.equal(placeholder.subjectCode, 'MBG');
+  assert.equal(placeholder.semester, 3);
+
+  // 5. Trailing colon deduplicates with clean code (no double-counting)
+  const dedupAudit = evaluateStudentFyugpEligibility({
+    prn: '2024012600004444',
+    programTerms: ['BSc Chemistry-Regular-FYUGP-2024 Year III SEMESTER V'],
+    courses: [
+      { courseCode: 'KU5DSCCHE301:', courseName: 'Chemistry', programTermName: 'BSc Chemistry-Regular-FYUGP-2024 Year III SEMESTER V', entries: [] },
+      { courseCode: 'KU5DSCCHE301', courseName: 'Chemistry', programTermName: 'BSc Chemistry-Regular-FYUGP-2024 Year III SEMESTER V', entries: [] },
+      { courseCode: 'KU007VACMBGXXXXXXX', courseName: 'VAC', programTermName: 'BSc Year II SEMESTER III', entries: [] }
+    ]
+  });
+  assert.equal(dedupAudit.totalCredits, 7); // 4 (CHE once) + 3 (VAC)
+  assert.equal(dedupAudit.sem1to6Credits, 7);
+  assert.equal(dedupAudit.sem7to8Credits, 0);
+
+  // 6. Custom higher DISCIPLINE_3YR_MIN_CREDITS (100) prevents 92 cr from marking pathway met
+  const mk = (courseCode, term, marks = 76) => ({
+    courseCode,
+    courseName: courseCode.includes('KKS') ? 'Kerala Knowledge System' : courseCode,
+    programTermName: term,
+    entries: [{ teachingLearningMethod: 'TH', assessmentType: 'ESE', assessmentMethod: 'WR', marks: String(marks), atMaxMarks: '100' }]
+  });
+  const sllCoursesNoInternKks = [
+    mk('KU1AECENG101', 'BA-SLL-2024 SEMESTER I'),
+    mk('KU1AECMAL102', 'BA-SLL-2024 SEMESTER I'),
+    mk('KU2AECENG103', 'BA-SLL-2024 SEMESTER II'),
+    mk('KU2AECMAL104', 'BA-SLL-2024 SEMESTER II'),
+    mk('KU1MDCHIS101', 'BA-SLL-2024 SEMESTER I'),
+    mk('KU2MDCHIS102', 'BA-SLL-2024 SEMESTER II'),
+    mk('KU3MDCECO201', 'BA-SLL-2024 SEMESTER III'),
+    mk('KU3VACCOM201', 'BA-SLL-2024 SEMESTER III'),
+    mk('KU4VACCOM202', 'BA-SLL-2024 SEMESTER IV'),
+    mk('KU4VACCOM203', 'BA-SLL-2024 SEMESTER IV'),
+    mk('KU4SECCOM201', 'BA-SLL-2024 SEMESTER IV'),
+    mk('KU5SECCOM301', 'BA-SLL-2024 SEMESTER V'),
+    mk('KU6SECCOM302', 'BA-SLL-2024 SEMESTER VI'),
+    ...Array.from({ length: 17 }, (_, i) => mk(`KU${Math.min(6, Math.floor(i / 3) + 1)}DSCCOM${i < 7 ? 101 + i : 301 + i}`, `BA-SLL-2024 SEMESTER ${['I', 'II', 'III', 'IV', 'V', 'VI'][Math.min(5, Math.floor(i / 3))]}`)),
+    ...Array.from({ length: 6 }, (_, i) => mk(`KU${i + 1}DSCECO${101 + i}`, `BA-SLL-2024 SEMESTER ${['I', 'II', 'III', 'IV', 'V', 'VI'][i]}`))
+  ];
+
+  // SLL override: exempt Internship & KKS, min 3-yr = 131 cr
+  const sllCfg = sanitizeFyugpRulesConfig({
+    ...DEFAULT_FYUGP_RULES_CONFIG,
+    streamOverrides: {
+      SLL: {
+        INTERNSHIP_REQUIRED: false,
+        KKS_REQUIRED: false,
+        EXIT_3YR_MIN_CREDITS: 131,
+        RESEARCH_MIN_PERCENT: 80,
+        RESEARCH_MIN_CGPA: 7.5
+      }
+    }
+  });
+  const sllRes = evaluateStudentFyugpEligibility(
+    { prn: '2024012600005555', programTerms: ['BA Commerce-SLL-2024 SEMESTER VI'], courses: sllCoursesNoInternKks },
+    null,
+    null,
+    sllCfg
+  );
+  assert.equal(sllRes.hasCustomStreamOverride, true);
+  assert.equal(sllRes.exit3Yr.eligible, true);
+  assert.equal(sllRes.honoursEntry.eligible, true);
+  // 76% fails RESEARCH_MIN_PERCENT: 80 even though CGPA 7.6 >= 7.5
+  assert.equal(sllRes.honoursResearchEntry.clause3_10Met, false);
+  assert.equal(sllRes.honoursResearchEntry.eligible, false);
+
+  // Higher DISCIPLINE_3YR_MIN_CREDITS = 100 prevents 92 cr Single Major from being marked met
+  const highDiscCfg = sanitizeFyugpRulesConfig({
+    ...DEFAULT_FYUGP_RULES_CONFIG,
+    baseRules: { ...DEFAULT_FYUGP_RULES_CONFIG.baseRules, DISCIPLINE_3YR_MIN_CREDITS: 100 }
+  });
+  const highDiscRes = evaluateStudentFyugpEligibility(
+    { prn: '2024012600006666', programTerms: ['BA Commerce-Regular-FYUGP-2024 SEMESTER VI'], courses: sllCoursesNoInternKks },
+    null,
+    null,
+    highDiscCfg
+  );
+  assert.equal(highDiscRes.pathways.singleMajor.met, false);
+  assert.equal(highDiscRes.exitPlanner.pathwayPlans.find((p) => p.key === 'singleMajor').disciplineNeededCredits, 8);
+});
+
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);
 
 
