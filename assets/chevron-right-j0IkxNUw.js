@@ -1,1 +1,0 @@
-import{ot as e}from"./index-DG_afnor.js";var t=e(`chevron-right`,[[`path`,{d:`m9 18 6-6-6-6`,key:`mthhwq`}]]);export{t};
