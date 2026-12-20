@@ -1881,28 +1881,76 @@ const StudentCourseAggregatorPage = () => {
     setExpandedCards((prev) => ({ ...prev, [studentKey]: !prev[studentKey] }));
   };
 
+  const computeProgressPct = (prog) => {
+    if (!prog || !Number.isFinite(prog.total) || prog.total <= 0) return null;
+    const raw = Math.round((Number(prog.done || 0) / Number(prog.total)) * 100);
+    return Math.min(100, Math.max(0, raw));
+  };
+
+  const fetchProgressPct = computeProgressPct(fetchProgress);
+  const vaultRingCircumference = 238.76;
+
   const storagePillInfo = useMemo(() => {
     if (loadingInitial) {
-      const progLabel =
+      const pct = computeProgressPct(fetchProgress);
+      const label = pct !== null ? `Loading Vault · ${pct}%` : 'Loading Vault...';
+      const title =
         fetchProgress && fetchProgress.total > 0
-          ? `Loading Local Vault (${fetchProgress.done.toLocaleString()} / ~${fetchProgress.total.toLocaleString()})...`
-          : 'Loading Local Vault...';
-      return { label: progLabel, tone: '#0284c7', bg: 'rgba(2, 132, 199, 0.12)' };
+          ? `Loading local vault: ${pct}% (${fetchProgress.done.toLocaleString()} / ~${fetchProgress.total.toLocaleString()} records)`
+          : 'Decrypting and loading local vault...';
+      return {
+        label,
+        tone: '#0284c7',
+        bg: 'rgba(2, 132, 199, 0.12)',
+        progressPct: pct,
+        isActiveProgress: true,
+        title
+      };
     }
     if (isSyncing) {
-      const progLabel =
+      const pct = computeProgressPct(syncProgress);
+      const label = pct !== null ? `Saving Vault · ${pct}%` : 'Saving Vault...';
+      const title =
         syncProgress && syncProgress.total > 0
-          ? `Saving Local Vault (${syncProgress.done.toLocaleString()} / ${syncProgress.total.toLocaleString()})...`
-          : 'Saving Local Vault...';
-      return { label: progLabel, tone: '#d97706', bg: 'rgba(245, 158, 11, 0.12)' };
+          ? `Saving local vault: ${pct}% (${syncProgress.done.toLocaleString()} / ${syncProgress.total.toLocaleString()} records)`
+          : 'Encrypting and saving local vault...';
+      return {
+        label,
+        tone: '#d97706',
+        bg: 'rgba(245, 158, 11, 0.12)',
+        progressPct: pct,
+        isActiveProgress: true,
+        title
+      };
     }
     if (syncSource === 'encrypted_cache') {
-      return { label: 'AES-256 Local Vault (Offline)', tone: '#0284c7', bg: 'rgba(2, 132, 199, 0.12)' };
+      return {
+        label: 'AES-256 Local Vault (Offline)',
+        tone: '#0284c7',
+        bg: 'rgba(2, 132, 199, 0.12)',
+        progressPct: null,
+        isActiveProgress: false,
+        title: ''
+      };
     }
     if (diskVaultAvailable || syncSource === 'local_disk_vault') {
-      return { label: 'Encrypted Mac Disk + IndexedDB Vault (Local Only)', tone: '#059669', bg: 'rgba(16, 185, 129, 0.13)' };
+      return {
+        label: 'Encrypted Mac Disk + IndexedDB Vault (Local Only)',
+        tone: '#059669',
+        bg: 'rgba(16, 185, 129, 0.13)',
+        progressPct: null,
+        isActiveProgress: false,
+        title: ''
+      };
     }
-    return { label: 'Local IndexedDB Vault (Supabase Disconnected)', tone: '#7c3aed', bg: 'rgba(124, 58, 237, 0.12)' };
+    return {
+      label: 'Local IndexedDB Vault (Supabase Disconnected)',
+      tone: '#7c3aed',
+      bg: 'rgba(124, 58, 237, 0.12)',
+      progressPct: null,
+      isActiveProgress: false,
+      title: ''
+    };
   }, [loadingInitial, fetchProgress, isSyncing, syncProgress, syncSource, diskVaultAvailable]);
 
   const activeFilterCount = [
@@ -1996,18 +2044,54 @@ const StudentCourseAggregatorPage = () => {
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '5px',
+              gap: '7px',
               padding: '5px 10px',
               borderRadius: '999px',
               fontSize: '11.5px',
               fontWeight: 700,
               backgroundColor: storagePillInfo.bg,
-              color: storagePillInfo.tone
+              color: storagePillInfo.tone,
+              fontVariantNumeric: storagePillInfo.isActiveProgress ? 'tabular-nums' : undefined
             }}
-            title="All student course records in this module are stored locally in AES-256 encrypted IndexedDB (Supabase disconnected)"
+            title={
+              storagePillInfo.title ||
+              'All student course records in this module are stored locally in AES-256 encrypted local vault (Supabase disconnected)'
+            }
           >
             <HardDrive size={12} />
-            {storagePillInfo.label}
+            <span>{storagePillInfo.label}</span>
+            {storagePillInfo.isActiveProgress && (
+              <span
+                aria-hidden="true"
+                style={{
+                  position: 'relative',
+                  width: '52px',
+                  height: '6px',
+                  borderRadius: '999px',
+                  backgroundColor: 'rgba(148, 163, 184, 0.28)',
+                  overflow: 'hidden',
+                  flexShrink: 0
+                }}
+              >
+                {storagePillInfo.progressPct !== null ? (
+                  <span
+                    style={{
+                      display: 'block',
+                      height: '100%',
+                      width: `${storagePillInfo.progressPct}%`,
+                      borderRadius: '999px',
+                      backgroundColor: storagePillInfo.tone,
+                      transition: 'width 180ms ease-out'
+                    }}
+                  />
+                ) : (
+                  <span
+                    className="og-progress-indeterminate"
+                    style={{ backgroundColor: storagePillInfo.tone }}
+                  />
+                )}
+              </span>
+            )}
           </span>
 
           <button
@@ -3377,18 +3461,156 @@ const StudentCourseAggregatorPage = () => {
 
         {/* Main Display */}
         {loadingInitial ? (
-          <div style={{ ...styles.card, textAlign: 'center', padding: '48px', color: 'var(--muted)' }}>
-            <div style={{ fontWeight: 700, color: 'var(--ink)', marginBottom: '6px' }}>
-              Loading student course selections from Local Encrypted Vault (IndexedDB)...
-            </div>
-            {fetchProgress && fetchProgress.total > 0 ? (
-              <div style={{ fontSize: '13px' }}>
-                Restored <strong>{fetchProgress.done.toLocaleString()}</strong> / ~
-                <strong>{fetchProgress.total.toLocaleString()}</strong> records from local vault
+          <div
+            style={{
+              ...styles.card,
+              textAlign: 'center',
+              padding: '44px 28px',
+              color: 'var(--muted)'
+            }}
+            title={
+              fetchProgress && fetchProgress.total > 0
+                ? `${fetchProgress.done.toLocaleString()} / ~${fetchProgress.total.toLocaleString()} records`
+                : 'Decrypting and loading local vault'
+            }
+          >
+            <div
+              style={{
+                maxWidth: '420px',
+                margin: '0 auto',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                gap: '16px'
+              }}
+            >
+              <div style={{ position: 'relative', width: '92px', height: '92px' }}>
+                <svg width="92" height="92" viewBox="0 0 92 92" aria-hidden="true">
+                  <circle
+                    cx="46"
+                    cy="46"
+                    r="38"
+                    stroke="var(--line)"
+                    strokeWidth="7"
+                    fill="none"
+                  />
+                  {fetchProgressPct !== null ? (
+                    <circle
+                      cx="46"
+                      cy="46"
+                      r="38"
+                      stroke="var(--accent)"
+                      strokeWidth="7"
+                      strokeLinecap="round"
+                      fill="none"
+                      strokeDasharray={vaultRingCircumference}
+                      strokeDashoffset={vaultRingCircumference * (1 - fetchProgressPct / 100)}
+                      transform="rotate(-90 46 46)"
+                      style={{ transition: 'stroke-dashoffset 180ms ease-out' }}
+                    />
+                  ) : (
+                    <circle
+                      cx="46"
+                      cy="46"
+                      r="38"
+                      stroke="var(--accent)"
+                      strokeWidth="7"
+                      strokeLinecap="round"
+                      fill="none"
+                      strokeDasharray="68 171"
+                      className="og-ring-indeterminate"
+                    />
+                  )}
+                </svg>
+                <div
+                  style={{
+                    position: 'absolute',
+                    inset: 0,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontSize: '20px',
+                    fontWeight: 800,
+                    color: 'var(--ink)',
+                    fontVariantNumeric: 'tabular-nums'
+                  }}
+                >
+                  {fetchProgressPct !== null ? `${fetchProgressPct}%` : '…'}
+                </div>
               </div>
-            ) : (
-              <div style={{ fontSize: '13px' }}>Decrypting IndexedDB chunks...</div>
-            )}
+
+              <div style={{ fontSize: '15px', fontWeight: 700, color: 'var(--ink)' }}>
+                Loading Local Vault
+              </div>
+
+              <div style={{ width: '100%' }}>
+                <div
+                  role="progressbar"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={fetchProgressPct ?? undefined}
+                  aria-label="Loading local vault"
+                  style={{
+                    position: 'relative',
+                    width: '100%',
+                    height: '10px',
+                    borderRadius: '999px',
+                    backgroundColor: 'var(--surface-subtle)',
+                    border: '1px solid var(--line)',
+                    overflow: 'hidden'
+                  }}
+                >
+                  {fetchProgressPct !== null ? (
+                    <div
+                      className="og-progress-shimmer"
+                      style={{
+                        height: '100%',
+                        width: `${fetchProgressPct}%`,
+                        borderRadius: '999px',
+                        background: 'linear-gradient(90deg, var(--accent), var(--accent-glow))',
+                        transition: 'width 180ms ease-out'
+                      }}
+                    />
+                  ) : (
+                    <div
+                      className="og-progress-indeterminate"
+                      style={{
+                        background: 'linear-gradient(90deg, var(--accent), var(--accent-glow))'
+                      }}
+                    />
+                  )}
+                </div>
+
+                <div
+                  style={{
+                    marginTop: '10px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '12px',
+                    fontSize: '12.5px'
+                  }}
+                >
+                  <span>
+                    {fetchProgressPct !== null
+                      ? fetchProgressPct >= 100
+                        ? 'Finalizing local vault...'
+                        : 'Loading encrypted local vault...'
+                      : 'Decrypting local vault...'}
+                  </span>
+                  <span
+                    style={{
+                      color: 'var(--accent)',
+                      fontWeight: 700,
+                      fontVariantNumeric: 'tabular-nums',
+                      whiteSpace: 'nowrap'
+                    }}
+                  >
+                    {fetchProgressPct !== null ? `${fetchProgressPct}% complete` : 'Starting...'}
+                  </span>
+                </div>
+              </div>
+            </div>
           </div>
         ) : rawEntries.length === 0 ? (
           <div style={{ ...styles.card, textAlign: 'center', padding: '44px 24px', color: 'var(--muted)' }}>
