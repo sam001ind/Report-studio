@@ -33,8 +33,10 @@ import {
   ExternalLink,
   ShieldAlert,
   Mail,
-  UserCheck
+  UserCheck,
+  SlidersHorizontal
 } from 'lucide-react';
+import FyugpRulesEditor from '../components/FyugpRulesEditor';
 import {
   LOOKUP_TAB_CONFIG,
   DEFAULT_LOOKUP_DATA,
@@ -2240,6 +2242,24 @@ export default function MasterLookupDefinitionPage() {
               <Tag size={13} /> Subject Identification ({subjectList.length})
             </button>
             <button
+              onClick={() => setViewMode('fyugp_rules')}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                padding: '5px 10px',
+                fontSize: '11.5px',
+                fontWeight: 600,
+                borderRadius: '4px',
+                background: viewMode === 'fyugp_rules' ? '#4f46e5' : 'transparent',
+                color: viewMode === 'fyugp_rules' ? '#fff' : 'var(--muted)',
+                border: 'none',
+                cursor: 'pointer'
+              }}
+            >
+              <SlidersHorizontal size={13} /> FYUGP / FYIMP / SLL Rules
+            </button>
+            <button
               onClick={() => setViewMode('tabbed')}
               style={{
                 display: 'inline-flex',
@@ -4401,6 +4421,26 @@ export default function MasterLookupDefinitionPage() {
                 </tbody>
               </table>
             </div>
+          </div>
+        )}
+
+        {/* View Mode 2d: CONFIGURABLE FYUGP / FYIMP / SLL STREAM & AUDIT RULES */}
+        {viewMode === 'fyugp_rules' && (
+          <div style={{
+            background: 'var(--panel)',
+            border: '1px solid var(--line)',
+            borderRadius: '10px',
+            padding: '18px',
+            boxShadow: '0 2px 8px rgba(0,0,0,0.02)'
+          }}>
+            <FyugpRulesEditor
+              onSaved={() => {
+                setStatusAlert({
+                  type: 'success',
+                  text: 'Saved FYUGP / FYIMP / SLL academic rules. Student Course Aggregator will apply them immediately.'
+                });
+              }}
+            />
           </div>
         )}
 

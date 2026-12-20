@@ -79,9 +79,15 @@ import {
 import {
   classifyFyugpCourse,
   detectProgrammeStream,
-  evaluateStudentFyugpEligibility,
-  FYUGP_RULES
+  evaluateStudentFyugpEligibility
 } from '../utils/fyugpAuditHelpers';
+import {
+  loadFyugpRulesConfig,
+  getStreamBadgeStyle,
+  FYUGP_RULES_STORAGE_KEY,
+  FYUGP_RULES_UPDATED_EVENT
+} from '../data/fyugpRulesConfig';
+import FyugpRulesEditor from '../components/FyugpRulesEditor';
 import {
   loadSubjectIdentifications,
   buildSubjectCodeMap,
@@ -183,18 +189,7 @@ const formatSheetDate = (dateOrIso, { withTime = false } = {}) => {
   return `${datePart}, ${timePart}`;
 };
 
-const getProgrammeTagStyle = (tag) => {
-  if (tag === 'FYUGP') {
-    return { bg: 'rgba(2, 132, 199, 0.14)', border: 'rgba(2, 132, 199, 0.34)', color: '#0369a1' };
-  }
-  if (tag === 'FYIMP') {
-    return { bg: 'rgba(124, 58, 237, 0.14)', border: 'rgba(124, 58, 237, 0.34)', color: '#6d28d9' };
-  }
-  if (tag === 'SLL') {
-    return { bg: 'rgba(225, 29, 72, 0.13)', border: 'rgba(225, 29, 72, 0.34)', color: '#be123c' };
-  }
-  return { bg: 'rgba(100, 116, 139, 0.13)', border: 'rgba(100, 116, 139, 0.3)', color: 'var(--muted)' };
-};
+const getProgrammeTagStyle = (tag, rulesConfig = null) => getStreamBadgeStyle(tag, rulesConfig);
 
 const getCourseCategoryStyle = (cInfo, discRole = '') => {
   if (cInfo.isInternship) {
@@ -489,6 +484,32 @@ const StudentCourseAggregatorPage = () => {
       window.removeEventListener('storage', handleStorage);
     };
   }, []);
+
+  // Live Configurable FYUGP / FYIMP / SLL Stream & Audit Rules
+  const [rulesConfig, setRulesConfig] = useState(() => loadFyugpRulesConfig());
+  const [rulesModalOpen, setRulesModalOpen] = useState(false);
+
+  useEffect(() => {
+    const refreshRules = () => {
+      setRulesConfig(loadFyugpRulesConfig());
+    };
+    const handleRulesStorage = (e) => {
+      if (!e.key || e.key === FYUGP_RULES_STORAGE_KEY) {
+        refreshRules();
+      }
+    };
+    window.addEventListener(FYUGP_RULES_UPDATED_EVENT, refreshRules);
+    window.addEventListener('storage', handleRulesStorage);
+    return () => {
+      window.removeEventListener(FYUGP_RULES_UPDATED_EVENT, refreshRules);
+      window.removeEventListener('storage', handleRulesStorage);
+    };
+  }, []);
+
+  const enabledStreamIds = useMemo(
+    () => (rulesConfig?.streams || []).filter((s) => s.enabled !== false).map((s) => s.id),
+    [rulesConfig]
+  );
 
   // Programme Terms Manager Modal
   const [termsModalOpen, setTermsModalOpen] = useState(false);
@@ -1102,7 +1123,7 @@ const StudentCourseAggregatorPage = () => {
     const getTermInfo = (termName) => {
       let info = termInfoCache.get(termName);
       if (!info) {
-        const streamInfo = detectProgrammeStream(termName);
+        const streamInfo = detectProgrammeStream(termName, rulesConfig);
         info = {
           tag: streamInfo?.tag || 'Other',
           semBadge: extractSemesterBadge(termName),
@@ -1233,7 +1254,7 @@ const StudentCourseAggregatorPage = () => {
 
     enriched.sort((a, b) => a.rawOrder - b.rawOrder || a.seq - b.seq);
     return enriched.map((item, idx) => ({ ...item, uploadOrder: idx + 1 }));
-  }, [rawEntries, groupMode, sheetUploadMeta]);
+  }, [rawEntries, groupMode, sheetUploadMeta, rulesConfig]);
 
   const sortSheetList = useCallback(
     (list) => {
@@ -1324,7 +1345,8 @@ const StudentCourseAggregatorPage = () => {
     const majorCounts = new Map();
     const minorCounts = new Map();
     const collegeCounts = new Map();
-    const tagCounts = { FYUGP: 0, FYIMP: 0, SLL: 0, Other: 0 };
+    const tagCounts = { Other: 0 };
+    for (const sId of enabledStreamIds) tagCounts[sId] = 0;
     const tStats = { collegeTransfers: 0, programmeChanges: 0, anyTransfer: 0 };
     const stats = {
       exit3Eligible: 0,
@@ -1343,7 +1365,8 @@ const StudentCourseAggregatorPage = () => {
     };
     for (let i = 0; i < allStudents.length; i++) {
       const st = allStudents[i];
-      const audit = evaluateStudentFyugpEligibility(st, subjectCodeMap, collegeNameMap);
+      const audit = evaluateStudentFyugpEligibility(st, subjectCodeMap, collegeNameMap, rulesConfig);
+      const aRules = audit.appliedRules || rulesConfig.baseRules;
       map.set(st.studentKey, audit);
       if (tagCounts[audit.programmeTag] !== undefined) tagCounts[audit.programmeTag] += 1;
       else tagCounts.Other += 1;
@@ -1357,9 +1380,9 @@ const StudentCourseAggregatorPage = () => {
       if (audit.currentPathwayKey === 'majorWithMultipleDisciplines' || audit.pathways?.majorWithMultipleDisciplines?.met) stats.majorMultiDisc += 1;
       if (audit.currentPathwayKey === 'doubleMajor' || audit.isDoubleMajor) stats.doubleMajor += 1;
       if (audit.currentPathwayKey === 'multidisciplinary' || audit.pathways?.multidisciplinary?.met) stats.multidisciplinary += 1;
-      if (audit.foundationTotal < FYUGP_RULES.FOUNDATION_TOTAL_CREDITS) stats.foundationDeficit += 1;
-      if (audit.internshipCredits < FYUGP_RULES.INTERNSHIP_CREDITS) stats.missingIntern += 1;
-      if (!audit.hasKks) stats.missingKks += 1;
+      if (audit.foundationTotal < aRules.FOUNDATION_TOTAL_CREDITS) stats.foundationDeficit += 1;
+      if (aRules.INTERNSHIP_REQUIRED !== false && audit.internshipCredits < aRules.INTERNSHIP_CREDITS) stats.missingIntern += 1;
+      if (aRules.KKS_REQUIRED !== false && !audit.hasKks) stats.missingKks += 1;
 
       const tInfo = audit.transferInfo;
       if (tInfo) {
@@ -1406,7 +1429,7 @@ const StudentCourseAggregatorPage = () => {
       majorSubjectOptions: Array.from(majorCounts.values()).sort(sortByCount),
       minorSubjectOptions: Array.from(minorCounts.values()).sort(sortByCount)
     };
-  }, [allStudents, subjectCodeMap, collegeNameMap]);
+  }, [allStudents, subjectCodeMap, collegeNameMap, rulesConfig, enabledStreamIds]);
 
   const filteredStudents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -1447,9 +1470,10 @@ const StudentCourseAggregatorPage = () => {
         if (filterEligibility === 'major_multi_disc' && audit.currentPathwayKey !== 'majorWithMultipleDisciplines' && !audit.pathways?.majorWithMultipleDisciplines?.met) return false;
         if (filterEligibility === 'double_major' && audit.currentPathwayKey !== 'doubleMajor' && !audit.isDoubleMajor) return false;
         if (filterEligibility === 'multidisciplinary' && audit.currentPathwayKey !== 'multidisciplinary' && !audit.pathways?.multidisciplinary?.met) return false;
-        if (filterEligibility === 'foundation_deficit' && audit.foundationTotal >= FYUGP_RULES.FOUNDATION_TOTAL_CREDITS) return false;
-        if (filterEligibility === 'missing_intern' && audit.internshipCredits >= FYUGP_RULES.INTERNSHIP_CREDITS) return false;
-        if (filterEligibility === 'missing_kks' && audit.hasKks) return false;
+        const aRules = audit.appliedRules || rulesConfig.baseRules;
+        if (filterEligibility === 'foundation_deficit' && audit.foundationTotal >= aRules.FOUNDATION_TOTAL_CREDITS) return false;
+        if (filterEligibility === 'missing_intern' && (aRules.INTERNSHIP_REQUIRED === false || audit.internshipCredits >= aRules.INTERNSHIP_CREDITS)) return false;
+        if (filterEligibility === 'missing_kks' && (aRules.KKS_REQUIRED === false || audit.hasKks)) return false;
 
         if (filterMajorSubject !== 'ALL') {
           const matchesMajorA = audit.detectedMajor?.subjectCode === filterMajorSubject;
@@ -1499,7 +1523,7 @@ const StudentCourseAggregatorPage = () => {
       });
     }
     return list;
-  }, [allStudents, fyugpAuditMap, filterSemester, filterTerm, filterProgrammeTag, filterTransfer, filterCollege, filterEligibility, filterMajorSubject, filterMinorSubject, multiTermOnly, multiSeatOnly, searchQuery, sortBy]);
+  }, [allStudents, fyugpAuditMap, filterSemester, filterTerm, filterProgrammeTag, filterTransfer, filterCollege, filterEligibility, filterMajorSubject, filterMinorSubject, multiTermOnly, multiSeatOnly, searchQuery, sortBy, rulesConfig.baseRules]);
 
   const selectedStudent = useMemo(
     () => (selectedStudentKey ? allStudents.find((s) => s.studentKey === selectedStudentKey) || null : null),
@@ -1507,8 +1531,8 @@ const StudentCourseAggregatorPage = () => {
   );
 
   const selectedStudentAudit = useMemo(
-    () => (selectedStudent ? fyugpAuditMap.get(selectedStudent.studentKey) || evaluateStudentFyugpEligibility(selectedStudent, subjectCodeMap, collegeNameMap) : null),
-    [selectedStudent, fyugpAuditMap, subjectCodeMap, collegeNameMap]
+    () => (selectedStudent ? fyugpAuditMap.get(selectedStudent.studentKey) || evaluateStudentFyugpEligibility(selectedStudent, subjectCodeMap, collegeNameMap, rulesConfig) : null),
+    [selectedStudent, fyugpAuditMap, subjectCodeMap, collegeNameMap, rulesConfig]
   );
 
   const totalPages = Math.max(1, Math.ceil(filteredStudents.length / pageSize));
@@ -1632,9 +1656,10 @@ const StudentCourseAggregatorPage = () => {
       subset = allStudents.filter((st) => {
         const audit = fyugpAuditMap.get(st.studentKey);
         if (!audit) return false;
-        if (reportKey === 'missing_kks') return !audit.hasKks;
-        if (reportKey === 'missing_intern') return audit.internshipCredits < FYUGP_RULES.INTERNSHIP_CREDITS;
-        if (reportKey === 'foundation_deficit') return audit.foundationTotal < FYUGP_RULES.FOUNDATION_TOTAL_CREDITS;
+        const aRules = audit.appliedRules || rulesConfig.baseRules;
+        if (reportKey === 'missing_kks') return aRules.KKS_REQUIRED !== false && !audit.hasKks;
+        if (reportKey === 'missing_intern') return aRules.INTERNSHIP_REQUIRED !== false && audit.internshipCredits < aRules.INTERNSHIP_CREDITS;
+        if (reportKey === 'foundation_deficit') return audit.foundationTotal < aRules.FOUNDATION_TOTAL_CREDITS;
         if (reportKey === 'exit3_eligible') return audit.exit3Yr.eligible;
         if (reportKey === 'exit3_deficit') return !audit.exit3Yr.eligible;
         if (reportKey === 'honours_eligible') return audit.honoursEntry.eligible;
@@ -1734,7 +1759,7 @@ const StudentCourseAggregatorPage = () => {
   const visibleSheetNames = displayedSheetStats.map((s) => s.name);
   const allVisibleSheetsSelected =
     visibleSheetNames.length > 0 && visibleSheetNames.every((n) => selectedSheetsForDelete.includes(n));
-  const sheetStreamChoices = ['ALL', 'FYUGP', 'FYIMP', 'SLL', 'Other'];
+  const sheetStreamChoices = ['ALL', ...enabledStreamIds, 'Other'];
 
   return (
     <div style={styles.page}>
@@ -1842,6 +1867,15 @@ const StudentCourseAggregatorPage = () => {
             onClick={() => setShowDropzone((prev) => !prev)}
           >
             <UploadCloud size={14} /> {showDropzone ? 'Hide Uploader' : 'Bulk Upload Files'}
+          </button>
+
+          <button
+            type="button"
+            style={{ ...styles.btn, borderColor: '#0d9488', color: '#0d9488', backgroundColor: 'rgba(13, 148, 136, 0.08)' }}
+            onClick={() => setRulesModalOpen(true)}
+            title="Configure FYUGP / FYIMP / SLL stream detection, credit targets, pathway thresholds, and KKS rules"
+          >
+            <SlidersHorizontal size={14} /> Stream &amp; Audit Rules
           </button>
 
           {allStudents.length > 0 && (
@@ -2275,7 +2309,7 @@ const StudentCourseAggregatorPage = () => {
                       <div style={{ display: 'inline-flex', gap: '4px', alignItems: 'center', flexWrap: 'wrap' }}>
                         {sheetStreamChoices.map((tag) => {
                           const isActive = sheetStreamFilter === tag;
-                          const tagColors = tag === 'ALL' ? null : getProgrammeTagStyle(tag);
+                          const tagColors = tag === 'ALL' ? null : getProgrammeTagStyle(tag, rulesConfig);
                           return (
                             <button
                               key={tag}
@@ -2539,7 +2573,7 @@ const StudentCourseAggregatorPage = () => {
                                 <td style={{ padding: '9px 10px', verticalAlign: 'top' }}>
                                   <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
                                     {sf.streams.length > 0 ? sf.streams.map((st) => {
-                                      const c = getProgrammeTagStyle(st.tag);
+                                      const c = getProgrammeTagStyle(st.tag, rulesConfig);
                                       return (
                                         <span
                                           key={st.tag}
@@ -2698,9 +2732,9 @@ const StudentCourseAggregatorPage = () => {
 
                 <span style={{ width: '1px', height: '18px', backgroundColor: 'var(--line)', margin: '0 4px' }} />
 
-                {['FYUGP', 'FYIMP', 'SLL'].map((streamKey) => {
+                {enabledStreamIds.map((streamKey) => {
                   const active = filterProgrammeTag === streamKey;
-                  const sSty = getProgrammeTagStyle(streamKey);
+                  const sSty = getProgrammeTagStyle(streamKey, rulesConfig);
                   return (
                     <button
                       key={streamKey}
@@ -3252,7 +3286,7 @@ const StudentCourseAggregatorPage = () => {
                         PRN: {st.prn || 'N/A'}
                       </div>
                       {audit && (() => {
-                        const tagSty = getProgrammeTagStyle(audit.programmeTag);
+                        const tagSty = getProgrammeTagStyle(audit.programmeTag, rulesConfig);
                         return (
                           <span
                             title={
@@ -3563,16 +3597,16 @@ const StudentCourseAggregatorPage = () => {
                           color: audit.exit3Yr.eligible ? '#059669' : '#4f46e5',
                           fontWeight: 800
                         }}>
-                          {audit.totalCredits} / {FYUGP_RULES.EXIT_3YR_MIN_CREDITS} cr
+                          {audit.totalCredits} / {(audit.appliedRules || rulesConfig.baseRules).EXIT_3YR_MIN_CREDITS} cr
                         </span>
                         <span style={{ color: 'var(--muted)', fontWeight: 600 }}>
                           Pathway: <strong style={{ color: 'var(--ink)' }}>{audit.detectedPathway}</strong>
                         </span>
                         <span style={{ color: 'var(--muted)' }}>
-                          Foundation: <strong>{audit.foundationTotal}/39</strong> (AEC {audit.foundationCredits.AEC}/12 · MDC {audit.foundationCredits.MDC}/9 · VAC {audit.foundationCredits.VAC}/9 · SEC {audit.foundationCredits.SEC}/9)
+                          Foundation: <strong>{audit.foundationTotal}/{(audit.appliedRules || rulesConfig.baseRules).FOUNDATION_TOTAL_CREDITS}</strong> (AEC {audit.foundationCredits.AEC}/{(audit.appliedRules || rulesConfig.baseRules).FOUNDATION_BREAKDOWN.AEC} · MDC {audit.foundationCredits.MDC}/{(audit.appliedRules || rulesConfig.baseRules).FOUNDATION_BREAKDOWN.MDC} · VAC {audit.foundationCredits.VAC}/{(audit.appliedRules || rulesConfig.baseRules).FOUNDATION_BREAKDOWN.VAC} · SEC {audit.foundationCredits.SEC}/{(audit.appliedRules || rulesConfig.baseRules).FOUNDATION_BREAKDOWN.SEC})
                         </span>
                         <span style={{ color: 'var(--muted)' }}>
-                          Discipline: <strong>{audit.totalDisciplineCredits}/92</strong>
+                          Discipline: <strong>{audit.totalDisciplineCredits}/{(audit.appliedRules || rulesConfig.baseRules).DISCIPLINE_3YR_MIN_CREDITS}</strong>
                         </span>
                         <span style={{
                           padding: '2px 7px',
@@ -3814,9 +3848,9 @@ const StudentCourseAggregatorPage = () => {
                                   {term.semesterBadge}
                                 </span>
                                 {(() => {
-                                  const tStream = detectProgrammeStream(term.programTermName);
+                                  const tStream = detectProgrammeStream(term.programTermName, rulesConfig);
                                   if (tStream.tag === 'Other') return null;
-                                  const tSty = getProgrammeTagStyle(tStream.tag);
+                                  const tSty = getProgrammeTagStyle(tStream.tag, rulesConfig);
                                   return (
                                     <span style={{
                                       padding: '2px 7px',
@@ -3909,7 +3943,7 @@ const StudentCourseAggregatorPage = () => {
                       <td style={{ padding: '11px 14px', borderBottom: '1px solid var(--line)', fontWeight: 700, fontFamily: 'monospace' }}>
                         <div>{st.prn || '-'}</div>
                         {audit && (() => {
-                          const tagSty = getProgrammeTagStyle(audit.programmeTag);
+                          const tagSty = getProgrammeTagStyle(audit.programmeTag, rulesConfig);
                           return (
                             <span style={{
                               display: 'inline-block',
@@ -4373,7 +4407,7 @@ const StudentCourseAggregatorPage = () => {
                     Student Course History — PRN: {selectedStudent.prn || 'N/A'} | Seat No: {selectedStudent.seatNumbers.join(', ') || 'N/A'}
                   </h3>
                   {selectedStudentAudit && (() => {
-                    const tagSty = getProgrammeTagStyle(selectedStudentAudit.programmeTag);
+                    const tagSty = getProgrammeTagStyle(selectedStudentAudit.programmeTag, rulesConfig);
                     return (
                       <span style={{
                         padding: '3px 10px',
@@ -5463,7 +5497,7 @@ const StudentCourseAggregatorPage = () => {
                           </div>
                           <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap', marginTop: '6px', alignItems: 'center' }}>
                             {sf.streams.map((st) => {
-                              const c = getProgrammeTagStyle(st.tag);
+                              const c = getProgrammeTagStyle(st.tag, rulesConfig);
                               return (
                                 <span
                                   key={st.tag}
@@ -5752,6 +5786,52 @@ const StudentCourseAggregatorPage = () => {
                 Close
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Configurable FYUGP / FYIMP / SLL Stream & Audit Rules Modal */}
+      {rulesModalOpen && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(7, 12, 20, 0.72)',
+            backdropFilter: 'blur(4px)',
+            zIndex: 3700,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px'
+          }}
+          onClick={() => setRulesModalOpen(false)}
+        >
+          <div
+            style={{
+              backgroundColor: 'var(--bg)',
+              border: '1px solid var(--line)',
+              borderRadius: '16px',
+              width: '1040px',
+              maxWidth: '96vw',
+              maxHeight: '92vh',
+              overflowY: 'auto',
+              padding: '20px',
+              boxShadow: '0 24px 60px rgba(0,0,0,0.4)'
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <FyugpRulesEditor
+              onSaved={(saved) => {
+                setRulesConfig(saved);
+                setFilterProgrammeTag('ALL');
+                setSheetStreamFilter('ALL');
+                setBanner({
+                  type: 'success',
+                  text: 'Updated FYUGP / FYIMP / SLL stream & audit rules — all student pathways and exit checks recalculated live.'
+                });
+              }}
+              onClose={() => setRulesModalOpen(false)}
+            />
           </div>
         </div>
       )}
