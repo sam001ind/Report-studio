@@ -716,6 +716,9 @@ export const evaluateStudentFyugpEligibility = (
     : courses.map((c) => c.programTermName).filter(Boolean);
   const streamInfo = detectStudentProgrammeStream(termNames, cfg);
   const rules = resolveStreamRules(cfg, streamInfo.primaryTag);
+  const internshipDueSem = Number.isFinite(Number(rules.INTERNSHIP_DUE_BY_SEMESTER))
+    ? Math.max(0, Math.round(Number(rules.INTERNSHIP_DUE_BY_SEMESTER)))
+    : ctx.dueBySemester;
   const streamOverride = streamInfo.primaryTag && cfg?.streamOverrides ? cfg.streamOverrides[streamInfo.primaryTag] : null;
   const hasStreamFoundationCrOverride =
     streamOverride && streamOverride.FOUNDATION_COURSE_CREDITS !== undefined;
@@ -831,7 +834,7 @@ export const evaluateStudentFyugpEligibility = (
     }
 
     if (info.isInternship) {
-      const onTime = info.semester === 0 || info.semester <= ctx.dueBySemester;
+      const onTime = internshipDueSem === 0 || info.semester === 0 || info.semester <= internshipDueSem;
       internshipCredits += info.credits;
       internshipCount += 1;
       if (onTime) {
@@ -1081,10 +1084,43 @@ export const evaluateStudentFyugpEligibility = (
     )
   };
 
+  // Custom University-Defined Pathways
+  const customPathwayDefs = Array.isArray(cfg.customPathways) ? cfg.customPathways : [];
+  for (let i = 0; i < customPathwayDefs.length; i++) {
+    const cp = customPathwayDefs[i];
+    if (!cp || !cp.id) continue;
+    const enabled = cp.enabled !== false && !disabledPwSet.has(cp.id);
+    const pool = cp.includeInternship ? totalDisciplineCredits + internshipCredits : totalDisciplineCredits;
+    const rawMet =
+      pool >= cp.minDisciplineTotal &&
+      majorA.credits >= cp.minMajorACredits &&
+      majorA.level300PlusCount >= cp.minMajorALevel300 &&
+      majorB.credits >= cp.minMajorBCredits &&
+      thirdDisc.credits >= cp.minThirdDiscCredits &&
+      otherDisciplinesCredits >= cp.minOtherDiscCredits &&
+      disciplines.length >= cp.minDistinctDisciplines;
+    const parts = [];
+    if (cp.minDisciplineTotal > 0) parts.push(`Total${cp.includeInternship ? '+Int' : ''}: ${pool}/${cp.minDisciplineTotal} cr`);
+    if (cp.minMajorACredits > 0) parts.push(`1st (${majorA.subjectCode}): ${majorA.credits}/${cp.minMajorACredits} cr`);
+    if (cp.minMajorALevel300 > 0) parts.push(`L${ctx.level300Min}+: ${majorA.level300PlusCount}/${cp.minMajorALevel300}`);
+    if (cp.minMajorBCredits > 0) parts.push(`2nd (${majorB.subjectCode}): ${majorB.credits}/${cp.minMajorBCredits} cr`);
+    if (cp.minThirdDiscCredits > 0) parts.push(`3rd (${thirdDisc.subjectCode}): ${thirdDisc.credits}/${cp.minThirdDiscCredits} cr`);
+    if (cp.minOtherDiscCredits > 0) parts.push(`Other: ${otherDisciplinesCredits}/${cp.minOtherDiscCredits} cr`);
+    if (cp.minDistinctDisciplines > 1) parts.push(`Subjects: ${disciplines.length}/${cp.minDistinctDisciplines}`);
+    pathways[cp.id] = {
+      label: cp.label,
+      enabled,
+      met: enabled && rawMet,
+      isCustom: true,
+      detail: enabled ? (parts.join(' · ') || 'Custom pathway rule') : 'Disabled in active university/stream rules'
+    };
+  }
+
   const matchedPathways = Object.values(pathways)
     .filter((p) => p.enabled && p.met)
     .map((p) => p.label);
 
+  const firstMatchedCustomKey = customPathwayDefs.find((cp) => pathways[cp.id]?.met)?.id || '';
   let currentPathwayKey = 'none';
   let detectedPathway = 'In Progress';
   const isPathwayCompleted = matchedPathways.length > 0;
@@ -1104,6 +1140,9 @@ export const evaluateStudentFyugpEligibility = (
   } else if (pathways.multidisciplinary.met) {
     currentPathwayKey = 'multidisciplinary';
     detectedPathway = pathways.multidisciplinary.label;
+  } else if (firstMatchedCustomKey) {
+    currentPathwayKey = firstMatchedCustomKey;
+    detectedPathway = pathways[firstMatchedCustomKey].label;
   } else if (majorA.credits > 0) {
     const termCombined = (Array.isArray(student.programTerms) ? student.programTerms.join(' ') : '').toUpperCase();
     const isExplicitMultidiscTerm = /MULTIDISCIPLINARY|INTERDISCIPLINARY/.test(termCombined);
@@ -1177,7 +1216,16 @@ export const evaluateStudentFyugpEligibility = (
   }
 
   if (rules.INTERNSHIP_REQUIRED !== false && internshipCredits < rules.INTERNSHIP_CREDITS) {
-    exit3YrDeficits.push(`Internship: ${internshipCredits}/${rules.INTERNSHIP_CREDITS} cr (mandatory by Sem ${ctx.dueBySemester})`);
+    exit3YrDeficits.push(
+      `Internship: ${internshipCredits}/${rules.INTERNSHIP_CREDITS} cr${internshipDueSem > 0 ? ` (mandatory by Sem ${internshipDueSem})` : ' (mandatory)'}`
+    );
+  } else if (
+    rules.INTERNSHIP_REQUIRED !== false &&
+    rules.INTERNSHIP_DEADLINE_STRICT === true &&
+    internshipDueSem > 0 &&
+    !internshipCompletedBySem5
+  ) {
+    exit3YrDeficits.push(`Internship completed after Sem ${internshipDueSem} deadline`);
   }
   if (totalDisciplineCredits < rules.DISCIPLINE_3YR_MIN_CREDITS) {
     exit3YrDeficits.push(`Discipline Pathway: ${totalDisciplineCredits}/${rules.DISCIPLINE_3YR_MIN_CREDITS} cr`);
@@ -1479,12 +1527,72 @@ export const evaluateStudentFyugpEligibility = (
     };
   };
 
+  const customPathwayPlans = customPathwayDefs
+    .filter((cp) => pathways[cp.id]?.enabled)
+    .map((cp) => {
+      const needs = [];
+      if (cp.minMajorACredits > 0) {
+        const l300Short = Math.max(0, cp.minMajorALevel300 - majorA.level300PlusCount);
+        needs.push(
+          makeSubjectNeed(
+            '1st Discipline',
+            majorA.subjectCode,
+            majorLabel,
+            majorA.credits,
+            cp.minMajorACredits,
+            l300Short > 0 ? `incl. ${l300Short} L${ctx.level300Min}+` : ''
+          )
+        );
+      }
+      if (cp.minMajorBCredits > 0) {
+        needs.push(makeSubjectNeed('2nd Discipline', majorB.subjectCode, minor1Label, majorB.credits, cp.minMajorBCredits));
+      }
+      if (cp.minThirdDiscCredits > 0) {
+        needs.push(makeSubjectNeed('3rd Discipline', thirdDisc.subjectCode, minor2Label, thirdDisc.credits, cp.minThirdDiscCredits));
+      }
+      if (cp.minOtherDiscCredits > 0) {
+        needs.push(makeSubjectNeed('Other Disciplines', 'OTHER', 'Other Discipline(s)', otherDisciplinesCredits, cp.minOtherDiscCredits));
+      }
+      if (needs.length === 0 && cp.minDisciplineTotal > 0) {
+        const pool = cp.includeInternship ? totalDisciplineCredits + internshipCredits : totalDisciplineCredits;
+        needs.push(
+          makeSubjectNeed(
+            cp.includeInternship ? 'Combined Disciplines + Internship' : 'Combined Disciplines',
+            'DISC',
+            cp.includeInternship ? `Disciplines (+ ${rules.INTERNSHIP_CREDITS} cr Internship)` : 'Constituent Disciplines',
+            pool,
+            cp.minDisciplineTotal
+          )
+        );
+      }
+      const met = pathways[cp.id].met;
+      const pool = cp.includeInternship ? totalDisciplineCredits + internshipCredits : totalDisciplineCredits;
+      const subjectNeedsSum = needs.reduce((s, n) => s + n.neededCredits, 0);
+      const disciplineNeededCredits = Math.max(subjectNeedsSum, Math.max(0, cp.minDisciplineTotal - pool));
+      const totalAdditionalCredits = Math.max(
+        disciplineNeededCredits + baseNonDiscNeeded,
+        Math.max(0, rules.EXIT_3YR_MIN_CREDITS - sem1to6Credits)
+      );
+      return {
+        key: cp.id,
+        label: cp.label,
+        isCustom: true,
+        met,
+        disciplineNeededCredits,
+        totalAdditionalCredits,
+        subjectNeeds: needs,
+        summaryText: formatPlanSummary(needs, met),
+        isClosest: false
+      };
+    });
+
   const pathwayPlans = [
     pathways.singleMajor.enabled ? buildPathwayPlan('singleMajor', singleMajorNeeds) : null,
     pathways.majorWithMinor.enabled ? buildPathwayPlan('majorWithMinor', majorWithMinorNeeds) : null,
     pathways.majorWithMultipleDisciplines.enabled ? buildPathwayPlan('majorWithMultipleDisciplines', majorMultiDiscNeeds) : null,
     pathways.doubleMajor.enabled ? buildPathwayPlan('doubleMajor', doubleMajorNeeds) : null,
-    pathways.multidisciplinary.enabled ? buildPathwayPlan('multidisciplinary', multidiscNeeds) : null
+    pathways.multidisciplinary.enabled ? buildPathwayPlan('multidisciplinary', multidiscNeeds) : null,
+    ...customPathwayPlans
   ]
     .filter(Boolean)
     .sort((a, b) => {
@@ -1594,7 +1702,8 @@ export const evaluateStudentFyugpEligibility = (
         ? cfg.courseClassification.universityPrefixes[0]
         : 'XX',
     level300Min: ctx.level300Min,
-    internshipDueBySemester: ctx.dueBySemester,
+    internshipDueBySemester: internshipDueSem,
+    internshipDeadlineStrict: rules.INTERNSHIP_DEADLINE_STRICT === true,
     hasCustomStreamOverride: Boolean(
       cfg?.streamOverrides?.[streamInfo.primaryTag] &&
         Object.keys(cfg.streamOverrides[streamInfo.primaryTag]).length > 0
