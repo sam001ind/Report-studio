@@ -1360,6 +1360,7 @@ const StudentCourseAggregatorPage = () => {
       exit4Eligible: 0,
       singleMajor: 0,
       majorWithMinor: 0,
+      majorWithVocationalMinor: 0,
       majorMultiDisc: 0,
       doubleMajor: 0,
       multidisciplinary: 0,
@@ -1386,6 +1387,7 @@ const StudentCourseAggregatorPage = () => {
       if (audit.exit4Yr.eligible) stats.exit4Eligible += 1;
       if (audit.currentPathwayKey === 'singleMajor' || audit.pathways?.singleMajor?.met) stats.singleMajor += 1;
       if (audit.currentPathwayKey === 'majorWithMinor' || audit.pathways?.majorWithMinor?.met) stats.majorWithMinor += 1;
+      if (audit.currentPathwayKey === 'majorWithVocationalMinor' || audit.pathways?.majorWithVocationalMinor?.met) stats.majorWithVocationalMinor += 1;
       if (audit.currentPathwayKey === 'majorWithMultipleDisciplines' || audit.pathways?.majorWithMultipleDisciplines?.met) stats.majorMultiDisc += 1;
       if (audit.currentPathwayKey === 'doubleMajor' || audit.isDoubleMajor) stats.doubleMajor += 1;
       if (audit.currentPathwayKey === 'multidisciplinary' || audit.pathways?.multidisciplinary?.met) stats.multidisciplinary += 1;
@@ -1482,6 +1484,7 @@ const StudentCourseAggregatorPage = () => {
         if (filterEligibility === 'exit4_eligible' && !audit.exit4Yr.eligible) return false;
         if (filterEligibility === 'single_major' && audit.currentPathwayKey !== 'singleMajor' && !audit.pathways?.singleMajor?.met) return false;
         if (filterEligibility === 'major_with_minor' && audit.currentPathwayKey !== 'majorWithMinor' && !audit.pathways?.majorWithMinor?.met) return false;
+        if (filterEligibility === 'major_vocational_minor' && audit.currentPathwayKey !== 'majorWithVocationalMinor' && !audit.pathways?.majorWithVocationalMinor?.met) return false;
         if (filterEligibility === 'major_multi_disc' && audit.currentPathwayKey !== 'majorWithMultipleDisciplines' && !audit.pathways?.majorWithMultipleDisciplines?.met) return false;
         if (filterEligibility === 'double_major' && audit.currentPathwayKey !== 'doubleMajor' && !audit.isDoubleMajor) return false;
         if (filterEligibility === 'multidisciplinary' && audit.currentPathwayKey !== 'multidisciplinary' && !audit.pathways?.multidisciplinary?.met) return false;
@@ -1845,6 +1848,7 @@ const StudentCourseAggregatorPage = () => {
         if (reportKey === 'exit4_eligible') return audit.exit4Yr.eligible;
         if (reportKey === 'single_major') return audit.currentPathwayKey === 'singleMajor' || Boolean(audit.pathways?.singleMajor?.met);
         if (reportKey === 'major_with_minor') return audit.currentPathwayKey === 'majorWithMinor' || Boolean(audit.pathways?.majorWithMinor?.met);
+        if (reportKey === 'major_vocational_minor') return audit.currentPathwayKey === 'majorWithVocationalMinor' || Boolean(audit.pathways?.majorWithVocationalMinor?.met);
         if (reportKey === 'major_multi_disc') return audit.currentPathwayKey === 'majorWithMultipleDisciplines' || Boolean(audit.pathways?.majorWithMultipleDisciplines?.met);
         if (reportKey === 'double_major') return audit.currentPathwayKey === 'doubleMajor' || audit.isDoubleMajor;
         if (reportKey === 'multidisciplinary') return audit.currentPathwayKey === 'multidisciplinary' || Boolean(audit.pathways?.multidisciplinary?.met);
@@ -3052,6 +3056,7 @@ const StudentCourseAggregatorPage = () => {
                 <option value="ALL">Pathway &amp; FYUGP Audit: All</option>
                 <option value="single_major">Pathway: Single Major ({fyugpSummaryStats.singleMajor.toLocaleString()})</option>
                 <option value="major_with_minor">Pathway: Major with Minor ({fyugpSummaryStats.majorWithMinor.toLocaleString()})</option>
+                <option value="major_vocational_minor">Pathway: Major + Vocational Minor ({(fyugpSummaryStats.majorWithVocationalMinor || 0).toLocaleString()})</option>
                 <option value="major_multi_disc">Pathway: Major + 2 Disciplines ({fyugpSummaryStats.majorMultiDisc.toLocaleString()})</option>
                 <option value="double_major">Pathway: Double Major ({fyugpSummaryStats.doubleMajor.toLocaleString()})</option>
                 <option value="multidisciplinary">Pathway: Multidisciplinary ({fyugpSummaryStats.multidisciplinary.toLocaleString()})</option>
@@ -4784,7 +4789,11 @@ const StudentCourseAggregatorPage = () => {
                           backgroundColor: selectedStudentAudit.exit3Yr.eligible ? 'rgba(16, 185, 129, 0.15)' : 'rgba(245, 158, 11, 0.14)',
                           color: selectedStudentAudit.exit3Yr.eligible ? '#059669' : '#b45309'
                         }}>
-                          3-Yr Exit: {selectedStudentAudit.exit3Yr.eligible ? 'ELIGIBLE' : `${selectedStudentAudit.sem1to6Credits}/${selectedStudentRules.EXIT_3YR_MIN_CREDITS} cr`}
+                          3-Yr Exit: {selectedStudentAudit.exit3Yr.eligible
+                            ? (selectedStudentAudit.exit3Yr.fastTrackEligible
+                                ? `ELIGIBLE (Fast-Track ≤${selectedStudentRules.FAST_TRACK_3YR_SEMESTERS ?? 5} Sem)`
+                                : 'ELIGIBLE')
+                            : `${selectedStudentAudit.sem1to6Credits}/${selectedStudentRules.EXIT_3YR_MIN_CREDITS} cr`}
                         </span>
                         {selectedStudentRules.ENABLE_4YR_EXIT !== false && (
                           <span style={{
@@ -4795,7 +4804,11 @@ const StudentCourseAggregatorPage = () => {
                             backgroundColor: selectedStudentAudit.exit4Yr.eligible ? 'rgba(16, 185, 129, 0.15)' : 'rgba(100, 116, 139, 0.14)',
                             color: selectedStudentAudit.exit4Yr.eligible ? '#059669' : 'var(--muted)'
                           }}>
-                            4-Yr Exit: {selectedStudentAudit.exit4Yr.eligible ? (selectedStudentAudit.exit4Yr.fastTrackEligible ? `ELIGIBLE (Fast-Track ${selectedStudentRules.FAST_TRACK_SEMESTERS} Sem)` : 'ELIGIBLE') : `${selectedStudentAudit.totalCredits}/${selectedStudentRules.EXIT_4YR_MIN_CREDITS} cr`}
+                            4-Yr Exit: {selectedStudentAudit.exit4Yr.eligible
+                              ? (selectedStudentAudit.exit4Yr.fastTrackEligible
+                                  ? `ELIGIBLE (Fast-Track ≤${selectedStudentRules.FAST_TRACK_4YR_SEMESTERS ?? selectedStudentRules.FAST_TRACK_SEMESTERS ?? 7} Sem)`
+                                  : 'ELIGIBLE')
+                              : `${selectedStudentAudit.totalCredits}/${selectedStudentRules.EXIT_4YR_MIN_CREDITS} cr`}
                           </span>
                         )}
                       </div>
@@ -5128,16 +5141,37 @@ const StudentCourseAggregatorPage = () => {
                             ) : (
                               <span>{selectedStudentAudit.sem1to8HeadroomCredits ?? 0} cr headroom under {selectedStudentRules.EXIT_4YR_MAX_CREDITS} cap</span>
                             )}
+                            {(selectedStudentAudit.sem7to8Credits > 0 || (selectedStudentAudit.honoursProjectCredits ?? 0) > 0) && (
+                              <> · Project: <strong>{selectedStudentAudit.honoursProjectCredits ?? 0}/{selectedStudentRules.HONOURS_PROJECT_MIN_CREDITS ?? 12} cr</strong></>
+                            )}
                           </div>
                         </div>
                       )}
-                      <div style={{ marginTop: '6px', paddingTop: '5px', borderTop: '1px dashed var(--line)', fontSize: '10.5px', color: 'var(--muted)' }}>
-                        Max Duration: <strong>{selectedStudentRules.MAX_YEARS_DURATION} yrs</strong>
-                        {selectedStudentAudit.maxCompletionYear ? ` (Limit ${selectedStudentAudit.maxCompletionYear})` : ''}
-                        {selectedStudentRules.ENABLE_4YR_EXIT !== false && (
-                          <> · Fast-Track: <strong>{selectedStudentRules.FAST_TRACK_SEMESTERS} Sem</strong>{selectedStudentAudit.exit4Yr.fastTrackEligible ? ' ✓' : ''}</>
-                        )}
+                      <div style={{ marginTop: '6px', paddingTop: '5px', borderTop: '1px dashed var(--line)', fontSize: '10.5px', color: 'var(--muted)', display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                        <div>
+                          Max Duration: <strong>{selectedStudentRules.MAX_YEARS_DURATION} yrs</strong>
+                          {selectedStudentAudit.maxCompletionYear ? ` (Limit ${selectedStudentAudit.maxCompletionYear})` : ''}
+                          {' · '}Fast-Track (N−1): <strong>3-Yr {selectedStudentRules.FAST_TRACK_3YR_SEMESTERS ?? 5}s</strong>{selectedStudentAudit.exit3Yr.fastTrackEligible ? ' ✓' : ''}
+                          {selectedStudentRules.ENABLE_4YR_EXIT !== false && (
+                            <> / <strong>4-Yr {selectedStudentRules.FAST_TRACK_4YR_SEMESTERS ?? selectedStudentRules.FAST_TRACK_SEMESTERS ?? 7}s</strong>{selectedStudentAudit.exit4Yr.fastTrackEligible ? ' ✓' : ''}</>
+                          )}
+                        </div>
+                        <div>
+                          Slow-Pace (N+2, Cl. 7.5): <strong>3-Yr max {selectedStudentRules.SLOW_PACE_3YR_MAX_SEMESTERS ?? 8} Sem</strong>
+                          {selectedStudentRules.ENABLE_4YR_EXIT !== false && (
+                            <> / <strong>4-Yr max {selectedStudentRules.SLOW_PACE_4YR_MAX_SEMESTERS ?? 10} Sem</strong></>
+                          )}
+                          {(selectedStudentAudit.exit3Yr.slowPaceMode || selectedStudentAudit.exit4Yr.slowPaceMode) && (
+                            <span style={{ color: '#0369a1', fontWeight: 700 }}> · Active</span>
+                          )}
+                        </div>
                       </div>
+                      {Array.isArray(selectedStudentAudit.underloadedSemesters) && selectedStudentAudit.underloadedSemesters.length > 0 && (
+                        <div style={{ marginTop: '4px', fontSize: '10px', color: '#b45309', fontWeight: 600 }}>
+                          Slow-pace / underload (&lt;{selectedStudentRules.MIN_SEMESTER_CREDITS ?? 16} cr floor):{' '}
+                          {selectedStudentAudit.underloadedSemesters.map((u) => `S${u.semester} (${u.credits} cr)`).join(', ')}
+                        </div>
+                      )}
                       <div style={{ marginTop: '4px', fontSize: '10px', color: 'var(--muted)' }}>
                         Credits based on enrolled unique courses.
                         {(selectedStudentAudit.absentOrFailedCount ?? 0) > 0 && (
@@ -6184,6 +6218,7 @@ const StudentCourseAggregatorPage = () => {
                     { key: 'multidisciplinary', title: `${rulesConfig?.pathwayConfig?.multidisciplinary?.label || 'Multidisciplinary / Interdisciplinary'} Students (${rulesConfig?.baseRules?.MULTIDISC_MIN_CREDITS_WITH_INTERNSHIP ?? 94} cr)`, slug: 'Multidisciplinary_Degree_Students', count: fyugpSummaryStats.multidisciplinary, filterType: 'eligibility' },
                     { key: 'single_major', title: `${rulesConfig?.pathwayConfig?.singleMajor?.label || 'Single Major'} Students (${rulesConfig?.baseRules?.MAJOR_MIN_CREDITS ?? 68} + ${rulesConfig?.baseRules?.SINGLE_MAJOR_OTHER_DISCIPLINES_CREDITS ?? 24} cr)`, slug: 'Single_Major_Students', count: fyugpSummaryStats.singleMajor, filterType: 'eligibility' },
                     { key: 'major_with_minor', title: `${rulesConfig?.pathwayConfig?.majorWithMinor?.label || 'Major with Minor'} Students`, slug: 'Major_With_Minor_Students', count: fyugpSummaryStats.majorWithMinor, filterType: 'eligibility' },
+                    { key: 'major_vocational_minor', title: `${rulesConfig?.pathwayConfig?.majorWithVocationalMinor?.label || 'Major with Vocational Minor'} Students`, slug: 'Major_With_Vocational_Minor_Students', count: fyugpSummaryStats.majorWithVocationalMinor || 0, filterType: 'eligibility' },
                     { key: 'major_multi_disc', title: `${rulesConfig?.pathwayConfig?.majorWithMultipleDisciplines?.label || 'Major with Multiple Disciplines'} Students (${rulesConfig?.baseRules?.MAJOR_MIN_CREDITS ?? 68} + ${rulesConfig?.baseRules?.MULTI_DISC_EACH_MINOR_CREDITS ?? 12} + ${rulesConfig?.baseRules?.MULTI_DISC_EACH_MINOR_CREDITS ?? 12})`, slug: 'Major_Multiple_Disciplines_Students', count: fyugpSummaryStats.majorMultiDisc, filterType: 'eligibility' },
                     { key: 'double_major', title: `${rulesConfig?.pathwayConfig?.doubleMajor?.label || 'Double Major'} Students (${rulesConfig?.baseRules?.MAJOR_MIN_CREDITS ?? 68} + ${rulesConfig?.baseRules?.DOUBLE_MAJOR_B_MIN_CREDITS ?? 54} cr)`, slug: 'Double_Major_Students', count: fyugpSummaryStats.doubleMajor, filterType: 'eligibility' },
                     ...(rulesConfig?.customPathways || []).filter((cp) => cp.enabled !== false).map((cp) => ({

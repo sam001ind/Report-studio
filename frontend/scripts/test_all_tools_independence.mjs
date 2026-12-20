@@ -6332,6 +6332,124 @@ await test('Configurable internship due semester (strict & per-stream) and custo
   assert.equal(sllAudit.matchedPathways.length, 0);
 });
 
+await test('KU-FYUGP 2024 audit fixes: N-1 fast-track (3-Yr=5, 4-Yr=7), N+2 slow-pace (8/10), Vocational Minor, 4-Yr Major/Project, SLL/FYIMP overrides, and clean JSON export', async () => {
+  const {
+    DEFAULT_FYUGP_RULES_CONFIG,
+    exportCleanUniversityProfileJson,
+    resolveStreamRules,
+    sanitizeFyugpRulesConfig
+  } = await import('../src/data/fyugpRulesConfig.js');
+  const { evaluateStudentFyugpEligibility } = await import('../src/utils/fyugpAuditHelpers.js');
+
+  // 1. Clean defaults: KU + NG prefixes, no IDC/AECC aliases on Kannur preset, SLL & FYIMP overrides present
+  assert.deepEqual(DEFAULT_FYUGP_RULES_CONFIG.courseClassification.universityPrefixes, ['KU', 'NG']);
+  assert.deepEqual(
+    DEFAULT_FYUGP_RULES_CONFIG.courseClassification.foundationCategories.find((c) => c.code === 'MDC').aliases,
+    []
+  );
+  assert.equal(DEFAULT_FYUGP_RULES_CONFIG.baseRules.FAST_TRACK_3YR_SEMESTERS, 5);
+  assert.equal(DEFAULT_FYUGP_RULES_CONFIG.baseRules.FAST_TRACK_4YR_SEMESTERS, 7);
+  assert.equal(DEFAULT_FYUGP_RULES_CONFIG.baseRules.SLOW_PACE_3YR_MAX_SEMESTERS, 8);
+  assert.equal(DEFAULT_FYUGP_RULES_CONFIG.baseRules.SLOW_PACE_4YR_MAX_SEMESTERS, 10);
+  assert.equal(DEFAULT_FYUGP_RULES_CONFIG.baseRules.MIN_SEMESTER_CREDITS, 16);
+  assert.equal(DEFAULT_FYUGP_RULES_CONFIG.baseRules.CCA_THEORY_PERCENT, 30);
+  assert.equal(DEFAULT_FYUGP_RULES_CONFIG.baseRules.ESE_THEORY_PERCENT, 70);
+  assert.equal(DEFAULT_FYUGP_RULES_CONFIG.baseRules.CCA_IMPROVEMENT_ALLOWED, false);
+  assert.equal(resolveStreamRules(DEFAULT_FYUGP_RULES_CONFIG, 'SLL').ENABLE_4YR_EXIT, false);
+  assert.equal(resolveStreamRules(DEFAULT_FYUGP_RULES_CONFIG, 'FYIMP').INTERNSHIP_DUE_BY_SEMESTER, 6);
+
+  // 2. Clean JSON export omits redundant legacy kks & keeps explicitCourseCodeMeta sourceType tags
+  const exported = exportCleanUniversityProfileJson(DEFAULT_FYUGP_RULES_CONFIG);
+  assert.equal(exported.kks, undefined);
+  const kksMeta = exported.mandatoryCourses[0].explicitCourseCodeMeta;
+  assert.equal(kksMeta.find((m) => m.code === 'KU3MDCMAL103').sourceType, 'verified');
+  assert.equal(kksMeta.find((m) => m.code === 'KU3MDCGEL201').sourceType, 'exception');
+
+  // 3. 3-Year Fast-Track (N-1 = Sem 5) & Major with Vocational Minor (24 cr VOC) + underloaded Sem detection
+  const mk = (courseCode, courseName, sem) => ({
+    courseCode,
+    courseName,
+    programTermName: `BSc Botany-Regular-FYUGP-2024 SEMESTER ${['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'][sem]}`,
+    entries: []
+  });
+  const vocCourses = [
+    mk('KU1AECENG101', 'AEC 1', 1),
+    mk('KU1AECMAL102', 'AEC 2', 1),
+    mk('KU2AECENG103', 'AEC 3', 2),
+    mk('KU2AECMAL104', 'AEC 4', 2),
+    mk('KU1MDCECO101', 'MDC 1', 1),
+    mk('KU2MDCHIS102', 'MDC 2', 2),
+    mk('KU3MDCMAL103', 'Kerala Knowledge System', 3),
+    mk('KU3VACBOT201', 'VAC 1', 3),
+    mk('KU4VACBOT202', 'VAC 2', 4),
+    mk('KU4VACBOT203', 'VAC 3', 4),
+    mk('KU4SECBOT201', 'SEC 1', 4),
+    mk('KU5SECBOT301', 'SEC 2', 5),
+    mk('KU5SECBOT302', 'SEC 3', 5),
+    mk('KU5INTERN301', 'Internship', 5),
+    ...Array.from({ length: 17 }, (_, i) =>
+      mk(`KU${Math.min(5, Math.floor(i / 4) + 1)}DSCBOT${i < 7 ? 101 + i : 301 + i}`, `Botany ${i + 1}`, Math.min(5, Math.floor(i / 4) + 1))
+    ),
+    ...Array.from({ length: 6 }, (_, i) =>
+      mk(`KU${Math.min(5, i + 1)}DSCVBC${101 + i}`, `Vocational Minor ${i + 1}`, Math.min(5, i + 1))
+    )
+  ];
+  const vocAudit = evaluateStudentFyugpEligibility(
+    { prn: '2024012600044444', programTerms: ['BSc Botany-Regular-FYUGP-2024 SEMESTER V'], courses: vocCourses },
+    null,
+    null,
+    DEFAULT_FYUGP_RULES_CONFIG
+  );
+  assert.equal(vocAudit.exit3Yr.eligible, true);
+  assert.equal(vocAudit.exit3Yr.fastTrackEligible, true); // Finished in Sem 5 (N-1)!
+  assert.equal(vocAudit.exit3Yr.withinSlowPaceLimit, true);
+  assert.equal(vocAudit.vocationalMinorCredits, 24);
+  assert.equal(vocAudit.pathways.majorWithVocationalMinor.met, true);
+  assert.equal(vocAudit.detectedPathway, 'Major with Vocational Minor');
+
+  // 4. Slow-pace N+2 (Sem 7 on 3-Yr track -> slowPaceMode true, withinSlowPaceLimit true) + underload (<16 cr)
+  const slowCourses = [...vocCourses, mk('KU7DSCBOT401', 'Extra Sem 7', 7)];
+  const slowAudit = evaluateStudentFyugpEligibility(
+    { prn: '2024012600055555', programTerms: ['BSc Botany-Regular-FYUGP-2024 SEMESTER VII'], courses: slowCourses },
+    null,
+    null,
+    DEFAULT_FYUGP_RULES_CONFIG
+  );
+  assert.equal(slowAudit.exit3Yr.slowPaceMode, true);
+  assert.equal(slowAudit.exit3Yr.withinSlowPaceLimit, true);
+  assert.ok(slowAudit.underloadedSemesters.some((u) => u.semester === 7 && u.credits === 4));
+
+  // 5. Strict 4-Yr Honours project requirement (12 cr PRO/PRJ/RES/CAP/DIS)
+  const strictProjCfg = sanitizeFyugpRulesConfig({
+    ...DEFAULT_FYUGP_RULES_CONFIG,
+    baseRules: { ...DEFAULT_FYUGP_RULES_CONFIG.baseRules, REQUIRE_HONOURS_PROJECT_FOR_4YR: true, HONOURS_PROJECT_MIN_CREDITS: 12 }
+  });
+  const sem7NoProj = Array.from({ length: 11 }, (_, i) => mk(`KU7DSCBOT${401 + i}`, `H${i}`, 7));
+  const noProjAudit = evaluateStudentFyugpEligibility(
+    { prn: '2024012600066666', programTerms: ['BSc Botany-Regular-FYUGP-2024 SEMESTER VII'], courses: [...vocCourses, ...sem7NoProj] },
+    null,
+    null,
+    strictProjCfg
+  );
+  assert.equal(noProjAudit.exit4Yr.projectRequirementMet, false);
+  assert.equal(noProjAudit.exit4Yr.eligible, false);
+  const sem7WithProj = [
+    ...Array.from({ length: 8 }, (_, i) => mk(`KU7DSCBOT${401 + i}`, `H${i}`, 7)),
+    mk('KU7PROBOT491', 'Research Project 1', 7),
+    mk('KU7PROBOT492', 'Research Project 2', 7),
+    mk('KU7PROBOT493', 'Research Project 3', 7)
+  ];
+  const withProjAudit = evaluateStudentFyugpEligibility(
+    { prn: '2024012600077777', programTerms: ['BSc Botany-Regular-FYUGP-2024 SEMESTER VII'], courses: [...vocCourses, ...sem7WithProj] },
+    null,
+    null,
+    strictProjCfg
+  );
+  assert.equal(withProjAudit.honoursProjectCredits, 12);
+  assert.equal(withProjAudit.exit4Yr.projectRequirementMet, true);
+  assert.equal(withProjAudit.exit4Yr.eligible, true);
+});
+
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);
 
 
