@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import * as XLSX from 'xlsx';
+import useEscapeKey from '../utils/useEscapeKey';
 import { supabase } from '../supabaseClient';
 import { readSpreadsheetFile } from '../utils/excelParser';
 import { autoDetectDatasetColumns, suggestArchetype, TEMPLATE_ARCHETYPES } from '../utils/templateEngine';
@@ -37,6 +38,7 @@ const ConfigPage = ({ _onDataLoaded, dataset = { columns: [], rows: [] }, setDat
   const [configName, setConfigName] = useState('');
   const [showAddStep, setShowAddStep] = useState(false);
   const [showPasteModal, setShowPasteModal] = useState(false);
+  useEscapeKey(showPasteModal, () => setShowPasteModal(false));
   const [pastedText, setPastedText] = useState('');
 
   const detectedArchetype = sourceCols.length > 0 ? suggestArchetype(autoDetectDatasetColumns(sourceCols)) : 'NOMINAL_ROLL';
@@ -523,7 +525,7 @@ const ConfigPage = ({ _onDataLoaded, dataset = { columns: [], rows: [] }, setDat
 
       {/* RECOMMENDED REPORT TEMPLATES BANNER */}
       {sourceRows.length > 0 && (
-        <div className="card" style={{ background: 'linear-gradient(135deg, rgba(23,107,135,0.06), #fff)', border: '1.5px solid var(--accent)', padding: '24px', marginBottom: '24px' }}>
+        <div className="card" style={{ background: 'linear-gradient(135deg, var(--accent-soft), var(--panel))', border: '1.5px solid var(--accent)', padding: '24px', marginBottom: '24px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '12px' }}>
             <div>
               <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: 'var(--accent)', display: 'flex', alignItems: 'center', gap: '8px' }}>

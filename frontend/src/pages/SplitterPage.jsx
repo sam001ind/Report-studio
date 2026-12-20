@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import JSZip from 'jszip';
+import { FileDown } from 'lucide-react';
+import ToolTopBar from '../components/ToolTopBar';
 import { readSpreadsheetWorkbook } from '../utils/excelParser';
 import { downloadGuidedExcelTemplate, EXCEL_IMPORT_TEMPLATES } from '../utils/excelTemplateBuilder';
 
@@ -258,31 +259,29 @@ const SplitterPage = () => {
   };
 
   return (
-    <div style={{ padding: '40px', maxWidth: '1400px', margin: '0 auto', overflowY: 'auto', width: '100%', minHeight: '100vh', background: 'var(--bg)', color: 'var(--ink)' }}>
-      {/* Navigation Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' }}>
-        <Link to="/" style={{ textDecoration: 'none', color: 'var(--accent)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
-          ← Back to Portal
-        </Link>
-        
-        {/* Status Pill */}
-        <div style={{
-          padding: '6px 14px',
-          borderRadius: '20px',
-          fontSize: '13px',
-          fontWeight: 600,
-          background: statusType === 'error' ? 'var(--danger)' : statusType === 'success' ? 'var(--accent-soft)' : 'var(--panel)',
-          color: statusType === 'error' ? 'white' : statusType === 'success' ? 'var(--accent)' : 'var(--muted)',
-          border: '1px solid var(--line)'
-        }}>
-          {statusMsg}
-        </div>
-      </div>
+    <div style={{ minHeight: '100vh', width: '100%', background: 'var(--bg)', color: 'var(--ink)' }}>
+      <ToolTopBar
+        title="Excel Lot Splitter"
+        subtitle="Split a large Excel worksheet into multiple files (by row count or unique column values) bundled in a ZIP."
+        icon={FileDown}
+        maxWidth="1400px"
+        actions={
+          <div style={{
+            padding: '5px 12px',
+            borderRadius: '999px',
+            fontSize: '12px',
+            fontWeight: 600,
+            background: statusType === 'error' ? 'var(--danger-soft)' : statusType === 'success' ? 'var(--accent-soft)' : 'var(--surface-subtle)',
+            color: statusType === 'error' ? 'var(--danger-ink)' : statusType === 'success' ? 'var(--accent-glow, var(--accent))' : 'var(--muted)',
+            border: '1px solid var(--line)'
+          }}>
+            {statusMsg}
+          </div>
+        }
+      />
+      <div className="og-page-wrap" style={{ maxWidth: '1400px' }}>
 
-      <h2>Excel Lot Splitter</h2>
-      <p className="subtitle">Split a large Excel worksheet into multiple files (either by row count or by unique values of a header) and download them in a ZIP.</p>
-
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(450px, 1fr))', gap: '32px', marginBottom: '32px' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 420px), 1fr))', gap: '24px', marginBottom: '32px' }}>
         {/* Settings Panel */}
         <div className="card" style={{ padding: '32px', display: 'flex', flexDirection: 'column', gap: '20px', margin: 0 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
@@ -510,6 +509,7 @@ const SplitterPage = () => {
             </div>
           )}
         </div>
+      </div>
       </div>
     </div>
   );

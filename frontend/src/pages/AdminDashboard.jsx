@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import {
   Shield,
   RefreshCw,
-  ArrowLeft,
   UserPlus,
   Edit2,
   Trash2,
@@ -20,6 +19,8 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useToolCatalog } from '../context/ToolCatalogContext';
 import CategoryManagerModal from '../components/CategoryManagerModal';
+import ToolTopBar from '../components/ToolTopBar';
+import useEscapeKey from '../utils/useEscapeKey';
 import { supabase } from '../supabaseClient';
 import { getLocalSecurityAuditLog, logSecurityEvent } from '../utils/securityGuard';
 import {
@@ -145,9 +146,9 @@ const styles = {
   },
   pill: (tone) => {
     const map = {
-      green: { bg: 'rgba(16, 185, 129, 0.12)', color: '#059669' },
-      amber: { bg: 'rgba(245, 158, 11, 0.14)', color: '#d97706' },
-      red: { bg: 'rgba(239, 68, 68, 0.12)', color: '#dc2626' },
+      green: { bg: 'var(--success-soft)', color: 'var(--success-ink)' },
+      amber: { bg: 'var(--warning-soft)', color: 'var(--warning-ink)' },
+      red: { bg: 'var(--danger-soft)', color: 'var(--danger-ink)' },
       accent: { bg: 'var(--accent-soft)', color: 'var(--accent-glow, var(--accent))' },
       muted: { bg: 'var(--surface-subtle, var(--bg))', color: 'var(--muted)' }
     };
@@ -254,6 +255,8 @@ const AdminDashboard = () => {
   const [toolSearch, setToolSearch] = useState('');
   const [savingUser, setSavingUser] = useState(false);
   const [modalError, setModalError] = useState('');
+
+  useEscapeKey(Boolean(modalState) && !savingUser, () => setModalState(null));
 
   const currentEmailLower = (currentUser?.email || '').trim().toLowerCase();
 
@@ -609,49 +612,45 @@ const AdminDashboard = () => {
   }
 
   return (
-    <div style={styles.container}>
-      <div style={styles.header}>
-        <div>
-          <h1 style={styles.title}>
-            <Shield size={22} color="var(--accent)" /> Admin Access &amp; Security Dashboard
-          </h1>
-          <p style={styles.subtitle}>
-            Add staff accounts, manage roles, select exact visible tools per user, and review security logs.
-          </p>
-        </div>
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            style={styles.primaryBtn}
-            onClick={openAddModal}
-            title="Authorize a new user and choose their allowed tools"
-          >
-            <UserPlus size={15} /> Add User
-          </button>
-          <button
-            type="button"
-            style={styles.btn}
-            onClick={() => setCategoryModalOpen(true)}
-            title="Add, rename, remove categories or change tool categories"
-          >
-            <Tags size={14} /> Manage Categories
-          </button>
-          <button type="button" style={styles.btn} onClick={fetchDashboardData}>
-            <RefreshCw size={14} /> Refresh
-          </button>
-          <button type="button" style={styles.btn} onClick={() => navigate('/')}>
-            <ArrowLeft size={14} /> Back to Portal
-          </button>
-        </div>
-      </div>
+    <div style={{ minHeight: '100vh', backgroundColor: 'var(--bg)', color: 'var(--ink)' }}>
+      <ToolTopBar
+        title="Admin Access & Security Dashboard"
+        subtitle="Add staff accounts, manage roles, select exact visible tools per user, and review security logs."
+        icon={Shield}
+        maxWidth="1400px"
+        actions={
+          <>
+            <button
+              type="button"
+              style={styles.primaryBtn}
+              onClick={openAddModal}
+              title="Authorize a new user and choose their allowed tools"
+            >
+              <UserPlus size={15} /> Add User
+            </button>
+            <button
+              type="button"
+              style={styles.btn}
+              onClick={() => setCategoryModalOpen(true)}
+              title="Add, rename, remove categories or change tool categories"
+            >
+              <Tags size={14} /> Manage Categories
+            </button>
+            <button type="button" style={styles.btn} onClick={fetchDashboardData}>
+              <RefreshCw size={14} /> Refresh
+            </button>
+          </>
+        }
+      />
+      <div style={{ ...styles.container, minHeight: 'auto', paddingTop: '20px' }}>
 
       {rpcMissingNotice && (
         <div style={{
           padding: '14px 16px',
           borderRadius: '12px',
-          backgroundColor: 'rgba(245, 158, 11, 0.12)',
+          backgroundColor: 'var(--warning-soft)',
           border: '1px solid rgba(245, 158, 11, 0.35)',
-          color: '#b45309',
+          color: 'var(--warning-ink)',
           fontSize: '13px',
           marginBottom: '18px',
           display: 'flex',
@@ -695,10 +694,10 @@ const AdminDashboard = () => {
           }`,
           color:
             statusBanner.type === 'error'
-              ? '#dc2626'
+              ? 'var(--danger-ink)'
               : statusBanner.type === 'warning'
-                ? '#b45309'
-                : '#059669'
+                ? 'var(--warning-ink)'
+                : 'var(--success-ink)'
         }}>
           <span>{statusBanner.text}</span>
           <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
@@ -963,7 +962,7 @@ const AdminDashboard = () => {
                       fontSize: '11px',
                       fontWeight: 700,
                       background: log.severity === 'high' ? 'rgba(224,49,49,0.12)' : (log.severity === 'warning' ? 'rgba(245,158,11,0.12)' : 'rgba(16,185,129,0.12)'),
-                      color: log.severity === 'high' ? '#e03131' : (log.severity === 'warning' ? '#d97706' : '#059669')
+                      color: log.severity === 'high' ? 'var(--danger-ink)' : (log.severity === 'warning' ? 'var(--warning-ink)' : 'var(--success-ink)')
                     }}>
                       {String(log.severity || 'info').toUpperCase()}
                     </span>
@@ -1284,6 +1283,7 @@ const AdminDashboard = () => {
         isOpen={categoryModalOpen}
         onClose={() => setCategoryModalOpen(false)}
       />
+      </div>
     </div>
   );
 };

@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
 import * as XLSX from 'xlsx';
+import ToolTopBar from '../components/ToolTopBar';
 import { 
   parseDobYMD, 
   parseDobDMY,
@@ -8,7 +8,6 @@ import {
 } from '../utils/dateHelpers';
 import { sanitizeAoaForCsv } from '../utils/securityGuard';
 import {
-  ArrowLeft,
   Upload,
   Database,
   FileSpreadsheet,
@@ -22,7 +21,6 @@ import {
 } from 'lucide-react';
 
 const DatabaseDumpExtractorPage = () => {
-  const navigate = useNavigate();
 
   const [dumpFile, setDumpFile] = useState(null);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -362,39 +360,28 @@ const DatabaseDumpExtractorPage = () => {
   };
 
   return (
-    <div className="studio-container" style={{ padding: '24px 32px', maxWidth: '1440px', margin: '0 auto' }}>
-      {/* Top Navigation */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
-        <button
-          onClick={() => navigate('/')}
-          className="btn-secondary"
-          style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '8px 14px', fontSize: '13px' }}
-        >
-          <ArrowLeft size={16} /> Back to Dashboard
-        </button>
-
-        <button
-          onClick={copyCliCommand}
-          className="btn-secondary"
-          style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px' }}
-          title="Copy Python CLI extraction command for terminal usage"
-        >
-          <Terminal size={14} /> {copiedCmd ? 'Command Copied!' : 'Copy CLI Script Command'}
-        </button>
-      </div>
-
-      {/* Header Banner */}
-      <div style={{ marginBottom: '24px' }}>
-        <h1 style={{ fontSize: '26px', fontWeight: 800, margin: '0 0 6px 0', color: 'var(--ink)' }}>
-          Database Dump & Backup to Excel Extractor
-        </h1>
-        <p style={{ margin: 0, fontSize: '14px', color: 'var(--muted)' }}>
-          Extract database dumps (PostgreSQL <code>COPY</code>, MySQL <code>INSERT INTO</code>, SQL backups) into fully intact Excel (<code>.xlsx</code>) files with all data, IDs, leading zeroes, and text formats preserved.
-        </p>
-      </div>
+    <div style={{ minHeight: '100vh', background: 'var(--bg)', color: 'var(--ink)' }}>
+      <ToolTopBar
+        title="Database Dump & Backup to Excel Extractor"
+        subtitle="Extract PostgreSQL COPY, MySQL INSERT INTO, and SQL backups into Excel (.xlsx) files with text and ID formats preserved."
+        icon={Database}
+        maxWidth="1440px"
+        actions={
+          <button
+            type="button"
+            onClick={copyCliCommand}
+            className="btn-secondary"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', padding: '7px 12px' }}
+            title="Copy Python CLI extraction command for terminal usage"
+          >
+            <Terminal size={14} /> {copiedCmd ? 'Command Copied!' : 'Copy CLI Command'}
+          </button>
+        }
+      />
+      <div className="studio-container" style={{ maxWidth: '1440px' }}>
 
       {/* Upload Dropzone */}
-      <div className="card" style={{ padding: '24px', border: '1.5px dashed var(--border)', background: 'var(--panel)', borderRadius: '12px', marginBottom: '24px' }}>
+      <div className="card" style={{ padding: '24px', border: '1.5px dashed var(--line)', background: 'var(--panel)', borderRadius: '12px', marginBottom: '24px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '14px' }}>
           <div style={{ background: 'rgba(23,107,135,0.1)', padding: '10px', borderRadius: '8px', color: 'var(--accent)' }}>
             <Database size={24} />
@@ -450,7 +437,7 @@ const DatabaseDumpExtractorPage = () => {
             gap: '10px',
             background: statusType === 'error' ? 'rgba(239, 68, 68, 0.1)' : statusType === 'success' ? 'rgba(34, 197, 94, 0.1)' : 'var(--panel)',
             color: statusType === 'error' ? '#ef4444' : statusType === 'success' ? '#16a34a' : 'var(--ink)',
-            border: `1px solid ${statusType === 'error' ? '#ef4444' : statusType === 'success' ? '#22c55e' : 'var(--border)'}`
+            border: `1px solid ${statusType === 'error' ? '#ef4444' : statusType === 'success' ? '#22c55e' : 'var(--line)'}`
           }}
         >
           {statusType === 'success' && <CheckCircle2 size={18} />}
@@ -482,7 +469,7 @@ const DatabaseDumpExtractorPage = () => {
                     gap: '6px',
                     background: activeTable === tname ? 'var(--accent)' : 'var(--bg)',
                     color: activeTable === tname ? '#ffffff' : 'var(--ink)',
-                    border: `1px solid ${activeTable === tname ? 'var(--accent)' : 'var(--border)'}`
+                    border: `1px solid ${activeTable === tname ? 'var(--accent)' : 'var(--line)'}`
                   }}
                 >
                   <TableIcon size={14} />
@@ -532,7 +519,7 @@ const DatabaseDumpExtractorPage = () => {
                 <select
                   value={dobFormat}
                   onChange={(e) => setDobFormat(e.target.value)}
-                  style={{ padding: '6px 10px', fontSize: '12px', borderRadius: '6px', border: '1px solid var(--border)', background: 'var(--bg)', fontWeight: 600 }}
+                  style={{ padding: '6px 10px', fontSize: '12px', borderRadius: '6px', border: '1px solid var(--line)', background: 'var(--bg)', fontWeight: 600 }}
                 >
                   <option value="yy-mm-dd">YY-MM-DD (e.g. 08-12-22)</option>
                   <option value="yyyy-mm-dd">YYYY-MM-DD (e.g. 2008-12-22)</option>
@@ -549,17 +536,17 @@ const DatabaseDumpExtractorPage = () => {
                   placeholder="Search table rows..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  style={{ width: '100%', padding: '6px 10px 6px 32px', fontSize: '12.5px', borderRadius: '6px', border: '1px solid var(--border)' }}
+                  style={{ width: '100%', padding: '6px 10px 6px 32px', fontSize: '12.5px', borderRadius: '6px', border: '1px solid var(--line)' }}
                 />
               </div>
             </div>
           </div>
 
           {/* Table Container */}
-          <div style={{ overflowX: 'auto', border: '1px solid var(--border)', borderRadius: '8px', maxHeight: '550px' }}>
+          <div style={{ overflowX: 'auto', border: '1px solid var(--line)', borderRadius: '8px', maxHeight: '550px' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px', textAlign: 'left' }}>
               <thead style={{ position: 'sticky', top: 0, zIndex: 10 }}>
-                <tr style={{ background: '#176B87', color: '#ffffff' }}>
+                <tr style={{ background: 'var(--accent)', color: '#ffffff' }}>
                   <th style={{ padding: '10px 8px', textAlign: 'center', width: '50px', borderRight: '1px solid rgba(255,255,255,0.1)' }}>#</th>
                   {currentTableData.cols.map((col, cIdx) => (
                     <th key={cIdx} style={{ padding: '10px 10px', whiteSpace: 'nowrap', borderRight: '1px solid rgba(255,255,255,0.1)', fontWeight: 600 }}>
@@ -573,11 +560,11 @@ const DatabaseDumpExtractorPage = () => {
                   <tr
                     key={rIdx}
                     style={{
-                      borderBottom: '1px solid var(--border)',
+                      borderBottom: '1px solid var(--line)',
                       background: rIdx % 2 === 0 ? 'transparent' : 'rgba(0,0,0,0.015)'
                     }}
                   >
-                    <td style={{ padding: '8px', textAlign: 'center', color: 'var(--muted)', fontWeight: 600, borderRight: '1px solid var(--border)' }}>
+                    <td style={{ padding: '8px', textAlign: 'center', color: 'var(--muted)', fontWeight: 600, borderRight: '1px solid var(--line)' }}>
                       {rIdx + 1}
                     </td>
                     {currentTableData.cols.map((colName, cIdx) => {
@@ -589,7 +576,7 @@ const DatabaseDumpExtractorPage = () => {
                           key={cIdx}
                           style={{
                             padding: '8px 10px',
-                            borderRight: '1px solid var(--border)',
+                            borderRight: '1px solid var(--line)',
                             whiteSpace: 'nowrap',
                             maxWidth: '300px',
                             overflow: 'hidden',
@@ -624,7 +611,7 @@ const DatabaseDumpExtractorPage = () => {
       )}
 
       {/* Terminal CLI Instructions Card */}
-      <div className="card" style={{ marginTop: '24px', padding: '20px 24px', borderRadius: '12px', background: 'var(--panel)', border: '1px solid var(--border)' }}>
+      <div className="card" style={{ marginTop: '24px', padding: '20px 24px', borderRadius: '12px', background: 'var(--panel)', border: '1px solid var(--line)' }}>
         <h4 style={{ margin: '0 0 10px 0', fontSize: '14.5px', display: 'flex', alignItems: 'center', gap: '8px' }}>
           <Terminal size={16} /> Python CLI Tool for High-Volume Dumps
         </h4>
@@ -640,6 +627,7 @@ const DatabaseDumpExtractorPage = () => {
             {copiedCmd ? 'Copied' : 'Copy'}
           </button>
         </div>
+      </div>
       </div>
     </div>
   );

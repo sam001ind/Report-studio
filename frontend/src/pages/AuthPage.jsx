@@ -12,7 +12,7 @@ const styles = {
     alignItems: 'center',
     justifyContent: 'center',
     fontFamily: 'var(--font-family, Inter, sans-serif)',
-    padding: '24px',
+    padding: '68px 20px 28px',
     position: 'relative',
     boxSizing: 'border-box'
   },
@@ -131,9 +131,9 @@ const styles = {
   securityStrip: {
     padding: '9px 12px',
     borderRadius: '9px',
-    backgroundColor: 'rgba(16, 185, 129, 0.09)',
-    border: '1px solid rgba(16, 185, 129, 0.24)',
-    color: '#10b981',
+    backgroundColor: 'var(--success-soft)',
+    border: '1px solid rgba(16, 185, 129, 0.28)',
+    color: 'var(--success-ink)',
     fontSize: '11.5px',
     fontWeight: 600,
     marginBottom: '12px',
@@ -149,9 +149,9 @@ const styles = {
     margin: 0
   },
   error: {
-    color: '#ef4444',
-    backgroundColor: 'rgba(239, 68, 68, 0.1)',
-    border: '1px solid rgba(239, 68, 68, 0.28)',
+    color: 'var(--danger-ink)',
+    backgroundColor: 'var(--danger-soft)',
+    border: '1px solid rgba(239, 68, 68, 0.32)',
     borderRadius: '10px',
     padding: '10px 12px',
     fontSize: '13px',
@@ -159,9 +159,9 @@ const styles = {
     textAlign: 'left'
   },
   notice: {
-    color: '#f59e0b',
-    backgroundColor: 'rgba(245, 158, 11, 0.11)',
-    border: '1px solid rgba(245, 158, 11, 0.28)',
+    color: 'var(--warning-ink)',
+    backgroundColor: 'var(--warning-soft)',
+    border: '1px solid rgba(245, 158, 11, 0.32)',
     borderRadius: '10px',
     padding: '10px 12px',
     fontSize: '12.5px',
@@ -177,9 +177,9 @@ const styles = {
   terminateBtn: {
     width: '100%',
     padding: '10px 14px',
-    backgroundColor: 'rgba(239, 68, 68, 0.08)',
-    color: '#ef4444',
-    border: '1px solid rgba(239, 68, 68, 0.32)',
+    backgroundColor: 'var(--danger-soft)',
+    color: 'var(--danger-ink)',
+    border: '1px solid rgba(239, 68, 68, 0.35)',
     borderRadius: '10px',
     fontSize: '13.5px',
     fontWeight: 600,
@@ -386,7 +386,7 @@ const AuthPage = () => {
 
   return (
     <div style={styles.container} className="og-auth-mesh">
-      <div style={{ position: 'absolute', top: '20px', right: '24px' }}>
+      <div style={{ position: 'absolute', top: '16px', right: '20px', zIndex: 5 }}>
         <ThemeToggle />
       </div>
       <div style={styles.card}>
@@ -405,7 +405,7 @@ const AuthPage = () => {
               <h2 style={styles.title}>Local Session Terminated</h2>
               <p style={{ ...styles.subtitle, marginBottom: '18px' }}>
                 The background OpsGrid Workbench server has stopped to save battery and system performance.
-                You can safely close this Chrome tab and relaunch anytime from the OpsGrid Workbench icon on your Desktop.
+                You can safely close this Chrome tab and relaunch anytime from OpsGrid Workbench in your Applications folder.
               </p>
               <div style={styles.securityStrip}>
                 <ShieldCheck size={14} /> Session Cleared • Local Server Offline

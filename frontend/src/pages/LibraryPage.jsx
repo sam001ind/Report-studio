@@ -123,7 +123,7 @@ const LibraryPage = ({ onLoadConfig, onLoadTemplate }) => {
       </div>
 
       {/* Hero Action Card */}
-      <div className="card" style={{ padding: '24px 28px', marginBottom: '32px', background: 'linear-gradient(135deg, rgba(23,107,135,0.06), #fff)', border: '1.5px solid var(--accent)' }}>
+      <div className="card" style={{ padding: '24px 28px', marginBottom: '32px', background: 'linear-gradient(135deg, var(--accent-soft), var(--panel))', border: '1.5px solid var(--accent)' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px' }}>
           <div>
             <h3 style={{ margin: '0 0 6px 0', display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--accent)', fontSize: '16px' }}>
@@ -146,7 +146,7 @@ const LibraryPage = ({ onLoadConfig, onLoadTemplate }) => {
       {loading ? (
         <div style={{ textAlign: 'center', padding: '40px', color: 'var(--muted)' }}>Loading library...</div>
       ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(400px, 1fr))', gap: '32px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 380px), 1fr))', gap: '28px' }}>
           
           {/* SAVED CUSTOM TEMPLATES */}
           <div className="card" style={{ padding: '28px' }}>
@@ -158,7 +158,7 @@ const LibraryPage = ({ onLoadConfig, onLoadTemplate }) => {
             </p>
             
             {templates.length === 0 ? (
-              <div style={{ padding: '28px', textAlign: 'center', background: '#f8fafc', borderRadius: '8px', border: '1px dashed var(--line)', color: 'var(--muted)' }}>
+              <div style={{ padding: '28px', textAlign: 'center', background: 'var(--surface-subtle)', borderRadius: '8px', border: '1px dashed var(--line)', color: 'var(--muted)' }}>
                 No custom report templates saved yet. Click &quot;Create New Custom Report Template&quot; to build your first template.
               </div>
             ) : (
@@ -195,7 +195,7 @@ const LibraryPage = ({ onLoadConfig, onLoadTemplate }) => {
             </p>
             
             {configs.length === 0 ? (
-              <div style={{ padding: '28px', textAlign: 'center', background: '#f8fafc', borderRadius: '8px', border: '1px dashed var(--line)', color: 'var(--muted)' }}>
+              <div style={{ padding: '28px', textAlign: 'center', background: 'var(--surface-subtle)', borderRadius: '8px', border: '1px dashed var(--line)', color: 'var(--muted)' }}>
                 No data pipeline configurations saved yet.
               </div>
             ) : (

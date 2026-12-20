@@ -35,6 +35,7 @@ import {
   downloadGuidedExcelTemplate,
   buildMasterLookupTemplateSpec
 } from '../utils/excelTemplateBuilder';
+import useEscapeKey from '../utils/useEscapeKey';
 
 const TAB_ICONS = {
   program: BookOpen,
@@ -54,6 +55,7 @@ export default function LookupIdManagerModal({
   lookups,
   onSaveLookups
 }) {
+  useEscapeKey(isOpen, onClose);
   const [activeTab, setActiveTab] = useState('program');
   const [searchQuery, setSearchQuery] = useState('');
 

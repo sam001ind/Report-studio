@@ -1,5 +1,6 @@
 import { useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
+import ThemeToggle from '../components/ThemeToggle';
 import * as XLSX from 'xlsx';
 import { 
   ArrowLeft, 
@@ -821,13 +822,13 @@ export default function AffiliatedProgrammePage() {
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', width: '100vw', overflow: 'hidden', background: 'var(--bg)', color: 'var(--ink)' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', width: '100%', overflow: 'hidden', background: 'var(--bg)', color: 'var(--ink)' }}>
       
       {/* Top Navigation Bar */}
-      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 20px', borderBottom: '1px solid var(--line)', background: 'var(--panel)', flexShrink: 0 }}>
+      <header className="og-glass-nav" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 20px', borderBottom: '1px solid var(--line)', flexShrink: 0 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-          <Link to="/" style={{ display: 'flex', alignItems: 'center', gap: '6px', color: 'var(--muted)', textDecoration: 'none', fontSize: '13px', fontWeight: 600 }}>
-            <ArrowLeft size={16} /> Back to Portal
+          <Link to="/" className="og-back-btn">
+            <ArrowLeft size={14} /> Portal
           </Link>
           <div style={{ height: '18px', width: '1px', background: 'var(--line)' }} />
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -899,6 +900,7 @@ export default function AffiliatedProgrammePage() {
               </button>
             </div>
           )}
+          <ThemeToggle compact />
         </div>
       </header>
 

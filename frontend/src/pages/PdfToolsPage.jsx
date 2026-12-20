@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import ThemeToggle from '../components/ThemeToggle';
 import { PDFDocument, rgb, degrees, StandardFonts } from 'pdf-lib';
 import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
@@ -785,12 +786,12 @@ export default function PdfToolsPage() {
   });
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', width: '100vw', overflow: 'hidden', background: 'var(--bg)', color: 'var(--ink)' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', width: '100%', overflow: 'hidden', background: 'var(--bg)', color: 'var(--ink)' }}>
       {/* Top Header */}
-      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 24px', background: 'var(--panel)', borderBottom: '1px solid var(--line)', zIndex: 20 }}>
+      <header className="og-glass-nav" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 24px', borderBottom: '1px solid var(--line)', zIndex: 20 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-          <Link to="/" style={{ textDecoration: 'none', color: 'var(--accent)', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px' }}>
-            <ArrowLeft size={16} /> Back to Portal
+          <Link to="/" className="og-back-btn">
+            <ArrowLeft size={14} /> Portal
           </Link>
           <div style={{ height: '18px', width: '1px', background: 'var(--line)' }} />
           <h2 style={{ fontSize: '16px', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -800,16 +801,19 @@ export default function PdfToolsPage() {
         </div>
 
         {/* Status Pill */}
-        <div style={{
-          padding: '4px 12px',
-          borderRadius: '16px',
-          fontSize: '12px',
-          fontWeight: 600,
-          background: statusType === 'success' ? 'var(--accent-soft)' : statusType === 'error' ? 'var(--danger)' : 'var(--bg)',
-          color: statusType === 'success' ? 'var(--accent)' : statusType === 'error' ? 'white' : 'var(--muted)',
-          border: '1px solid var(--line)'
-        }}>
-          {statusMsg}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+          <div style={{
+            padding: '4px 12px',
+            borderRadius: '16px',
+            fontSize: '12px',
+            fontWeight: 600,
+            background: statusType === 'success' ? 'var(--accent-soft)' : statusType === 'error' ? 'var(--danger-soft)' : 'var(--surface-subtle)',
+            color: statusType === 'success' ? 'var(--accent-glow, var(--accent))' : statusType === 'error' ? 'var(--danger-ink)' : 'var(--muted)',
+            border: '1px solid var(--line)'
+          }}>
+            {statusMsg}
+          </div>
+          <ThemeToggle compact />
         </div>
       </header>
 

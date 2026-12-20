@@ -1,5 +1,6 @@
 import { useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
+import ThemeToggle from '../components/ThemeToggle';
 import * as XLSX from 'xlsx';
 import {
   isSuccessStatus,
@@ -845,10 +846,10 @@ export default function PaymentReconciliationPage() {
   return (
     <div style={styles.container}>
       {/* Top Header */}
-      <header style={styles.header}>
+      <header className="og-glass-nav" style={{ ...styles.header, background: 'var(--glass-nav)' }}>
         <div style={styles.headerLeft}>
-          <Link to="/" style={styles.backLink}>
-            <ArrowLeft size={16} />
+          <Link to="/" className="og-back-btn">
+            <ArrowLeft size={14} />
             <span>Portal</span>
           </Link>
           <div style={styles.divider} />
@@ -877,6 +878,7 @@ export default function PaymentReconciliationPage() {
             <RotateCcw size={14} />
             <span>Reset</span>
           </button>
+          <ThemeToggle compact />
         </div>
       </header>
 
@@ -1234,7 +1236,7 @@ export default function PaymentReconciliationPage() {
               </button>
               <button
                 type="button"
-                style={{ ...styles.quickExportBtn, borderColor: '#7c3aed', color: '#6d28d9' }}
+                style={{ ...styles.quickExportBtn, borderColor: '#7c3aed', color: 'var(--purple-ink)' }}
                 onClick={handleDownloadAtomTicketFormat}
                 title="Download Excel formatted for raising ATOM / NTT DATA Reconciliation Tickets (includes Recon Status RNS & RS details)"
               >
@@ -1243,7 +1245,7 @@ export default function PaymentReconciliationPage() {
               </button>
               <button
                 type="button"
-                style={{ ...styles.quickExportBtn, borderColor: '#2563eb', color: '#1d4ed8' }}
+                style={{ ...styles.quickExportBtn, borderColor: '#2563eb', color: 'var(--info-ink)' }}
                 onClick={handleDownloadEpayTicketFormat}
                 title="Download Excel formatted for raising SBI ePay Reconciliation Tickets (Merchant Order No, ATRN, CIN, Gateway Trace)"
               >
@@ -1339,7 +1341,7 @@ export default function PaymentReconciliationPage() {
               style={{
                 ...styles.kpiCard,
                 border: '1.5px solid #ef4444',
-                background: statusFilter === 'ACTION_NEEDED' ? 'rgba(239, 68, 68, 0.08)' : 'var(--card-bg)',
+                background: statusFilter === 'ACTION_NEEDED' ? 'rgba(239, 68, 68, 0.08)' : 'var(--panel)',
                 cursor: 'pointer'
               }}
               onClick={() => {
@@ -1358,7 +1360,7 @@ export default function PaymentReconciliationPage() {
                   {kpiSummary.actionNeededCount}
                 </div>
                 <div style={{ fontSize: '11.5px', color: 'var(--muted)', marginTop: '2px' }}>
-                  Recoverable Fee: <strong style={{ color: 'var(--text)' }}>₹{kpiSummary.actionNeededAmount.toLocaleString()}</strong>
+                  Recoverable Fee: <strong style={{ color: 'var(--ink)' }}>₹{kpiSummary.actionNeededAmount.toLocaleString()}</strong>
                 </div>
               </div>
               <div style={styles.kpiFooterNote}>
@@ -1371,7 +1373,7 @@ export default function PaymentReconciliationPage() {
               style={{
                 ...styles.kpiCard,
                 border: '1px solid var(--line)',
-                background: statusFilter === 'RECONCILED' ? 'rgba(16, 185, 129, 0.08)' : 'var(--card-bg)',
+                background: statusFilter === 'RECONCILED' ? 'rgba(16, 185, 129, 0.08)' : 'var(--panel)',
                 cursor: 'pointer'
               }}
               onClick={() => {
@@ -1388,7 +1390,7 @@ export default function PaymentReconciliationPage() {
                   {kpiSummary.reconciledCount}
                 </div>
                 <div style={{ fontSize: '11.5px', color: 'var(--muted)', marginTop: '2px' }}>
-                  Total Collected: <strong style={{ color: 'var(--text)' }}>₹{kpiSummary.reconciledAmount.toLocaleString()}</strong>
+                  Total Collected: <strong style={{ color: 'var(--ink)' }}>₹{kpiSummary.reconciledAmount.toLocaleString()}</strong>
                 </div>
               </div>
               <div style={styles.kpiFooterNote}>Recorded & verified in both UPS and Gateway</div>
@@ -1399,7 +1401,7 @@ export default function PaymentReconciliationPage() {
               style={{
                 ...styles.kpiCard,
                 border: '1px solid var(--line)',
-                background: statusFilter === 'BOTH_FAILED' ? 'rgba(148, 163, 184, 0.12)' : 'var(--card-bg)',
+                background: statusFilter === 'BOTH_FAILED' ? 'rgba(148, 163, 184, 0.12)' : 'var(--panel)',
                 cursor: 'pointer'
               }}
               onClick={() => {
@@ -1412,7 +1414,7 @@ export default function PaymentReconciliationPage() {
                 <XCircle size={18} color="var(--muted)" />
               </div>
               <div style={styles.kpiBody}>
-                <div style={{ fontSize: '24px', fontWeight: 700, color: 'var(--text)' }}>
+                <div style={{ fontSize: '24px', fontWeight: 700, color: 'var(--ink)' }}>
                   {kpiSummary.bothFailedCount}
                 </div>
                 <div style={{ fontSize: '11.5px', color: 'var(--muted)', marginTop: '2px' }}>
@@ -1427,7 +1429,7 @@ export default function PaymentReconciliationPage() {
               style={{
                 ...styles.kpiCard,
                 border: kpiSummary.missingInUpsPaidCount > 0 ? '1.5px solid #f97316' : '1px solid var(--line)',
-                background: statusFilter === 'MISSING_IN_UPS' ? 'rgba(249, 115, 22, 0.08)' : 'var(--card-bg)',
+                background: statusFilter === 'MISSING_IN_UPS' ? 'rgba(249, 115, 22, 0.08)' : 'var(--panel)',
                 cursor: 'pointer'
               }}
               onClick={() => {
@@ -1444,7 +1446,7 @@ export default function PaymentReconciliationPage() {
                   {kpiSummary.missingInUpsCount}
                 </div>
                 <div style={{ fontSize: '11.5px', color: 'var(--muted)', marginTop: '2px' }}>
-                  Gateway Paid: <strong style={{ color: 'var(--text)' }}>{kpiSummary.missingInUpsPaidCount || 0} (₹{(kpiSummary.missingInUpsPaidAmount || 0).toLocaleString()})</strong>
+                  Gateway Paid: <strong style={{ color: 'var(--ink)' }}>{kpiSummary.missingInUpsPaidCount || 0} (₹{(kpiSummary.missingInUpsPaidAmount || 0).toLocaleString()})</strong>
                 </div>
               </div>
               <div style={styles.kpiFooterNote}>Present in Gateway but absent in UPS export</div>
@@ -1455,7 +1457,7 @@ export default function PaymentReconciliationPage() {
               style={{
                 ...styles.kpiCard,
                 border: kpiSummary.discrepancyCount > 0 ? '1.5px solid #dc2626' : '1px solid var(--line)',
-                background: statusFilter === 'DISCREPANCY' ? 'rgba(220, 38, 38, 0.08)' : 'var(--card-bg)',
+                background: statusFilter === 'DISCREPANCY' ? 'rgba(220, 38, 38, 0.08)' : 'var(--panel)',
                 cursor: 'pointer'
               }}
               onClick={() => {
@@ -1472,7 +1474,7 @@ export default function PaymentReconciliationPage() {
                   {kpiSummary.discrepancyCount}
                 </div>
                 <div style={{ fontSize: '11.5px', color: 'var(--muted)', marginTop: '2px' }}>
-                  Mismatch / Reversal: <strong style={{ color: 'var(--text)' }}>₹{(kpiSummary.discrepancyAmount || 0).toLocaleString()}</strong>
+                  Mismatch / Reversal: <strong style={{ color: 'var(--ink)' }}>₹{(kpiSummary.discrepancyAmount || 0).toLocaleString()}</strong>
                 </div>
               </div>
               <div style={styles.kpiFooterNote}>UPS Success vs GW Fail, or Amount mismatch</div>
@@ -1483,7 +1485,7 @@ export default function PaymentReconciliationPage() {
               style={{
                 ...styles.kpiCard,
                 border: '1px solid var(--line)',
-                background: statusFilter === 'MISSING_IN_GATEWAY' ? 'rgba(245, 158, 11, 0.08)' : 'var(--card-bg)',
+                background: statusFilter === 'MISSING_IN_GATEWAY' ? 'rgba(245, 158, 11, 0.08)' : 'var(--panel)',
                 cursor: 'pointer'
               }}
               onClick={() => {
@@ -1513,7 +1515,7 @@ export default function PaymentReconciliationPage() {
               style={{
                 ...styles.kpiCard,
                 border: '1px solid var(--line)',
-                background: statusFilter === 'ALL' ? 'rgba(23, 107, 135, 0.08)' : 'var(--card-bg)',
+                background: statusFilter === 'ALL' ? 'rgba(23, 107, 135, 0.08)' : 'var(--panel)',
                 cursor: 'pointer'
               }}
               onClick={() => {
@@ -1526,7 +1528,7 @@ export default function PaymentReconciliationPage() {
                 <Layers size={18} color="var(--accent)" />
               </div>
               <div style={styles.kpiBody}>
-                <div style={{ fontSize: '24px', fontWeight: 700, color: 'var(--text)' }}>
+                <div style={{ fontSize: '24px', fontWeight: 700, color: 'var(--ink)' }}>
                   {kpiSummary.total}
                 </div>
                 <div style={{ fontSize: '11.5px', color: 'var(--muted)', marginTop: '2px' }}>
@@ -1733,7 +1735,7 @@ export default function PaymentReconciliationPage() {
         {reconciledRecords.length > 0 && (
           <div style={styles.tableCard}>
             <div style={styles.tableHeaderBar}>
-              <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text)' }}>
+              <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--ink)' }}>
                 Showing {filteredRecords.length} transactions {statusFilter !== 'ALL' && `(Filtered by: ${statusFilter})`}
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
@@ -1986,7 +1988,7 @@ export default function PaymentReconciliationPage() {
         {reconciledRecords.length === 0 && (
           <div style={styles.emptyStateCard}>
             <CreditCard size={48} color="var(--accent)" style={{ margin: '0 auto 16px' }} />
-            <h2 style={{ fontSize: '18px', fontWeight: 700, margin: '0 0 8px', color: 'var(--text)' }}>
+            <h2 style={{ fontSize: '18px', fontWeight: 700, margin: '0 0 8px', color: 'var(--ink)' }}>
               Reconcile Kannur University UPS Payments against ATOM & SBI ePay
             </h2>
             <p style={{ fontSize: '13px', color: 'var(--muted)', maxWidth: '640px', margin: '0 auto 20px', lineHeight: 1.6 }}>
@@ -2010,7 +2012,7 @@ const styles = {
   container: {
     minHeight: '100vh',
     background: 'var(--bg)',
-    color: 'var(--text)',
+    color: 'var(--ink)',
     display: 'flex',
     flexDirection: 'column',
     fontFamily: 'var(--font-family)'
@@ -2018,7 +2020,7 @@ const styles = {
   header: {
     padding: '12px 24px',
     borderBottom: '1px solid var(--line)',
-    background: 'var(--card-bg)',
+    background: 'var(--panel)',
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -2060,7 +2062,7 @@ const styles = {
     fontSize: '16px',
     fontWeight: 700,
     margin: 0,
-    color: 'var(--text)'
+    color: 'var(--ink)'
   },
   badge: {
     fontSize: '11px',
@@ -2113,7 +2115,7 @@ const styles = {
     gap: '16px'
   },
   uploadCard: {
-    background: 'var(--card-bg)',
+    background: 'var(--panel)',
     border: '1px solid var(--line)',
     borderRadius: '10px',
     padding: '16px',
@@ -2143,7 +2145,7 @@ const styles = {
     fontSize: '14px',
     fontWeight: 700,
     margin: 0,
-    color: 'var(--text)'
+    color: 'var(--ink)'
   },
   cardSub: {
     fontSize: '11px',
@@ -2257,7 +2259,7 @@ const styles = {
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: '8px',
-    background: 'var(--card-bg)',
+    background: 'var(--panel)',
     border: '1px solid var(--line)',
     borderRadius: '6px',
     padding: '6px 10px'
@@ -2272,7 +2274,7 @@ const styles = {
   fileChipName: {
     fontSize: '12px',
     fontWeight: 600,
-    color: 'var(--text)',
+    color: 'var(--ink)',
     whiteSpace: 'nowrap',
     overflow: 'hidden',
     textOverflow: 'ellipsis',
@@ -2299,7 +2301,7 @@ const styles = {
   sheetMiniSelect: {
     fontSize: '10.5px',
     background: 'var(--bg)',
-    color: 'var(--text)',
+    color: 'var(--ink)',
     border: '1px solid var(--line)',
     borderRadius: '4px',
     padding: '2px 4px',
@@ -2342,14 +2344,14 @@ const styles = {
     cursor: 'pointer'
   },
   segmentBtnActive: {
-    background: 'var(--card-bg)',
-    color: 'var(--text)',
+    background: 'var(--panel)',
+    color: 'var(--ink)',
     fontWeight: 700,
     boxShadow: '0 1px 2px rgba(0,0,0,0.06)'
   },
   select: {
     background: 'var(--bg)',
-    color: 'var(--text)',
+    color: 'var(--ink)',
     border: '1px solid var(--line)',
     borderRadius: '6px',
     padding: '4px 10px',
@@ -2364,7 +2366,7 @@ const styles = {
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: '12px',
-    background: 'var(--card-bg)'
+    background: 'var(--panel)'
   },
   status_info: {
     borderLeft: '4px solid var(--accent)'
@@ -2468,7 +2470,7 @@ const styles = {
   dateEndpointValue: {
     fontSize: '14px',
     fontWeight: 700,
-    color: 'var(--text)',
+    color: 'var(--ink)',
     fontFamily: 'monospace, system-ui'
   },
   dateArrowDivider: {
@@ -2481,7 +2483,7 @@ const styles = {
     display: 'flex',
     alignItems: 'center',
     gap: '16px',
-    background: 'var(--card-bg)',
+    background: 'var(--panel)',
     padding: '8px 14px',
     borderRadius: '8px',
     border: '1px solid var(--line)'
@@ -2498,7 +2500,7 @@ const styles = {
   dateSourceValue: {
     fontSize: '11.5px',
     fontWeight: 600,
-    color: 'var(--text)'
+    color: 'var(--ink)'
   },
   dateSourceDivider: {
     width: '1px',
@@ -2511,7 +2513,7 @@ const styles = {
     gap: '12px'
   },
   kpiCard: {
-    background: 'var(--card-bg)',
+    background: 'var(--panel)',
     borderRadius: '8px',
     padding: '14px',
     display: 'flex',
@@ -2552,7 +2554,7 @@ const styles = {
     paddingTop: '6px'
   },
   toolbarCard: {
-    background: 'var(--card-bg)',
+    background: 'var(--panel)',
     border: '1px solid var(--line)',
     borderRadius: '8px',
     padding: '12px',
@@ -2606,7 +2608,7 @@ const styles = {
     background: 'transparent',
     border: 'none',
     outline: 'none',
-    color: 'var(--text)',
+    color: 'var(--ink)',
     fontSize: '12px',
     width: '100%'
   },
@@ -2615,7 +2617,7 @@ const styles = {
     alignItems: 'center',
     gap: '5px',
     background: 'var(--bg)',
-    color: 'var(--text)',
+    color: 'var(--ink)',
     border: '1px solid var(--line)',
     padding: '5px 10px',
     borderRadius: '6px',
@@ -2624,7 +2626,7 @@ const styles = {
     cursor: 'pointer'
   },
   tableCard: {
-    background: 'var(--card-bg)',
+    background: 'var(--panel)',
     border: '1px solid var(--line)',
     borderRadius: '8px',
     overflow: 'hidden',
@@ -2633,7 +2635,7 @@ const styles = {
   },
   tableHeaderBar: {
     padding: '10px 16px',
-    background: 'var(--card-bg)',
+    background: 'var(--panel)',
     borderBottom: '1px solid var(--line)',
     display: 'flex',
     alignItems: 'center',
@@ -2682,7 +2684,7 @@ const styles = {
   },
   td: {
     fontSize: '12px',
-    color: 'var(--text)',
+    color: 'var(--ink)',
     whiteSpace: 'nowrap'
   },
   purposePill: {
@@ -2729,7 +2731,7 @@ const styles = {
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
-    background: 'var(--card-bg)'
+    background: 'var(--panel)'
   },
   pageBtn: {
     background: 'var(--bg)',
@@ -2737,7 +2739,7 @@ const styles = {
     padding: '4px 10px',
     borderRadius: '4px',
     fontSize: '11px',
-    color: 'var(--text)',
+    color: 'var(--ink)',
     cursor: 'pointer'
   },
   pageBtnActive: {
@@ -2751,7 +2753,7 @@ const styles = {
     cursor: 'not-allowed'
   },
   emptyStateCard: {
-    background: 'var(--card-bg)',
+    background: 'var(--panel)',
     border: '1px dashed var(--line)',
     borderRadius: '12px',
     padding: '60px 24px',

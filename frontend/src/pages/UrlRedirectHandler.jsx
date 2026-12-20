@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
+import ThemeToggle from '../components/ThemeToggle';
 import { ExternalLink, RefreshCw, AlertCircle } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import { sanitizeSafeHttpUrl } from '../utils/securityGuard';
@@ -65,8 +66,11 @@ const UrlRedirectHandler = () => {
   }, [code, vaultReady]);
 
   return (
-    <div style={{ minHeight: '80vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px', fontFamily: 'var(--font-family)' }}>
-      <div className="card" style={{ maxWidth: '480px', width: '100%', padding: '36px', textAlign: 'center' }}>
+    <div className="og-auth-mesh" style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '68px 20px 28px', background: 'var(--bg)', color: 'var(--ink)', fontFamily: 'var(--font-family)', position: 'relative' }}>
+      <div style={{ position: 'absolute', top: '16px', right: '20px', zIndex: 5 }}>
+        <ThemeToggle />
+      </div>
+      <div className="card" style={{ maxWidth: '480px', width: '100%', padding: '36px', textAlign: 'center', borderRadius: '18px', boxShadow: 'var(--shadow)' }}>
         
         {!error ? (
           <div>

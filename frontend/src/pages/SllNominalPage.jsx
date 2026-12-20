@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect } from 'react';
+import ThemeToggle from '../components/ThemeToggle';
 import { Link } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
@@ -965,8 +966,8 @@ const SllNominalPage = () => {
       {/* Top Navbar & Actions Header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap', gap: '16px' }}>
         <div>
-          <Link to="/" style={{ textDecoration: 'none', color: 'var(--accent)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13.5px', marginBottom: '6px' }}>
-            ← Back to Portal
+          <Link to="/" className="og-back-btn" style={{ marginBottom: '8px' }}>
+            ← Portal
           </Link>
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
             <div style={{ background: 'var(--accent)', color: 'white', padding: '10px', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -1043,12 +1044,13 @@ const SllNominalPage = () => {
             fontWeight: 600, 
             padding: '5px 12px', 
             borderRadius: '20px', 
-            background: statusType === 'success' ? 'rgba(16,185,129,0.12)' : statusType === 'error' ? 'rgba(239,68,68,0.12)' : 'var(--panel)',
-            color: statusType === 'success' ? '#059669' : statusType === 'error' ? 'var(--danger)' : 'var(--muted)',
+            background: statusType === 'success' ? 'var(--success-soft)' : statusType === 'error' ? 'var(--danger-soft)' : 'var(--panel)',
+            color: statusType === 'success' ? 'var(--success-ink)' : statusType === 'error' ? 'var(--danger-ink)' : 'var(--muted)',
             border: '1px solid var(--line)'
           }}>
             {statusMsg}
           </span>
+          <ThemeToggle compact />
         </div>
       </div>
 
@@ -1337,7 +1339,7 @@ const SllNominalPage = () => {
                     style={{ paddingLeft: '32px', fontSize: '13px', width: '100%' }}
                   />
                 </div>
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '7px', cursor: 'pointer', fontSize: '13px', fontWeight: 600, color: 'var(--ink)', userSelect: 'none', background: '#f8fafc', padding: '6px 12px', borderRadius: '6px', border: '1px solid #cbd5e1' }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '7px', cursor: 'pointer', fontSize: '13px', fontWeight: 600, color: 'var(--ink)', userSelect: 'none', background: 'var(--surface-subtle)', padding: '6px 12px', borderRadius: '6px', border: '1px solid var(--line)' }}>
                   <input
                     type="checkbox"
                     checked={formatCodeDotNameDot}

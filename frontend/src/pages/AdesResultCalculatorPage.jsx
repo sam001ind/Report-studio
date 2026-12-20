@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useRef, Fragment } from "react";
 import { Link } from "react-router-dom";
 import * as XLSX from "xlsx";
+import ThemeToggle from "../components/ThemeToggle";
 import { 
   ArrowLeft, 
   Upload, 
@@ -4842,7 +4843,7 @@ export default function AdesResultCalculatorPage() {
   const coursePassKey = "Course Pass/Fail";
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100vh", width: "100vw", overflow: "hidden", background: "var(--bg)", color: "var(--ink)" }}>
+    <div style={{ display: "flex", flexDirection: "column", height: "100vh", width: "100%", overflow: "hidden", background: "var(--bg)", color: "var(--ink)" }}>
       
       {/* Top Application Bar */}
       {!isTableMaximized && (
@@ -4852,27 +4853,13 @@ export default function AdesResultCalculatorPage() {
           alignItems: "center", 
           padding: "10px 24px", 
           borderBottom: "1px solid var(--line)", 
-          background: "var(--panel)", 
           flexShrink: 0,
           gap: "12px",
           flexWrap: "wrap"
         }}>
           <div style={{ display: "flex", alignItems: "center", gap: "14px", flexWrap: "wrap" }}>
-            <Link to="/" style={{ 
-              display: "flex", 
-              alignItems: "center", 
-              gap: "6px", 
-              color: "var(--ink)", 
-              textDecoration: "none", 
-              fontSize: "12.5px", 
-              fontWeight: 600,
-              padding: "5px 12px",
-              borderRadius: "8px",
-              background: "var(--bg)",
-              border: "1px solid var(--line)",
-              transition: "all 0.15s ease"
-            }}>
-              <ArrowLeft size={15} /> Back
+            <Link to="/" className="og-back-btn">
+              <ArrowLeft size={14} /> Portal
             </Link>
             <div style={{ height: "20px", width: "1px", background: "var(--line)" }} />
             <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
@@ -4969,6 +4956,7 @@ export default function AdesResultCalculatorPage() {
                 <Download size={14} /> Export 31-Col XLSX ({filteredRows.length !== processedRows.length ? `${filteredRows.length}/${processedRows.length}` : `${filteredRows.length}`})
               </button>
             )}
+            <ThemeToggle compact />
           </div>
         </header>
       )}
@@ -5397,7 +5385,7 @@ export default function AdesResultCalculatorPage() {
                 <ShieldAlert size={14} color="#d97706" /> Malpractice Record Entry
               </div>
               {malpracticeList.length > 0 ? (
-                <span style={{ fontSize: "10px", background: "rgba(245, 158, 11, 0.15)", color: "#b45309", padding: "1px 6px", borderRadius: "10px", fontWeight: 700 }}>
+                <span style={{ fontSize: "10px", background: "rgba(245, 158, 11, 0.15)", color: "var(--warning-ink)", padding: "1px 6px", borderRadius: "10px", fontWeight: 700 }}>
                   {malpracticeList.length} MP Records
                 </span>
               ) : (
@@ -5410,7 +5398,7 @@ export default function AdesResultCalculatorPage() {
             <div style={{ fontSize: "11px", color: "var(--muted)", lineHeight: "1.35" }}>
               {malpracticeList.length > 0 ? (
                 <span>
-                  Active: <strong>{malpracticeFileName}</strong> ({malpracticeList.length} mapped). Mapped components show <strong style={{ color: "#b45309" }}>Malpractice (MP)</strong> &amp; <strong>Fail</strong>.
+                  Active: <strong>{malpracticeFileName}</strong> ({malpracticeList.length} mapped). Mapped components show <strong style={{ color: "var(--warning-ink)" }}>Malpractice (MP)</strong> &amp; <strong>Fail</strong>.
                 </span>
               ) : (
                 "Upload one or multiple malpractice reports across programmes (select multiple .xlsx/.xls files) to replace marks with \"Malpractice (MP)\" and mark courses as Fail."
@@ -5486,7 +5474,7 @@ export default function AdesResultCalculatorPage() {
                     padding: "5px 8px",
                     fontSize: "11px",
                     background: "transparent",
-                    color: "#b45309",
+                    color: "var(--warning-ink)",
                     border: "1px solid #b45309",
                     borderRadius: "4px",
                     fontWeight: 600,
@@ -6384,7 +6372,7 @@ export default function AdesResultCalculatorPage() {
                                                   <XCircle size={11} /> Fail <span style={{ color: "#e11d48", fontWeight: 700 }}>(Held - Missing{c.missingComponents?.length ? `: ${c.missingComponents.join(", ")}` : ""})</span>
                                                 </span>
                                               ) : c.isMalpractice ? (
-                                                <span style={{ color: "#b45309", fontWeight: 700, background: "rgba(245, 158, 11, 0.15)", padding: "2px 6px", borderRadius: "4px", display: "inline-flex", alignItems: "center", gap: "3px" }} title={`Status: ${c.malpracticeStatus || "EHB"}${c.malpracticeRemarks ? ` | ${c.malpracticeRemarks}` : ""}${c.malpracticeDate ? ` | ${c.malpracticeDate}` : ""}`}>
+                                                <span style={{ color: "var(--warning-ink)", fontWeight: 700, background: "rgba(245, 158, 11, 0.15)", padding: "2px 6px", borderRadius: "4px", display: "inline-flex", alignItems: "center", gap: "3px" }} title={`Status: ${c.malpracticeStatus || "EHB"}${c.malpracticeRemarks ? ` | ${c.malpracticeRemarks}` : ""}${c.malpracticeDate ? ` | ${c.malpracticeDate}` : ""}`}>
                                                   <ShieldAlert size={11} /> Fail (MP)
                                                 </span>
                                               ) : c.isAbsent ? (
@@ -7587,7 +7575,7 @@ export default function AdesResultCalculatorPage() {
                                     {/* Calculated Result */}
                                     <td style={{ padding: "7px 10px", textAlign: "center" }}>
                                       {!rec.isFound ? (
-                                        <span style={{ fontSize: "10.5px", padding: "2px 6px", borderRadius: "4px", background: "rgba(148, 163, 184, 0.15)", color: "#64748b", fontWeight: 600 }}>
+                                        <span style={{ fontSize: "10.5px", padding: "2px 6px", borderRadius: "4px", background: "rgba(148, 163, 184, 0.15)", color: "var(--muted)", fontWeight: 600 }}>
                                           Not Loaded
                                         </span>
                                       ) : rec.calcIsHeldback ? (
@@ -7651,7 +7639,7 @@ export default function AdesResultCalculatorPage() {
                                     {/* Result Match */}
                                     <td style={{ padding: "7px 10px", textAlign: "center" }}>
                                       {!rec.isFound ? (
-                                        <span style={{ fontSize: "10.5px", color: "#64748b" }}>—</span>
+                                        <span style={{ fontSize: "10.5px", color: "var(--muted)" }}>—</span>
                                       ) : rec.isResultMatch ? (
                                         <span style={{ fontSize: "10.5px", color: "#10b981", fontWeight: 600, display: "inline-flex", alignItems: "center", gap: "3px" }}>
                                           <CheckCircle2 size={12} /> Match
@@ -7681,7 +7669,7 @@ export default function AdesResultCalculatorPage() {
                                     {/* Mod Match */}
                                     <td style={{ padding: "7px 10px", textAlign: "center" }}>
                                       {!rec.isFound ? (
-                                        <span style={{ fontSize: "10.5px", color: "#64748b" }}>—</span>
+                                        <span style={{ fontSize: "10.5px", color: "var(--muted)" }}>—</span>
                                       ) : rec.isModMatch ? (
                                         <span style={{ fontSize: "10.5px", color: "#10b981", fontWeight: 600 }}>
                                           <CheckCircle2 size={12} />
@@ -8470,7 +8458,7 @@ export default function AdesResultCalculatorPage() {
                                       </span>
                                     ) : isMalpractice ? (
                                       <span 
-                                        style={{ display: "inline-flex", alignItems: "center", gap: "3px", background: "rgba(245, 158, 11, 0.2)", color: "#b45309", padding: "2px 6px", borderRadius: "4px", fontWeight: 700 }} 
+                                        style={{ display: "inline-flex", alignItems: "center", gap: "3px", background: "rgba(245, 158, 11, 0.2)", color: "var(--warning-ink)", padding: "2px 6px", borderRadius: "4px", fontWeight: 700 }} 
                                         title={`Malpractice (${row._malpracticeStatus || "EHB"})${row._malpracticeRemarks ? ` - ${row._malpracticeRemarks}` : ""}${row._malpracticeDate ? ` [${row._malpracticeDate}]` : ""}`}
                                       >
                                         <ShieldAlert size={11} /> Fail (MP)
@@ -8519,7 +8507,7 @@ export default function AdesResultCalculatorPage() {
                                   <td key={col} style={{ padding: "5px 8px", borderRight: "1px solid var(--line)", textAlign: "center" }}>
                                     <span style={{ 
                                       display: "inline-block", 
-                                      color: "#b45309", 
+                                      color: "var(--warning-ink)", 
                                       background: "rgba(245, 158, 11, 0.2)", 
                                       padding: "1px 6px", 
                                       borderRadius: "4px", 

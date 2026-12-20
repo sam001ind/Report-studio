@@ -1,5 +1,6 @@
 import { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import ThemeToggle from '../components/ThemeToggle';
 import * as XLSX from 'xlsx';
 import {
   ArrowLeft,
@@ -1998,7 +1999,7 @@ export default function MasterLookupDefinitionPage() {
             padding: '1px 6px',
             borderRadius: '4px',
             background: 'rgba(5, 150, 105, 0.12)',
-            color: '#047857',
+            color: 'var(--success-ink)',
             fontWeight: 700,
             fontSize: '10px'
           }}>
@@ -2018,7 +2019,7 @@ export default function MasterLookupDefinitionPage() {
                 padding: '1px 6px',
                 borderRadius: '4px',
                 background: 'rgba(217, 119, 6, 0.12)',
-                color: '#b45309',
+                color: 'var(--warning-ink)',
                 border: '1px solid rgba(217, 119, 6, 0.3)',
                 fontWeight: 700,
                 fontSize: '10px',
@@ -2031,7 +2032,7 @@ export default function MasterLookupDefinitionPage() {
           </div>
         )}
         {norm.portalProgramName && (
-          <div style={{ fontSize: '10.5px', color: '#047857', fontWeight: 600, marginTop: showAdmissionName ? '4px' : 0 }}>
+          <div style={{ fontSize: '10.5px', color: 'var(--success-ink)', fontWeight: 600, marginTop: showAdmissionName ? '4px' : 0 }}>
             Our Portal: <span style={{ fontWeight: 500 }}>{norm.portalProgramName}</span>
           </div>
         )}
@@ -2079,7 +2080,7 @@ export default function MasterLookupDefinitionPage() {
   };
 
   return (
-    <div style={{ minHeight: '100vh', width: '100vw', background: 'var(--bg)', color: 'var(--ink)', display: 'flex', flexDirection: 'column', boxSizing: 'border-box' }}>
+    <div style={{ minHeight: '100vh', width: '100%', background: 'var(--bg)', color: 'var(--ink)', display: 'flex', flexDirection: 'column', boxSizing: 'border-box' }}>
       {/* Hidden File Input */}
       <input
         type="file"
@@ -2090,12 +2091,11 @@ export default function MasterLookupDefinitionPage() {
       />
 
       {/* Top Header Command Bar */}
-      <header style={{
+      <header className="og-glass-nav" style={{
         display: 'flex',
         justifyContent: 'space-between',
         alignItems: 'center',
         padding: '12px 24px',
-        background: 'var(--panel)',
         borderBottom: '1px solid var(--line)',
         position: 'sticky',
         top: 0,
@@ -2105,23 +2105,8 @@ export default function MasterLookupDefinitionPage() {
       }}>
         {/* Left: Branding & Breadcrumbs */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-          <Link
-            to="/"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '6px 12px',
-              borderRadius: '6px',
-              border: '1px solid var(--line)',
-              background: 'var(--bg)',
-              color: 'var(--ink)',
-              textDecoration: 'none',
-              fontSize: '12px',
-              fontWeight: 600
-            }}
-          >
-            <ArrowLeft size={14} /> Back to Dashboard
+          <Link to="/" className="og-back-btn">
+            <ArrowLeft size={14} /> Portal
           </Link>
           <div style={{ height: '18px', width: '1px', background: 'var(--line)' }} />
           <div>
@@ -2374,6 +2359,7 @@ export default function MasterLookupDefinitionPage() {
           >
             <HelpCircle size={14} color="#0284c7" /> Guide
           </button>
+          <ThemeToggle compact />
         </div>
       </header>
 
@@ -2390,7 +2376,7 @@ export default function MasterLookupDefinitionPage() {
             alignItems: 'center',
             justifyContent: 'space-between',
             background: statusAlert.type === 'success' ? 'var(--accent-soft)' : statusAlert.type === 'warning' ? 'rgba(217, 119, 6, 0.12)' : 'rgba(220, 38, 38, 0.12)',
-            color: statusAlert.type === 'success' ? 'var(--accent)' : statusAlert.type === 'warning' ? '#b45309' : '#b91c1c',
+            color: statusAlert.type === 'success' ? 'var(--accent-glow, var(--accent))' : statusAlert.type === 'warning' ? 'var(--warning-ink)' : 'var(--danger-ink)',
             border: `1px solid ${statusAlert.type === 'success' ? 'var(--accent)' : statusAlert.type === 'warning' ? '#f59e0b' : '#ef4444'}`
           }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -3001,7 +2987,7 @@ export default function MasterLookupDefinitionPage() {
                                   fontSize: '10px',
                                   fontWeight: 700,
                                   background: 'rgba(217, 119, 6, 0.1)',
-                                  color: '#b45309',
+                                  color: 'var(--warning-ink)',
                                   border: '1px solid rgba(217, 119, 6, 0.3)',
                                   borderRadius: '4px',
                                   cursor: 'pointer',
@@ -4834,7 +4820,7 @@ export default function MasterLookupDefinitionPage() {
                                 padding: '2px 6px',
                                 borderRadius: '4px',
                                 background: 'rgba(217, 119, 6, 0.12)',
-                                color: '#b45309',
+                                color: 'var(--warning-ink)',
                                 border: '1px solid rgba(217, 119, 6, 0.3)',
                                 fontSize: '11px',
                                 fontWeight: 700
@@ -4908,7 +4894,7 @@ export default function MasterLookupDefinitionPage() {
                                       fontSize: '10px',
                                       fontWeight: 700,
                                       background: 'rgba(217, 119, 6, 0.1)',
-                                      color: '#b45309',
+                                      color: 'var(--warning-ink)',
                                       border: '1px solid rgba(217, 119, 6, 0.3)',
                                       borderRadius: '4px',
                                       cursor: 'pointer'

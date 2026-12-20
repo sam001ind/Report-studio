@@ -1,6 +1,9 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import * as XLSX from 'xlsx';
+import { TableProperties } from 'lucide-react';
+import ToolTopBar from '../components/ToolTopBar';
+import useEscapeKey from '../utils/useEscapeKey';
 import { supabase } from '../supabaseClient';
 import { useAuth } from '../context/AuthContext';
 import { readSpreadsheetFile } from '../utils/excelParser';
@@ -32,6 +35,7 @@ const RevaluationPage = () => {
   const [showSaveModal, setShowSaveModal] = useState(false);
   const [saveName, setSaveName] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  useEscapeKey(Boolean(showSaveModal) && !isSaving, () => setShowSaveModal(false));
 
   // Fetch saved datasets from configs table
   const fetchSavedDatasets = useCallback(async () => {
@@ -356,20 +360,18 @@ const RevaluationPage = () => {
   };
 
   return (
-    <div style={{ padding: '40px', maxWidth: '1400px', margin: '0 auto', overflowY: 'auto', width: '100%', minHeight: '100vh', background: 'var(--bg)', color: 'var(--ink)' }}>
-      {/* Navigation Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' }}>
-        <Link to="/" style={{ textDecoration: 'none', color: 'var(--accent)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
-          ← Back to Portal
-        </Link>
-      </div>
-
-      <h2>Revaluation Process</h2>
-      <p className="subtitle">
-        {valuationType === 'odd'
-          ? 'Odd Semester Valuation (Sem 1, 3, 5): Upload multiple Application Reports and match directly against the single Result Excel Sheet using PRN & Course Code.'
-          : 'Even Semester Camp Valuation (Sem 2, 4, 6): Upload multiple Application Reports and match against the Centralized Valuation Camp Report(s).'}
-      </p>
+    <div style={{ minHeight: '100vh', width: '100%', background: 'var(--bg)', color: 'var(--ink)' }}>
+      <ToolTopBar
+        title="Revaluation Process"
+        subtitle={
+          valuationType === 'odd'
+            ? 'Odd Semester Valuation (Sem 1, 3, 5): Match Application Reports against Result Excel Sheet using PRN & Course Code.'
+            : 'Even Semester Camp Valuation (Sem 2, 4, 6): Match Application Reports against Centralized Valuation Camp Report(s).'
+        }
+        icon={TableProperties}
+        maxWidth="1400px"
+      />
+      <div className="og-page-wrap" style={{ maxWidth: '1400px' }}>
 
       {/* Valuation Type Selector */}
       <div
@@ -901,6 +903,7 @@ const RevaluationPage = () => {
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 };

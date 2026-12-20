@@ -3,7 +3,6 @@ import { Link, useLocation } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import JSZip from 'jszip';
 import {
-  ArrowLeft,
   TrendingUp,
   Users,
   Download,
@@ -21,6 +20,7 @@ import {
   AlertTriangle,
   PauseCircle
 } from 'lucide-react';
+import ToolTopBar from '../components/ToolTopBar';
 import {
   parseSheetWithHeaderScan,
   buildSimulationRecordsFromRows,
@@ -524,80 +524,49 @@ const AdesPassSimulationPage = () => {
   }, [records]);
 
   return (
-    <div style={{ padding: '28px 32px', maxWidth: '1500px', margin: '0 auto', minHeight: '100vh' }}>
-      {/* Top Bar */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '20px' }}>
-        <div>
-          <Link
-            to="/"
-            style={{
-              textDecoration: 'none',
-              color: 'var(--accent)',
-              fontWeight: 600,
-              fontSize: '13px',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              marginBottom: '8px'
-            }}
-          >
-            <ArrowLeft size={14} /> Back to Portal
-          </Link>
-          <h2 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '10px', fontSize: '22px' }}>
-            <TrendingUp size={24} color="#10b981" />
-            <span>ADES Pass Simulation (+0 to +10)</span>
-          </h2>
-          <p style={{ margin: '4px 0 0', color: 'var(--muted)', fontSize: '13.5px' }}>
-            Compare Course-Wise pass rates and Student-Wise moderation outcomes (+0 to +10) enforcing both 30% ESE &amp; 35% Aggregate pass rules.
-          </p>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-          <Link
-            to="/ades-result-calculator"
-            style={{
-              textDecoration: 'none',
-              padding: '7px 12px',
-              borderRadius: '6px',
-              border: '1px solid var(--line)',
-              background: 'var(--panel)',
-              color: 'var(--ink)',
-              fontSize: '12.5px',
-              fontWeight: 600,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px'
-            }}
-          >
-            <Calculator size={14} color="var(--accent)" /> Full ADES Result Calculator
-          </Link>
-          {courseSimulationData.length > 0 && (
-            <>
-              <button
-                type="button"
-                onClick={handleExportOfficialCoursePdf}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  fontSize: '12.5px',
-                  padding: '8px 14px',
-                  background: '#6366f1',
-                  color: 'white',
-                  border: 'none',
-                  borderRadius: '6px',
-                  fontWeight: 700,
-                  cursor: 'pointer'
-                }}
-              >
-                <FileText size={14} /> Official Report (.pdf)
-              </button>
-              <button
-                type="button"
-                onClick={handleExportSimulationExcel}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
+    <div style={{ minHeight: '100vh', background: 'var(--bg)', color: 'var(--ink)' }}>
+      <ToolTopBar
+        title="ADES Pass Simulation (+0 to +10)"
+        subtitle="Compare Course-Wise pass rates and Student-Wise moderation outcomes (+0 to +10) enforcing both 30% ESE & 35% Aggregate pass rules."
+        icon={TrendingUp}
+        accent="#10b981"
+        maxWidth="1500px"
+        actions={
+          <>
+            <Link
+              to="/ades-result-calculator"
+              className="btn-secondary"
+              style={{ fontSize: '12.5px', padding: '7px 12px' }}
+            >
+              <Calculator size={14} color="var(--accent)" /> Full ADES Calculator
+            </Link>
+            {courseSimulationData.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleExportOfficialCoursePdf}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    fontSize: '12.5px',
+                    padding: '7px 13px',
+                    background: '#6366f1',
+                    color: 'white',
+                    border: 'none',
+                    borderRadius: '8px',
+                    fontWeight: 700,
+                    cursor: 'pointer'
+                  }}
+                >
+                  <FileText size={14} /> Official Report (.pdf)
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportSimulationExcel}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
                   gap: '6px',
                   fontSize: '12.5px',
                   padding: '8px 14px',
@@ -621,7 +590,7 @@ const AdesPassSimulationPage = () => {
                   fontSize: '12.5px',
                   padding: '8px 14px',
                   background: activeTab === 'student' ? '#0ea5e9' : 'transparent',
-                  color: activeTab === 'student' ? 'white' : '#0284c7',
+                  color: activeTab === 'student' ? 'white' : 'var(--info-ink)',
                   border: activeTab === 'student' ? 'none' : '1px solid #0ea5e9',
                   borderRadius: '6px',
                   fontWeight: 700,
@@ -632,8 +601,10 @@ const AdesPassSimulationPage = () => {
               </button>
             </>
           )}
-        </div>
-      </div>
+          </>
+        }
+      />
+      <div className="og-page-wrap" style={{ maxWidth: '1500px' }}>
 
       {/* Upload & Options Card */}
       <div style={{ background: 'var(--panel)', padding: '18px 20px', borderRadius: '10px', border: '1px solid var(--line)', marginBottom: '16px' }}>
@@ -1142,7 +1113,7 @@ const AdesPassSimulationPage = () => {
                       fontSize: '12px',
                       padding: '7px 12px',
                       background: 'transparent',
-                      color: '#0f766e',
+                      color: 'var(--teal-ink)',
                       border: '1px solid #0d9488',
                       borderRadius: '6px',
                       fontWeight: 700,
@@ -1411,6 +1382,7 @@ const AdesPassSimulationPage = () => {
           )}
         </div>
       )}
+      </div>
     </div>
   );
 };

@@ -1,6 +1,7 @@
 import { useState, useMemo, useCallback } from 'react';
-import { Link } from 'react-router-dom';
 import * as XLSX from 'xlsx';
+import ToolTopBar from '../components/ToolTopBar';
+import useEscapeKey from '../utils/useEscapeKey';
 import { downloadGuidedExcelTemplate, EXCEL_IMPORT_TEMPLATES } from '../utils/excelTemplateBuilder';
 import Papa from 'papaparse';
 import JSZip from 'jszip';
@@ -336,6 +337,7 @@ const DataComparisonPage = () => {
   const [activeResultTab, setActiveResultTab] = useState('all'); // 'all' | 'exact' | 'partial' | 'discrepancy' | 'unmatched_a' | 'unmatched_b' | 'duplicates'
   const [searchQuery, setSearchQuery] = useState('');
   const [inspectModalItem, setInspectModalItem] = useState(null);
+  useEscapeKey(Boolean(inspectModalItem), () => setInspectModalItem(null));
   const [resultPage, setResultPage] = useState(1);
   const [resultPageSize, setResultPageSize] = useState(50);
 
@@ -1678,49 +1680,37 @@ const DataComparisonPage = () => {
   };
 
   return (
-    <div style={{ maxWidth: '1440px', margin: '0 auto', padding: '24px 24px 80px', fontFamily: 'var(--font-family)' }}>
-      
-      {/* Top Header & Navigation Bar */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px', flexWrap: 'wrap', gap: '16px' }}>
-        <div>
-          <Link to="/" style={{ textDecoration: 'none', color: 'var(--accent)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '14px', marginBottom: '6px' }}>
-            ← Back to Portal
-          </Link>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-            <div style={{ background: 'var(--accent)', color: 'white', padding: '8px', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <GitCompare size={24} />
+    <div style={{ minHeight: '100vh', background: 'var(--bg)', color: 'var(--ink)', fontFamily: 'var(--font-family)' }}>
+      <ToolTopBar
+        title="Data Comparison & Reconciliation Studio"
+        subtitle="Compare, match, merge, and identify discrepancies across Excel spreadsheets, CSVs, and ZIP archives."
+        icon={GitCompare}
+        maxWidth="1440px"
+        actions={
+          <>
+            <button
+              type="button"
+              className="secondary"
+              onClick={loadSampleData}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', padding: '7px 12px' }}
+            >
+              <Sparkles size={15} color="var(--accent)" /> Load Sample Datasets
+            </button>
+            <div style={{
+              padding: '5px 12px',
+              borderRadius: '999px',
+              fontSize: '12px',
+              fontWeight: 600,
+              background: statusType === 'error' ? 'var(--danger-soft)' : statusType === 'success' ? 'var(--accent-soft)' : 'var(--surface-subtle)',
+              color: statusType === 'error' ? 'var(--danger-ink)' : statusType === 'success' ? 'var(--accent-glow, var(--accent))' : 'var(--muted)',
+              border: '1px solid var(--line)'
+            }}>
+              {statusMsg}
             </div>
-            <div>
-              <h1 style={{ margin: 0, fontSize: '24px', fontWeight: 800, color: 'var(--ink)' }}>Data Comparison & Reconciliation Studio</h1>
-              <p style={{ margin: 0, color: 'var(--muted)', fontSize: '14px' }}>
-                Compare, match, merge, and identify discrepancies across Excel spreadsheets, CSVs, and ZIP archives.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <button 
-            className="secondary" 
-            onClick={loadSampleData}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13px' }}
-          >
-            <Sparkles size={16} color="var(--accent)" /> Load Sample Datasets
-          </button>
-
-          <div style={{
-            padding: '6px 14px',
-            borderRadius: '20px',
-            fontSize: '13px',
-            fontWeight: 600,
-            background: statusType === 'error' ? 'var(--danger-soft, #fee2e2)' : statusType === 'success' ? 'var(--accent-soft)' : 'var(--panel)',
-            color: statusType === 'error' ? 'var(--danger, #dc2626)' : statusType === 'success' ? 'var(--accent)' : 'var(--muted)',
-            border: '1px solid var(--line)'
-          }}>
-            {statusMsg}
-          </div>
-        </div>
-      </div>
+          </>
+        }
+      />
+      <div className="og-page-wrap" style={{ maxWidth: '1440px' }}>
 
       {/* 4-Step Interactive Stepper Header */}
       <div className="card" style={{ padding: '16px 20px', marginBottom: '24px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
@@ -3346,6 +3336,7 @@ const DataComparisonPage = () => {
         </div>
       )}
 
+      </div>
     </div>
   );
 };

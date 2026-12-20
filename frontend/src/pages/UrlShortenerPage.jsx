@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
+import ThemeToggle from '../components/ThemeToggle';
 import * as XLSX from 'xlsx';
 import { 
   Link as LinkIcon, 
@@ -353,23 +354,24 @@ const UrlShortenerPage = () => {
       
       {/* Top Breadcrumb & Title */}
       <div style={{ marginBottom: '24px' }}>
-        <Link to="/" style={{ textDecoration: 'none', color: 'var(--accent)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13.5px', marginBottom: '8px' }}>
-          ← Back to Portal
-        </Link>
+          <Link to="/" className="og-back-btn" style={{ marginBottom: '10px' }}>
+            ← Portal
+          </Link>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '16px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
             <div style={{ background: 'var(--accent)', color: 'white', padding: '10px', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               <LinkIcon size={24} />
             </div>
             <div>
-              <h1 style={{ margin: 0, fontSize: '24px', fontWeight: 800 }}>URL Shortener & QR Studio</h1>
+              <h1 style={{ margin: 0, fontSize: '24px', fontWeight: 800 }}>URL Shortener &amp; QR Studio</h1>
               <p style={{ margin: '4px 0 0 0', color: 'var(--muted)', fontSize: '14px' }}>
                 Generate instant short links, custom aliases, high-resolution QR codes, and batch-shorten Excel rosters.
               </p>
             </div>
           </div>
-
-          <div style={{ display: 'flex', gap: '8px', background: 'var(--bg)', padding: '4px', borderRadius: '10px', border: '1px solid var(--line)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+          <ThemeToggle compact />
+          <div style={{ display: 'flex', gap: '8px', background: 'var(--surface-subtle)', padding: '4px', borderRadius: '10px', border: '1px solid var(--line)' }}>
             <button
               onClick={() => setActiveTab('single')}
               style={{
@@ -427,6 +429,7 @@ const UrlShortenerPage = () => {
             >
               <History size={15} /> History ({historyList.length})
             </button>
+          </div>
           </div>
         </div>
       </div>

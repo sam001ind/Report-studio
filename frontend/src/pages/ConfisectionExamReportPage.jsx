@@ -1,7 +1,8 @@
 import { useState, useMemo, useRef, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { supabase } from '../supabaseClient';
 import { useAuth } from '../context/AuthContext';
+import ToolTopBar from '../components/ToolTopBar';
+import useEscapeKey from '../utils/useEscapeKey';
 import {
   fetchCollegeEmailsFromSupabase,
   saveCollegeEmailsToStorage,
@@ -10,7 +11,6 @@ import {
 } from '../utils/venueEmailHelpers';
 import * as XLSX from 'xlsx';
 import {
-  ArrowLeft,
   Upload,
   FileSpreadsheet,
   Download,
@@ -54,7 +54,6 @@ import {
 import { downloadGuidedExcelTemplate, EXCEL_IMPORT_TEMPLATES } from '../utils/excelTemplateBuilder';
 
 export default function ConfisectionExamReportPage() {
-  const navigate = useNavigate();
   const { user, vaultReady } = useAuth() || {};
 
   // State
@@ -85,6 +84,14 @@ export default function ConfisectionExamReportPage() {
   const [directorySearchQuery, setDirectorySearchQuery] = useState('');
   const [newCollegeForm, setNewCollegeForm] = useState({ code: '', name: '', email: '' });
   const [editingCollegeIndex, setEditingCollegeIndex] = useState(null);
+
+  useEscapeKey(showGuideModal || showEmailDirectoryModal, () => {
+    if (showGuideModal) setShowGuideModal(false);
+    else if (showEmailDirectoryModal) {
+      setShowEmailDirectoryModal(false);
+      setEditingCollegeIndex(null);
+    }
+  });
 
   // Configuration options
   const [activeTab, setActiveTab] = useState('qp_email_dispatch'); // 'qp_email_dispatch' | 'consolidated' | 'venue_email' | 'press_print' | 'venue_packing' | 'course_summary' | 'raw'
@@ -922,7 +929,7 @@ export default function ConfisectionExamReportPage() {
   };
 
   return (
-    <div style={{ maxWidth: '1440px', margin: '0 auto', padding: '24px 20px', minHeight: '100vh', background: 'var(--bg)', color: 'var(--ink)' }}>
+    <div style={{ minHeight: '100vh', background: 'var(--bg)', color: 'var(--ink)' }}>
       {/* Toast Alert for Copied text */}
       {copiedNoticeToast && (
         <div style={{
@@ -947,65 +954,41 @@ export default function ConfisectionExamReportPage() {
       )}
 
       {/* Top Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap', gap: '12px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <button
-            type="button"
-            onClick={() => navigate('/')}
-            className="secondary"
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 12px', fontSize: '13px' }}
-          >
-            <ArrowLeft size={16} /> Home
-          </button>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <div style={{
-                background: 'linear-gradient(135deg, #e11d48, #be123c)',
-                color: 'white',
-                padding: '6px',
-                borderRadius: '8px',
-                display: 'inline-flex'
-              }}>
-                <ShieldCheck size={20} />
-              </div>
-              <h1 style={{ fontSize: '22px', fontWeight: 800, margin: 0, letterSpacing: '-0.3px', color: 'var(--ink)' }}>
-                Confisection Exam &amp; Venue College Dispatch Report
-              </h1>
-            </div>
-            <p style={{ margin: '3px 0 0', fontSize: '12.5px', color: 'var(--muted)' }}>
-              All-in-one Confidential Section Studio: Question paper packet math (20s/10s/5s), daily press orders, cross-programme student aggregates, and college email dispatch schedules.
-            </p>
-          </div>
-        </div>
+      <ToolTopBar
+        title="Confisection Exam & Venue College Dispatch Report"
+        subtitle="All-in-one Confidential Section Studio: Question paper packet math (20s/10s/5s), daily press orders, cross-programme student aggregates, and college email dispatch schedules."
+        icon={ShieldCheck}
+        accent="#e11d48"
+        maxWidth="1440px"
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={() => setShowEmailDirectoryModal(true)}
+              className="secondary"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '7px 12px', fontSize: '12.5px' }}
+              title="Manage official college emails"
+            >
+              <Mail size={14} color="var(--accent)" /> Email Directory ({emailDirectory.length})
+            </button>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            onClick={() => setShowEmailDirectoryModal(true)}
-            className="secondary"
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 14px', fontSize: '13px' }}
-            title="Manage official college emails"
-          >
-            <Mail size={15} color="var(--accent)" /> College Email Directory ({emailDirectory.length})
-          </button>
+            <button
+              type="button"
+              onClick={() => setShowGuideModal(true)}
+              className="secondary"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '7px 12px', fontSize: '12.5px' }}
+            >
+              <HelpCircle size={14} /> Guide
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setShowGuideModal(true)}
-            className="secondary"
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 14px', fontSize: '13px' }}
-          >
-            <HelpCircle size={15} /> Logic &amp; Guide
-          </button>
-
-          <button
-            type="button"
-            onClick={handleDownloadTemplate}
-            className="secondary"
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 14px', fontSize: '13px' }}
-          >
-            <FileSpreadsheet size={15} /> Template (.xlsx)
-          </button>
+            <button
+              type="button"
+              onClick={handleDownloadTemplate}
+              className="secondary"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '7px 12px', fontSize: '12.5px' }}
+            >
+              <FileSpreadsheet size={14} /> Template (.xlsx)
+            </button>
 
           {consolidatedRows.length > 0 && (
             <>
@@ -1030,14 +1013,16 @@ export default function ConfisectionExamReportPage() {
                 type="button"
                 onClick={handleExportExcel}
                 className="primary"
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 16px', fontSize: '13px', background: '#e11d48', borderColor: '#e11d48' }}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '7px 14px', fontSize: '12.5px', background: '#e11d48', borderColor: '#e11d48' }}
               >
-                <Download size={15} /> Export All Sheets (.xlsx)
+                <Download size={14} /> Export All Sheets (.xlsx)
               </button>
             </>
           )}
-        </div>
-      </div>
+          </>
+        }
+      />
+      <div className="og-page-wrap" style={{ maxWidth: '1440px' }}>
 
       {/* Status Notifications */}
       {statusAlert && (
@@ -1051,7 +1036,7 @@ export default function ConfisectionExamReportPage() {
           justifyContent: 'space-between',
           background: statusAlert.type === 'error' ? 'rgba(239, 68, 68, 0.1)' : statusAlert.type === 'success' ? 'rgba(16, 185, 129, 0.1)' : 'var(--panel)',
           border: `1px solid ${statusAlert.type === 'error' ? 'rgba(239, 68, 68, 0.3)' : statusAlert.type === 'success' ? 'rgba(16, 185, 129, 0.3)' : 'var(--line)'}`,
-          color: statusAlert.type === 'error' ? '#dc2626' : statusAlert.type === 'success' ? '#059669' : 'var(--ink)'
+          color: statusAlert.type === 'error' ? 'var(--danger-ink)' : statusAlert.type === 'success' ? 'var(--success-ink)' : 'var(--ink)'
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             {statusAlert.type === 'error' ? <AlertCircle size={16} /> : <CheckCircle2 size={16} />}
@@ -2898,6 +2883,7 @@ Kannur University`}
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }

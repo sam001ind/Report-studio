@@ -1,6 +1,7 @@
 import { useState, useMemo } from 'react';
-import { Link } from 'react-router-dom';
 import * as XLSX from 'xlsx';
+import { TableProperties } from 'lucide-react';
+import ToolTopBar from '../components/ToolTopBar';
 import { jsPDF } from 'jspdf';
 import JSZip from 'jszip';
 import { 
@@ -683,40 +684,31 @@ const QpLabelPage = () => {
   };
 
   return (
-    <div style={{ maxWidth: '1440px', margin: '0 auto', padding: '24px 20px 80px' }}>
-      
-      {/* Top Breadcrumb & Status Bar */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap', gap: '12px' }}>
-        <Link to="/" style={{ textDecoration: 'none', color: 'var(--accent)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
-          ← Back to Portal
-        </Link>
-        
-        <div style={{
-          padding: '6px 14px',
-          borderRadius: '20px',
-          fontSize: '13px',
-          fontWeight: 600,
-          background: statusType === 'error' ? 'var(--danger)' : statusType === 'success' ? 'var(--accent-soft)' : 'var(--panel)',
-          color: statusType === 'error' ? 'white' : statusType === 'success' ? 'var(--accent)' : 'var(--muted)',
-          border: '1px solid var(--line)',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '8px'
-        }}>
-          {statusType === 'success' && <CheckCircle2 size={16} />}
-          {statusMsg}
-        </div>
-      </div>
-
-      {/* Header Banner */}
-      <div style={{ marginBottom: '28px' }}>
-        <h2 style={{ fontSize: '28px', fontWeight: 700, margin: '0 0 6px 0', color: 'var(--ink)' }}>
-          QP Label Generator (Landscape)
-        </h2>
-        <p style={{ color: 'var(--muted)', margin: 0, fontSize: '14.5px' }}>
-          Generate print-ready envelope covers, Question Paper packet labels, and certificate packing slips grouped by <strong>Venue Code</strong>.
-        </p>
-      </div>
+    <div style={{ minHeight: '100vh', background: 'var(--bg)', color: 'var(--ink)' }}>
+      <ToolTopBar
+        title="QP Label Generator (Landscape)"
+        subtitle="Generate print-ready envelope covers, Question Paper packet labels, and certificate packing slips grouped by Venue Code."
+        icon={TableProperties}
+        maxWidth="1440px"
+        actions={
+          <div style={{
+            padding: '5px 12px',
+            borderRadius: '999px',
+            fontSize: '12px',
+            fontWeight: 600,
+            background: statusType === 'error' ? 'var(--danger-soft)' : statusType === 'success' ? 'var(--accent-soft)' : 'var(--surface-subtle)',
+            color: statusType === 'error' ? 'var(--danger-ink)' : statusType === 'success' ? 'var(--accent-glow, var(--accent))' : 'var(--muted)',
+            border: '1px solid var(--line)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '6px'
+          }}>
+            {statusType === 'success' && <CheckCircle2 size={14} />}
+            {statusMsg}
+          </div>
+        }
+      />
+      <div className="og-page-wrap" style={{ maxWidth: '1440px' }}>
 
       {/* Upload & Setup Section */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: '24px', marginBottom: '28px' }}>
@@ -1323,6 +1315,7 @@ const QpLabelPage = () => {
         </div>
       )}
 
+      </div>
     </div>
   );
 };

@@ -1,8 +1,6 @@
 import { useState, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import {
-  ArrowLeft,
   Upload,
   FileSpreadsheet,
   Download,
@@ -15,9 +13,9 @@ import {
 import { readSpreadsheetAsAoa, cleanTimeText, normalizeKeyText, cleanDisplayField } from '../utils/excelParser';
 import { sanitizeRowsForCsv } from '../utils/securityGuard';
 import { downloadGuidedExcelTemplate, EXCEL_IMPORT_TEMPLATES } from '../utils/excelTemplateBuilder';
+import ToolTopBar from '../components/ToolTopBar';
 
 const CourseWiseVenueDatePage = () => {
-  const navigate = useNavigate();
 
   // File States
   const [preExamFile, setPreExamFile] = useState(null);
@@ -739,42 +737,29 @@ const CourseWiseVenueDatePage = () => {
   };
 
   return (
-    <div className="studio-container" style={{ padding: '24px 32px', maxWidth: '1440px', margin: '0 auto' }}>
-      {/* Top Navigation */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
-        <button
-          onClick={() => navigate('/')}
-          className="btn-secondary"
-          style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '8px 14px', fontSize: '13px' }}
-        >
-          <ArrowLeft size={16} /> Back to Dashboard
-        </button>
-
-        <div style={{ display: 'flex', gap: '10px' }}>
+    <div style={{ minHeight: '100vh', background: 'var(--bg)', color: 'var(--ink)' }}>
+      <ToolTopBar
+        title="Course Wise Venue Wise Datewise Report"
+        subtitle="Combine Pre-Exam Student Data and Timetable to compile course allocations with session timing, counts, and validation keys."
+        icon={FileSpreadsheet}
+        maxWidth="1440px"
+        actions={
           <button
+            type="button"
             onClick={() => setShowConfig(!showConfig)}
             className="btn-secondary"
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13px' }}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', padding: '7px 12px' }}
           >
-            <Sliders size={15} /> {showConfig ? 'Hide Column Mapping' : 'Column Mapping'}
+            <Sliders size={14} /> {showConfig ? 'Hide Mapping' : 'Column Mapping'}
           </button>
-        </div>
-      </div>
-
-      {/* Page Title & Subtitle */}
-      <div style={{ marginBottom: '24px' }}>
-        <h1 style={{ fontSize: '26px', fontWeight: 800, margin: '0 0 6px 0', color: 'var(--ink)' }}>
-          Course Wise Venue Wise Datewise Report
-        </h1>
-        <p style={{ margin: 0, fontSize: '14px', color: 'var(--muted)' }}>
-          Upload your <strong>Pre-Exam Student Data</strong> and <strong>Timetable</strong> to compile complete course allocations with session timing, student counts, and validation keys.
-        </p>
-      </div>
+        }
+      />
+      <div className="studio-container" style={{ maxWidth: '1440px' }}>
 
       {/* Dual File Upload Cards */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px', marginBottom: '24px' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 380px), 1fr))', gap: '20px', marginBottom: '24px' }}>
         {/* Source 1: Pre-Exam / Student Data */}
-        <div className="card" style={{ padding: '22px', border: '1.5px dashed var(--border)', background: 'var(--panel)', borderRadius: '12px' }}>
+        <div className="card" style={{ padding: '22px', border: '1.5px dashed var(--line)', background: 'var(--panel)', borderRadius: '12px' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', marginBottom: '12px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
               <div style={{ background: 'rgba(23,107,135,0.1)', padding: '10px', borderRadius: '8px', color: 'var(--accent)' }}>
@@ -821,7 +806,7 @@ const CourseWiseVenueDatePage = () => {
         </div>
 
         {/* Source 2: Timetable Data */}
-        <div className="card" style={{ padding: '22px', border: '1.5px dashed var(--border)', background: 'var(--panel)', borderRadius: '12px' }}>
+        <div className="card" style={{ padding: '22px', border: '1.5px dashed var(--line)', background: 'var(--panel)', borderRadius: '12px' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', marginBottom: '12px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
               <div style={{ background: 'rgba(23,107,135,0.1)', padding: '10px', borderRadius: '8px', color: 'var(--accent)' }}>
@@ -1024,7 +1009,7 @@ const CourseWiseVenueDatePage = () => {
             gap: '10px',
             background: statusType === 'error' ? 'rgba(239, 68, 68, 0.1)' : statusType === 'success' ? 'rgba(34, 197, 94, 0.1)' : 'var(--panel)',
             color: statusType === 'error' ? '#ef4444' : statusType === 'success' ? '#16a34a' : 'var(--ink)',
-            border: `1px solid ${statusType === 'error' ? '#ef4444' : statusType === 'success' ? '#22c55e' : 'var(--border)'}`
+            border: `1px solid ${statusType === 'error' ? '#ef4444' : statusType === 'success' ? '#22c55e' : 'var(--line)'}`
           }}
         >
           {statusType === 'success' && <CheckCircle2 size={18} />}
@@ -1095,7 +1080,7 @@ const CourseWiseVenueDatePage = () => {
                   placeholder="Search courses, venues..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  style={{ width: '100%', padding: '8px 10px 8px 32px', fontSize: '13px', borderRadius: '6px', border: '1px solid var(--border)' }}
+                  style={{ width: '100%', padding: '8px 10px 8px 32px', fontSize: '13px', borderRadius: '6px', border: '1px solid var(--line)' }}
                 />
               </div>
 
@@ -1103,7 +1088,7 @@ const CourseWiseVenueDatePage = () => {
               <select
                 value={selectedVenue}
                 onChange={(e) => setSelectedVenue(e.target.value)}
-                style={{ padding: '8px 12px', fontSize: '13px', borderRadius: '6px', border: '1px solid var(--border)' }}
+                style={{ padding: '8px 12px', fontSize: '13px', borderRadius: '6px', border: '1px solid var(--line)' }}
               >
                 <option value="ALL">All Venues ({venuesList.length})</option>
                 {venuesList.map(v => <option key={v} value={v}>Venue: {v}</option>)}
@@ -1113,7 +1098,7 @@ const CourseWiseVenueDatePage = () => {
               <select
                 value={selectedDate}
                 onChange={(e) => setSelectedDate(e.target.value)}
-                style={{ padding: '8px 12px', fontSize: '13px', borderRadius: '6px', border: '1px solid var(--border)' }}
+                style={{ padding: '8px 12px', fontSize: '13px', borderRadius: '6px', border: '1px solid var(--line)' }}
               >
                 <option value="ALL">All Dates ({datesList.length})</option>
                 {datesList.map(d => <option key={d} value={d}>Date: {d}</option>)}
@@ -1123,7 +1108,7 @@ const CourseWiseVenueDatePage = () => {
               <select
                 value={selectedGroup}
                 onChange={(e) => setSelectedGroup(e.target.value)}
-                style={{ padding: '8px 12px', fontSize: '13px', borderRadius: '6px', border: '1px solid var(--border)' }}
+                style={{ padding: '8px 12px', fontSize: '13px', borderRadius: '6px', border: '1px solid var(--line)' }}
               >
                 <option value="ALL">All Parent Groups</option>
                 {groupsList.map(g => <option key={g} value={g}>Group: {g}</option>)}
@@ -1133,7 +1118,7 @@ const CourseWiseVenueDatePage = () => {
               <select
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value)}
-                style={{ padding: '8px 12px', fontSize: '13px', borderRadius: '6px', border: '1px solid var(--border)' }}
+                style={{ padding: '8px 12px', fontSize: '13px', borderRadius: '6px', border: '1px solid var(--line)' }}
               >
                 <option value="date">Sort by Exam Date</option>
                 <option value="course">Sort by Course Code</option>
@@ -1163,10 +1148,10 @@ const CourseWiseVenueDatePage = () => {
           </div>
 
           {/* Table Container */}
-          <div style={{ overflowX: 'auto', border: '1px solid var(--border)', borderRadius: '8px' }}>
+          <div style={{ overflowX: 'auto', border: '1px solid var(--line)', borderRadius: '8px' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12.5px', textAlign: 'left' }}>
               <thead>
-                <tr style={{ background: 'var(--bg)', borderBottom: '2px solid var(--border)', color: 'var(--ink)' }}>
+                <tr style={{ background: 'var(--bg)', borderBottom: '2px solid var(--line)', color: 'var(--ink)' }}>
                   <th style={{ padding: '10px 8px', textAlign: 'center', width: '40px' }}>#</th>
                   <th style={{ padding: '10px 10px', minWidth: '180px' }}>Programme Name</th>
                   <th style={{ padding: '10px 8px', minWidth: '90px' }}>Parent Group</th>
@@ -1186,7 +1171,7 @@ const CourseWiseVenueDatePage = () => {
                   <tr
                     key={idx}
                     style={{
-                      borderBottom: '1px solid var(--border)',
+                      borderBottom: '1px solid var(--line)',
                       background: idx % 2 === 0 ? 'transparent' : 'rgba(0,0,0,0.015)'
                     }}
                   >
@@ -1207,7 +1192,7 @@ const CourseWiseVenueDatePage = () => {
                       {formatTimeDisplay(row.courseEndTime)}
                     </td>
                     <td style={{ padding: '8px', textAlign: 'center' }}>
-                      <span style={{ background: '#e0f2fe', color: '#0369a1', padding: '2px 8px', borderRadius: '10px', fontWeight: 700 }}>
+                      <span style={{ background: '#e0f2fe', color: 'var(--info-ink)', padding: '2px 8px', borderRadius: '10px', fontWeight: 700 }}>
                         {row.studentCount}
                       </span>
                     </td>
@@ -1232,6 +1217,7 @@ const CourseWiseVenueDatePage = () => {
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 };
