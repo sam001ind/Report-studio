@@ -111,10 +111,14 @@ export const DEFAULT_BASE_RULES = {
   EXIT_4YR_MIN_CREDITS: 177,
   EXIT_4YR_SEM78_CREDITS: 44,
   EXIT_4YR_MAX_CREDITS: 240,
+  ENABLE_3YR_EXIT: true,
   ENABLE_4YR_EXIT: true,
   ENABLE_HONOURS_ENTRY: true,
   ENABLE_RESEARCH_ENTRY: true,
   MAX_YEARS_DURATION: 8,
+  STANDARD_3YR_SEMESTERS: 6,
+  STANDARD_4YR_SEMESTERS: 8,
+  CGPA_SCALE: 10,
   FAST_TRACK_3YR_SEMESTERS: 5,
   FAST_TRACK_4YR_SEMESTERS: 7,
   FAST_TRACK_SEMESTERS: 7,
@@ -259,6 +263,9 @@ export const DEFAULT_COURSE_RESTRICTION_RULES = [
     groupMembers: [], // used when mode === 'mutual_group', e.g. ['ENG', 'FNG/FEN', 'HIN']
     restrictedCourseCategories: [], // [] = all non-excluded categories
     excludeCourseCategories: ['AEC'], // exclude general language AEC foundation by default
+    applyToStreams: [], // [] = all streams
+    applyToSemesters: [], // [] = all semesters
+    blocksExit: false,
     bidirectional: true,
     clauseLabel: 'University Programme Paper Restriction',
     note: 'Students of English cannot study Functional English papers and vice versa (excluding general AEC), unless granted University permission.'
@@ -280,6 +287,9 @@ const cloneCourseRestrictionRules = (list = DEFAULT_COURSE_RESTRICTION_RULES) =>
     groupMembers: Array.isArray(rule.groupMembers) ? [...rule.groupMembers] : [],
     restrictedCourseCategories: Array.isArray(rule.restrictedCourseCategories) ? [...rule.restrictedCourseCategories] : [],
     excludeCourseCategories: Array.isArray(rule.excludeCourseCategories) ? [...rule.excludeCourseCategories] : [],
+    applyToStreams: Array.isArray(rule.applyToStreams) ? [...rule.applyToStreams] : [],
+    applyToSemesters: Array.isArray(rule.applyToSemesters) ? [...rule.applyToSemesters] : [],
+    blocksExit: Boolean(rule.blocksExit),
     bidirectional: rule.bidirectional !== false,
     clauseLabel: String(rule.clauseLabel || ''),
     note: String(rule.note || '')
@@ -401,6 +411,9 @@ const NUMERIC_RULE_LIMITS = {
   EXIT_4YR_SEM78_CREDITS: [0, 300],
   EXIT_4YR_MAX_CREDITS: [0, 800],
   MAX_YEARS_DURATION: [1, 20],
+  STANDARD_3YR_SEMESTERS: [2, 12],
+  STANDARD_4YR_SEMESTERS: [4, 16],
+  CGPA_SCALE: [4, 10],
   FAST_TRACK_3YR_SEMESTERS: [1, 12],
   FAST_TRACK_4YR_SEMESTERS: [1, 16],
   FAST_TRACK_SEMESTERS: [1, 16],
@@ -448,6 +461,7 @@ const BOOLEAN_RULE_KEYS = [
   'CCA_IMPROVEMENT_ALLOWED',
   'REQUIRE_HONOURS_PROJECT_FOR_4YR',
   'KKS_REQUIRED',
+  'ENABLE_3YR_EXIT',
   'ENABLE_4YR_EXIT',
   'ENABLE_HONOURS_ENTRY',
   'ENABLE_RESEARCH_ENTRY'
@@ -888,6 +902,25 @@ const sanitizeCourseRestrictionRules = (rawList, validCategorySet = new Set()) =
           ? ['AEC']
           : []
     );
+    const applyToStreams = (
+      Array.isArray(item.applyToStreams) || typeof item.applyToStreams === 'string'
+        ? sanitizeKeywordList(item.applyToStreams, { upper: true })
+            .map((s) => sanitizeStreamId(s))
+            .filter(Boolean)
+        : []
+    );
+    const applyToSemesters = Array.from(
+      new Set(
+        (Array.isArray(item.applyToSemesters)
+          ? item.applyToSemesters
+          : typeof item.applyToSemesters === 'string'
+            ? item.applyToSemesters.split(/[\s,;]+/)
+            : []
+        )
+          .map((n) => Math.round(Number(n)))
+          .filter((n) => Number.isFinite(n) && n >= 1 && n <= 10)
+      )
+    ).sort((a, b) => a - b);
     const legacyEngUnchanged =
       item.id === 'eng_no_fng' &&
       item.mode === undefined &&
@@ -907,6 +940,9 @@ const sanitizeCourseRestrictionRules = (rawList, validCategorySet = new Set()) =
       groupMembers,
       restrictedCourseCategories,
       excludeCourseCategories,
+      applyToStreams,
+      applyToSemesters,
+      blocksExit: Boolean(item.blocksExit),
       bidirectional: legacyEngUnchanged ? false : item.bidirectional !== false,
       clauseLabel: String(item.clauseLabel || '').trim().slice(0, 100),
       note: String(item.note || '').trim().slice(0, 300)

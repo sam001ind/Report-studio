@@ -6746,6 +6746,118 @@ await test('Generic bidirectional pair and mutual_group restrictions (ENG <-> FN
   assert.equal(strictAecAudit.courseRestrictions.status, 'FLAGGED_VIOLATION');
 });
 
+await test('Deleted restriction rules persist empty, stream/semester scopes & blocksExit work, and CGPA_SCALE/STANDARD_3YR_SEMESTERS are configurable', async () => {
+  const { evaluateStudentFyugpEligibility } = await import('../src/utils/fyugpAuditHelpers.js');
+  const { DEFAULT_FYUGP_RULES_CONFIG, sanitizeFyugpRulesConfig } = await import('../src/data/fyugpRulesConfig.js');
+
+  // 1. Empty courseRestrictionRules: [] stays empty (never auto-restored)
+  const clearedCfg = sanitizeFyugpRulesConfig({
+    ...DEFAULT_FYUGP_RULES_CONFIG,
+    courseRestrictionRules: []
+  });
+  assert.equal(clearedCfg.courseRestrictionRules.length, 0);
+
+  // 2. Stream-scoped & semester-scoped restriction rule with blocksExit: true
+  const scopedCfg = sanitizeFyugpRulesConfig({
+    ...DEFAULT_FYUGP_RULES_CONFIG,
+    baseRules: {
+      ...DEFAULT_FYUGP_RULES_CONFIG.baseRules,
+      EXIT_3YR_MIN_CREDITS: 4,
+      FOUNDATION_TOTAL_CREDITS: 0,
+      FOUNDATION_BREAKDOWN: { AEC: 0, MDC: 0, VAC: 0, SEC: 0 },
+      DISCIPLINE_3YR_MIN_CREDITS: 4,
+      MAJOR_MIN_CREDITS: 4,
+      MAJOR_LEVEL_300_PLUS_MIN_COURSES: 0,
+      SINGLE_MAJOR_OTHER_DISCIPLINES_CREDITS: 0,
+      INTERNSHIP_REQUIRED: false,
+      KKS_REQUIRED: false,
+      CGPA_SCALE: 4,
+      STANDARD_3YR_SEMESTERS: 4,
+      SLOW_PACE_3YR_MAX_SEMESTERS: 6
+    },
+    courseRestrictionRules: [
+      {
+        id: 'scoped_block',
+        name: 'Scoped Block Rule',
+        enabled: true,
+        mode: 'pair',
+        programmeSubjectCodes: ['BOT'],
+        restrictedCourseSubjectCodes: ['ZOO'],
+        bidirectional: true,
+        excludeCourseCategories: ['AEC'],
+        applyToStreams: ['FYUGP'],
+        applyToSemesters: [1, 2],
+        blocksExit: true
+      }
+    ]
+  });
+  assert.deepEqual(scopedCfg.courseRestrictionRules[0].applyToStreams, ['FYUGP']);
+  assert.deepEqual(scopedCfg.courseRestrictionRules[0].applyToSemesters, [1, 2]);
+  assert.equal(scopedCfg.courseRestrictionRules[0].blocksExit, true);
+
+  const mkC = (courseCode, seatNumber, term, marks = '40') => ({
+    courseCode,
+    courseName: courseCode,
+    seatNumber,
+    programTermName: term,
+    entries: [{ marks, amMaxMarks: '50', atMaxMarks: '50', remark: 'Pass' }]
+  });
+
+  // FYUGP student with Sem 1 ZOO conflict -> flagged AND blocks 3-Yr exit!
+  const fyugpConflict = {
+    studentKey: '2024012600555501',
+    prn: '2024012600555501',
+    seatNumber: 'SS24BOTR001',
+    seatNumbers: ['SS24BOTR001'],
+    programTerms: ['BSc Botany-Regular-FYUGP-2024 SEMESTER I'],
+    courses: [
+      mkC('KU1DSCBOT101', 'SS24BOTR001', 'BSc Botany-Regular-FYUGP-2024 SEMESTER I', '40'),
+      mkC('KU1DSCZOO101', 'SS24BOTR001', 'BSc Botany-Regular-FYUGP-2024 SEMESTER I', '40')
+    ]
+  };
+  const blockedAudit = evaluateStudentFyugpEligibility(fyugpConflict, null, null, scopedCfg, null);
+  assert.equal(blockedAudit.courseRestrictions.status, 'FLAGGED_VIOLATION');
+  assert.equal(blockedAudit.courseRestrictions.blocksExitViolation, true);
+  assert.equal(blockedAudit.exit3Yr.eligible, false);
+  assert.equal(blockedAudit.estimatedCgpa, 3.2); // 80% on 4.0 scale
+
+  // Granting PRN permission unblocks 3-Yr exit!
+  const permMap = buildPrnPermissionsMap([{ prn: '2024012600555501', ruleId: 'scoped_block', orderRef: 'UO/99' }]);
+  const unblockedAudit = evaluateStudentFyugpEligibility(fyugpConflict, null, null, scopedCfg, permMap);
+  assert.equal(unblockedAudit.courseRestrictions.status, 'UNIVERSITY_PERMITTED');
+  assert.equal(unblockedAudit.courseRestrictions.blocksExitViolation, false);
+  assert.equal(unblockedAudit.exit3Yr.eligible, true);
+
+  // SLL student is outside applyToStreams: ['FYUGP'] -> CLEAR
+  const sllStudent = {
+    ...fyugpConflict,
+    studentKey: '2024012600555502',
+    prn: '2024012600555502',
+    programTerms: ['BSc Botany-SLL-2024 SEMESTER I'],
+    courses: [
+      mkC('KU1DSCBOT101', 'SS24BOTR001', 'BSc Botany-SLL-2024 SEMESTER I'),
+      mkC('KU1DSCZOO101', 'SS24BOTR001', 'BSc Botany-SLL-2024 SEMESTER I')
+    ]
+  };
+  const sllAudit = evaluateStudentFyugpEligibility(sllStudent, null, null, scopedCfg, null);
+  assert.equal(sllAudit.courseRestrictions.status, 'CLEAR');
+
+  // Sem 5 course is outside applyToSemesters: [1, 2] -> CLEAR, and triggers slowPaceMode (> STANDARD_3YR_SEMESTERS=4)
+  const sem5Student = {
+    ...fyugpConflict,
+    studentKey: '2024012600555503',
+    prn: '2024012600555503',
+    programTerms: ['BSc Botany-Regular-FYUGP-2024 SEMESTER V'],
+    courses: [
+      mkC('KU5DSCBOT301', 'SS24BOTR001', 'BSc Botany-Regular-FYUGP-2024 SEMESTER V'),
+      mkC('KU5DSCZOO301', 'SS24BOTR001', 'BSc Botany-Regular-FYUGP-2024 SEMESTER V')
+    ]
+  };
+  const sem5Audit = evaluateStudentFyugpEligibility(sem5Student, null, null, scopedCfg, null);
+  assert.equal(sem5Audit.courseRestrictions.status, 'CLEAR');
+  assert.equal(sem5Audit.exit3Yr.slowPaceMode, true);
+});
+
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);
 
 

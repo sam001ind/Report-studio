@@ -826,7 +826,8 @@ export const evaluateStudentCourseRestrictions = (
   rulesConfig = null,
   prnPermissionsMap = null,
   detectedMajorCode = '',
-  customSubjectMap = null
+  customSubjectMap = null,
+  streamTag = ''
 ) => {
   const cfg = rulesConfig ? rulesConfig : getActiveFyugpRulesConfig();
   const rulesList = Array.isArray(cfg?.courseRestrictionRules)
@@ -836,6 +837,8 @@ export const evaluateStudentCourseRestrictions = (
     hasAnyFlag: false,
     hasUnpermittedViolation: false,
     hasPermittedExemption: false,
+    blocksExitViolation: false,
+    blockingFlags: [],
     unpermittedCount: 0,
     permittedCount: 0,
     totalFlaggedCourses: 0,
@@ -876,8 +879,16 @@ export const evaluateStudentCourseRestrictions = (
     });
   };
 
+  const cleanStreamTag = String(streamTag || '').trim().toUpperCase();
   for (let rIdx = 0; rIdx < rulesList.length; rIdx++) {
     const rule = rulesList[rIdx];
+    if (Array.isArray(rule.applyToStreams) && rule.applyToStreams.length > 0) {
+      const allowedStreams = new Set(rule.applyToStreams.map((s) => String(s || '').trim().toUpperCase()).filter(Boolean));
+      if (!cleanStreamTag || !allowedStreams.has(cleanStreamTag)) continue;
+    }
+    const allowedSemSet = Array.isArray(rule.applyToSemesters) && rule.applyToSemesters.length > 0
+      ? new Set(rule.applyToSemesters.map((n) => Math.round(Number(n))).filter((n) => Number.isFinite(n) && n > 0))
+      : null;
     const mode = rule.mode === 'mutual_group' ? 'mutual_group' : 'pair';
     const categoryFilter = Array.isArray(rule.restrictedCourseCategories) && rule.restrictedCourseCategories.length > 0
       ? new Set(rule.restrictedCourseCategories.map((c) => String(c || '').trim().toUpperCase()).filter(Boolean))
@@ -936,6 +947,7 @@ export const evaluateStudentCourseRestrictions = (
         const rawCourse = entry?.course || entry;
         const subjCode = String(info?.subjectCode || '').trim().toUpperCase();
         if (!subjCode || !categoryAllowed(info?.category)) continue;
+        if (allowedSemSet && !allowedSemSet.has(Number(info?.semester || 0))) continue;
 
         const courseGroupIdx = memberMeta.findIndex((mm) => mm.codeSet.has(subjCode));
         if (courseGroupIdx === -1) continue;
@@ -1070,6 +1082,7 @@ export const evaluateStudentCourseRestrictions = (
           const subjCode = String(info?.subjectCode || '').trim().toUpperCase();
           if (!subjCode || !dir.targetCourseSet.has(subjCode)) continue;
           if (!categoryAllowed(info?.category)) continue;
+          if (allowedSemSet && !allowedSemSet.has(Number(info?.semester || 0))) continue;
 
           const seatRaw = rawCourse?.seatNumber || '';
           const parsedCourseSeat = seatRaw ? parseSeatNumber(seatRaw, null, null) : null;
@@ -1125,6 +1138,7 @@ export const evaluateStudentCourseRestrictions = (
       conflictPairs,
       restrictedSubjectCodes: matchedRestrictedList,
       flaggedCourses,
+      blocksExit: Boolean(rule.blocksExit),
       hasUniversityPermission: Boolean(perm),
       permission: perm || null
     });
@@ -1133,8 +1147,10 @@ export const evaluateStudentCourseRestrictions = (
   if (flags.length === 0) return emptyResult;
   const unpermittedFlags = flags.filter((f) => !f.hasUniversityPermission);
   const permittedFlags = flags.filter((f) => f.hasUniversityPermission);
+  const blockingFlags = unpermittedFlags.filter((f) => f.blocksExit);
   const hasUnpermittedViolation = unpermittedFlags.length > 0;
   const hasPermittedExemption = permittedFlags.length > 0;
+  const blocksExitViolation = blockingFlags.length > 0;
   const status = hasUnpermittedViolation
     ? 'FLAGGED_VIOLATION'
     : hasPermittedExemption
@@ -1148,6 +1164,8 @@ export const evaluateStudentCourseRestrictions = (
     hasAnyFlag: true,
     hasUnpermittedViolation,
     hasPermittedExemption,
+    blocksExitViolation,
+    blockingFlags,
     unpermittedCount: unpermittedFlags.length,
     permittedCount: permittedFlags.length,
     totalFlaggedCourses: allFlaggedCodes.length,
@@ -1728,8 +1746,33 @@ export const evaluateStudentFyugpEligibility = (
     exit3YrDeficits.push('No complete 3-Year Discipline Pathway satisfied yet');
   }
 
+  const transferInfo = analyzeStudentTransfers(student, customCollegeMap, customSubjectMap);
+  const courseRestrictions = evaluateStudentCourseRestrictions(
+    student,
+    classifiedCourses,
+    transferInfo,
+    cfg,
+    prnPermissionsMap,
+    majorA?.subjectCode !== '-' ? majorA.subjectCode : '',
+    customSubjectMap,
+    streamInfo.primaryTag
+  );
+
+  const enable3YrExit = rules.ENABLE_3YR_EXIT !== false;
+  if (courseRestrictions.blocksExitViolation) {
+    const blockingCodes = Array.from(
+      new Set(
+        courseRestrictions.blockingFlags.flatMap((f) =>
+          (f.flaggedCourses || []).map((fc) => fc.courseCode).filter(Boolean)
+        )
+      )
+    );
+    exit3YrDeficits.push(
+      `Restricted paper violation (no University permission): ${blockingCodes.join(', ') || 'See Restriction Flags'}`
+    );
+  }
   const exit3YrExceedsMax = sem1to6Credits > rules.EXIT_3YR_MAX_CREDITS;
-  const exit3YrEligible = exit3YrDeficits.length === 0 && !exit3YrExceedsMax;
+  const exit3YrEligible = enable3YrExit && exit3YrDeficits.length === 0 && !exit3YrExceedsMax;
 
   // 2. 4-Year UG Degree Exit Check (toggleable via ENABLE_4YR_EXIT)
   const enable4YrExit = rules.ENABLE_4YR_EXIT !== false;
@@ -1783,16 +1826,6 @@ export const evaluateStudentFyugpEligibility = (
     exit4YrDeficits.push('3-Year Exit criteria not yet satisfied');
   }
 
-  const transferInfo = analyzeStudentTransfers(student, customCollegeMap, customSubjectMap);
-  const courseRestrictions = evaluateStudentCourseRestrictions(
-    student,
-    classifiedCourses,
-    transferInfo,
-    cfg,
-    prnPermissionsMap,
-    majorA?.subjectCode !== '-' ? majorA.subjectCode : '',
-    customSubjectMap
-  );
   const admissionYear =
     inferAdmissionYearFromPrn(student.prn) ||
     transferInfo.admissionYearFromSeat ||
@@ -1813,8 +1846,10 @@ export const evaluateStudentFyugpEligibility = (
     exit4YrEligible &&
     maxSemesterReached > 0 &&
     maxSemesterReached <= fastTrack4YrSem;
-  const slowPace3YrMode = maxSemesterReached > 6 && maxSemesterReached <= slowPace3YrMaxSem;
-  const slowPace4YrMode = maxSemesterReached > 8 && maxSemesterReached <= slowPace4YrMaxSem;
+  const standard3YrSem = rules.STANDARD_3YR_SEMESTERS ?? 6;
+  const standard4YrSem = rules.STANDARD_4YR_SEMESTERS ?? 8;
+  const slowPace3YrMode = maxSemesterReached > standard3YrSem && maxSemesterReached <= slowPace3YrMaxSem;
+  const slowPace4YrMode = maxSemesterReached > standard4YrSem && maxSemesterReached <= slowPace4YrMaxSem;
   const withinSlowPace3Yr = maxSemesterReached <= slowPace3YrMaxSem;
   const withinSlowPace4Yr = maxSemesterReached <= slowPace4YrMaxSem;
 
@@ -1886,7 +1921,8 @@ export const evaluateStudentFyugpEligibility = (
 
   // 4. 4th-Year Entry B: 4-Year UG Honours with Research
   const cumulativePercent = sem1to6Max > 0 ? Number(((sem1to6Obtained / sem1to6Max) * 100).toFixed(2)) : null;
-  const estimatedCgpa = cumulativePercent !== null ? Number((cumulativePercent / 10).toFixed(2)) : null;
+  const cgpaScale = Number(rules.CGPA_SCALE) > 0 ? Number(rules.CGPA_SCALE) : 10;
+  const estimatedCgpa = cumulativePercent !== null ? Number(((cumulativePercent / 100) * cgpaScale).toFixed(2)) : null;
   const clause3_10Met =
     cumulativePercent !== null &&
     cumulativePercent >= rules.RESEARCH_MIN_PERCENT &&
@@ -2256,6 +2292,7 @@ export const evaluateStudentFyugpEligibility = (
         Object.keys(cfg.streamOverrides[streamInfo.primaryTag]).length > 0
     ),
     exit3Yr: {
+      enabled: enable3YrExit,
       eligible: exit3YrEligible,
       exceedsMax: exit3YrExceedsMax,
       fastTrackEligible: fastTrack3YrEligible,

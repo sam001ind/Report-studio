@@ -4543,7 +4543,7 @@ const StudentCourseAggregatorPage = () => {
                       };
 
                       const renderCourseTile = (course, semesterBadge = '') => {
-                        const cInfo = classifyFyugpCourse(course, subjectCodeMap);
+                        const cInfo = classifyFyugpCourse(course, subjectCodeMap, rulesConfig);
                         if (!matchesFocus(cInfo)) return null;
                         const discRole = cInfo.isDiscipline ? (audit?.disciplineRoleByCode?.[cInfo.subjectCode] || '') : '';
                         const catStyle = getCourseCategoryStyle(cInfo, discRole);
@@ -4666,7 +4666,7 @@ const StudentCourseAggregatorPage = () => {
                           const tb = st.termsBreakdown[ti];
                           for (let ci = 0; ci < tb.courses.length; ci++) {
                             const course = tb.courses[ci];
-                            const cInfo = classifyFyugpCourse(course, subjectCodeMap);
+                            const cInfo = classifyFyugpCourse(course, subjectCodeMap, rulesConfig);
                             if (!matchesFocus(cInfo)) continue;
                             const discRole = cInfo.isDiscipline ? (audit?.disciplineRoleByCode?.[cInfo.subjectCode] || '') : '';
                             const catStyle = getCourseCategoryStyle(cInfo, discRole);
