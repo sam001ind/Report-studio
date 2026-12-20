@@ -245,19 +245,32 @@ function opsgridLocalDiskVaultPlugin() {
           return
         }
 
-        const encPath = path.join(dir, `student_courses_${userId}.enc`)
-        const metaPath = path.join(dir, `student_courses_${userId}.meta.json`)
+        const userEncPath = path.join(dir, `student_courses_${userId}.enc`)
+        const userMetaPath = path.join(dir, `student_courses_${userId}.meta.json`)
+        const sharedEncPath = path.join(dir, 'student_courses_shared.enc')
+        const sharedMetaPath = path.join(dir, 'student_courses_shared.meta.json')
+
+        const resolveReadTarget = () => {
+          if (fs.existsSync(userEncPath)) {
+            return { encPath: userEncPath, metaPath: userMetaPath, keyScope: userId }
+          }
+          if (fs.existsSync(sharedEncPath)) {
+            return { encPath: sharedEncPath, metaPath: sharedMetaPath, keyScope: 'shared' }
+          }
+          return { encPath: userEncPath, metaPath: userMetaPath, keyScope: userId }
+        }
 
         if (isMeta) {
           if (req.method !== 'GET') {
             sendJson(res, 405, { error: 'Method not allowed' })
             return
           }
-          const exists = fs.existsSync(encPath)
+          const target = resolveReadTarget()
+          const exists = fs.existsSync(target.encPath)
           let meta = { count: 0, savedAt: '', byteLength: 0 }
-          if (exists && fs.existsSync(metaPath)) {
+          if (exists && fs.existsSync(target.metaPath)) {
             try {
-              const parsed = JSON.parse(fs.readFileSync(metaPath, 'utf8'))
+              const parsed = JSON.parse(fs.readFileSync(target.metaPath, 'utf8'))
               meta = {
                 count: Number(parsed?.count || 0) || 0,
                 savedAt: String(parsed?.savedAt || ''),
@@ -279,7 +292,8 @@ function opsgridLocalDiskVaultPlugin() {
         }
 
         if (req.method === 'GET') {
-          if (!fs.existsSync(encPath)) {
+          const target = resolveReadTarget()
+          if (!fs.existsSync(target.encPath)) {
             res.statusCode = 204
             res.setHeader('Cache-Control', 'no-store')
             res.end()
@@ -287,14 +301,14 @@ function opsgridLocalDiskVaultPlugin() {
           }
           try {
             const masterKey = getOrCreateMasterKey(dir)
-            const userKey = deriveUserDiskKey(masterKey, userId)
-            const encBuf = fs.readFileSync(encPath)
-            const plainBuf = decryptVaultBuffer(encBuf, userKey, userId)
+            const readKey = deriveUserDiskKey(masterKey, target.keyScope)
+            const encBuf = fs.readFileSync(target.encPath)
+            const plainBuf = decryptVaultBuffer(encBuf, readKey, target.keyScope)
             let savedAt = ''
             let count = ''
-            if (fs.existsSync(metaPath)) {
+            if (fs.existsSync(target.metaPath)) {
               try {
-                const parsed = JSON.parse(fs.readFileSync(metaPath, 'utf8'))
+                const parsed = JSON.parse(fs.readFileSync(target.metaPath, 'utf8'))
                 savedAt = String(parsed?.savedAt || '')
                 count = String(Number(parsed?.count || 0) || 0)
               } catch {
@@ -327,8 +341,8 @@ function opsgridLocalDiskVaultPlugin() {
               byteLength: plainBuf.length,
               format: 'OGV1'
             }
-            writeFileAtomic(encPath, encBuf, 0o600)
-            writeFileAtomic(metaPath, JSON.stringify(meta), 0o600)
+            writeFileAtomic(userEncPath, encBuf, 0o600)
+            writeFileAtomic(userMetaPath, JSON.stringify(meta), 0o600)
             sendJson(res, 200, { ok: true, count, savedAt, byteLength: plainBuf.length })
           } catch (err) {
             const status = Number(err?.status) || 500
@@ -339,8 +353,9 @@ function opsgridLocalDiskVaultPlugin() {
 
         if (req.method === 'DELETE') {
           try {
-            if (fs.existsSync(encPath)) fs.unlinkSync(encPath)
-            if (fs.existsSync(metaPath)) fs.unlinkSync(metaPath)
+            for (const p of [userEncPath, userMetaPath, sharedEncPath, sharedMetaPath]) {
+              if (fs.existsSync(p)) fs.unlinkSync(p)
+            }
             sendJson(res, 200, { ok: true, cleared: true })
           } catch (err) {
             sendJson(res, 500, { error: err?.message || 'Failed clearing local disk vault.' })

@@ -1159,20 +1159,47 @@ export const loadEntriesFromIndexedDb = async (userId = null, onProgress = null)
 };
 
 export const STUDENT_COURSE_BACKUP_FORMAT = 'rs_student_course_backup_v1';
+export const STUDENT_COURSE_BACKUP_FORMAT_V2 = 'rs_student_course_backup_v2';
+const BACKUP_NDJSON_CHUNK_SIZE = 5000;
+
+const parseV2BackupChunkLine = (line, out, seen) => {
+  const arr = JSON.parse(line);
+  if (!Array.isArray(arr)) return;
+  for (let i = 0; i < arr.length; i++) {
+    const entry = fromCompactCourseTuple(arr[i]);
+    if (seen !== null) {
+      const sig = entry?.entrySignature;
+      if (sig && seen.has(sig)) continue;
+      if (sig) seen.add(sig);
+    }
+    out.push(entry);
+  }
+};
 
 export const buildStudentCourseBackupBlob = async (entries = []) => {
   const list = Array.isArray(entries) ? entries : [];
-  const payload = {
-    v: 1,
-    format: STUDENT_COURSE_BACKUP_FORMAT,
-    savedAt: new Date().toISOString(),
+  const savedAt = new Date().toISOString();
+  const header = {
+    v: 2,
+    format: STUDENT_COURSE_BACKUP_FORMAT_V2,
+    savedAt,
     count: list.length,
-    records: list.map(toCompactCourseTuple)
+    chunkSize: BACKUP_NDJSON_CHUNK_SIZE
   };
-  const jsonStr = JSON.stringify(payload);
+
+  const parts = [`${JSON.stringify(header)}\n`];
+  for (let i = 0; i < list.length; i += BACKUP_NDJSON_CHUNK_SIZE) {
+    const end = Math.min(i + BACKUP_NDJSON_CHUNK_SIZE, list.length);
+    const chunkTuples = new Array(end - i);
+    for (let j = i; j < end; j++) {
+      chunkTuples[j - i] = toCompactCourseTuple(list[j]);
+    }
+    parts.push(`${JSON.stringify(chunkTuples)}\n`);
+  }
+
+  const rawBlob = new Blob(parts, { type: 'application/x-ndjson' });
 
   if (typeof CompressionStream !== 'undefined') {
-    const rawBlob = new Blob([jsonStr], { type: 'application/json' });
     const compressedStream = rawBlob.stream().pipeThrough(new CompressionStream('gzip'));
     const gzBuffer = await new Response(compressedStream).arrayBuffer();
     return {
@@ -1184,35 +1211,202 @@ export const buildStudentCourseBackupBlob = async (entries = []) => {
   }
 
   return {
-    blob: new Blob([jsonStr], { type: 'application/json' }),
+    blob: rawBlob,
     extension: 'rsbackup.json',
     compressed: false,
     count: list.length
   };
 };
 
-export const parseStudentCourseBackupBytes = async (input) => {
-  let jsonText;
+export const parseStudentCourseBackupBytes = async (
+  input,
+  onProgress = null,
+  { dedupe = true } = {}
+) => {
   if (typeof input === 'string') {
-    jsonText = input;
-  } else {
-    const bytes =
-      input instanceof Uint8Array
-        ? input
-        : new Uint8Array(input instanceof ArrayBuffer ? input : await input.arrayBuffer());
-    const isGzip = bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
-    if (isGzip) {
-      if (typeof DecompressionStream === 'undefined') {
-        throw new Error('Gzip backup decompression is unavailable in this browser.');
+    const firstNl = input.indexOf('\n');
+    const firstLine = (firstNl === -1 ? input : input.slice(0, firstNl)).trim();
+    if (firstLine.startsWith('{"v":2') || firstLine.includes(STUDENT_COURSE_BACKUP_FORMAT_V2)) {
+      let headerMeta = null;
+      try {
+        const parsedHeader = JSON.parse(firstLine);
+        if (parsedHeader?.format === STUDENT_COURSE_BACKUP_FORMAT_V2) {
+          headerMeta = parsedHeader;
+        }
+      } catch {
+        headerMeta = null;
       }
-      const ds = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
-      jsonText = await new Response(ds).text();
-    } else {
-      jsonText = new TextDecoder().decode(bytes);
+      if (headerMeta) {
+        const out = [];
+        const seen = dedupe ? new Set() : null;
+        let pos = firstNl === -1 ? input.length : firstNl + 1;
+        let lineIdx = 0;
+        while (pos < input.length) {
+          const nl = input.indexOf('\n', pos);
+          const line = (nl === -1 ? input.slice(pos) : input.slice(pos, nl)).trim();
+          pos = nl === -1 ? input.length : nl + 1;
+          if (!line) continue;
+          parseV2BackupChunkLine(line, out, seen);
+          lineIdx += 1;
+          if (lineIdx % 15 === 0) {
+            if (typeof onProgress === 'function') {
+              onProgress({ done: out.length, total: Math.max(headerMeta.count || 0, out.length) });
+            }
+            await yieldToMainThread();
+          }
+        }
+        if (typeof onProgress === 'function') {
+          onProgress({ done: out.length, total: out.length });
+        }
+        return {
+          entries: out,
+          count: out.length,
+          savedAt: String(headerMeta.savedAt || '')
+        };
+      }
+    }
+
+    const parsed = JSON.parse(input);
+    if (!parsed || parsed.format !== STUDENT_COURSE_BACKUP_FORMAT || !Array.isArray(parsed.records)) {
+      throw new Error('Invalid Student Course local backup file format.');
+    }
+    const rawEntries = new Array(parsed.records.length);
+    for (let i = 0; i < parsed.records.length; i++) {
+      rawEntries[i] = fromCompactCourseTuple(parsed.records[i]);
+    }
+    const entries = dedupe ? dedupeEntriesFast(rawEntries) : rawEntries;
+    if (typeof onProgress === 'function') {
+      onProgress({ done: entries.length, total: entries.length });
+    }
+    return {
+      entries,
+      count: entries.length,
+      savedAt: parsed.savedAt || ''
+    };
+  }
+
+  const bytes =
+    input instanceof Uint8Array
+      ? input
+      : new Uint8Array(input instanceof ArrayBuffer ? input : await input.arrayBuffer());
+  const isGzip = bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
+  let stream;
+  if (isGzip) {
+    if (typeof DecompressionStream === 'undefined') {
+      throw new Error('Gzip backup decompression is unavailable in this browser.');
+    }
+    stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+  } else {
+    stream = new Blob([bytes]).stream();
+  }
+
+  const reader = stream.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let lineParts = [];
+  let linePartsLen = 0;
+  let mode = 'detect'; // 'detect' | 'v2' | 'v1'
+  let headerMeta = null;
+  const v1Parts = [];
+  const out = [];
+  const seen = dedupe ? new Set() : null;
+  let linesProcessed = 0;
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    const chunkText = decoder.decode(value, { stream: true });
+    if (mode === 'v1') {
+      v1Parts.push(chunkText);
+      continue;
+    }
+
+    let pos = 0;
+    while (pos < chunkText.length) {
+      const nlIdx = chunkText.indexOf('\n', pos);
+      if (nlIdx === -1) {
+        const piece = pos === 0 ? chunkText : chunkText.slice(pos);
+        lineParts.push(piece);
+        linePartsLen += piece.length;
+        if (mode === 'detect' && linePartsLen > 512) {
+          mode = 'v1';
+          for (let k = 0; k < lineParts.length; k++) {
+            v1Parts.push(lineParts[k]);
+          }
+          lineParts = [];
+          linePartsLen = 0;
+        }
+        break;
+      }
+
+      const tailPiece = chunkText.slice(pos, nlIdx);
+      const rawLine = lineParts.length > 0 ? `${lineParts.join('')}${tailPiece}` : tailPiece;
+      lineParts = [];
+      linePartsLen = 0;
+      pos = nlIdx + 1;
+      const line = rawLine.trim();
+      if (!line) continue;
+
+      if (mode === 'detect') {
+        let isV2 = false;
+        if (line.startsWith('{"v":2') || line.includes(STUDENT_COURSE_BACKUP_FORMAT_V2)) {
+          try {
+            const maybeHeader = JSON.parse(line);
+            if (maybeHeader && maybeHeader.format === STUDENT_COURSE_BACKUP_FORMAT_V2) {
+              headerMeta = maybeHeader;
+              isV2 = true;
+            }
+          } catch {
+            isV2 = false;
+          }
+        }
+        if (isV2) {
+          mode = 'v2';
+          continue;
+        }
+        mode = 'v1';
+        v1Parts.push(`${rawLine}\n`);
+        if (pos < chunkText.length) {
+          v1Parts.push(chunkText.slice(pos));
+        }
+        break;
+      }
+
+      parseV2BackupChunkLine(line, out, seen);
+      linesProcessed += 1;
+      if (linesProcessed % 15 === 0) {
+        if (typeof onProgress === 'function') {
+          onProgress({ done: out.length, total: Math.max(headerMeta?.count || 0, out.length) });
+        }
+        await yieldToMainThread();
+      }
     }
   }
 
-  const parsed = JSON.parse(jsonText);
+  const finalTail = decoder.decode();
+  if (mode === 'v2') {
+    if (finalTail) lineParts.push(finalTail);
+    const rem = lineParts.join('').trim();
+    if (rem) {
+      parseV2BackupChunkLine(rem, out, seen);
+    }
+    if (typeof onProgress === 'function') {
+      onProgress({ done: out.length, total: out.length });
+    }
+    return {
+      entries: out,
+      count: out.length,
+      savedAt: String(headerMeta?.savedAt || '')
+    };
+  }
+
+  if (lineParts.length > 0) {
+    for (let k = 0; k < lineParts.length; k++) {
+      v1Parts.push(lineParts[k]);
+    }
+  }
+  if (finalTail) v1Parts.push(finalTail);
+
+  const parsed = JSON.parse(v1Parts.join(''));
   if (!parsed || parsed.format !== STUDENT_COURSE_BACKUP_FORMAT || !Array.isArray(parsed.records)) {
     throw new Error('Invalid Student Course local backup file format.');
   }
@@ -1221,7 +1415,10 @@ export const parseStudentCourseBackupBytes = async (input) => {
   for (let i = 0; i < parsed.records.length; i++) {
     rawEntries[i] = fromCompactCourseTuple(parsed.records[i]);
   }
-  const entries = dedupeEntriesFast(rawEntries);
+  const entries = dedupe ? dedupeEntriesFast(rawEntries) : rawEntries;
+  if (typeof onProgress === 'function') {
+    onProgress({ done: entries.length, total: entries.length });
+  }
   return {
     entries,
     count: entries.length,
@@ -1310,7 +1507,11 @@ export const saveEntriesToLocalDiskVault = async (
   }
 };
 
-export const loadEntriesFromLocalDiskVault = async (userId = null, accessToken = '') => {
+export const loadEntriesFromLocalDiskVault = async (
+  userId = null,
+  accessToken = '',
+  onProgress = null
+) => {
   if (!isLocalDiskVaultHost() || !userId || !accessToken) {
     return { ok: false, unsupported: true, available: false, exists: false, entries: [], count: 0, savedAt: '' };
   }
@@ -1336,7 +1537,7 @@ export const loadEntriesFromLocalDiskVault = async (userId = null, accessToken =
     }
     const savedAt = String(res.headers.get('X-Vault-Saved-At') || '');
     const buf = await res.arrayBuffer();
-    const parsed = await parseStudentCourseBackupBytes(buf);
+    const parsed = await parseStudentCourseBackupBytes(buf, onProgress, { dedupe: false });
     return {
       ok: true,
       available: true,

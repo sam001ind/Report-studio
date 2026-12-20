@@ -506,17 +506,24 @@ const StudentCourseAggregatorPage = () => {
         (!idbTime && metaRes.count > loaded.length));
 
     if (diskHasData && (loaded.length === 0 || diskIsNewer)) {
-      const diskRes = await loadEntriesFromLocalDiskVault(user.id, token);
+      const diskRes = await loadEntriesFromLocalDiskVault(user.id, token, (prog) => {
+        setFetchProgress(prog);
+      });
       if (diskRes?.ok && diskRes.entries.length > 0) {
         loaded = diskRes.entries;
         loadedSavedAt = diskRes.savedAt || metaRes.savedAt || '';
         resolvedSource = 'local_disk_vault';
-        // Warm browser IndexedDB cache from the encrypted Mac disk vault
-        const mirrorRes = await saveEntriesToIndexedDb(loaded, user.id);
-        if (mirrorRes?.ok) {
-          setIdbBackupMeta({ count: mirrorRes.count, savedAt: mirrorRes.savedAt });
+        // Only warm IndexedDB asynchronously for moderate datasets so initial load stays instant
+        if (loaded.length <= 100000) {
+          saveEntriesToIndexedDb(loaded, user.id)
+            .then((mirrorRes) => {
+              if (mirrorRes?.ok) {
+                setIdbBackupMeta({ count: mirrorRes.count, savedAt: mirrorRes.savedAt });
+              }
+            })
+            .catch(() => {});
+          saveEncryptedStudentCourses(loaded).catch(() => {});
         }
-        await saveEncryptedStudentCourses(loaded);
       } else if (diskRes?.error && loaded.length === 0) {
         setBanner({
           type: 'error',
@@ -527,8 +534,8 @@ const StudentCourseAggregatorPage = () => {
       // Auto-populate or update Mac disk vault when IndexedDB has data not yet synced to disk
       const needsDiskSync =
         !metaRes.exists ||
-        metaRes.count !== loaded.length ||
-        (Number.isFinite(idbTime) && Number.isFinite(diskTime) && idbTime > diskTime + 1000);
+        (metaRes.count !== loaded.length &&
+          (!Number.isFinite(idbTime) || !Number.isFinite(diskTime) || idbTime > diskTime + 1000));
       if (needsDiskSync) {
         const syncRes = await saveEntriesToLocalDiskVault(loaded, user.id, token);
         if (syncRes?.ok) {
