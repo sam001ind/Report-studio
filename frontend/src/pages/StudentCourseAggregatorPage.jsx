@@ -1,6 +1,5 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import * as XLSX from 'xlsx';
 import {
   ArrowLeft,
   UploadCloud,
@@ -52,6 +51,10 @@ import {
   aggregateCoursesByStudent,
   buildAggregatedStudentWorkbook,
   buildFyugpAuditReportWorkbook,
+  buildFyugpCollegeSummaryWorkbook,
+  buildFyugpSubjectSummaryWorkbook,
+  triggerWorkbookDownload,
+  DEFAULT_MAX_RAW_DETAIL_ROWS,
   extractSemesterBadge,
   extractCompactProgrammeLabel,
   extractDistinctTermBadge,
@@ -531,6 +534,8 @@ const StudentCourseAggregatorPage = () => {
   // Uploaded Sheets / Files Manager Modal & Inline Table
   const [sheetsModalOpen, setSheetsModalOpen] = useState(false);
   const [reportsModalOpen, setReportsModalOpen] = useState(false);
+  const [reportSearch, setReportSearch] = useState('');
+  const [isExporting, setIsExporting] = useState(null);
   const [sheetModalSearch, setSheetModalSearch] = useState('');
   const [sheetSearch, setSheetSearch] = useState('');
   const [sheetStreamFilter, setSheetStreamFilter] = useState('ALL');
@@ -1654,7 +1659,14 @@ const StudentCourseAggregatorPage = () => {
       missingKks: 0,
       restrictionFlagged: 0,
       restrictionPermitted: 0,
-      restrictionAny: 0
+      restrictionAny: 0,
+      blocksExitViolation: 0,
+      absentOrFailed: 0,
+      overCreditCap: 0,
+      underloadedSem: 0,
+      multiMinorPlanner: 0,
+      fastTrack: 0,
+      slowPace: 0
     };
     const customPwDefs = Array.isArray(rulesConfig?.customPathways) ? rulesConfig.customPathways : [];
     for (let k = 0; k < customPwDefs.length; k++) {
@@ -1669,7 +1681,14 @@ const StudentCourseAggregatorPage = () => {
         stats.restrictionAny += 1;
         if (audit.courseRestrictions.hasUnpermittedViolation) stats.restrictionFlagged += 1;
         else if (audit.courseRestrictions.hasPermittedExemption) stats.restrictionPermitted += 1;
+        if (audit.courseRestrictions.blocksExitViolation) stats.blocksExitViolation += 1;
       }
+      if ((audit.absentOrFailedCount || 0) > 0) stats.absentOrFailed += 1;
+      if (audit.exit3Yr?.exceedsMax || audit.exit4Yr?.exceedsMax) stats.overCreditCap += 1;
+      if (Array.isArray(audit.underloadedSemesters) && audit.underloadedSemesters.length > 0) stats.underloadedSem += 1;
+      if (Array.isArray(audit.detectedMinors) && audit.detectedMinors.length >= 2) stats.multiMinorPlanner += 1;
+      if (audit.exit3Yr?.fastTrackEligible || audit.exit4Yr?.fastTrackEligible) stats.fastTrack += 1;
+      if (audit.exit3Yr?.slowPaceMode || audit.exit4Yr?.slowPaceMode) stats.slowPace += 1;
       if (tagCounts[audit.programmeTag] !== undefined) tagCounts[audit.programmeTag] += 1;
       else tagCounts.Other += 1;
       if (audit.exit3Yr.eligible) stats.exit3Eligible += 1;
@@ -1791,6 +1810,13 @@ const StudentCourseAggregatorPage = () => {
         if (filterEligibility === 'restriction_flagged' && !audit.courseRestrictions?.hasUnpermittedViolation) return false;
         if (filterEligibility === 'restriction_permitted' && !audit.courseRestrictions?.hasPermittedExemption) return false;
         if (filterEligibility === 'restriction_any' && !audit.courseRestrictions?.hasAnyFlag) return false;
+        if (filterEligibility === 'blocks_exit_violation' && !audit.courseRestrictions?.blocksExitViolation) return false;
+        if (filterEligibility === 'absent_or_failed' && !((audit.absentOrFailedCount || 0) > 0)) return false;
+        if (filterEligibility === 'over_credit_cap' && !(audit.exit3Yr?.exceedsMax || audit.exit4Yr?.exceedsMax)) return false;
+        if (filterEligibility === 'underloaded_sem' && !(Array.isArray(audit.underloadedSemesters) && audit.underloadedSemesters.length > 0)) return false;
+        if (filterEligibility === 'multi_minor_planner' && !(Array.isArray(audit.detectedMinors) && audit.detectedMinors.length >= 2)) return false;
+        if (filterEligibility === 'fast_track' && !(audit.exit3Yr?.fastTrackEligible || audit.exit4Yr?.fastTrackEligible)) return false;
+        if (filterEligibility === 'slow_pace' && !(audit.exit3Yr?.slowPaceMode || audit.exit4Yr?.slowPaceMode)) return false;
 
         if (filterMajorSubject !== 'ALL') {
           const matchesMajorA = audit.detectedMajor?.subjectCode === filterMajorSubject;
@@ -2113,69 +2139,184 @@ const StudentCourseAggregatorPage = () => {
     );
   };
 
-  const handleExportWorkbook = (targetStudents = filteredStudents, targetEntries = entryScopedRaw, filePrefix = 'Student_Aggregated_Courses') => {
-    const wb = buildAggregatedStudentWorkbook(targetStudents, targetEntries, {
-      includeFyugpAudit: true,
-      collegeMap: collegeNameMap,
-      subjectMap: subjectCodeMap,
-      rulesConfig,
-      prnPermissionsMap,
-      auditMap: fyugpAuditMap
+  const handleExportWorkbook = (
+    targetStudents = filteredStudents,
+    targetEntries = null,
+    filePrefix = 'Student_Aggregated_Courses'
+  ) => {
+    if (!Array.isArray(targetStudents) || targetStudents.length === 0) {
+      setBanner({ type: 'error', text: 'No students match the current filter to export.' });
+      return;
+    }
+    if (isExporting) return;
+    setIsExporting('workbook');
+    setBanner({
+      type: 'info',
+      text: `Preparing Excel export for ${targetStudents.length.toLocaleString()} student(s)...`
     });
-    const stamp = new Date().toISOString().slice(0, 10);
-    XLSX.writeFile(wb, `${filePrefix}_${stamp}.xlsx`);
+    setTimeout(() => {
+      try {
+        let scopedEntries = Array.isArray(targetEntries) ? targetEntries : null;
+        if (!scopedEntries) {
+          if (targetStudents.length >= allStudents.length) {
+            scopedEntries = entryScopedRaw;
+          } else {
+            const keySet = new Set(targetStudents.map((s) => s.studentKey));
+            const prnSet = new Set(targetStudents.map((s) => String(s.prn || '').trim().toUpperCase()).filter(Boolean));
+            scopedEntries = entryScopedRaw.filter((en) => {
+              const ep = String(en.prn || '').trim().toUpperCase();
+              return (ep && prnSet.has(ep)) || (en.studentKey && keySet.has(en.studentKey));
+            });
+          }
+        }
+        const omittedRaw = scopedEntries.length > DEFAULT_MAX_RAW_DETAIL_ROWS;
+        const wb = buildAggregatedStudentWorkbook(targetStudents, scopedEntries, {
+          includeFyugpAudit: true,
+          collegeMap: collegeNameMap,
+          subjectMap: subjectCodeMap,
+          rulesConfig,
+          prnPermissionsMap,
+          auditMap: fyugpAuditMap,
+          maxRawDetailRows: DEFAULT_MAX_RAW_DETAIL_ROWS
+        });
+        const stamp = new Date().toISOString().slice(0, 10);
+        const filename = `${filePrefix}_${stamp}.xlsx`;
+        triggerWorkbookDownload(wb, filename);
+        setBanner({
+          type: 'success',
+          text: omittedRaw
+            ? `Downloaded "${filename}" (${targetStudents.length.toLocaleString()} students). Raw sheet (${scopedEntries.length.toLocaleString()} rows) was replaced by a notice sheet to prevent browser/Excel row overflow — filter by semester/sheet/college to export raw rows.`
+            : `Downloaded "${filename}" (${targetStudents.length.toLocaleString()} student${targetStudents.length === 1 ? '' : 's'}, ${scopedEntries.length.toLocaleString()} raw entries).`
+        });
+      } catch (err) {
+        console.error('Excel export failed:', err);
+        setBanner({
+          type: 'error',
+          text: `Excel export failed: ${err?.message || 'Dataset too large for single workbook.'} Try using FYUGP Reports (fast summary) or filtering by semester/college first.`
+        });
+      } finally {
+        setIsExporting(null);
+      }
+    }, 20);
   };
 
-  const handleDownloadFyugpReport = (reportKey, reportTitle, fileSlug) => {
-    let subset = allStudents;
-    if (reportKey === 'current_filtered') {
-      subset = filteredStudents;
-    } else if (reportKey !== 'all_students') {
-      subset = allStudents.filter((st) => {
-        const audit = fyugpAuditMap.get(st.studentKey);
-        if (!audit) return false;
-        const aRules = audit.appliedRules || rulesConfig.baseRules;
-        if (reportKey === 'missing_kks') return audit.allMandatory3YrMet === false;
-        if (reportKey === 'restriction_flagged') return Boolean(audit.courseRestrictions?.hasUnpermittedViolation);
-        if (reportKey === 'restriction_permitted') return Boolean(audit.courseRestrictions?.hasPermittedExemption);
-        if (reportKey === 'restriction_any') return Boolean(audit.courseRestrictions?.hasAnyFlag);
-        if (reportKey === 'missing_intern') return aRules.INTERNSHIP_REQUIRED !== false && audit.internshipCredits < aRules.INTERNSHIP_CREDITS;
-        if (reportKey === 'foundation_deficit') return audit.foundationTotal < aRules.FOUNDATION_TOTAL_CREDITS;
-        if (reportKey === 'exit3_eligible') return audit.exit3Yr.eligible;
-        if (reportKey === 'exit3_deficit') return !audit.exit3Yr.eligible;
-        if (reportKey === 'honours_eligible') return audit.honoursEntry.eligible;
-        if (reportKey === 'research_eligible') return audit.honoursResearchEntry.eligible;
-        if (reportKey === 'exit4_eligible') return audit.exit4Yr.eligible;
-        if (reportKey === 'single_major') return audit.currentPathwayKey === 'singleMajor' || Boolean(audit.pathways?.singleMajor?.met);
-        if (reportKey === 'major_with_minor') return audit.currentPathwayKey === 'majorWithMinor' || Boolean(audit.pathways?.majorWithMinor?.met);
-        if (reportKey === 'major_vocational_minor') return audit.currentPathwayKey === 'majorWithVocationalMinor' || Boolean(audit.pathways?.majorWithVocationalMinor?.met);
-        if (reportKey === 'major_multi_disc') return audit.currentPathwayKey === 'majorWithMultipleDisciplines' || Boolean(audit.pathways?.majorWithMultipleDisciplines?.met);
-        if (reportKey === 'double_major') return audit.currentPathwayKey === 'doubleMajor' || audit.isDoubleMajor;
-        if (reportKey === 'multidisciplinary') return audit.currentPathwayKey === 'multidisciplinary' || Boolean(audit.pathways?.multidisciplinary?.met);
-        if (reportKey.startsWith('custom_pw:')) {
-          const cid = reportKey.slice('custom_pw:'.length);
-          return audit.currentPathwayKey === cid || Boolean(audit.pathways?.[cid]?.met);
-        }
-        if (reportKey === 'college_transfer') return Boolean(audit.transferInfo?.hasCollegeTransfer);
-        if (reportKey === 'programme_change') return Boolean(audit.transferInfo?.hasProgrammeChange);
-        return true;
-      });
-    }
-
-    const wb = buildFyugpAuditReportWorkbook(subset, {
-      reportTitle,
-      collegeMap: collegeNameMap,
-      subjectMap: subjectCodeMap,
-      auditMap: fyugpAuditMap,
-      rulesConfig,
-      prnPermissionsMap
-    });
-    const stamp = new Date().toISOString().slice(0, 10);
-    XLSX.writeFile(wb, `${fileSlug}_${stamp}.xlsx`);
+  const handleDownloadFyugpReport = (reportKey, reportTitle, fileSlug, studentsOverride = null) => {
+    if (isExporting) return;
+    setIsExporting(reportKey);
     setBanner({
-      type: 'success',
-      text: `Downloaded "${reportTitle}" (${subset.length.toLocaleString()} student${subset.length === 1 ? '' : 's'}).`
+      type: 'info',
+      text: `Generating "${reportTitle}"...`
     });
+    setTimeout(() => {
+      try {
+        const stamp = new Date().toISOString().slice(0, 10);
+        const filename = `${fileSlug}_${stamp}.xlsx`;
+
+        if (reportKey === 'college_summary') {
+          const wb = buildFyugpCollegeSummaryWorkbook(allStudents, {
+            reportTitle,
+            collegeMap: collegeNameMap,
+            subjectMap: subjectCodeMap,
+            auditMap: fyugpAuditMap,
+            rulesConfig,
+            prnPermissionsMap
+          });
+          triggerWorkbookDownload(wb, filename);
+          setBanner({
+            type: 'success',
+            text: `Downloaded "${reportTitle}" (${allStudents.length.toLocaleString()} students summarized by college).`
+          });
+          return;
+        }
+
+        if (reportKey === 'subject_summary') {
+          const wb = buildFyugpSubjectSummaryWorkbook(allStudents, {
+            reportTitle,
+            collegeMap: collegeNameMap,
+            subjectMap: subjectCodeMap,
+            auditMap: fyugpAuditMap,
+            rulesConfig,
+            prnPermissionsMap
+          });
+          triggerWorkbookDownload(wb, filename);
+          setBanner({
+            type: 'success',
+            text: `Downloaded "${reportTitle}" (${allStudents.length.toLocaleString()} students summarized by major subject).`
+          });
+          return;
+        }
+
+        let subset = Array.isArray(studentsOverride) ? studentsOverride : allStudents;
+        if (Array.isArray(studentsOverride)) {
+          subset = studentsOverride;
+        } else if (reportKey === 'current_filtered') {
+          subset = filteredStudents;
+        } else if (reportKey.startsWith('stream:')) {
+          const targetStream = reportKey.slice('stream:'.length);
+          subset = allStudents.filter((st) => fyugpAuditMap.get(st.studentKey)?.programmeTag === targetStream);
+        } else if (reportKey !== 'all_students') {
+          subset = allStudents.filter((st) => {
+            const audit = fyugpAuditMap.get(st.studentKey);
+            if (!audit) return false;
+            const aRules = audit.appliedRules || rulesConfig.baseRules;
+            if (reportKey === 'missing_kks') return audit.allMandatory3YrMet === false;
+            if (reportKey === 'restriction_flagged') return Boolean(audit.courseRestrictions?.hasUnpermittedViolation);
+            if (reportKey === 'restriction_permitted') return Boolean(audit.courseRestrictions?.hasPermittedExemption);
+            if (reportKey === 'restriction_any') return Boolean(audit.courseRestrictions?.hasAnyFlag);
+            if (reportKey === 'blocks_exit_violation') return Boolean(audit.courseRestrictions?.blocksExitViolation);
+            if (reportKey === 'absent_or_failed') return (audit.absentOrFailedCount || 0) > 0;
+            if (reportKey === 'over_credit_cap') return Boolean(audit.exit3Yr?.exceedsMax || audit.exit4Yr?.exceedsMax);
+            if (reportKey === 'underloaded_sem') return Array.isArray(audit.underloadedSemesters) && audit.underloadedSemesters.length > 0;
+            if (reportKey === 'multi_minor_planner') return Array.isArray(audit.detectedMinors) && audit.detectedMinors.length >= 2;
+            if (reportKey === 'fast_track') return Boolean(audit.exit3Yr?.fastTrackEligible || audit.exit4Yr?.fastTrackEligible);
+            if (reportKey === 'slow_pace') return Boolean(audit.exit3Yr?.slowPaceMode || audit.exit4Yr?.slowPaceMode);
+            if (reportKey === 'missing_intern') return aRules.INTERNSHIP_REQUIRED !== false && audit.internshipCredits < aRules.INTERNSHIP_CREDITS;
+            if (reportKey === 'foundation_deficit') return audit.foundationTotal < aRules.FOUNDATION_TOTAL_CREDITS;
+            if (reportKey === 'exit3_eligible') return audit.exit3Yr.eligible;
+            if (reportKey === 'exit3_deficit') return !audit.exit3Yr.eligible;
+            if (reportKey === 'honours_eligible') return audit.honoursEntry.eligible;
+            if (reportKey === 'research_eligible') return audit.honoursResearchEntry.eligible;
+            if (reportKey === 'exit4_eligible') return audit.exit4Yr.eligible;
+            if (reportKey === 'single_major') return audit.currentPathwayKey === 'singleMajor' || Boolean(audit.pathways?.singleMajor?.met);
+            if (reportKey === 'major_with_minor') return audit.currentPathwayKey === 'majorWithMinor' || Boolean(audit.pathways?.majorWithMinor?.met);
+            if (reportKey === 'major_vocational_minor') return audit.currentPathwayKey === 'majorWithVocationalMinor' || Boolean(audit.pathways?.majorWithVocationalMinor?.met);
+            if (reportKey === 'major_multi_disc') return audit.currentPathwayKey === 'majorWithMultipleDisciplines' || Boolean(audit.pathways?.majorWithMultipleDisciplines?.met);
+            if (reportKey === 'double_major') return audit.currentPathwayKey === 'doubleMajor' || audit.isDoubleMajor;
+            if (reportKey === 'multidisciplinary') return audit.currentPathwayKey === 'multidisciplinary' || Boolean(audit.pathways?.multidisciplinary?.met);
+            if (reportKey.startsWith('custom_pw:')) {
+              const cid = reportKey.slice('custom_pw:'.length);
+              return audit.currentPathwayKey === cid || Boolean(audit.pathways?.[cid]?.met);
+            }
+            if (reportKey === 'college_transfer') return Boolean(audit.transferInfo?.hasCollegeTransfer);
+            if (reportKey === 'programme_change') return Boolean(audit.transferInfo?.hasProgrammeChange);
+            return true;
+          });
+        }
+
+        const wb = buildFyugpAuditReportWorkbook(subset, {
+          reportTitle,
+          collegeMap: collegeNameMap,
+          subjectMap: subjectCodeMap,
+          auditMap: fyugpAuditMap,
+          rulesConfig,
+          prnPermissionsMap,
+          includeAggregates: reportKey === 'all_students' && !Array.isArray(studentsOverride)
+        });
+        triggerWorkbookDownload(wb, filename);
+        setBanner({
+          type: 'success',
+          text: `Downloaded "${reportTitle}" (${subset.length.toLocaleString()} student${subset.length === 1 ? '' : 's'}).`
+        });
+      } catch (err) {
+        console.error('FYUGP report export failed:', err);
+        setBanner({
+          type: 'error',
+          text: `Failed to export "${reportTitle}": ${err?.message || 'Unexpected error.'}`
+        });
+      } finally {
+        setIsExporting(null);
+      }
+    }, 20);
   };
 
   const toggleExpandCard = (studentKey) => {
@@ -2484,10 +2625,14 @@ const StudentCourseAggregatorPage = () => {
           {filteredStudents.length > 0 && (
             <button
               type="button"
-              style={styles.primaryBtn}
+              disabled={Boolean(isExporting)}
+              style={{ ...styles.primaryBtn, opacity: isExporting ? 0.65 : 1 }}
               onClick={() => handleExportWorkbook()}
             >
-              <Download size={14} /> Export Excel ({filteredStudents.length})
+              <Download size={14} />{' '}
+              {isExporting === 'workbook'
+                ? 'Exporting...'
+                : `Export Excel (${filteredStudents.length.toLocaleString()})`}
             </button>
           )}
 
@@ -3521,8 +3666,15 @@ const StudentCourseAggregatorPage = () => {
                 <option value="missing_intern">Missing Internship {rulesConfig?.baseRules?.INTERNSHIP_CREDITS ?? 2} cr ({fyugpSummaryStats.missingIntern.toLocaleString()})</option>
                 <option value="missing_kks">Missing Mandatory Courses ({fyugpSummaryStats.missingKks.toLocaleString()})</option>
                 <option value="restriction_flagged">⚠ Restriction Flagged ({fyugpSummaryStats.restrictionFlagged.toLocaleString()})</option>
+                <option value="blocks_exit_violation">⛔ Exit-Blocking Restrictions ({fyugpSummaryStats.blocksExitViolation.toLocaleString()})</option>
                 <option value="restriction_permitted">✓ Univ. Permitted — PRN ({fyugpSummaryStats.restrictionPermitted.toLocaleString()})</option>
                 <option value="restriction_any">All Paper Restrictions ({fyugpSummaryStats.restrictionAny.toLocaleString()})</option>
+                <option value="absent_or_failed">Absent / Failed Courses ({fyugpSummaryStats.absentOrFailed.toLocaleString()})</option>
+                <option value="over_credit_cap">Exceeds Credit Cap ({fyugpSummaryStats.overCreditCap.toLocaleString()})</option>
+                <option value="underloaded_sem">Underloaded Semesters ({fyugpSummaryStats.underloadedSem.toLocaleString()})</option>
+                <option value="multi_minor_planner">Multi-Minor Credit Planner ({fyugpSummaryStats.multiMinorPlanner.toLocaleString()})</option>
+                <option value="fast_track">Fast-Track N-1 ({fyugpSummaryStats.fastTrack.toLocaleString()})</option>
+                <option value="slow_pace">Slow-Pace N+2 ({fyugpSummaryStats.slowPace.toLocaleString()})</option>
               </select>
 
                 <button
@@ -3607,10 +3759,27 @@ const StudentCourseAggregatorPage = () => {
                 })}
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                 <span style={{ color: 'var(--muted)', fontWeight: 600 }}>
                   Showing <strong style={{ color: 'var(--ink)' }}>{filteredStudents.length.toLocaleString()}</strong> of {allStudents.length.toLocaleString()} students
                 </span>
+                {filteredStudents.length > 0 && activeFilterCount > 0 && (
+                  <button
+                    type="button"
+                    disabled={Boolean(isExporting)}
+                    onClick={() => handleDownloadFyugpReport('current_filtered', 'Filtered FYUGP Audit Report', 'FYUGP_Filtered_Audit')}
+                    style={{
+                      ...styles.btn,
+                      padding: '3px 9px',
+                      fontSize: '11.5px',
+                      color: 'var(--info-ink)',
+                      borderColor: 'var(--accent)',
+                      backgroundColor: 'var(--info-soft)'
+                    }}
+                  >
+                    <Download size={12} /> {isExporting === 'current_filtered' ? 'Exporting...' : 'Export Filtered Audit'}
+                  </button>
+                )}
                 {activeFilterCount > 0 && (
                   <button
                     type="button"
@@ -6439,9 +6608,23 @@ const StudentCourseAggregatorPage = () => {
                 <Trash2 size={14} /> Delete Entire Student from Local Vault
               </button>
 
-              <div style={{ display: 'flex', gap: '8px' }}>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                 <button
                   type="button"
+                  disabled={Boolean(isExporting)}
+                  style={{ ...styles.btn, borderColor: 'var(--accent)', color: 'var(--info-ink)' }}
+                  onClick={() => handleDownloadFyugpReport(
+                    'single_student',
+                    `Student FYUGP Audit — ${selectedStudent.prn || selectedStudent.seatNumber}`,
+                    `Student_${selectedStudent.prn || selectedStudent.seatNumber}_Audit`,
+                    [selectedStudent]
+                  )}
+                >
+                  <FileSpreadsheet size={14} /> Audit Summary (.xlsx)
+                </button>
+                <button
+                  type="button"
+                  disabled={Boolean(isExporting)}
                   style={styles.btn}
                   onClick={() => {
                     const singleEntries = selectedStudent.courses.flatMap((c) => c.entries);
@@ -6452,7 +6635,7 @@ const StudentCourseAggregatorPage = () => {
                     );
                   }}
                 >
-                  <Download size={14} /> Export This Student (.xlsx)
+                  <Download size={14} /> {isExporting === 'workbook' ? 'Exporting...' : 'Export This Student (.xlsx)'}
                 </button>
                 <button type="button" style={styles.primaryBtn} onClick={() => setSelectedStudentKey(null)}>
                   Close
@@ -7010,129 +7193,180 @@ const StudentCourseAggregatorPage = () => {
             </div>
 
             <div style={{ padding: '16px 20px', overflowY: 'auto', flex: 1, minHeight: 0 }}>
-              {[
-                {
-                  section: 'Compliance & Deficit Reports',
-                  accent: '#b45309',
-                  items: [
-                    { key: 'missing_kks', title: `Students Missing Mandatory Courses (${rulesConfig?.universityName || 'Configured Rules'})`, slug: 'Missing_Mandatory_Course_Students', count: fyugpSummaryStats.missingKks, filterType: 'eligibility' },
-                    { key: 'missing_intern', title: `Students Missing Mandatory Internship (${rulesConfig?.baseRules?.INTERNSHIP_CREDITS ?? 2} cr by Sem ${rulesConfig?.courseClassification?.internship?.dueBySemester ?? 5})`, slug: 'Missing_Internship_Students', count: fyugpSummaryStats.missingIntern, filterType: 'eligibility' },
-                    { key: 'foundation_deficit', title: `Students with General Foundation Deficit (< ${rulesConfig?.baseRules?.FOUNDATION_TOTAL_CREDITS ?? 39} cr)`, slug: 'Foundation_Deficit_Students', count: fyugpSummaryStats.foundationDeficit, filterType: 'eligibility' },
-                    { key: 'exit3_deficit', title: '3-Year UG Exit Pending / Deficit Students', slug: '3Yr_Exit_Deficit_Students', count: fyugpSummaryStats.exit3Deficit, filterType: 'eligibility' },
-                    { key: 'restriction_flagged', title: 'Programme–Paper Restriction Flagged Students (No Permission)', slug: 'Restriction_Flagged_Students', count: fyugpSummaryStats.restrictionFlagged, filterType: 'eligibility' },
-                    { key: 'restriction_permitted', title: 'University Permitted Students (PRN Flagged)', slug: 'University_Permitted_PRN_Students', count: fyugpSummaryStats.restrictionPermitted, filterType: 'eligibility' },
-                    { key: 'restriction_any', title: 'All Programme–Paper Conflict Students (Flagged + Permitted)', slug: 'All_Programme_Paper_Conflicts', count: fyugpSummaryStats.restrictionAny, filterType: 'eligibility' }
-                  ]
-                },
-                {
-                  section: 'Degree Pathway Reports',
-                  accent: '#4338ca',
-                  items: [
-                    { key: 'multidisciplinary', title: `${rulesConfig?.pathwayConfig?.multidisciplinary?.label || 'Multidisciplinary / Interdisciplinary'} Students (${rulesConfig?.baseRules?.MULTIDISC_MIN_CREDITS_WITH_INTERNSHIP ?? 94} cr)`, slug: 'Multidisciplinary_Degree_Students', count: fyugpSummaryStats.multidisciplinary, filterType: 'eligibility' },
-                    { key: 'single_major', title: `${rulesConfig?.pathwayConfig?.singleMajor?.label || 'Single Major'} Students (${rulesConfig?.baseRules?.MAJOR_MIN_CREDITS ?? 68} + ${rulesConfig?.baseRules?.SINGLE_MAJOR_OTHER_DISCIPLINES_CREDITS ?? 24} cr)`, slug: 'Single_Major_Students', count: fyugpSummaryStats.singleMajor, filterType: 'eligibility' },
-                    { key: 'major_with_minor', title: `${rulesConfig?.pathwayConfig?.majorWithMinor?.label || 'Major with Minor'} Students`, slug: 'Major_With_Minor_Students', count: fyugpSummaryStats.majorWithMinor, filterType: 'eligibility' },
-                    { key: 'major_vocational_minor', title: `${rulesConfig?.pathwayConfig?.majorWithVocationalMinor?.label || 'Major with Vocational Minor'} Students`, slug: 'Major_With_Vocational_Minor_Students', count: fyugpSummaryStats.majorWithVocationalMinor || 0, filterType: 'eligibility' },
-                    { key: 'major_multi_disc', title: `${rulesConfig?.pathwayConfig?.majorWithMultipleDisciplines?.label || 'Major with Multiple Disciplines'} Students (${rulesConfig?.baseRules?.MAJOR_MIN_CREDITS ?? 68} + ${rulesConfig?.baseRules?.MULTI_DISC_EACH_MINOR_CREDITS ?? 12} + ${rulesConfig?.baseRules?.MULTI_DISC_EACH_MINOR_CREDITS ?? 12})`, slug: 'Major_Multiple_Disciplines_Students', count: fyugpSummaryStats.majorMultiDisc, filterType: 'eligibility' },
-                    { key: 'double_major', title: `${rulesConfig?.pathwayConfig?.doubleMajor?.label || 'Double Major'} Students (${rulesConfig?.baseRules?.MAJOR_MIN_CREDITS ?? 68} + ${rulesConfig?.baseRules?.DOUBLE_MAJOR_B_MIN_CREDITS ?? 54} cr)`, slug: 'Double_Major_Students', count: fyugpSummaryStats.doubleMajor, filterType: 'eligibility' },
-                    ...(rulesConfig?.customPathways || []).filter((cp) => cp.enabled !== false).map((cp) => ({
-                      key: `custom_pw:${cp.id}`,
-                      title: `${cp.label} Students (Custom Pathway)`,
-                      slug: `Custom_Pathway_${cp.id}_Students`,
-                      count: fyugpSummaryStats.customPathways?.[cp.id] || 0,
-                      filterType: 'eligibility'
-                    }))
-                  ]
-                },
-                {
-                  section: 'Exit & 4th-Year Progression Reports',
-                  accent: '#059669',
-                  items: [
-                    { key: 'exit3_eligible', title: `3-Year UG Degree Exit Eligible (${rulesConfig?.baseRules?.EXIT_3YR_MIN_CREDITS ?? 133} cr)`, slug: '3Yr_Exit_Eligible_Students', count: fyugpSummaryStats.exit3Eligible, filterType: 'eligibility' },
-                    { key: 'honours_eligible', title: `4-Year UG Honours Entry Eligible (${rulesConfig?.baseRules?.HONOURS_RULE_LABEL || 'Clause 10.3.1'})`, slug: '4Yr_Honours_Eligible_Students', count: fyugpSummaryStats.honoursEligible, filterType: 'eligibility' },
-                    { key: 'research_eligible', title: `4-Year UG Honours with Research Eligible (${rulesConfig?.baseRules?.RESEARCH_SCORE_RULE_LABEL || 'Cl. 3.10'} ≥ ${rulesConfig?.baseRules?.RESEARCH_MIN_PERCENT ?? 75}%)`, slug: '4Yr_Honours_Research_Students', count: fyugpSummaryStats.researchEligible, filterType: 'eligibility' },
-                    { key: 'exit4_eligible', title: `4-Year UG Degree Exit Eligible (${rulesConfig?.baseRules?.EXIT_4YR_MIN_CREDITS ?? 177} cr)`, slug: '4Yr_Exit_Eligible_Students', count: fyugpSummaryStats.exit4Eligible, filterType: 'eligibility' }
-                  ]
-                },
-                {
-                  section: 'Transfers & Master Summary Reports',
-                  accent: '#0369a1',
-                  items: [
-                    { key: 'college_transfer', title: 'College Transfer Students (Seat College Code Changed)', slug: 'FYUGP_College_Transfer_Students', count: transferStats.collegeTransfers, filterType: 'transfer' },
-                    { key: 'programme_change', title: 'Programme Change Students (Seat Subject Code Changed)', slug: 'FYUGP_Programme_Change_Students', count: transferStats.programmeChanges, filterType: 'transfer' },
-                    { key: 'current_filtered', title: 'Current On-Screen Filtered Students (Fast Audit Excel)', slug: 'FYUGP_Filtered_Students_Audit', count: filteredStudents.length, filterType: 'none' },
-                    { key: 'all_students', title: 'Complete Master FYUGP Audit (All Students — Fast 2-Sheet)', slug: 'FYUGP_Complete_Master_Audit', count: allStudents.length, filterType: 'none' }
-                  ]
-                }
-              ].map((grp) => (
-                <div key={grp.section} style={{ marginBottom: '16px' }}>
-                  <div style={{ fontSize: '12px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.04em', color: grp.accent, marginBottom: '8px' }}>
-                    {grp.section}
-                  </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                    {grp.items.map((item) => (
-                      <div
-                        key={item.key}
-                        style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          gap: '10px',
-                          flexWrap: 'wrap',
-                          padding: '9px 12px',
-                          borderRadius: '9px',
-                          border: '1px solid var(--line)',
-                          backgroundColor: 'var(--bg)'
-                        }}
-                      >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                          <span style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--ink)' }}>{item.title}</span>
-                          <span style={{
-                            padding: '2px 8px',
-                            borderRadius: '999px',
-                            backgroundColor: item.count > 0 ? 'var(--accent-soft)' : 'var(--surface-subtle)',
-                            color: item.count > 0 ? 'var(--accent-glow, var(--accent))' : 'var(--muted)',
-                            fontSize: '11px',
-                            fontWeight: 800
-                          }}>
-                            {item.count.toLocaleString()} student{item.count === 1 ? '' : 's'}
-                          </span>
-                        </div>
+              <div style={{ marginBottom: '14px', position: 'relative' }}>
+                <Search size={14} style={{ position: 'absolute', left: '11px', top: '50%', transform: 'translateY(-50%)', color: 'var(--muted)', pointerEvents: 'none' }} />
+                <input
+                  type="text"
+                  value={reportSearch}
+                  onChange={(e) => setReportSearch(e.target.value)}
+                  placeholder="Search reports (e.g. KKS, college, restriction, double major, slow pace, SLL)..."
+                  style={{ ...styles.input, width: '100%', paddingLeft: '32px' }}
+                  aria-label="Search FYUGP reports"
+                />
+              </div>
+              {(() => {
+                const rq = reportSearch.trim().toLowerCase();
+                const reportSections = [
+                  {
+                    section: 'Compliance, Restrictions & Deficit Reports',
+                    accent: 'var(--warning-ink)',
+                    items: [
+                      { key: 'missing_kks', title: `Students Missing Mandatory Courses (${rulesConfig?.universityName || 'Configured Rules'})`, slug: 'Missing_Mandatory_Course_Students', count: fyugpSummaryStats.missingKks, filterType: 'eligibility' },
+                      { key: 'missing_intern', title: `Students Missing Mandatory Internship (${rulesConfig?.baseRules?.INTERNSHIP_CREDITS ?? 2} cr by Sem ${rulesConfig?.courseClassification?.internship?.dueBySemester ?? 5})`, slug: 'Missing_Internship_Students', count: fyugpSummaryStats.missingIntern, filterType: 'eligibility' },
+                      { key: 'foundation_deficit', title: `Students with General Foundation Deficit (< ${rulesConfig?.baseRules?.FOUNDATION_TOTAL_CREDITS ?? 39} cr)`, slug: 'Foundation_Deficit_Students', count: fyugpSummaryStats.foundationDeficit, filterType: 'eligibility' },
+                      { key: 'absent_or_failed', title: 'Students with Absent / Failed Courses', slug: 'Absent_Or_Failed_Students', count: fyugpSummaryStats.absentOrFailed, filterType: 'eligibility' },
+                      { key: 'over_credit_cap', title: 'Students Exceeding Maximum Credit Cap', slug: 'Exceeds_Credit_Cap_Students', count: fyugpSummaryStats.overCreditCap, filterType: 'eligibility' },
+                      { key: 'underloaded_sem', title: 'Students with Underloaded Semesters (Below Credit Floor)', slug: 'Underloaded_Semester_Students', count: fyugpSummaryStats.underloadedSem, filterType: 'eligibility' },
+                      { key: 'exit3_deficit', title: '3-Year UG Exit Pending / Deficit Students', slug: '3Yr_Exit_Deficit_Students', count: fyugpSummaryStats.exit3Deficit, filterType: 'eligibility' },
+                      { key: 'restriction_flagged', title: 'Programme–Paper Restriction Flagged Students (No Permission)', slug: 'Restriction_Flagged_Students', count: fyugpSummaryStats.restrictionFlagged, filterType: 'eligibility' },
+                      { key: 'blocks_exit_violation', title: 'Exit-Blocking Restriction Violations (No PRN Permission)', slug: 'Exit_Blocking_Violations', count: fyugpSummaryStats.blocksExitViolation, filterType: 'eligibility' },
+                      { key: 'restriction_permitted', title: 'University Permitted Students (PRN Flagged)', slug: 'University_Permitted_PRN_Students', count: fyugpSummaryStats.restrictionPermitted, filterType: 'eligibility' },
+                      { key: 'restriction_any', title: 'All Programme–Paper Conflict Students (Flagged + Permitted)', slug: 'All_Programme_Paper_Conflicts', count: fyugpSummaryStats.restrictionAny, filterType: 'eligibility' }
+                    ]
+                  },
+                  {
+                    section: 'Degree Pathway & Major / Minor Reports',
+                    accent: 'var(--indigo-ink)',
+                    items: [
+                      { key: 'multidisciplinary', title: `${rulesConfig?.pathwayConfig?.multidisciplinary?.label || 'Multidisciplinary / Interdisciplinary'} Students (${rulesConfig?.baseRules?.MULTIDISC_MIN_CREDITS_WITH_INTERNSHIP ?? 94} cr)`, slug: 'Multidisciplinary_Degree_Students', count: fyugpSummaryStats.multidisciplinary, filterType: 'eligibility' },
+                      { key: 'single_major', title: `${rulesConfig?.pathwayConfig?.singleMajor?.label || 'Single Major'} Students (${rulesConfig?.baseRules?.MAJOR_MIN_CREDITS ?? 68} + ${rulesConfig?.baseRules?.SINGLE_MAJOR_OTHER_DISCIPLINES_CREDITS ?? 24} cr)`, slug: 'Single_Major_Students', count: fyugpSummaryStats.singleMajor, filterType: 'eligibility' },
+                      { key: 'major_with_minor', title: `${rulesConfig?.pathwayConfig?.majorWithMinor?.label || 'Major with Minor'} Students`, slug: 'Major_With_Minor_Students', count: fyugpSummaryStats.majorWithMinor, filterType: 'eligibility' },
+                      { key: 'major_vocational_minor', title: `${rulesConfig?.pathwayConfig?.majorWithVocationalMinor?.label || 'Major with Vocational Minor'} Students`, slug: 'Major_With_Vocational_Minor_Students', count: fyugpSummaryStats.majorWithVocationalMinor || 0, filterType: 'eligibility' },
+                      { key: 'major_multi_disc', title: `${rulesConfig?.pathwayConfig?.majorWithMultipleDisciplines?.label || 'Major with Multiple Disciplines'} Students (${rulesConfig?.baseRules?.MAJOR_MIN_CREDITS ?? 68} + ${rulesConfig?.baseRules?.MULTI_DISC_EACH_MINOR_CREDITS ?? 12} + ${rulesConfig?.baseRules?.MULTI_DISC_EACH_MINOR_CREDITS ?? 12})`, slug: 'Major_Multiple_Disciplines_Students', count: fyugpSummaryStats.majorMultiDisc, filterType: 'eligibility' },
+                      { key: 'double_major', title: `${rulesConfig?.pathwayConfig?.doubleMajor?.label || 'Double Major'} Students (${rulesConfig?.baseRules?.MAJOR_MIN_CREDITS ?? 68} + ${rulesConfig?.baseRules?.DOUBLE_MAJOR_B_MIN_CREDITS ?? 54} cr)`, slug: 'Double_Major_Students', count: fyugpSummaryStats.doubleMajor, filterType: 'eligibility' },
+                      { key: 'multi_minor_planner', title: 'Multi-Minor Credit Planner (2+ Minors — Next-Sem Guidance)', slug: 'Multi_Minor_Credit_Planner', count: fyugpSummaryStats.multiMinorPlanner, filterType: 'eligibility' },
+                      ...(rulesConfig?.customPathways || []).filter((cp) => cp.enabled !== false).map((cp) => ({
+                        key: `custom_pw:${cp.id}`,
+                        title: `${cp.label} Students (Custom Pathway)`,
+                        slug: `Custom_Pathway_${cp.id}_Students`,
+                        count: fyugpSummaryStats.customPathways?.[cp.id] || 0,
+                        filterType: 'eligibility'
+                      }))
+                    ]
+                  },
+                  {
+                    section: 'Exit, Pace & 4th-Year Progression Reports',
+                    accent: 'var(--success-ink)',
+                    items: [
+                      { key: 'exit3_eligible', title: `3-Year UG Degree Exit Eligible (${rulesConfig?.baseRules?.EXIT_3YR_MIN_CREDITS ?? 133} cr)`, slug: '3Yr_Exit_Eligible_Students', count: fyugpSummaryStats.exit3Eligible, filterType: 'eligibility' },
+                      { key: 'honours_eligible', title: `4-Year UG Honours Entry Eligible (${rulesConfig?.baseRules?.HONOURS_RULE_LABEL || 'Clause 10.3.1'})`, slug: '4Yr_Honours_Eligible_Students', count: fyugpSummaryStats.honoursEligible, filterType: 'eligibility' },
+                      { key: 'research_eligible', title: `4-Year UG Honours with Research Eligible (${rulesConfig?.baseRules?.RESEARCH_SCORE_RULE_LABEL || 'Cl. 3.10'} ≥ ${rulesConfig?.baseRules?.RESEARCH_MIN_PERCENT ?? 75}%)`, slug: '4Yr_Honours_Research_Students', count: fyugpSummaryStats.researchEligible, filterType: 'eligibility' },
+                      { key: 'exit4_eligible', title: `4-Year UG Degree Exit Eligible (${rulesConfig?.baseRules?.EXIT_4YR_MIN_CREDITS ?? 177} cr)`, slug: '4Yr_Exit_Eligible_Students', count: fyugpSummaryStats.exit4Eligible, filterType: 'eligibility' },
+                      { key: 'fast_track', title: 'Fast-Track (N−1 Semesters) Candidates', slug: 'Fast_Track_N1_Students', count: fyugpSummaryStats.fastTrack, filterType: 'eligibility' },
+                      { key: 'slow_pace', title: 'Slow-Pace (N+2 Extension) Students', slug: 'Slow_Pace_N2_Students', count: fyugpSummaryStats.slowPace, filterType: 'eligibility' }
+                    ]
+                  },
+                  {
+                    section: 'Streams, Analytical Summaries, Transfers & Master Reports',
+                    accent: 'var(--info-ink)',
+                    items: [
+                      { key: 'college_summary', title: 'College-Wise FYUGP Summary (Pass / Exit / Deficit / Restrictions)', slug: 'FYUGP_College_Wise_Summary', count: allStudents.length, filterType: 'none' },
+                      { key: 'subject_summary', title: 'Major Subject-Wise Summary (Pathways / Avg Credits / %)', slug: 'FYUGP_Major_Subject_Summary', count: allStudents.length, filterType: 'none' },
+                      ...(enabledStreamIds || []).map((sid) => ({
+                        key: `stream:${sid}`,
+                        title: `Stream Report: ${sid} Students`,
+                        slug: `Stream_${sid}_Students`,
+                        count: programmeTagCounts[sid] || 0,
+                        filterType: 'stream'
+                      })),
+                      ...(programmeTagCounts.Other > 0
+                        ? [{ key: 'stream:Other', title: 'Stream Report: Other / Unmatched Terms', slug: 'Stream_Other_Students', count: programmeTagCounts.Other, filterType: 'stream' }]
+                        : []),
+                      { key: 'college_transfer', title: 'College Transfer Students (Seat College Code Changed)', slug: 'FYUGP_College_Transfer_Students', count: transferStats.collegeTransfers, filterType: 'transfer' },
+                      { key: 'programme_change', title: 'Programme Change Students (Seat Subject Code Changed)', slug: 'FYUGP_Programme_Change_Students', count: transferStats.programmeChanges, filterType: 'transfer' },
+                      { key: 'current_filtered', title: 'Current On-Screen Filtered Students (Fast Audit Excel)', slug: 'FYUGP_Filtered_Students_Audit', count: filteredStudents.length, filterType: 'none' },
+                      { key: 'all_students', title: 'Complete 4-Sheet Master FYUGP Audit (All Students + College + Major)', slug: 'FYUGP_Complete_Master_Audit', count: allStudents.length, filterType: 'none' }
+                    ]
+                  }
+                ]
+                  .map((grp) => ({
+                    ...grp,
+                    items: rq
+                      ? grp.items.filter((it) => it.title.toLowerCase().includes(rq) || grp.section.toLowerCase().includes(rq))
+                      : grp.items
+                  }))
+                  .filter((grp) => grp.items.length > 0);
 
-                        <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
-                          {item.filterType !== 'none' && (
+                if (reportSections.length === 0) {
+                  return (
+                    <div style={{ padding: '24px', textAlign: 'center', color: 'var(--muted)', fontSize: '12.5px' }}>
+                      No reports match "{reportSearch}".
+                    </div>
+                  );
+                }
+
+                return reportSections.map((grp) => (
+                  <div key={grp.section} style={{ marginBottom: '16px' }}>
+                    <div style={{ fontSize: '12px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.04em', color: grp.accent, marginBottom: '8px' }}>
+                      {grp.section}
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      {grp.items.map((item) => (
+                        <div
+                          key={item.key}
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: '10px',
+                            flexWrap: 'wrap',
+                            padding: '9px 12px',
+                            borderRadius: '9px',
+                            border: '1px solid var(--line)',
+                            backgroundColor: 'var(--bg)'
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                            <span style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--ink)' }}>{item.title}</span>
+                            <span style={{
+                              padding: '2px 8px',
+                              borderRadius: '999px',
+                              backgroundColor: item.count > 0 ? 'var(--accent-soft)' : 'var(--surface-subtle)',
+                              color: item.count > 0 ? 'var(--accent-glow, var(--accent))' : 'var(--muted)',
+                              fontSize: '11px',
+                              fontWeight: 800
+                            }}>
+                              {item.count.toLocaleString()} student{item.count === 1 ? '' : 's'}
+                            </span>
+                          </div>
+
+                          <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                            {item.filterType !== 'none' && (
+                              <button
+                                type="button"
+                                style={{ ...styles.btn, padding: '5px 10px', fontSize: '11.5px' }}
+                                onClick={() => {
+                                  clearAllFilters();
+                                  if (item.filterType === 'eligibility') setFilterEligibility(item.key);
+                                  else if (item.filterType === 'transfer') setFilterTransfer(item.key);
+                                  else if (item.filterType === 'stream') setFilterProgrammeTag(item.key.slice('stream:'.length));
+                                  setReportsModalOpen(false);
+                                }}
+                              >
+                                <Eye size={12} /> View
+                              </button>
+                            )}
                             <button
                               type="button"
-                              style={{ ...styles.btn, padding: '5px 10px', fontSize: '11.5px' }}
-                              onClick={() => {
-                                clearAllFilters();
-                                if (item.filterType === 'eligibility') setFilterEligibility(item.key);
-                                else if (item.filterType === 'transfer') setFilterTransfer(item.key);
-                                setReportsModalOpen(false);
+                              disabled={item.count === 0 || Boolean(isExporting)}
+                              style={{
+                                ...styles.primaryBtn,
+                                padding: '5px 11px',
+                                fontSize: '11.5px',
+                                opacity: item.count === 0 || isExporting ? 0.5 : 1,
+                                cursor: item.count === 0 || isExporting ? 'not-allowed' : 'pointer'
                               }}
+                              onClick={() => handleDownloadFyugpReport(item.key, item.title, item.slug)}
                             >
-                              <Eye size={12} /> View
+                              <Download size={12} /> {isExporting === item.key ? 'Exporting...' : 'Excel'}
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            disabled={item.count === 0}
-                            style={{
-                              ...styles.primaryBtn,
-                              padding: '5px 11px',
-                              fontSize: '11.5px',
-                              opacity: item.count === 0 ? 0.45 : 1,
-                              cursor: item.count === 0 ? 'not-allowed' : 'pointer'
-                            }}
-                            onClick={() => handleDownloadFyugpReport(item.key, item.title, item.slug)}
-                          >
-                            <Download size={12} /> Excel
-                          </button>
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      ))}
+                    </div>
                   </div>
-                </div>
-              ))}
+                ));
+              })()}
             </div>
 
             <div style={{
@@ -7245,6 +7479,14 @@ const StudentCourseAggregatorPage = () => {
                   />
                   <button type="button" style={styles.btn} onClick={() => permImportInputRef.current?.click()}>
                     <UploadCloud size={13} /> Import JSON
+                  </button>
+                  <button
+                    type="button"
+                    style={{ ...styles.btn, borderColor: 'var(--accent)', color: 'var(--info-ink)' }}
+                    disabled={fyugpSummaryStats.restrictionAny === 0 || Boolean(isExporting)}
+                    onClick={() => handleDownloadFyugpReport('restriction_any', 'All Programme–Paper Conflict Students (Flagged + Permitted)', 'All_Programme_Paper_Conflicts')}
+                  >
+                    <FileSpreadsheet size={13} /> Export Conflicts (.xlsx)
                   </button>
                   <button
                     type="button"

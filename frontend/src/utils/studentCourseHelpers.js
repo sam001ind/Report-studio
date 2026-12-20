@@ -1244,36 +1244,276 @@ const buildRestrictionExportCols = (audit) => {
   };
 };
 
+const EXCEL_MAX_CELL_CHARS = 32000;
+export const DEFAULT_MAX_RAW_DETAIL_ROWS = 50000;
+
+export const safeExcelCell = (val) => {
+  if (val === null || val === undefined) return '';
+  if (typeof val === 'number' || typeof val === 'boolean') return val;
+  // eslint-disable-next-line no-control-regex
+  const cleaned = String(val).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '');
+  return cleaned.length > EXCEL_MAX_CELL_CHARS
+    ? `${cleaned.slice(0, EXCEL_MAX_CELL_CHARS - 16)}... [truncated]`
+    : cleaned;
+};
+
+export const sanitizeSheetRows = (rows = []) =>
+  rows.map((row) => {
+    if (!row || typeof row !== 'object') return row;
+    const out = {};
+    const keys = Object.keys(row);
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      out[k] = safeExcelCell(row[k]);
+    }
+    return out;
+  });
+
+export const triggerWorkbookDownload = (wb, filename) => {
+  const safeName = String(filename || 'OpsGrid_Export.xlsx').replace(/[\\/:*?"<>|]+/g, '_');
+  if (typeof document === 'undefined' || typeof Blob === 'undefined' || typeof URL === 'undefined' || !URL.createObjectURL) {
+    XLSX.writeFile(wb, safeName);
+    return;
+  }
+  const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array', compression: true });
+  const blob = new Blob([wbout], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = safeName;
+  link.rel = 'noopener';
+  document.body.appendChild(link);
+  link.click();
+  setTimeout(() => {
+    if (link.parentNode) link.parentNode.removeChild(link);
+    URL.revokeObjectURL(url);
+  }, 1500);
+};
+
+const formatPaceStatusLabel = (audit) => {
+  const isFast = Boolean(audit?.exit3Yr?.fastTrackEligible || audit?.exit4Yr?.fastTrackEligible);
+  const isSlow = Boolean(audit?.exit3Yr?.slowPaceMode || audit?.exit4Yr?.slowPaceMode);
+  if (isFast && isSlow) return 'Fast-Track / Slow-Pace';
+  if (isFast) return 'Fast-Track (N-1)';
+  if (isSlow) return 'Slow-Pace (N+2)';
+  return 'Standard';
+};
+
+const buildAggregateRowsForStudents = (
+  students = [],
+  { collegeMap = null, subjectMap = null, rulesConfig = null, prnPermissionsMap = null, auditMap = null } = {}
+) => {
+  const activeCfg = rulesConfig || getActiveFyugpRulesConfig();
+  const collegeBuckets = new Map();
+  const subjectBuckets = new Map();
+  const streamCounts = new Map();
+  for (const s of (activeCfg?.streams || [])) {
+    if (s?.id && s.enabled !== false) streamCounts.set(s.id, 0);
+  }
+  streamCounts.set('Other', 0);
+
+  const ensureCollege = (code, name) => {
+    const key = code || 'UNKNOWN';
+    if (!collegeBuckets.has(key)) {
+      collegeBuckets.set(key, {
+        code: key,
+        name: name || (key === 'UNKNOWN' ? 'Unknown / Missing Seat Code' : key),
+        students: 0,
+        streamCounts: new Map(),
+        exit3Eligible: 0,
+        exit3Deficit: 0,
+        honoursEligible: 0,
+        researchEligible: 0,
+        exit4Eligible: 0,
+        missingMandatory: 0,
+        missingIntern: 0,
+        foundationDeficit: 0,
+        absentOrFailed: 0,
+        restrictionFlagged: 0,
+        blocksExit: 0,
+        restrictionPermitted: 0,
+        collegeTransfers: 0,
+        programmeChanges: 0,
+        pctSum: 0,
+        pctCount: 0
+      });
+    }
+    return collegeBuckets.get(key);
+  };
+
+  const ensureSubject = (code, label) => {
+    const key = code && code !== '-' ? code : 'UNDECLARED';
+    if (!subjectBuckets.has(key)) {
+      subjectBuckets.set(key, {
+        code: key,
+        label: label && label !== '-' ? label : 'Undeclared / Foundation Only',
+        students: 0,
+        singleMajor: 0,
+        majorWithMinor: 0,
+        majorWithVocationalMinor: 0,
+        majorMultiDisc: 0,
+        doubleMajor: 0,
+        multidisciplinary: 0,
+        exit3Eligible: 0,
+        honoursEligible: 0,
+        researchEligible: 0,
+        restrictionFlagged: 0,
+        creditsSum: 0,
+        pctSum: 0,
+        pctCount: 0
+      });
+    }
+    return subjectBuckets.get(key);
+  };
+
+  for (let i = 0; i < students.length; i++) {
+    const st = students[i];
+    const audit =
+      (auditMap && auditMap.get(st.studentKey)) ||
+      evaluateStudentFyugpEligibility(st, subjectMap, collegeMap, activeCfg, prnPermissionsMap);
+    const tInfo = audit.transferInfo || {};
+    const aRules = audit.appliedRules || activeCfg?.baseRules || {};
+    const tagKey = streamCounts.has(audit.programmeTag) ? audit.programmeTag : 'Other';
+    streamCounts.set(tagKey, (streamCounts.get(tagKey) || 0) + 1);
+
+    const col = ensureCollege(tInfo.currentCollegeCode, tInfo.currentCollegeName);
+    col.students += 1;
+    col.streamCounts.set(tagKey, (col.streamCounts.get(tagKey) || 0) + 1);
+    if (audit.exit3Yr?.eligible) col.exit3Eligible += 1;
+    else col.exit3Deficit += 1;
+    if (audit.honoursEntry?.eligible) col.honoursEligible += 1;
+    if (audit.honoursResearchEntry?.eligible) col.researchEligible += 1;
+    if (audit.exit4Yr?.eligible) col.exit4Eligible += 1;
+    if (audit.allMandatory3YrMet === false) col.missingMandatory += 1;
+    if (aRules.INTERNSHIP_REQUIRED !== false && audit.internshipCredits < aRules.INTERNSHIP_CREDITS) col.missingIntern += 1;
+    if (audit.foundationTotal < aRules.FOUNDATION_TOTAL_CREDITS) col.foundationDeficit += 1;
+    if ((audit.absentOrFailedCount || 0) > 0) col.absentOrFailed += 1;
+    if (audit.courseRestrictions?.hasUnpermittedViolation) col.restrictionFlagged += 1;
+    else if (audit.courseRestrictions?.hasPermittedExemption) col.restrictionPermitted += 1;
+    if (audit.courseRestrictions?.blocksExitViolation) col.blocksExit += 1;
+    if (tInfo.hasCollegeTransfer) col.collegeTransfers += 1;
+    if (tInfo.hasProgrammeChange) col.programmeChanges += 1;
+    if (typeof audit.cumulativePercent === 'number' && Number.isFinite(audit.cumulativePercent)) {
+      col.pctSum += audit.cumulativePercent;
+      col.pctCount += 1;
+    }
+
+    const subj = ensureSubject(audit.majorA?.subjectCode, audit.majorA?.subjectLabel);
+    subj.students += 1;
+    if (audit.currentPathwayKey === 'singleMajor' || audit.pathways?.singleMajor?.met) subj.singleMajor += 1;
+    if (audit.currentPathwayKey === 'majorWithMinor' || audit.pathways?.majorWithMinor?.met) subj.majorWithMinor += 1;
+    if (audit.currentPathwayKey === 'majorWithVocationalMinor' || audit.pathways?.majorWithVocationalMinor?.met) subj.majorWithVocationalMinor += 1;
+    if (audit.currentPathwayKey === 'majorWithMultipleDisciplines' || audit.pathways?.majorWithMultipleDisciplines?.met) subj.majorMultiDisc += 1;
+    if (audit.currentPathwayKey === 'doubleMajor' || audit.isDoubleMajor) subj.doubleMajor += 1;
+    if (audit.currentPathwayKey === 'multidisciplinary' || audit.pathways?.multidisciplinary?.met) subj.multidisciplinary += 1;
+    if (audit.exit3Yr?.eligible) subj.exit3Eligible += 1;
+    if (audit.honoursEntry?.eligible) subj.honoursEligible += 1;
+    if (audit.honoursResearchEntry?.eligible) subj.researchEligible += 1;
+    if (audit.courseRestrictions?.hasUnpermittedViolation) subj.restrictionFlagged += 1;
+    subj.creditsSum += Number(audit.totalCredits || 0);
+    if (typeof audit.cumulativePercent === 'number' && Number.isFinite(audit.cumulativePercent)) {
+      subj.pctSum += audit.cumulativePercent;
+      subj.pctCount += 1;
+    }
+  }
+
+  const streamKeys = Array.from(streamCounts.keys());
+  const collegeRows = Array.from(collegeBuckets.values())
+    .sort((a, b) => b.students - a.students || a.code.localeCompare(b.code))
+    .map((c, idx) => {
+      const row = {
+        'Sl No': idx + 1,
+        'College Code': c.code,
+        'College Name': c.name,
+        'Total Students': c.students
+      };
+      for (const sk of streamKeys) {
+        row[`${sk} Students`] = c.streamCounts.get(sk) || 0;
+      }
+      row['3-Yr Exit Eligible'] = c.exit3Eligible;
+      row['3-Yr Exit Deficit'] = c.exit3Deficit;
+      row['4-Yr Honours Eligible'] = c.honoursEligible;
+      row['Research Eligible (≥75%)'] = c.researchEligible;
+      row['4-Yr Exit Eligible'] = c.exit4Eligible;
+      row['Missing Mandatory / KKS'] = c.missingMandatory;
+      row['Missing Internship'] = c.missingIntern;
+      row['Foundation Deficit'] = c.foundationDeficit;
+      row['Absent / Fail Students'] = c.absentOrFailed;
+      row['Restriction Flagged'] = c.restrictionFlagged;
+      row['Blocks Exit Violations'] = c.blocksExit;
+      row['University Permitted (PRN)'] = c.restrictionPermitted;
+      row['College Transfers'] = c.collegeTransfers;
+      row['Programme Changes'] = c.programmeChanges;
+      row['Avg Sem 1-6 %'] = c.pctCount > 0 ? Number((c.pctSum / c.pctCount).toFixed(2)) : 'N/A';
+      return row;
+    });
+
+  const subjectRows = Array.from(subjectBuckets.values())
+    .sort((a, b) => b.students - a.students || a.code.localeCompare(b.code))
+    .map((s, idx) => ({
+      'Sl No': idx + 1,
+      'Subject Code': s.code,
+      'Major Subject': s.label,
+      'Total Students': s.students,
+      'Single Major': s.singleMajor,
+      'Major w/ Minor': s.majorWithMinor,
+      'Major w/ Voc. Minor': s.majorWithVocationalMinor,
+      'Major + 2 Disc.': s.majorMultiDisc,
+      'Double Major': s.doubleMajor,
+      'Multidisciplinary': s.multidisciplinary,
+      '3-Yr Exit Eligible': s.exit3Eligible,
+      '4-Yr Honours Eligible': s.honoursEligible,
+      'Research Eligible': s.researchEligible,
+      'Restriction Flagged': s.restrictionFlagged,
+      'Avg Total Credits': s.students > 0 ? Number((s.creditsSum / s.students).toFixed(2)) : 0,
+      'Avg Sem 1-6 %': s.pctCount > 0 ? Number((s.pctSum / s.pctCount).toFixed(2)) : 'N/A'
+    }));
+
+  return { collegeRows, subjectRows, streamCounts };
+};
+
 export const buildAggregatedStudentWorkbook = (
   students = [],
   rawEntries = [],
-  { includeFyugpAudit = false, collegeMap = null, subjectMap = null, rulesConfig = null, prnPermissionsMap = null, auditMap = null } = {}
+  {
+    includeFyugpAudit = false,
+    collegeMap = null,
+    subjectMap = null,
+    rulesConfig = null,
+    prnPermissionsMap = null,
+    auditMap = null,
+    maxRawDetailRows = DEFAULT_MAX_RAW_DETAIL_ROWS
+  } = {}
 ) => {
   const wb = XLSX.utils.book_new();
   const activeCfg = rulesConfig || getActiveFyugpRulesConfig();
 
   // Sheet 1: One row per student (PRN + Seat Number) with all selected courses across uploaded programme terms
-  const summaryRows = students.map((st, idx) => {
-    const stream = detectStudentProgrammeStream(st.programTerms, activeCfg);
-    return {
-      'Sl No': idx + 1,
-      PRN: st.prn,
-      'Seat Number': st.seatNumbers.join(', ') || st.seatNumber,
-      'Programme Stream': stream.primaryTag,
-      Faculty: st.faculties.join(' | '),
-      'Programme Terms Count': st.totalTerms,
-      'Unique Courses Count': st.totalCourses,
-      'Total Assessment Entries': st.totalEntries,
-      'Programme Terms': st.programTerms.join(' | '),
-      'All Selected Courses (Term-Wise)': st.termsBreakdown
-        .map(
-          (tb) =>
-            `[${tb.semesterBadge}] ${tb.courses.map((c) => `${c.courseCode}${c.courseName ? ` - ${c.courseName}` : ''}`).join(', ')}`
-        )
-        .join(' || '),
-      'All Course Codes': st.courses.map((c) => c.courseCode).filter(Boolean).join(', ')
-    };
-  });
+  const summaryRows = sanitizeSheetRows(
+    students.map((st, idx) => {
+      const stream = detectStudentProgrammeStream(st.programTerms, activeCfg);
+      return {
+        'Sl No': idx + 1,
+        PRN: st.prn,
+        'Seat Number': (st.seatNumbers || []).join(', ') || st.seatNumber,
+        'Programme Stream': stream.primaryTag,
+        Faculty: (st.faculties || []).join(' | '),
+        'Programme Terms Count': st.totalTerms,
+        'Unique Courses Count': st.totalCourses,
+        'Total Assessment Entries': st.totalEntries,
+        'Programme Terms': (st.programTerms || []).join(' | '),
+        'All Selected Courses (Term-Wise)': (st.termsBreakdown || [])
+          .map(
+            (tb) =>
+              `[${tb.semesterBadge}] ${(tb.courses || []).map((c) => `${c.courseCode}${c.courseName ? ` - ${c.courseName}` : ''}`).join(', ')}`
+          )
+          .join(' || '),
+        'All Course Codes': (st.courses || []).map((c) => c.courseCode).filter(Boolean).join(', ')
+      };
+    })
+  );
 
   const summaryWs = XLSX.utils.json_to_sheet(
     summaryRows.length > 0
@@ -1304,16 +1544,16 @@ export const buildAggregatedStudentWorkbook = (
   // Sheet 2: Term-wise Student Courses (1 row per Student x Programme Term)
   const termRows = [];
   for (const st of students) {
-    for (const tb of st.termsBreakdown) {
+    for (const tb of (st.termsBreakdown || [])) {
       termRows.push({
         PRN: st.prn,
-        'Seat Number': (tb.seatNumbers && tb.seatNumbers.join(', ')) || st.seatNumbers.join(', ') || st.seatNumber,
-        Faculty: (tb.faculties && tb.faculties.join(' | ')) || st.faculties.join(' | '),
+        'Seat Number': (tb.seatNumbers && tb.seatNumbers.join(', ')) || (st.seatNumbers || []).join(', ') || st.seatNumber,
+        Faculty: (tb.faculties && tb.faculties.join(' | ')) || (st.faculties || []).join(' | '),
         'Program Term Name': tb.programTermName,
         'Term Badge': tb.semesterBadge,
-        'Courses in Term': tb.courses.length,
-        'Course Codes': tb.courses.map((c) => c.courseCode).filter(Boolean).join(', '),
-        'Selected Courses & Marks': tb.courses
+        'Courses in Term': (tb.courses || []).length,
+        'Course Codes': (tb.courses || []).map((c) => c.courseCode).filter(Boolean).join(', '),
+        'Selected Courses & Marks': (tb.courses || [])
           .map(
             (c) =>
               `${c.courseCode}${c.courseName ? ` (${c.courseName})` : ''}${c.marksSummary ? ` [${c.marksSummary}]` : ''}`
@@ -1322,9 +1562,10 @@ export const buildAggregatedStudentWorkbook = (
       });
     }
   }
+  const safeTermRows = sanitizeSheetRows(termRows);
   const termWs = XLSX.utils.json_to_sheet(
-    termRows.length > 0
-      ? termRows
+    safeTermRows.length > 0
+      ? safeTermRows
       : [
           {
             PRN: '',
@@ -1345,118 +1586,143 @@ export const buildAggregatedStudentWorkbook = (
   forceTextColumnsOnSheet(termWs, [0, 1, 6]);
   XLSX.utils.book_append_sheet(wb, termWs, 'Term_Wise_Breakdown');
 
-  // Sheet 3: Full deduplicated source entries
-  const detailRows = rawEntries.map((e) => ({
-    Faculty: e.faculty,
-    'Program Term Name': e.programTermName,
-    'Bundle Number': e.bundleNumber,
-    'Course Code': e.courseCode,
-    'Course Name': e.courseName,
-    Section: e.section,
-    'Seat Number': e.seatNumber,
-    Marks: e.marks,
-    Remark: e.remark,
-    PRN: e.prn,
-    'AM Max Marks': e.amMaxMarks,
-    'AT Max Marks': e.atMaxMarks,
-    'Teaching Learning Method': e.teachingLearningMethod,
-    'Assessment Type': e.assessmentType,
-    'Assessment Method': e.assessmentMethod,
-    'User Name': e.userName,
-    'Imported on': e.importedOn,
-    'User type ( examiner/moderator/evaluator)': e.userType,
-    'Import type ( modified / imported)': e.importType,
-    'ADEC Name': e.adecName,
-    'Source File': e.sourceFile
-  }));
+  // Sheet 3: Full deduplicated source entries (capped to prevent browser OOM / Excel 1,048,576 row limit crash)
+  const rawList = Array.isArray(rawEntries) ? rawEntries : [];
+  const rawCap = Number.isFinite(maxRawDetailRows) && maxRawDetailRows >= 0 ? maxRawDetailRows : DEFAULT_MAX_RAW_DETAIL_ROWS;
+  if (rawList.length <= rawCap) {
+    const detailRows = sanitizeSheetRows(
+      rawList.map((e) => ({
+        Faculty: e.faculty,
+        'Program Term Name': e.programTermName,
+        'Bundle Number': e.bundleNumber,
+        'Course Code': e.courseCode,
+        'Course Name': e.courseName,
+        Section: e.section,
+        'Seat Number': e.seatNumber,
+        Marks: e.marks,
+        Remark: e.remark,
+        PRN: e.prn,
+        'AM Max Marks': e.amMaxMarks,
+        'AT Max Marks': e.atMaxMarks,
+        'Teaching Learning Method': e.teachingLearningMethod,
+        'Assessment Type': e.assessmentType,
+        'Assessment Method': e.assessmentMethod,
+        'User Name': e.userName,
+        'Imported on': e.importedOn,
+        'User type ( examiner/moderator/evaluator)': e.userType,
+        'Import type ( modified / imported)': e.importType,
+        'ADEC Name': e.adecName,
+        'Source File': e.sourceFile
+      }))
+    );
 
-  const detailWs = XLSX.utils.json_to_sheet(detailRows);
-  detailWs['!cols'] = [
-    { wch: 22 }, { wch: 44 }, { wch: 14 }, { wch: 16 }, { wch: 34 },
-    { wch: 10 }, { wch: 14 }, { wch: 10 }, { wch: 14 }, { wch: 20 },
-    { wch: 13 }, { wch: 13 }, { wch: 20 }, { wch: 16 }, { wch: 16 },
-    { wch: 22 }, { wch: 18 }, { wch: 22 }, { wch: 20 }, { wch: 22 }, { wch: 26 }
-  ];
-  forceTextColumnsOnSheet(detailWs, [2, 3, 6, 9]);
-  XLSX.utils.book_append_sheet(wb, detailWs, 'Full_Consolidated_Records');
+    const detailWs = XLSX.utils.json_to_sheet(detailRows);
+    detailWs['!cols'] = [
+      { wch: 22 }, { wch: 44 }, { wch: 14 }, { wch: 16 }, { wch: 34 },
+      { wch: 10 }, { wch: 14 }, { wch: 10 }, { wch: 14 }, { wch: 20 },
+      { wch: 13 }, { wch: 13 }, { wch: 20 }, { wch: 16 }, { wch: 16 },
+      { wch: 22 }, { wch: 18 }, { wch: 22 }, { wch: 20 }, { wch: 22 }, { wch: 26 }
+    ];
+    forceTextColumnsOnSheet(detailWs, [2, 3, 6, 9]);
+    XLSX.utils.book_append_sheet(wb, detailWs, 'Full_Consolidated_Records');
+  } else {
+    const noticeWs = XLSX.utils.aoa_to_sheet([
+      ['Raw Records Sheet Omitted (Excel Row/Memory Protection)'],
+      ['Total Scoped Raw Entries', rawList.length],
+      ['Browser Single-Sheet Export Cap', rawCap],
+      ['Note', 'Excel supports max 1,048,576 rows per sheet and browsers can run out of memory exporting huge raw sheets.'],
+      ['What IS Included', 'Student_Courses_Summary, Term_Wise_Breakdown, and FYUGP_Eligibility_Audit contain ALL matching students in full.'],
+      ['Tip', 'Filter by Semester, Sheet, College, or select specific students to export Full_Consolidated_Records.']
+    ]);
+    noticeWs['!cols'] = [{ wch: 36 }, { wch: 82 }];
+    XLSX.utils.book_append_sheet(wb, noticeWs, 'Raw_Records_Notice');
+  }
 
   if (includeFyugpAudit) {
     const baseR = activeCfg?.baseRules || {};
-    const auditRows = students.map((st, idx) => {
-      const audit =
-        (auditMap && auditMap.get(st.studentKey)) ||
-        evaluateStudentFyugpEligibility(st, subjectMap, collegeMap, activeCfg, prnPermissionsMap);
-      const tInfo = audit.transferInfo || {};
-      const aRules = audit.appliedRules || baseR;
-      const dynCols = buildDynamicFoundationAndMandatoryCols(audit, activeCfg);
-      const restrictionCols = buildRestrictionExportCols(audit);
-      const honoursColLabel = `4-Yr Honours Entry (${aRules.HONOURS_RULE_LABEL === 'Clause 10.3.1' ? 'Cl. 10.3.1' : (aRules.HONOURS_RULE_LABEL || 'Cl. 10.3.1')})`;
-      return {
-        'Sl No': idx + 1,
-        PRN: st.prn,
-        'Seat Numbers': st.seatNumbers.join(', ') || st.seatNumber,
-        University: audit.universityName || activeCfg?.universityName || '',
-        'Programme Stream': audit.programmeTag,
-        'College Code': tInfo.currentCollegeCode || '-',
-        'College Name': tInfo.currentCollegeName || '-',
-        'Seat Programme': tInfo.currentSeatProgrammeLabel || '-',
-        'College Transfer': tInfo.hasCollegeTransfer ? 'Yes' : 'No',
-        'College Transfer Path': tInfo.collegeTransferPath || '-',
-        'Programme Change': tInfo.hasProgrammeChange ? 'Yes' : 'No',
-        'Programme Change Path': tInfo.programmeChangePath || '-',
-        'Detected Pathway': audit.detectedPathway,
-        'Total Credits': audit.totalCredits,
-        'Sem 1-6 Credits': audit.sem1to6Credits,
-        'Sem 7-8 Credits': audit.sem7to8Credits,
-        ...dynCols,
-        [`Internship (${aRules.INTERNSHIP_CREDITS})`]: audit.internshipCredits,
-        [`Discipline Credits (${aRules.DISCIPLINE_3YR_MIN_CREDITS})`]: audit.totalDisciplineCredits,
-        'Major Subject (DSC/DSE)': audit.majorA.subjectLabel,
-        'Major Credits': audit.majorA.credits,
-        'Major L300+ Courses': audit.majorA.level300PlusCount,
-        'Minor / Major B Subject': audit.isDoubleMajor
-          ? `${audit.majorB.subjectLabel} (Major B)`
-          : audit.primaryMinor.subjectLabel,
-        'Minor / Major B Credits': audit.isDoubleMajor ? audit.majorB.credits : audit.primaryMinor.credits,
-        'Minor 2 Subject': audit.secondaryMinor.subjectLabel,
-        'Minor 2 Credits': audit.secondaryMinor.credits,
-        'All DSC/DSE Disciplines': audit.disciplines
-          .map((d) => `${d.role}: ${d.subjectLabel} (${d.credits} cr, ${d.coursesCount} papers)`)
-          .join(' | ') || '-',
-        'Sem 1-6 %': audit.cumulativePercent !== null ? audit.cumulativePercent : 'N/A',
-        'Est. CGPA': audit.estimatedCgpa !== null ? audit.estimatedCgpa : 'N/A',
-        [`3-Yr UG Exit (${aRules.EXIT_3YR_MIN_CREDITS} cr)`]: audit.exit3Yr.eligible
-          ? 'Eligible'
-          : audit.exit3Yr.exceedsMax
-            ? `Exceeds ${aRules.EXIT_3YR_MAX_CREDITS} Max`
-            : `Not Yet (${audit.exit3Yr.creditsRemaining} cr short)`,
-        [honoursColLabel]: audit.honoursEntry.enabled === false
-          ? 'Disabled'
-          : audit.honoursEntry.eligible ? 'Eligible' : 'Not Eligible',
-        'Double Major Note': audit.honoursEntry.clause14_4Note || '-',
-        '4-Yr Honours w/ Research': audit.honoursResearchEntry.enabled === false
-          ? 'Disabled'
-          : audit.honoursResearchEntry.eligible
-            ? 'Academic Eligible'
-            : 'Not Eligible',
-        [`4-Yr UG Exit (${aRules.EXIT_4YR_MIN_CREDITS} cr)`]: audit.exit4Yr.enabled === false
-          ? 'Disabled'
-          : audit.exit4Yr.eligible
+    const auditRows = sanitizeSheetRows(
+      students.map((st, idx) => {
+        const audit =
+          (auditMap && auditMap.get(st.studentKey)) ||
+          evaluateStudentFyugpEligibility(st, subjectMap, collegeMap, activeCfg, prnPermissionsMap);
+        const tInfo = audit.transferInfo || {};
+        const aRules = audit.appliedRules || baseR;
+        const dynCols = buildDynamicFoundationAndMandatoryCols(audit, activeCfg);
+        const restrictionCols = buildRestrictionExportCols(audit);
+        const honoursColLabel = `4-Yr Honours Entry (${aRules.HONOURS_RULE_LABEL === 'Clause 10.3.1' ? 'Cl. 10.3.1' : (aRules.HONOURS_RULE_LABEL || 'Cl. 10.3.1')})`;
+        return {
+          'Sl No': idx + 1,
+          PRN: st.prn,
+          'Seat Numbers': (st.seatNumbers || []).join(', ') || st.seatNumber,
+          University: audit.universityName || activeCfg?.universityName || '',
+          'Programme Stream': audit.programmeTag,
+          'College Code': tInfo.currentCollegeCode || '-',
+          'College Name': tInfo.currentCollegeName || '-',
+          'Seat Programme': tInfo.currentSeatProgrammeLabel || '-',
+          'College Transfer': tInfo.hasCollegeTransfer ? 'Yes' : 'No',
+          'College Transfer Path': tInfo.collegeTransferPath || '-',
+          'Programme Change': tInfo.hasProgrammeChange ? 'Yes' : 'No',
+          'Programme Change Path': tInfo.programmeChangePath || '-',
+          'Detected Pathway': audit.detectedPathway,
+          'Total Credits': audit.totalCredits,
+          'Sem 1-6 Credits': audit.sem1to6Credits,
+          'Sem 7-8 Credits': audit.sem7to8Credits,
+          ...dynCols,
+          [`Internship (${aRules.INTERNSHIP_CREDITS})`]: audit.internshipCredits,
+          [`Discipline Credits (${aRules.DISCIPLINE_3YR_MIN_CREDITS})`]: audit.totalDisciplineCredits,
+          'Major Subject (DSC/DSE)': audit.majorA.subjectLabel,
+          'Major Credits': audit.majorA.credits,
+          'Major L300+ Courses': audit.majorA.level300PlusCount,
+          'Minor / Major B Subject': audit.isDoubleMajor
+            ? `${audit.majorB.subjectLabel} (Major B)`
+            : audit.primaryMinor.subjectLabel,
+          'Minor / Major B Credits': audit.isDoubleMajor ? audit.majorB.credits : audit.primaryMinor.credits,
+          'Minor 2 Subject': audit.secondaryMinor.subjectLabel,
+          'Minor 2 Credits': audit.secondaryMinor.credits,
+          'All DSC/DSE Disciplines': audit.disciplines
+            .map((d) => `${d.role}: ${d.subjectLabel} (${d.credits} cr, ${d.coursesCount} papers)`)
+            .join(' | ') || '-',
+          'Sem 1-6 %': audit.cumulativePercent !== null ? audit.cumulativePercent : 'N/A',
+          'Est. CGPA': audit.estimatedCgpa !== null ? audit.estimatedCgpa : 'N/A',
+          'Absent/Fail Courses': audit.absentOrFailedCount || 0,
+          'Pace Status': formatPaceStatusLabel(audit),
+          'Underloaded Semesters': Array.isArray(audit.underloadedSemesters) && audit.underloadedSemesters.length > 0
+            ? audit.underloadedSemesters.map((u) => (typeof u === 'object' ? `S${u.semester} (${u.credits}cr)` : `S${u}`)).join(', ')
+            : '-',
+          'Blocks Exit Violation': audit.courseRestrictions?.blocksExitViolation ? 'Yes' : 'No',
+          [`3-Yr UG Exit (${aRules.EXIT_3YR_MIN_CREDITS} cr)`]: audit.exit3Yr.eligible
             ? 'Eligible'
-            : audit.exit4Yr.exceedsMax
-              ? `Exceeds ${aRules.EXIT_4YR_MAX_CREDITS} Max`
-              : `Not Yet (${audit.exit4Yr.creditsRemaining} cr short)`,
-        [`Fast-Track (${aRules.FAST_TRACK_SEMESTERS} Sem)`]: audit.exit4Yr.fastTrackEligible ? 'Yes' : 'No',
-        'Max Duration Year': audit.maxCompletionYear || 'N/A',
-        'Closest Exit Pathway': audit.exitPlanner?.closestPathway?.label || audit.detectedPathway,
-        'Next-Sem Credits Needed (Subject-Wise)': audit.exitPlanner?.recommendedActionLine || '-',
-        'Deficits / Remarks':
-          audit.exit3Yr.deficits.length > 0
-            ? audit.exit3Yr.deficits.join('; ')
-            : 'All 3-Yr UG Exit criteria satisfied',
-        ...restrictionCols
-      };
-    });
+            : audit.exit3Yr.exceedsMax
+              ? `Exceeds ${aRules.EXIT_3YR_MAX_CREDITS} Max`
+              : `Not Yet (${audit.exit3Yr.creditsRemaining} cr short)`,
+          [honoursColLabel]: audit.honoursEntry.enabled === false
+            ? 'Disabled'
+            : audit.honoursEntry.eligible ? 'Eligible' : 'Not Eligible',
+          'Double Major Note': audit.honoursEntry.clause14_4Note || '-',
+          '4-Yr Honours w/ Research': audit.honoursResearchEntry.enabled === false
+            ? 'Disabled'
+            : audit.honoursResearchEntry.eligible
+              ? 'Academic Eligible'
+              : 'Not Eligible',
+          [`4-Yr UG Exit (${aRules.EXIT_4YR_MIN_CREDITS} cr)`]: audit.exit4Yr.enabled === false
+            ? 'Disabled'
+            : audit.exit4Yr.eligible
+              ? 'Eligible'
+              : audit.exit4Yr.exceedsMax
+                ? `Exceeds ${aRules.EXIT_4YR_MAX_CREDITS} Max`
+                : `Not Yet (${audit.exit4Yr.creditsRemaining} cr short)`,
+          [`Fast-Track (${aRules.FAST_TRACK_SEMESTERS} Sem)`]: audit.exit4Yr.fastTrackEligible ? 'Yes' : 'No',
+          'Max Duration Year': audit.maxCompletionYear || 'N/A',
+          'Closest Exit Pathway': audit.exitPlanner?.closestPathway?.label || audit.detectedPathway,
+          'Next-Sem Credits Needed (Subject-Wise)': audit.exitPlanner?.recommendedActionLine || '-',
+          'Deficits / Remarks':
+            audit.exit3Yr.deficits.length > 0
+              ? audit.exit3Yr.deficits.join('; ')
+              : 'All 3-Yr UG Exit criteria satisfied',
+          ...restrictionCols
+        };
+      })
+    );
 
     const emptyDynCols = buildDynamicFoundationAndMandatoryCols(null, activeCfg);
     const auditWs = XLSX.utils.json_to_sheet(
@@ -1498,12 +1764,20 @@ export const buildAggregatedStudentWorkbook = (
 };
 
 /**
- * Builds a fast, targeted 2-sheet Audit Report workbook (Report_Summary + Students_Audit_List)
+ * Builds a fast, targeted 2-sheet (or 4-sheet with includeAggregates=true) Audit Report workbook
  * dynamically adapted to the active University Profile.
  */
 export const buildFyugpAuditReportWorkbook = (
   students = [],
-  { reportTitle = 'FYUGP Eligibility & Pathway Report', collegeMap = null, subjectMap = null, auditMap = null, rulesConfig = null, prnPermissionsMap = null } = {}
+  {
+    reportTitle = 'FYUGP Eligibility & Pathway Report',
+    collegeMap = null,
+    subjectMap = null,
+    auditMap = null,
+    rulesConfig = null,
+    prnPermissionsMap = null,
+    includeAggregates = false
+  } = {}
 ) => {
   const wb = XLSX.utils.book_new();
   const activeCfg = rulesConfig || getActiveFyugpRulesConfig();
@@ -1516,92 +1790,103 @@ export const buildFyugpAuditReportWorkbook = (
   const collegeSet = new Set();
   let restrictionFlaggedCount = 0;
   let restrictionPermittedCount = 0;
+  let blocksExitCount = 0;
 
-  const rows = students.map((st, idx) => {
-    const audit =
-      (auditMap && auditMap.get(st.studentKey)) ||
-      evaluateStudentFyugpEligibility(st, subjectMap, collegeMap, activeCfg, prnPermissionsMap);
-    const tInfo = audit.transferInfo || {};
-    const aRules = audit.appliedRules || activeCfg?.baseRules || {};
-    const dynCols = buildDynamicFoundationAndMandatoryCols(audit, activeCfg, { reportStyle: true });
-    const restrictionCols = buildRestrictionExportCols(audit);
-    if (audit.courseRestrictions?.hasUnpermittedViolation) restrictionFlaggedCount += 1;
-    else if (audit.courseRestrictions?.hasPermittedExemption) restrictionPermittedCount += 1;
+  const rows = sanitizeSheetRows(
+    students.map((st, idx) => {
+      const audit =
+        (auditMap && auditMap.get(st.studentKey)) ||
+        evaluateStudentFyugpEligibility(st, subjectMap, collegeMap, activeCfg, prnPermissionsMap);
+      const tInfo = audit.transferInfo || {};
+      const aRules = audit.appliedRules || activeCfg?.baseRules || {};
+      const dynCols = buildDynamicFoundationAndMandatoryCols(audit, activeCfg, { reportStyle: true });
+      const restrictionCols = buildRestrictionExportCols(audit);
+      if (audit.courseRestrictions?.hasUnpermittedViolation) restrictionFlaggedCount += 1;
+      else if (audit.courseRestrictions?.hasPermittedExemption) restrictionPermittedCount += 1;
+      if (audit.courseRestrictions?.blocksExitViolation) blocksExitCount += 1;
 
-    const tagKey = streamCounts.has(audit.programmeTag) ? audit.programmeTag : 'Other';
-    streamCounts.set(tagKey, (streamCounts.get(tagKey) || 0) + 1);
-    const pwKey = audit.detectedPathway || 'In Progress';
-    pathwayCounts.set(pwKey, (pathwayCounts.get(pwKey) || 0) + 1);
-    if (tInfo.currentCollegeCode) collegeSet.add(tInfo.currentCollegeCode);
+      const tagKey = streamCounts.has(audit.programmeTag) ? audit.programmeTag : 'Other';
+      streamCounts.set(tagKey, (streamCounts.get(tagKey) || 0) + 1);
+      const pwKey = audit.detectedPathway || 'In Progress';
+      pathwayCounts.set(pwKey, (pathwayCounts.get(pwKey) || 0) + 1);
+      if (tInfo.currentCollegeCode) collegeSet.add(tInfo.currentCollegeCode);
 
-    return {
-      'Sl No': idx + 1,
-      PRN: st.prn,
-      'Seat Numbers': (st.seatNumbers && st.seatNumbers.join(', ')) || st.seatNumber || '',
-      University: audit.universityName || activeCfg?.universityName || '',
-      'Programme Stream': audit.programmeTag,
-      'College Code': tInfo.currentCollegeCode || '-',
-      'College Name': tInfo.currentCollegeName || '-',
-      'College Transfer': tInfo.hasCollegeTransfer ? 'Yes' : 'No',
-      'College Transfer Path': tInfo.collegeTransferPath || '-',
-      'Programme Change': tInfo.hasProgrammeChange ? 'Yes' : 'No',
-      'Programme Change Path': tInfo.programmeChangePath || '-',
-      'Detected Pathway': audit.detectedPathway,
-      'Major Subject (DSC/DSE)': audit.majorA.subjectLabel,
-      'Major Credits': audit.majorA.credits,
-      'Major L300+ Courses': audit.majorA.level300PlusCount,
-      'Minor / Major B Subject': audit.isDoubleMajor
-        ? `${audit.majorB.subjectLabel} (Major B)`
-        : audit.primaryMinor.subjectLabel,
-      'Minor / Major B Credits': audit.isDoubleMajor ? audit.majorB.credits : audit.primaryMinor.credits,
-      'Minor 2 Subject': audit.secondaryMinor.subjectLabel,
-      'Total Credits': audit.totalCredits,
-      'Sem 1-6 Credits': audit.sem1to6Credits,
-      'Sem 7-8 Credits': audit.sem7to8Credits,
-      ...dynCols,
-      [`Internship (${aRules.INTERNSHIP_CREDITS})`]: audit.internshipCredits,
-      [`Discipline (${aRules.DISCIPLINE_3YR_MIN_CREDITS})`]: audit.totalDisciplineCredits,
-      'Sem 1-6 %': audit.cumulativePercent !== null ? audit.cumulativePercent : 'N/A',
-      'Est. CGPA': audit.estimatedCgpa !== null ? audit.estimatedCgpa : 'N/A',
-      [`3-Yr UG Exit (${aRules.EXIT_3YR_MIN_CREDITS} cr)`]: audit.exit3Yr.eligible
-        ? 'Eligible'
-        : audit.exit3Yr.exceedsMax
-          ? `Exceeds ${aRules.EXIT_3YR_MAX_CREDITS} Max`
-          : `Not Yet (${audit.exit3Yr.creditsRemaining} cr short)`,
-      '4-Yr Honours Entry': audit.honoursEntry.enabled === false
-        ? 'Disabled'
-        : audit.honoursEntry.eligible ? 'Eligible' : 'Not Eligible',
-      'Double Major Note': audit.honoursEntry.clause14_4Note || '-',
-      'Honours w/ Research': audit.honoursResearchEntry.enabled === false
-        ? 'Disabled'
-        : audit.honoursResearchEntry.eligible
-          ? 'Academic Eligible'
-          : 'Not Eligible',
-      [`4-Yr UG Exit (${aRules.EXIT_4YR_MIN_CREDITS} cr)`]: audit.exit4Yr.enabled === false
-        ? 'Disabled'
-        : audit.exit4Yr.eligible
+      return {
+        'Sl No': idx + 1,
+        PRN: st.prn,
+        'Seat Numbers': (st.seatNumbers && st.seatNumbers.join(', ')) || st.seatNumber || '',
+        University: audit.universityName || activeCfg?.universityName || '',
+        'Programme Stream': audit.programmeTag,
+        'College Code': tInfo.currentCollegeCode || '-',
+        'College Name': tInfo.currentCollegeName || '-',
+        'College Transfer': tInfo.hasCollegeTransfer ? 'Yes' : 'No',
+        'College Transfer Path': tInfo.collegeTransferPath || '-',
+        'Programme Change': tInfo.hasProgrammeChange ? 'Yes' : 'No',
+        'Programme Change Path': tInfo.programmeChangePath || '-',
+        'Detected Pathway': audit.detectedPathway,
+        'Major Subject (DSC/DSE)': audit.majorA.subjectLabel,
+        'Major Credits': audit.majorA.credits,
+        'Major L300+ Courses': audit.majorA.level300PlusCount,
+        'Minor / Major B Subject': audit.isDoubleMajor
+          ? `${audit.majorB.subjectLabel} (Major B)`
+          : audit.primaryMinor.subjectLabel,
+        'Minor / Major B Credits': audit.isDoubleMajor ? audit.majorB.credits : audit.primaryMinor.credits,
+        'Minor 2 Subject': audit.secondaryMinor.subjectLabel,
+        'Total Credits': audit.totalCredits,
+        'Sem 1-6 Credits': audit.sem1to6Credits,
+        'Sem 7-8 Credits': audit.sem7to8Credits,
+        ...dynCols,
+        [`Internship (${aRules.INTERNSHIP_CREDITS})`]: audit.internshipCredits,
+        [`Discipline (${aRules.DISCIPLINE_3YR_MIN_CREDITS})`]: audit.totalDisciplineCredits,
+        'Sem 1-6 %': audit.cumulativePercent !== null ? audit.cumulativePercent : 'N/A',
+        'Est. CGPA': audit.estimatedCgpa !== null ? audit.estimatedCgpa : 'N/A',
+        'Absent/Fail Courses': audit.absentOrFailedCount || 0,
+        'Pace Status': formatPaceStatusLabel(audit),
+        'Underloaded Semesters': Array.isArray(audit.underloadedSemesters) && audit.underloadedSemesters.length > 0
+          ? audit.underloadedSemesters.map((u) => (typeof u === 'object' ? `S${u.semester} (${u.credits}cr)` : `S${u}`)).join(', ')
+          : '-',
+        'Blocks Exit Violation': audit.courseRestrictions?.blocksExitViolation ? 'Yes' : 'No',
+        [`3-Yr UG Exit (${aRules.EXIT_3YR_MIN_CREDITS} cr)`]: audit.exit3Yr.eligible
           ? 'Eligible'
-          : audit.exit4Yr.exceedsMax
-            ? `Exceeds ${aRules.EXIT_4YR_MAX_CREDITS} Max`
-            : `Not Yet (${audit.exit4Yr.creditsRemaining} cr short)`,
-      'Closest Exit Pathway': audit.exitPlanner?.closestPathway?.label || audit.detectedPathway,
-      'Next-Sem Credits Needed (Subject-Wise)': audit.exitPlanner?.recommendedActionLine || '-',
-      'Deficits / Remarks':
-        audit.exit3Yr.deficits.length > 0
-          ? audit.exit3Yr.deficits.join('; ')
-          : 'All 3-Yr UG Exit criteria satisfied',
-      ...restrictionCols
-    };
-  });
+          : audit.exit3Yr.exceedsMax
+            ? `Exceeds ${aRules.EXIT_3YR_MAX_CREDITS} Max`
+            : `Not Yet (${audit.exit3Yr.creditsRemaining} cr short)`,
+        '4-Yr Honours Entry': audit.honoursEntry.enabled === false
+          ? 'Disabled'
+          : audit.honoursEntry.eligible ? 'Eligible' : 'Not Eligible',
+        'Double Major Note': audit.honoursEntry.clause14_4Note || '-',
+        'Honours w/ Research': audit.honoursResearchEntry.enabled === false
+          ? 'Disabled'
+          : audit.honoursResearchEntry.eligible
+            ? 'Academic Eligible'
+            : 'Not Eligible',
+        [`4-Yr UG Exit (${aRules.EXIT_4YR_MIN_CREDITS} cr)`]: audit.exit4Yr.enabled === false
+          ? 'Disabled'
+          : audit.exit4Yr.eligible
+            ? 'Eligible'
+            : audit.exit4Yr.exceedsMax
+              ? `Exceeds ${aRules.EXIT_4YR_MAX_CREDITS} Max`
+              : `Not Yet (${audit.exit4Yr.creditsRemaining} cr short)`,
+        'Closest Exit Pathway': audit.exitPlanner?.closestPathway?.label || audit.detectedPathway,
+        'Next-Sem Credits Needed (Subject-Wise)': audit.exitPlanner?.recommendedActionLine || '-',
+        'Deficits / Remarks':
+          audit.exit3Yr.deficits.length > 0
+            ? audit.exit3Yr.deficits.join('; ')
+            : 'All 3-Yr UG Exit criteria satisfied',
+        ...restrictionCols
+      };
+    })
+  );
 
   // Sheet 1: Report Summary
   const summaryAoa = [
-    [reportTitle],
-    ['University Profile', `${activeCfg?.universityName || 'Default'} — ${activeCfg?.schemeName || ''}`.trim()],
+    [safeExcelCell(reportTitle)],
+    ['University Profile', safeExcelCell(`${activeCfg?.universityName || 'Default'} — ${activeCfg?.schemeName || ''}`.trim())],
     ['Generated On', new Date().toLocaleString()],
     ['Total Students in Report', students.length],
     ['Distinct Colleges Represented', collegeSet.size],
     ['Restriction Flagged (No Permission)', restrictionFlaggedCount],
+    ['Blocks Exit Violations', blocksExitCount],
     ['University Permitted (PRN Flagged)', restrictionPermittedCount],
     [],
     ['Programme Stream Breakdown', 'Students'],
@@ -1610,7 +1895,7 @@ export const buildFyugpAuditReportWorkbook = (
     ['Pathway Breakdown', 'Students'],
     ...Array.from(pathwayCounts.entries())
       .sort((a, b) => b[1] - a[1])
-      .map(([pw, cnt]) => [pw, cnt])
+      .map(([pw, cnt]) => [safeExcelCell(pw), cnt])
   ];
   const summaryWs = XLSX.utils.aoa_to_sheet(summaryAoa);
   summaryWs['!cols'] = [{ wch: 42 }, { wch: 28 }];
@@ -1630,5 +1915,94 @@ export const buildFyugpAuditReportWorkbook = (
   forceTextColumnsOnSheet(listWs, [1, 2]);
   XLSX.utils.book_append_sheet(wb, listWs, 'Students_Audit_List');
 
+  if (includeAggregates) {
+    const { collegeRows, subjectRows } = buildAggregateRowsForStudents(students, {
+      collegeMap, subjectMap, rulesConfig: activeCfg, prnPermissionsMap, auditMap
+    });
+    const collegeWs = XLSX.utils.json_to_sheet(
+      collegeRows.length > 0
+        ? sanitizeSheetRows(collegeRows)
+        : [{ 'College Code': '', 'College Name': 'No college records' }]
+    );
+    collegeWs['!cols'] = [{ wch: 7 }, { wch: 13 }, { wch: 40 }, { wch: 14 }];
+    XLSX.utils.book_append_sheet(wb, collegeWs, 'College_Wise_Summary');
+
+    const subjectWs = XLSX.utils.json_to_sheet(
+      subjectRows.length > 0
+        ? sanitizeSheetRows(subjectRows)
+        : [{ 'Subject Code': '', 'Major Subject': 'No major subject records' }]
+    );
+    subjectWs['!cols'] = [{ wch: 7 }, { wch: 13 }, { wch: 34 }, { wch: 14 }];
+    XLSX.utils.book_append_sheet(wb, subjectWs, 'Major_Subject_Summary');
+  }
+
+  return wb;
+};
+
+export const buildFyugpCollegeSummaryWorkbook = (
+  students = [],
+  { reportTitle = 'College-Wise FYUGP Summary Report', collegeMap = null, subjectMap = null, auditMap = null, rulesConfig = null, prnPermissionsMap = null } = {}
+) => {
+  const wb = XLSX.utils.book_new();
+  const activeCfg = rulesConfig || getActiveFyugpRulesConfig();
+  const { collegeRows, streamCounts } = buildAggregateRowsForStudents(students, {
+    collegeMap, subjectMap, rulesConfig: activeCfg, prnPermissionsMap, auditMap
+  });
+  const summaryWs = XLSX.utils.aoa_to_sheet([
+    [safeExcelCell(reportTitle)],
+    ['University Profile', safeExcelCell(`${activeCfg?.universityName || 'Default'} — ${activeCfg?.schemeName || ''}`.trim())],
+    ['Generated On', new Date().toLocaleString()],
+    ['Total Students Analyzed', students.length],
+    ['Distinct Colleges', collegeRows.length],
+    [],
+    ['Programme Stream Breakdown', 'Students'],
+    ...Array.from(streamCounts.entries())
+  ]);
+  summaryWs['!cols'] = [{ wch: 36 }, { wch: 30 }];
+  XLSX.utils.book_append_sheet(wb, summaryWs, 'Report_Summary');
+
+  const collegeWs = XLSX.utils.json_to_sheet(
+    collegeRows.length > 0
+      ? sanitizeSheetRows(collegeRows)
+      : [{ 'College Code': '', 'College Name': 'No college records' }]
+  );
+  collegeWs['!cols'] = [
+    { wch: 7 }, { wch: 14 }, { wch: 42 }, { wch: 14 }, { wch: 13 }, { wch: 13 }, { wch: 13 }
+  ];
+  XLSX.utils.book_append_sheet(wb, collegeWs, 'College_Wise_Summary');
+  return wb;
+};
+
+export const buildFyugpSubjectSummaryWorkbook = (
+  students = [],
+  { reportTitle = 'Major Subject-Wise FYUGP Summary Report', collegeMap = null, subjectMap = null, auditMap = null, rulesConfig = null, prnPermissionsMap = null } = {}
+) => {
+  const wb = XLSX.utils.book_new();
+  const activeCfg = rulesConfig || getActiveFyugpRulesConfig();
+  const { subjectRows, streamCounts } = buildAggregateRowsForStudents(students, {
+    collegeMap, subjectMap, rulesConfig: activeCfg, prnPermissionsMap, auditMap
+  });
+  const summaryWs = XLSX.utils.aoa_to_sheet([
+    [safeExcelCell(reportTitle)],
+    ['University Profile', safeExcelCell(`${activeCfg?.universityName || 'Default'} — ${activeCfg?.schemeName || ''}`.trim())],
+    ['Generated On', new Date().toLocaleString()],
+    ['Total Students Analyzed', students.length],
+    ['Distinct Major Subjects', subjectRows.length],
+    [],
+    ['Programme Stream Breakdown', 'Students'],
+    ...Array.from(streamCounts.entries())
+  ]);
+  summaryWs['!cols'] = [{ wch: 36 }, { wch: 30 }];
+  XLSX.utils.book_append_sheet(wb, summaryWs, 'Report_Summary');
+
+  const subjectWs = XLSX.utils.json_to_sheet(
+    subjectRows.length > 0
+      ? sanitizeSheetRows(subjectRows)
+      : [{ 'Subject Code': '', 'Major Subject': 'No subject records' }]
+  );
+  subjectWs['!cols'] = [
+    { wch: 7 }, { wch: 14 }, { wch: 36 }, { wch: 14 }, { wch: 13 }, { wch: 14 }
+  ];
+  XLSX.utils.book_append_sheet(wb, subjectWs, 'Major_Subject_Summary');
   return wb;
 };
