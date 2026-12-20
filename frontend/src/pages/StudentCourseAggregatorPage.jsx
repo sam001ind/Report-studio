@@ -3337,9 +3337,9 @@ const StudentCourseAggregatorPage = () => {
                         padding: '5px 11px',
                         fontSize: '12px',
                         borderRadius: '999px',
-                        backgroundColor: filterEligibility === 'restriction_flagged' ? '#be123c' : 'rgba(225, 29, 72, 0.08)',
-                        color: filterEligibility === 'restriction_flagged' ? '#ffffff' : '#be123c',
-                        bordercolor: 'var(--rose-ink)'
+                        backgroundColor: filterEligibility === 'restriction_flagged' ? '#e11d48' : 'var(--rose-soft)',
+                        color: filterEligibility === 'restriction_flagged' ? '#ffffff' : 'var(--rose-ink)',
+                        borderColor: '#e11d48'
                       }}
                     >
                       <ShieldAlert size={12} /> Restriction Flagged ({fyugpSummaryStats.restrictionFlagged.toLocaleString()})
@@ -3355,9 +3355,9 @@ const StudentCourseAggregatorPage = () => {
                         padding: '5px 11px',
                         fontSize: '12px',
                         borderRadius: '999px',
-                        backgroundColor: filterEligibility === 'restriction_permitted' ? '#047857' : 'rgba(5, 150, 105, 0.08)',
-                        color: filterEligibility === 'restriction_permitted' ? '#ffffff' : '#047857',
-                        bordercolor: 'var(--success-ink)'
+                        backgroundColor: filterEligibility === 'restriction_permitted' ? '#059669' : 'var(--success-soft)',
+                        color: filterEligibility === 'restriction_permitted' ? '#ffffff' : 'var(--success-ink)',
+                        borderColor: '#059669'
                       }}
                     >
                       <ShieldCheck size={12} /> Univ. Permitted ({fyugpSummaryStats.restrictionPermitted.toLocaleString()})
@@ -4322,8 +4322,8 @@ const StudentCourseAggregatorPage = () => {
                           ...styles.btn,
                           padding: '4px 10px',
                           fontSize: '11.5px',
-                          borderColor: audit.courseRestrictions.hasUnpermittedViolation ? '#be123c' : '#059669',
-                          color: audit.courseRestrictions.hasUnpermittedViolation ? '#be123c' : '#047857'
+                          borderColor: audit.courseRestrictions.hasUnpermittedViolation ? '#e11d48' : '#059669',
+                          color: audit.courseRestrictions.hasUnpermittedViolation ? 'var(--rose-ink)' : 'var(--success-ink)'
                         }}
                         onClick={() => {
                           const primaryFlag =
@@ -5445,7 +5445,7 @@ const StudentCourseAggregatorPage = () => {
                       gap: '7px',
                       fontSize: '13px',
                       fontWeight: 800,
-                      color: selectedStudentAudit.courseRestrictions.hasUnpermittedViolation ? '#9f1239' : '#065f46'
+                      color: selectedStudentAudit.courseRestrictions.hasUnpermittedViolation ? 'var(--rose-ink)' : 'var(--success-ink)'
                     }}>
                       {selectedStudentAudit.courseRestrictions.hasUnpermittedViolation
                         ? <ShieldAlert size={16} />

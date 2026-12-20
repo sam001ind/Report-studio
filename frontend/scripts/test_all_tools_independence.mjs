@@ -6858,6 +6858,165 @@ await test('Deleted restriction rules persist empty, stream/semester scopes & bl
   assert.equal(sem5Audit.exit3Yr.slowPaceMode, true);
 });
 
+await test('Multi-rule restrictions: 3-subject mutual_group, multi-restricted pair, canonical alias matching, and unrecognized seat fallback', async () => {
+  const { evaluateStudentFyugpEligibility } = await import('../src/utils/fyugpAuditHelpers.js');
+  const { DEFAULT_FYUGP_RULES_CONFIG, sanitizeFyugpRulesConfig } = await import('../src/data/fyugpRulesConfig.js');
+
+  const mkC = (courseCode, seatNumber, term) => ({
+    courseCode,
+    courseName: courseCode,
+    seatNumber,
+    programTermName: term,
+    entries: [{ marks: '40', amMaxMarks: '50', atMaxMarks: '50', remark: 'Pass' }]
+  });
+
+  // 1. 3-subject mutual_group blocks all 6 directed pairs (ENG <-> FNG <-> HIN)
+  const groupCfg = sanitizeFyugpRulesConfig({
+    ...DEFAULT_FYUGP_RULES_CONFIG,
+    courseRestrictionRules: [
+      {
+        id: 'tri_lang',
+        name: 'Tri-Language Restriction',
+        enabled: true,
+        mode: 'mutual_group',
+        groupMembers: ['ENG', 'FNG', 'HIN'],
+        excludeCourseCategories: ['AEC']
+      }
+    ]
+  });
+  const allPairs = [
+    ['ENG', 'FNG'], ['FNG', 'ENG'],
+    ['ENG', 'HIN'], ['HIN', 'ENG'],
+    ['FNG', 'HIN'], ['HIN', 'FNG']
+  ];
+  for (const [pCode, cSubj] of allPairs) {
+    const stu = {
+      studentKey: `202401260099${pCode}${cSubj}`,
+      prn: `202401260099${pCode}${cSubj}`,
+      seatNumber: `SS24${pCode}R001`,
+      seatNumbers: [`SS24${pCode}R001`],
+      programTerms: [`BA ${pCode}-Regular-FYUGP-2024 SEMESTER I`],
+      courses: [mkC(`KU1DSC${cSubj}101`, `SS24${pCode}R001`, `BA ${pCode}-Regular-FYUGP-2024 SEMESTER I`)]
+    };
+    const r = evaluateStudentFyugpEligibility(stu, null, null, groupCfg, null);
+    assert.equal(r.courseRestrictions.status, 'FLAGGED_VIOLATION', `Expected ${pCode} -> ${cSubj} to be flagged`);
+  }
+
+  // 2. Pair rule with multiple restricted subjects (ENG <-> FNG, FEN, HIN) flags ENG/FNG/HIN pairs but NOT FNG->HIN
+  const multiPairCfg = sanitizeFyugpRulesConfig({
+    ...DEFAULT_FYUGP_RULES_CONFIG,
+    courseRestrictionRules: [
+      {
+        id: 'eng_multi_pair',
+        name: 'ENG vs FNG/FEN/HIN',
+        enabled: true,
+        mode: 'pair',
+        programmeSubjectCodes: ['ENG'],
+        restrictedCourseSubjectCodes: ['FNG', 'FEN', 'HIN'],
+        bidirectional: true,
+        excludeCourseCategories: ['AEC']
+      }
+    ]
+  });
+  const checkPair = (pCode, cSubj, term) => evaluateStudentFyugpEligibility({
+    studentKey: `202401260088${pCode}${cSubj}`,
+    prn: `202401260088${pCode}${cSubj}`,
+    seatNumber: `SS24${pCode}R002`,
+    seatNumbers: [`SS24${pCode}R002`],
+    programTerms: [term || `BA ${pCode}-Regular-FYUGP-2024 SEMESTER I`],
+    courses: [mkC(`KU1DSC${cSubj}101`, `SS24${pCode}R002`, term || `BA ${pCode}-Regular-FYUGP-2024 SEMESTER I`)]
+  }, null, null, multiPairCfg, null).courseRestrictions.status;
+
+  assert.equal(checkPair('ENG', 'FNG'), 'FLAGGED_VIOLATION');
+  assert.equal(checkPair('ENG', 'HIN'), 'FLAGGED_VIOLATION');
+  assert.equal(checkPair('FNG', 'ENG'), 'FLAGGED_VIOLATION');
+  assert.equal(checkPair('HIN', 'ENG'), 'FLAGGED_VIOLATION');
+  assert.equal(checkPair('FNG', 'HIN'), 'CLEAR');
+
+  // 3. Canonical subject-name alias matching (rule has FNG only, Subject Master maps FEN -> Functional English) without self-conflict
+  const aliasSubjectMap = { FEN: 'Functional English' };
+  const fngOnlyCfg = sanitizeFyugpRulesConfig({
+    ...DEFAULT_FYUGP_RULES_CONFIG,
+    courseRestrictionRules: [
+      {
+        id: 'eng_fng_alias',
+        name: 'ENG vs FNG',
+        enabled: true,
+        mode: 'pair',
+        programmeSubjectCodes: ['ENG'],
+        restrictedCourseSubjectCodes: ['FNG'],
+        bidirectional: true,
+        excludeCourseCategories: ['AEC']
+      }
+    ]
+  });
+  const engTakingFen = evaluateStudentFyugpEligibility({
+    studentKey: '2024012600770001',
+    prn: '2024012600770001',
+    seatNumber: 'SS24ENGR001',
+    seatNumbers: ['SS24ENGR001'],
+    programTerms: ['BA English-Regular-FYUGP-2024 SEMESTER I'],
+    courses: [mkC('KU1DSCFEN101', 'SS24ENGR001', 'BA English-Regular-FYUGP-2024 SEMESTER I')]
+  }, aliasSubjectMap, null, fngOnlyCfg, null);
+  assert.equal(engTakingFen.courseRestrictions.status, 'FLAGGED_VIOLATION');
+
+  // FNG seat taking FEN course (same canonical Functional English) must be CLEAR
+  const fngTakingFenSame = evaluateStudentFyugpEligibility({
+    studentKey: '2024012600770002',
+    prn: '2024012600770002',
+    seatNumber: 'SS24FNGR001',
+    seatNumbers: ['SS24FNGR001'],
+    programTerms: ['BA Functional English-Regular-FYUGP-2024 SEMESTER I'],
+    courses: [mkC('KU1DSCFEN101', 'SS24FNGR001', 'BA Functional English-Regular-FYUGP-2024 SEMESTER I')]
+  }, aliasSubjectMap, null, fngOnlyCfg, null);
+  assert.equal(fngTakingFenSame.courseRestrictions.status, 'CLEAR');
+
+  // 4. Separate alias entries in mutual_group (['FNG', 'FEN', 'ENG']) must NOT falsely self-conflict FNG<->FEN
+  const sepAliasGroupCfg = sanitizeFyugpRulesConfig({
+    ...DEFAULT_FYUGP_RULES_CONFIG,
+    courseRestrictionRules: [
+      {
+        id: 'sep_alias_group',
+        name: 'Separate Alias Group',
+        enabled: true,
+        mode: 'mutual_group',
+        groupMembers: ['FNG', 'FEN', 'ENG'],
+        excludeCourseCategories: ['AEC']
+      }
+    ]
+  });
+  const sepAliasSelf = evaluateStudentFyugpEligibility({
+    studentKey: '2024012600770003',
+    prn: '2024012600770003',
+    seatNumber: 'SS24FNGR001',
+    seatNumbers: ['SS24FNGR001'],
+    programTerms: ['BA Functional English-Regular-FYUGP-2024 SEMESTER I'],
+    courses: [mkC('KU1DSCFEN101', 'SS24FNGR001', 'BA Functional English-Regular-FYUGP-2024 SEMESTER I')]
+  }, aliasSubjectMap, null, sepAliasGroupCfg, null);
+  assert.equal(sepAliasSelf.courseRestrictions.status, 'CLEAR');
+
+  // 5. Unrecognized seat code (BAE) falls back safely to termName, while known different seat code (BOT) stays CLEAR
+  const baeFallback = evaluateStudentFyugpEligibility({
+    studentKey: '2024012600770004',
+    prn: '2024012600770004',
+    seatNumber: 'SS24BAER001',
+    seatNumbers: ['SS24BAER001'],
+    programTerms: ['BA English-Regular-FYUGP-2024 SEMESTER I'],
+    courses: [mkC('KU1DSCFNG101', 'SS24BAER001', 'BA English-Regular-FYUGP-2024 SEMESTER I')]
+  }, null, null, fngOnlyCfg, null);
+  assert.equal(baeFallback.courseRestrictions.status, 'FLAGGED_VIOLATION');
+
+  const botTransferSafe = evaluateStudentFyugpEligibility({
+    studentKey: '2024012600770005',
+    prn: '2024012600770005',
+    seatNumber: 'SS24BOTR001',
+    seatNumbers: ['SS24BOTR001'],
+    programTerms: ['BA English-Regular-FYUGP-2024 SEMESTER I'],
+    courses: [mkC('KU1DSCFNG101', 'SS24BOTR001', 'BA English-Regular-FYUGP-2024 SEMESTER I')]
+  }, null, null, fngOnlyCfg, null);
+  assert.equal(botTransferSafe.courseRestrictions.status, 'CLEAR');
+});
+
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);
 
 

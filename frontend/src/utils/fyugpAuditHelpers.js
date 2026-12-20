@@ -741,14 +741,19 @@ const parseSubjectGroupMembers = (rawMembers = []) => {
   return out;
 };
 
+const resolveCanonicalSubjectName = (code = '', customSubjectMap = null) => {
+  const clean = String(code || '').trim().toUpperCase();
+  if (!clean) return '';
+  const resolved = String(resolveKannurSubjectName(clean, customSubjectMap) || '').trim().toUpperCase();
+  return resolved && resolved !== clean ? resolved : '';
+};
+
 const buildAutoKeywordsForCodes = (codes = [], customSubjectMap = null) => {
   const seen = new Set();
   const out = [];
   for (let i = 0; i < codes.length; i++) {
-    const code = String(codes[i] || '').trim().toUpperCase();
-    if (!code) continue;
-    const resolved = String(resolveKannurSubjectName(code, customSubjectMap) || '').trim().toUpperCase();
-    if (!resolved || resolved === code || seen.has(resolved)) continue;
+    const resolved = resolveCanonicalSubjectName(codes[i], customSubjectMap);
+    if (!resolved || seen.has(resolved)) continue;
     seen.add(resolved);
     out.push(resolved);
   }
@@ -776,12 +781,23 @@ const matchesRestrictionProgramme = ({
   nameKeywords = [],
   excludeKeywords = [],
   seatProgCode = '',
+  resolvedSeatName = '',
   termName = '',
   fallbackMajorCode = ''
 }) => {
   const cleanSeatProg = String(seatProgCode || '').trim().toUpperCase();
   if (cleanSeatProg) {
-    return progCodesSet.has(cleanSeatProg);
+    if (progCodesSet.has(cleanSeatProg)) return true;
+    // Canonical subject-name alias match (e.g. rule has FNG, seat has FEN -> both "FUNCTIONAL ENGLISH")
+    if (resolvedSeatName) {
+      const excluded = excludeKeywords.some((ek) => ek && resolvedSeatName.includes(ek));
+      if (!excluded && nameKeywords.some((kw) => kw && kw === resolvedSeatName)) {
+        return true;
+      }
+      // Seat code IS a known different subject (e.g. BOT = Botany) -> do NOT fall back to termName (preserves transfer safety)
+      return false;
+    }
+    // Seat code is unrecognized (e.g. generic BAE/BFE) -> safely fall through to termName keyword / fallbackMajor checks
   }
   const upperTerm = String(termName || '').trim().toUpperCase();
   if (upperTerm) {
@@ -941,6 +957,19 @@ export const evaluateStudentCourseRestrictions = (
         memberMeta[m].excludeKeywords = buildExcludeKeywordsForSide(memberMeta[m].nameKeywords, othersKws);
       }
 
+      const findMemberByCodeOrName = (code, resolvedName) => {
+        const directIdx = memberMeta.findIndex((mm) => mm.codeSet.has(code));
+        if (directIdx !== -1) return directIdx;
+        if (resolvedName) {
+          return memberMeta.findIndex(
+            (mm) =>
+              mm.nameKeywords.includes(resolvedName) &&
+              !mm.excludeKeywords.some((ek) => ek && resolvedName.includes(ek))
+          );
+        }
+        return -1;
+      };
+
       for (let cIdx = 0; cIdx < classifiedCourses.length; cIdx++) {
         const entry = classifiedCourses[cIdx];
         const info = entry?.info || entry;
@@ -949,7 +978,8 @@ export const evaluateStudentCourseRestrictions = (
         if (!subjCode || !categoryAllowed(info?.category)) continue;
         if (allowedSemSet && !allowedSemSet.has(Number(info?.semester || 0))) continue;
 
-        const courseGroupIdx = memberMeta.findIndex((mm) => mm.codeSet.has(subjCode));
+        const resolvedCourseName = resolveCanonicalSubjectName(subjCode, customSubjectMap);
+        const courseGroupIdx = findMemberByCodeOrName(subjCode, resolvedCourseName);
         if (courseGroupIdx === -1) continue;
 
         const seatRaw = rawCourse?.seatNumber || '';
@@ -957,14 +987,17 @@ export const evaluateStudentCourseRestrictions = (
         const courseSeatProgCode = parsedCourseSeat?.parsed
           ? String(parsedCourseSeat.programmeCode || '').trim().toUpperCase()
           : defaultSeatProgCode;
+        const resolvedSeatName = resolveCanonicalSubjectName(courseSeatProgCode, customSubjectMap);
         const courseTermName = String(rawCourse?.programTermName || allTermNamesText || '');
 
         let studentGroupIdx = -1;
         let matchedStudentCode = '';
         if (courseSeatProgCode) {
-          studentGroupIdx = memberMeta.findIndex((mm) => mm.codeSet.has(courseSeatProgCode));
+          studentGroupIdx = findMemberByCodeOrName(courseSeatProgCode, resolvedSeatName);
           matchedStudentCode = courseSeatProgCode;
-        } else {
+        }
+        // Only fall back to programTermName / fallbackMajor if seat code is absent OR unrecognized in Subject Master
+        if (studentGroupIdx === -1 && (!courseSeatProgCode || !resolvedSeatName)) {
           // Pick best (longest matching) non-excluded keyword across group members
           let bestLen = -1;
           const upperTerm = courseTermName.toUpperCase();
@@ -984,12 +1017,15 @@ export const evaluateStudentCourseRestrictions = (
           }
           if (studentGroupIdx === -1 && fallbackMajor) {
             const cleanMaj = String(fallbackMajor).trim().toUpperCase();
-            studentGroupIdx = memberMeta.findIndex((mm) => mm.codeSet.has(cleanMaj));
+            studentGroupIdx = findMemberByCodeOrName(cleanMaj, resolveCanonicalSubjectName(cleanMaj, customSubjectMap));
             matchedStudentCode = cleanMaj;
           }
         }
 
-        if (studentGroupIdx !== -1 && studentGroupIdx !== courseGroupIdx) {
+        // Prevent false self-conflict when two separate group entries resolve to the same canonical subject (e.g. FNG & FEN)
+        const isSameCanonicalSubject =
+          resolvedSeatName && resolvedCourseName && resolvedSeatName === resolvedCourseName;
+        if (studentGroupIdx !== -1 && studentGroupIdx !== courseGroupIdx && !isSameCanonicalSubject) {
           recordMatch(
             matchedByCode,
             conflictPairsSet,
@@ -1050,6 +1086,8 @@ export const evaluateStudentCourseRestrictions = (
           srcNameKws: sideAKws,
           srcExcludeKws: sideAExcludes,
           targetCourseSet: restrictedCodesSet,
+          targetNameKws: sideBKws,
+          targetExcludeKws: sideBExcludes,
           targetCodesList: restrictedCodes
         }
       ];
@@ -1061,6 +1099,8 @@ export const evaluateStudentCourseRestrictions = (
           srcNameKws: sideBKws,
           srcExcludeKws: sideBExcludes,
           targetCourseSet: progCodesSet,
+          targetNameKws: sideAKws,
+          targetExcludeKws: sideAExcludes,
           targetCodesList: progCodes
         });
       }
@@ -1080,7 +1120,15 @@ export const evaluateStudentCourseRestrictions = (
           const info = entry?.info || entry;
           const rawCourse = entry?.course || entry;
           const subjCode = String(info?.subjectCode || '').trim().toUpperCase();
-          if (!subjCode || !dir.targetCourseSet.has(subjCode)) continue;
+          if (!subjCode) continue;
+          const resolvedCourseName = resolveCanonicalSubjectName(subjCode, customSubjectMap);
+          const directCourseHit = dir.targetCourseSet.has(subjCode);
+          const aliasCourseHit =
+            !directCourseHit &&
+            Boolean(resolvedCourseName) &&
+            dir.targetNameKws.includes(resolvedCourseName) &&
+            !dir.targetExcludeKws.some((ek) => ek && resolvedCourseName.includes(ek));
+          if (!directCourseHit && !aliasCourseHit) continue;
           if (!categoryAllowed(info?.category)) continue;
           if (allowedSemSet && !allowedSemSet.has(Number(info?.semester || 0))) continue;
 
@@ -1089,20 +1137,25 @@ export const evaluateStudentCourseRestrictions = (
           const courseSeatProgCode = parsedCourseSeat?.parsed
             ? String(parsedCourseSeat.programmeCode || '').trim().toUpperCase()
             : defaultSeatProgCode;
+          const resolvedSeatName = resolveCanonicalSubjectName(courseSeatProgCode, customSubjectMap);
           const courseTermName = String(rawCourse?.programTermName || allTermNamesText || '');
+
+          // Prevent false self-conflict when seat & course share the same canonical subject name (e.g. FNG vs FEN)
+          if (resolvedSeatName && resolvedCourseName && resolvedSeatName === resolvedCourseName) continue;
 
           const inProgramme = matchesRestrictionProgramme({
             progCodesSet: dir.srcProgSet,
             nameKeywords: dir.srcNameKws,
             excludeKeywords: dir.srcExcludeKws,
             seatProgCode: courseSeatProgCode,
+            resolvedSeatName,
             termName: courseTermName,
             fallbackMajorCode: fallbackMajor
           });
           if (!inProgramme) continue;
 
           const srcProgLabel =
-            courseSeatProgCode && dir.srcProgSet.has(courseSeatProgCode)
+            courseSeatProgCode && (dir.srcProgSet.has(courseSeatProgCode) || Boolean(resolvedSeatName))
               ? courseSeatProgCode
               : dir.srcLabel;
           const beforeSize = matchedByCode.size;
