@@ -1363,10 +1363,15 @@ const StudentCourseAggregatorPage = () => {
       majorMultiDisc: 0,
       doubleMajor: 0,
       multidisciplinary: 0,
+      customPathways: {},
       foundationDeficit: 0,
       missingIntern: 0,
       missingKks: 0
     };
+    const customPwDefs = Array.isArray(rulesConfig?.customPathways) ? rulesConfig.customPathways : [];
+    for (let k = 0; k < customPwDefs.length; k++) {
+      stats.customPathways[customPwDefs[k].id] = 0;
+    }
     for (let i = 0; i < allStudents.length; i++) {
       const st = allStudents[i];
       const audit = evaluateStudentFyugpEligibility(st, subjectCodeMap, collegeNameMap, rulesConfig);
@@ -1384,6 +1389,12 @@ const StudentCourseAggregatorPage = () => {
       if (audit.currentPathwayKey === 'majorWithMultipleDisciplines' || audit.pathways?.majorWithMultipleDisciplines?.met) stats.majorMultiDisc += 1;
       if (audit.currentPathwayKey === 'doubleMajor' || audit.isDoubleMajor) stats.doubleMajor += 1;
       if (audit.currentPathwayKey === 'multidisciplinary' || audit.pathways?.multidisciplinary?.met) stats.multidisciplinary += 1;
+      for (let k = 0; k < customPwDefs.length; k++) {
+        const cid = customPwDefs[k].id;
+        if (audit.currentPathwayKey === cid || audit.pathways?.[cid]?.met) {
+          stats.customPathways[cid] = (stats.customPathways[cid] || 0) + 1;
+        }
+      }
       if (audit.foundationTotal < aRules.FOUNDATION_TOTAL_CREDITS) stats.foundationDeficit += 1;
       if (aRules.INTERNSHIP_REQUIRED !== false && audit.internshipCredits < aRules.INTERNSHIP_CREDITS) stats.missingIntern += 1;
       if (audit.allMandatory3YrMet === false) stats.missingKks += 1;
@@ -1474,6 +1485,10 @@ const StudentCourseAggregatorPage = () => {
         if (filterEligibility === 'major_multi_disc' && audit.currentPathwayKey !== 'majorWithMultipleDisciplines' && !audit.pathways?.majorWithMultipleDisciplines?.met) return false;
         if (filterEligibility === 'double_major' && audit.currentPathwayKey !== 'doubleMajor' && !audit.isDoubleMajor) return false;
         if (filterEligibility === 'multidisciplinary' && audit.currentPathwayKey !== 'multidisciplinary' && !audit.pathways?.multidisciplinary?.met) return false;
+        if (filterEligibility.startsWith('custom_pw:')) {
+          const cid = filterEligibility.slice('custom_pw:'.length);
+          if (audit.currentPathwayKey !== cid && !audit.pathways?.[cid]?.met) return false;
+        }
         const aRules = audit.appliedRules || rulesConfig.baseRules;
         if (filterEligibility === 'foundation_deficit' && audit.foundationTotal >= aRules.FOUNDATION_TOTAL_CREDITS) return false;
         if (filterEligibility === 'missing_intern' && (aRules.INTERNSHIP_REQUIRED === false || audit.internshipCredits >= aRules.INTERNSHIP_CREDITS)) return false;
@@ -1645,10 +1660,22 @@ const StudentCourseAggregatorPage = () => {
       {
         key: 'internship',
         label: 'Internship',
-        required: internReq ? `${ar.INTERNSHIP_CREDITS} cr / ${ar.INTERNSHIP_MAX_MARKS} marks (by Sem ${internDueSem})` : `Exempt (${a.programmeTag} override)`,
+        required: internReq
+          ? `${ar.INTERNSHIP_CREDITS} cr / ${ar.INTERNSHIP_MAX_MARKS} marks (${internDueSem > 0 ? `by Sem ${internDueSem}` : 'any semester'})`
+          : `Exempt (${a.programmeTag} override)`,
         earned: internExtras ? `${a.internshipCredits} cr (${internExtras})` : `${a.internshipCredits} cr`,
-        status: !internReq ? 'exempt' : internDiff === 0 ? 'met' : 'need',
-        statusText: !internReq ? 'Exempt ✓' : internDiff === 0 ? 'Met ✓' : `Need +${internDiff} cr`
+        status: !internReq
+          ? 'exempt'
+          : internDiff === 0 && (!a.internshipDeadlineStrict || a.internshipCompletedBySem5)
+            ? 'met'
+            : 'need',
+        statusText: !internReq
+          ? 'Exempt ✓'
+          : internDiff > 0
+            ? `Need +${internDiff} cr`
+            : a.internshipDeadlineStrict && !a.internshipCompletedBySem5
+              ? `Late (after Sem ${internDueSem})`
+              : 'Met ✓'
       },
       {
         key: 'discipline',
@@ -1821,6 +1848,10 @@ const StudentCourseAggregatorPage = () => {
         if (reportKey === 'major_multi_disc') return audit.currentPathwayKey === 'majorWithMultipleDisciplines' || Boolean(audit.pathways?.majorWithMultipleDisciplines?.met);
         if (reportKey === 'double_major') return audit.currentPathwayKey === 'doubleMajor' || audit.isDoubleMajor;
         if (reportKey === 'multidisciplinary') return audit.currentPathwayKey === 'multidisciplinary' || Boolean(audit.pathways?.multidisciplinary?.met);
+        if (reportKey.startsWith('custom_pw:')) {
+          const cid = reportKey.slice('custom_pw:'.length);
+          return audit.currentPathwayKey === cid || Boolean(audit.pathways?.[cid]?.met);
+        }
         if (reportKey === 'college_transfer') return Boolean(audit.transferInfo?.hasCollegeTransfer);
         if (reportKey === 'programme_change') return Boolean(audit.transferInfo?.hasProgrammeChange);
         return true;
@@ -3024,6 +3055,11 @@ const StudentCourseAggregatorPage = () => {
                 <option value="major_multi_disc">Pathway: Major + 2 Disciplines ({fyugpSummaryStats.majorMultiDisc.toLocaleString()})</option>
                 <option value="double_major">Pathway: Double Major ({fyugpSummaryStats.doubleMajor.toLocaleString()})</option>
                 <option value="multidisciplinary">Pathway: Multidisciplinary ({fyugpSummaryStats.multidisciplinary.toLocaleString()})</option>
+                {(rulesConfig?.customPathways || []).filter((cp) => cp.enabled !== false).map((cp) => (
+                  <option key={`custom_pw:${cp.id}`} value={`custom_pw:${cp.id}`}>
+                    Pathway: {cp.label} ({(fyugpSummaryStats.customPathways?.[cp.id] || 0).toLocaleString()})
+                  </option>
+                ))}
                 <option value="exit3_eligible">3-Yr Exit Eligible ({fyugpSummaryStats.exit3Eligible.toLocaleString()})</option>
                 <option value="exit3_deficit">3-Yr Exit Deficit ({fyugpSummaryStats.exit3Deficit.toLocaleString()})</option>
                 <option value="honours_eligible">4-Yr Honours ({rulesConfig?.baseRules?.HONOURS_RULE_LABEL || 'Cl. 10.3.1'}) ({fyugpSummaryStats.honoursEligible.toLocaleString()})</option>
@@ -4690,67 +4726,147 @@ const StudentCourseAggregatorPage = () => {
                   flexDirection: 'column',
                   gap: '12px'
                 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-                    <div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                        <div style={{ fontSize: '13.5px', fontWeight: 800, color: 'var(--ink)' }}>
-                          {selectedStudentAudit.universityName || 'University'} · {selectedStudentAudit.programmeTag} Degree Exit Audit
-                        </div>
-                        <span style={{
-                          padding: '2px 8px',
-                          borderRadius: '999px',
-                          fontSize: '10.5px',
-                          fontWeight: 800,
-                          backgroundColor: selectedStudentAudit.hasCustomStreamOverride ? 'rgba(13, 148, 136, 0.14)' : 'var(--panel)',
-                          border: `1px solid ${selectedStudentAudit.hasCustomStreamOverride ? 'rgba(13, 148, 136, 0.4)' : 'var(--line)'}`,
-                          color: selectedStudentAudit.hasCustomStreamOverride ? '#0f766e' : 'var(--muted)'
-                        }}>
-                          {selectedStudentAudit.hasCustomStreamOverride
-                            ? `Rules: ${selectedStudentAudit.programmeTag} Custom Override`
-                            : `Rules: Base Config (${selectedStudentAudit.programmeTag})`}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setRulesModalOpen(true)}
-                          style={{
-                            ...styles.btn,
+                  {/* Unified Top Degree Exit Audit Summary Card (University, Pathway, Exit Badges + Major & Minor Identification) */}
+                  <div style={{
+                    backgroundColor: 'var(--panel)',
+                    border: '1px solid rgba(79, 70, 229, 0.25)',
+                    borderRadius: '11px',
+                    padding: '12px 14px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '10px'
+                  }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                      <div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                          <div style={{ fontSize: '13.5px', fontWeight: 800, color: 'var(--ink)' }}>
+                            {selectedStudentAudit.universityName || 'University'} · {selectedStudentAudit.programmeTag} Degree Exit Audit
+                          </div>
+                          <span style={{
                             padding: '2px 8px',
+                            borderRadius: '999px',
                             fontSize: '10.5px',
-                            borderColor: '#0d9488',
-                            color: '#0d9488'
-                          }}
-                        >
-                          <SlidersHorizontal size={11} /> Edit Rules
-                        </button>
+                            fontWeight: 800,
+                            backgroundColor: selectedStudentAudit.hasCustomStreamOverride ? 'rgba(13, 148, 136, 0.14)' : 'var(--bg)',
+                            border: `1px solid ${selectedStudentAudit.hasCustomStreamOverride ? 'rgba(13, 148, 136, 0.4)' : 'var(--line)'}`,
+                            color: selectedStudentAudit.hasCustomStreamOverride ? '#0f766e' : 'var(--muted)'
+                          }}>
+                            {selectedStudentAudit.hasCustomStreamOverride
+                              ? `Rules: ${selectedStudentAudit.programmeTag} Custom Override`
+                              : `Rules: Base Config (${selectedStudentAudit.programmeTag})`}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setRulesModalOpen(true)}
+                            style={{
+                              ...styles.btn,
+                              padding: '2px 8px',
+                              fontSize: '10.5px',
+                              borderColor: '#0d9488',
+                              color: '#0d9488'
+                            }}
+                          >
+                            <SlidersHorizontal size={11} /> Edit Rules
+                          </button>
+                        </div>
+                        <div style={{ fontSize: '11.5px', color: 'var(--muted)', marginTop: '3px' }}>
+                          Pathway: <strong>{selectedStudentAudit.detectedPathway}</strong>
+                          {selectedStudentAudit.admissionYear ? ` · Admission: ${selectedStudentAudit.admissionYear} (Max ${selectedStudentRules.MAX_YEARS_DURATION}-Yr Limit: ${selectedStudentAudit.maxCompletionYear})` : ''}
+                          {selectedStudentAudit.cumulativePercent !== null ? ` · Sem 1–6 Score: ${selectedStudentAudit.cumulativePercent}% (Est. CGPA ${selectedStudentAudit.estimatedCgpa})` : ''}
+                        </div>
                       </div>
-                      <div style={{ fontSize: '11.5px', color: 'var(--muted)', marginTop: '3px' }}>
-                        Pathway: <strong>{selectedStudentAudit.detectedPathway}</strong>
-                        {selectedStudentAudit.admissionYear ? ` · Admission: ${selectedStudentAudit.admissionYear} (Max ${selectedStudentRules.MAX_YEARS_DURATION}-Yr Limit: ${selectedStudentAudit.maxCompletionYear})` : ''}
-                        {selectedStudentAudit.cumulativePercent !== null ? ` · Sem 1–6 Score: ${selectedStudentAudit.cumulativePercent}% (Est. CGPA ${selectedStudentAudit.estimatedCgpa})` : ''}
-                      </div>
-                    </div>
-                    <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                      <span style={{
-                        padding: '4px 10px',
-                        borderRadius: '999px',
-                        fontSize: '11.5px',
-                        fontWeight: 800,
-                        backgroundColor: selectedStudentAudit.exit3Yr.eligible ? 'rgba(16, 185, 129, 0.15)' : 'rgba(245, 158, 11, 0.14)',
-                        color: selectedStudentAudit.exit3Yr.eligible ? '#059669' : '#b45309'
-                      }}>
-                        3-Yr Exit: {selectedStudentAudit.exit3Yr.eligible ? 'ELIGIBLE' : `${selectedStudentAudit.sem1to6Credits}/${selectedStudentRules.EXIT_3YR_MIN_CREDITS} cr`}
-                      </span>
-                      {selectedStudentRules.ENABLE_4YR_EXIT !== false && (
+                      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                         <span style={{
                           padding: '4px 10px',
                           borderRadius: '999px',
                           fontSize: '11.5px',
                           fontWeight: 800,
-                          backgroundColor: selectedStudentAudit.exit4Yr.eligible ? 'rgba(16, 185, 129, 0.15)' : 'rgba(100, 116, 139, 0.14)',
-                          color: selectedStudentAudit.exit4Yr.eligible ? '#059669' : 'var(--muted)'
+                          backgroundColor: selectedStudentAudit.exit3Yr.eligible ? 'rgba(16, 185, 129, 0.15)' : 'rgba(245, 158, 11, 0.14)',
+                          color: selectedStudentAudit.exit3Yr.eligible ? '#059669' : '#b45309'
                         }}>
-                          4-Yr Exit: {selectedStudentAudit.exit4Yr.eligible ? (selectedStudentAudit.exit4Yr.fastTrackEligible ? `ELIGIBLE (Fast-Track ${selectedStudentRules.FAST_TRACK_SEMESTERS} Sem)` : 'ELIGIBLE') : `${selectedStudentAudit.totalCredits}/${selectedStudentRules.EXIT_4YR_MIN_CREDITS} cr`}
+                          3-Yr Exit: {selectedStudentAudit.exit3Yr.eligible ? 'ELIGIBLE' : `${selectedStudentAudit.sem1to6Credits}/${selectedStudentRules.EXIT_3YR_MIN_CREDITS} cr`}
                         </span>
+                        {selectedStudentRules.ENABLE_4YR_EXIT !== false && (
+                          <span style={{
+                            padding: '4px 10px',
+                            borderRadius: '999px',
+                            fontSize: '11.5px',
+                            fontWeight: 800,
+                            backgroundColor: selectedStudentAudit.exit4Yr.eligible ? 'rgba(16, 185, 129, 0.15)' : 'rgba(100, 116, 139, 0.14)',
+                            color: selectedStudentAudit.exit4Yr.eligible ? '#059669' : 'var(--muted)'
+                          }}>
+                            4-Yr Exit: {selectedStudentAudit.exit4Yr.eligible ? (selectedStudentAudit.exit4Yr.fastTrackEligible ? `ELIGIBLE (Fast-Track ${selectedStudentRules.FAST_TRACK_SEMESTERS} Sem)` : 'ELIGIBLE') : `${selectedStudentAudit.totalCredits}/${selectedStudentRules.EXIT_4YR_MIN_CREDITS} cr`}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Major & Minor Identification integrated directly inside the top Degree Exit Audit card */}
+                    <div style={{
+                      borderTop: '1px solid var(--line)',
+                      paddingTop: '9px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '7px'
+                    }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
+                        <div style={{ fontSize: '12px', fontWeight: 800, color: 'var(--ink)' }}>
+                          Major &amp; Minor Identification (Derived from DSC / DSE Subject Codes)
+                        </div>
+                        <span style={{ fontSize: '10.5px', color: 'var(--muted)' }}>
+                          Code format: <code>{selectedStudentAudit.coursePrefixHint || 'KU'}</code> + <code>Sem</code> + <code>Category</code> + <code>Subject</code> + <code>Level</code>
+                        </span>
+                      </div>
+                      {selectedStudentAudit.disciplines.length > 0 ? (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                          {selectedStudentAudit.disciplines.map((d) => {
+                            const isMajorRole = d.role.startsWith('Major');
+                            const isMinorRole = d.role.startsWith('Minor');
+                            return (
+                              <div
+                                key={d.subjectCode}
+                                style={{
+                                  padding: '7px 11px',
+                                  borderRadius: '9px',
+                                  border: isMajorRole
+                                    ? '1px solid rgba(79, 70, 229, 0.38)'
+                                    : isMinorRole
+                                      ? '1px solid rgba(13, 148, 136, 0.38)'
+                                      : '1px solid var(--line)',
+                                  backgroundColor: isMajorRole
+                                    ? 'rgba(79, 70, 229, 0.09)'
+                                    : isMinorRole
+                                      ? 'rgba(13, 148, 136, 0.09)'
+                                      : 'var(--bg)',
+                                  fontSize: '11.5px',
+                                  minWidth: '205px'
+                                }}
+                              >
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '2px' }}>
+                                  <span style={{
+                                    padding: '1px 7px',
+                                    borderRadius: '999px',
+                                    fontSize: '10px',
+                                    fontWeight: 800,
+                                    backgroundColor: isMajorRole ? '#4338ca' : isMinorRole ? '#0f766e' : 'var(--muted)',
+                                    color: '#ffffff'
+                                  }}>
+                                    {d.role}
+                                  </span>
+                                  <strong style={{ color: 'var(--ink)' }}>{d.subjectLabel}</strong>
+                                </div>
+                                <div style={{ fontSize: '11px', color: 'var(--muted)' }}>
+                                  <strong>{d.credits} cr</strong> · {d.dscCount} DSC{d.dseCount > 0 ? ` + ${d.dseCount} DSE` : ''} · L{selectedStudentAudit.level300Min || 300}+: {d.level300PlusCount}
+                                  {d.semesters.length > 0 ? ` · Sem ${d.semesters.join(',')}` : ''}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div style={{ fontSize: '11.5px', color: 'var(--muted)' }}>
+                          No DSC/DSE discipline courses detected yet for this student.
+                        </div>
                       )}
                     </div>
                   </div>
@@ -4823,77 +4939,6 @@ const StudentCourseAggregatorPage = () => {
                         })}
                       </tbody>
                     </table>
-                  </div>
-
-                  {/* DSC / DSE Major & Minor Identification Breakdown (Per FYUGP Regulation) */}
-                  <div style={{
-                    backgroundColor: 'var(--panel)',
-                    border: '1px solid rgba(79, 70, 229, 0.28)',
-                    borderRadius: '10px',
-                    padding: '11px 13px',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '8px'
-                  }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
-                      <div style={{ fontSize: '12.5px', fontWeight: 800, color: 'var(--ink)' }}>
-                        Major &amp; Minor Identification (Derived from DSC / DSE Subject Codes)
-                      </div>
-                      <span style={{ fontSize: '11px', color: 'var(--muted)' }}>
-                        Code format: <code>{selectedStudentAudit.coursePrefixHint || 'KU'}</code> + <code>Sem</code> + <code>Category</code> + <code>Subject</code> + <code>Level</code>
-                      </span>
-                    </div>
-                    {selectedStudentAudit.disciplines.length > 0 ? (
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-                        {selectedStudentAudit.disciplines.map((d) => {
-                          const isMajorRole = d.role.startsWith('Major');
-                          const isMinorRole = d.role.startsWith('Minor');
-                          return (
-                            <div
-                              key={d.subjectCode}
-                              style={{
-                                padding: '7px 11px',
-                                borderRadius: '9px',
-                                border: isMajorRole
-                                  ? '1px solid rgba(79, 70, 229, 0.38)'
-                                  : isMinorRole
-                                    ? '1px solid rgba(13, 148, 136, 0.38)'
-                                    : '1px solid var(--line)',
-                                backgroundColor: isMajorRole
-                                  ? 'rgba(79, 70, 229, 0.09)'
-                                  : isMinorRole
-                                    ? 'rgba(13, 148, 136, 0.09)'
-                                    : 'var(--bg)',
-                                fontSize: '11.5px',
-                                minWidth: '205px'
-                              }}
-                            >
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '2px' }}>
-                                <span style={{
-                                  padding: '1px 7px',
-                                  borderRadius: '999px',
-                                  fontSize: '10px',
-                                  fontWeight: 800,
-                                  backgroundColor: isMajorRole ? '#4338ca' : isMinorRole ? '#0f766e' : 'var(--muted)',
-                                  color: '#ffffff'
-                                }}>
-                                  {d.role}
-                                </span>
-                                <strong style={{ color: 'var(--ink)' }}>{d.subjectLabel}</strong>
-                              </div>
-                              <div style={{ fontSize: '11px', color: 'var(--muted)' }}>
-                                <strong>{d.credits} cr</strong> · {d.dscCount} DSC{d.dseCount > 0 ? ` + ${d.dseCount} DSE` : ''} · L300+: {d.level300PlusCount}
-                                {d.semesters.length > 0 ? ` · Sem ${d.semesters.join(',')}` : ''}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <div style={{ fontSize: '11.5px', color: 'var(--muted)' }}>
-                        No DSC/DSE discipline courses detected yet for this student.
-                      </div>
-                    )}
                   </div>
 
                   {/* Credit Breakdown Grid */}
@@ -5033,12 +5078,14 @@ const StudentCourseAggregatorPage = () => {
                       <div style={{ fontWeight: 800, marginBottom: '6px', color: 'var(--ink)' }}>
                         Internship &amp; Credit Caps
                       </div>
-                      <div style={{ color: selectedStudentRules.INTERNSHIP_REQUIRED === false || selectedStudentAudit.internshipCredits >= selectedStudentRules.INTERNSHIP_CREDITS ? '#059669' : '#b45309', fontWeight: 700 }}>
-                        Internship ({selectedStudentRules.INTERNSHIP_CREDITS} cr / {selectedStudentRules.INTERNSHIP_MAX_MARKS} marks · by Sem {selectedStudentAudit.internshipDueBySemester ?? 5}):{' '}
+                      <div style={{ color: selectedStudentRules.INTERNSHIP_REQUIRED === false || (selectedStudentAudit.internshipCredits >= selectedStudentRules.INTERNSHIP_CREDITS && (!selectedStudentAudit.internshipDeadlineStrict || selectedStudentAudit.internshipCompletedBySem5)) ? '#059669' : '#b45309', fontWeight: 700 }}>
+                        Internship ({selectedStudentRules.INTERNSHIP_CREDITS} cr / {selectedStudentRules.INTERNSHIP_MAX_MARKS} marks · {(selectedStudentAudit.internshipDueBySemester ?? 5) > 0 ? `by Sem ${selectedStudentAudit.internshipDueBySemester ?? 5}` : 'any semester'}):{' '}
                         {selectedStudentRules.INTERNSHIP_REQUIRED === false
                           ? `Exempt by ${selectedStudentAudit.programmeTag} config ✓`
                           : selectedStudentAudit.internshipCredits >= selectedStudentRules.INTERNSHIP_CREDITS
-                            ? `Completed (${selectedStudentAudit.internshipCredits} cr) ✓`
+                            ? selectedStudentAudit.internshipDeadlineStrict && !selectedStudentAudit.internshipCompletedBySem5
+                              ? `Late (after Sem ${selectedStudentAudit.internshipDueBySemester})`
+                              : `Completed (${selectedStudentAudit.internshipCredits} cr) ✓`
                             : `Pending (${selectedStudentAudit.internshipCredits}/${selectedStudentRules.INTERNSHIP_CREDITS} cr)`}
                       </div>
                       {Array.isArray(selectedStudentAudit.internshipCourses) && selectedStudentAudit.internshipCourses.length > 0 && (
@@ -5047,9 +5094,9 @@ const StudentCourseAggregatorPage = () => {
                             <div key={`${ic.courseCode || 'int'}_${idx}`}>
                               <strong style={{ color: 'var(--ink)' }}>{ic.courseCode || 'Internship'}</strong>
                               {ic.semester > 0 ? ` · Sem ${ic.semester}` : ''}
-                              {ic.semester > 0 && (
+                              {ic.semester > 0 && (selectedStudentAudit.internshipDueBySemester ?? 5) > 0 && (
                                 <span style={{ color: ic.onTime ? '#059669' : '#b45309', fontWeight: 700 }}>
-                                  {ic.onTime ? ' · On time ✓' : ` · After Sem ${selectedStudentAudit.internshipDueBySemester ?? 5}`}
+                                  {ic.onTime ? ' · On time ✓' : ` · Past Sem ${selectedStudentAudit.internshipDueBySemester} due`}
                                 </span>
                               )}
                               {ic.hasMarks ? ` · ${ic.obtainedMarks}/${ic.maxMarks} marks` : ''}
@@ -6138,7 +6185,14 @@ const StudentCourseAggregatorPage = () => {
                     { key: 'single_major', title: `${rulesConfig?.pathwayConfig?.singleMajor?.label || 'Single Major'} Students (${rulesConfig?.baseRules?.MAJOR_MIN_CREDITS ?? 68} + ${rulesConfig?.baseRules?.SINGLE_MAJOR_OTHER_DISCIPLINES_CREDITS ?? 24} cr)`, slug: 'Single_Major_Students', count: fyugpSummaryStats.singleMajor, filterType: 'eligibility' },
                     { key: 'major_with_minor', title: `${rulesConfig?.pathwayConfig?.majorWithMinor?.label || 'Major with Minor'} Students`, slug: 'Major_With_Minor_Students', count: fyugpSummaryStats.majorWithMinor, filterType: 'eligibility' },
                     { key: 'major_multi_disc', title: `${rulesConfig?.pathwayConfig?.majorWithMultipleDisciplines?.label || 'Major with Multiple Disciplines'} Students (${rulesConfig?.baseRules?.MAJOR_MIN_CREDITS ?? 68} + ${rulesConfig?.baseRules?.MULTI_DISC_EACH_MINOR_CREDITS ?? 12} + ${rulesConfig?.baseRules?.MULTI_DISC_EACH_MINOR_CREDITS ?? 12})`, slug: 'Major_Multiple_Disciplines_Students', count: fyugpSummaryStats.majorMultiDisc, filterType: 'eligibility' },
-                    { key: 'double_major', title: `${rulesConfig?.pathwayConfig?.doubleMajor?.label || 'Double Major'} Students (${rulesConfig?.baseRules?.MAJOR_MIN_CREDITS ?? 68} + ${rulesConfig?.baseRules?.DOUBLE_MAJOR_B_MIN_CREDITS ?? 54} cr)`, slug: 'Double_Major_Students', count: fyugpSummaryStats.doubleMajor, filterType: 'eligibility' }
+                    { key: 'double_major', title: `${rulesConfig?.pathwayConfig?.doubleMajor?.label || 'Double Major'} Students (${rulesConfig?.baseRules?.MAJOR_MIN_CREDITS ?? 68} + ${rulesConfig?.baseRules?.DOUBLE_MAJOR_B_MIN_CREDITS ?? 54} cr)`, slug: 'Double_Major_Students', count: fyugpSummaryStats.doubleMajor, filterType: 'eligibility' },
+                    ...(rulesConfig?.customPathways || []).filter((cp) => cp.enabled !== false).map((cp) => ({
+                      key: `custom_pw:${cp.id}`,
+                      title: `${cp.label} Students (Custom Pathway)`,
+                      slug: `Custom_Pathway_${cp.id}_Students`,
+                      count: fyugpSummaryStats.customPathways?.[cp.id] || 0,
+                      filterType: 'eligibility'
+                    }))
                   ]
                 },
                 {

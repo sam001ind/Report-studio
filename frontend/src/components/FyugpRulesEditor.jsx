@@ -184,6 +184,9 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
   const [newMandKeywords, setNewMandKeywords] = useState('');
   const [newMandClause, setNewMandClause] = useState('');
 
+  // Add new custom university pathway state
+  const [newCustomPwLabel, setNewCustomPwLabel] = useState('');
+
   // Live stream tester
   const [testTerm, setTestTerm] = useState(
     'Bachelor of Science in Botany(with Credits)-Regular-FYUGP-2024-Botany-BSc Year I SEMESTER I'
@@ -198,6 +201,7 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
   );
   const mandatoryCourses = Array.isArray(draft.mandatoryCourses) ? draft.mandatoryCourses : [];
   const pathwayConfig = draft.pathwayConfig || DEFAULT_PATHWAY_CONFIG;
+  const customPathways = Array.isArray(draft.customPathways) ? draft.customPathways : [];
 
   const updateDraft = (updater) => {
     setDraft((prev) => (typeof updater === 'function' ? updater(prev) : updater));
@@ -303,8 +307,19 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
           : Number(rawValue);
     updateDraft((prev) => {
       if (!isStreamScope) {
+        const nextCc =
+          key === 'INTERNSHIP_DUE_BY_SEMESTER'
+            ? {
+                ...prev.courseClassification,
+                internship: {
+                  ...prev.courseClassification?.internship,
+                  dueBySemester: val === '' ? 0 : Math.max(0, Math.round(Number(val) || 0))
+                }
+              }
+            : prev.courseClassification;
         return {
           ...prev,
+          courseClassification: nextCc,
           baseRules: {
             ...prev.baseRules,
             [key]: val
@@ -1604,24 +1619,29 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                 />
               </div>
               <div>
-                <label style={editorStyles.fieldLabel}>Due By Semester</label>
+                <label style={editorStyles.fieldLabel}>Due By Semester (0 = Any)</label>
                 <input
                   type="number"
                   min={0}
                   max={10}
-                  value={draft.courseClassification?.internship?.dueBySemester ?? 5}
-                  onChange={(e) =>
+                  value={draft.baseRules?.INTERNSHIP_DUE_BY_SEMESTER ?? draft.courseClassification?.internship?.dueBySemester ?? 5}
+                  onChange={(e) => {
+                    const nextSem = Math.max(0, Math.min(10, Math.round(Number(e.target.value) || 0)));
                     updateDraft((prev) => ({
                       ...prev,
                       courseClassification: {
                         ...prev.courseClassification,
                         internship: {
                           ...prev.courseClassification.internship,
-                          dueBySemester: Number(e.target.value) || 0
+                          dueBySemester: nextSem
                         }
+                      },
+                      baseRules: {
+                        ...prev.baseRules,
+                        INTERNSHIP_DUE_BY_SEMESTER: nextSem
                       }
-                    }))
-                  }
+                    }));
+                  }}
                   style={editorStyles.input}
                 />
               </div>
@@ -1966,6 +1986,18 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
               {renderNumberField('DISCIPLINE_COURSE_CREDITS', 'Discipline Cr / Course', { step: 0.5 })}
               {renderNumberField('INTERNSHIP_CREDITS', 'Internship Credits')}
               {renderNumberField('INTERNSHIP_MAX_MARKS', 'Internship Max Marks')}
+              {renderNumberField('INTERNSHIP_DUE_BY_SEMESTER', 'Internship Due By Semester', { hint: '0 = Any semester (override per stream!)' })}
+              <div style={{ display: 'flex', alignItems: 'center', paddingTop: '18px' }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '7px', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={getRuleValue('INTERNSHIP_DEADLINE_STRICT') === true}
+                    onChange={(e) => setRuleValue('INTERNSHIP_DEADLINE_STRICT', e.target.checked, { isBoolean: true })}
+                  />
+                  Enforce Strict Semester Deadline
+                  {isRuleOverridden('INTERNSHIP_DEADLINE_STRICT') && <span style={{ color: '#0d9488', fontWeight: 800 }}>•</span>}
+                </label>
+              </div>
             </div>
           </div>
 
@@ -2109,6 +2141,197 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
                 );
               })}
             </div>
+          </div>
+
+          <div style={editorStyles.card}>
+            <h4 style={editorStyles.sectionTitle}>
+              Custom University Pathways ({customPathways.length})
+            </h4>
+            <p style={{ margin: '0 0 10px 0', fontSize: '11.5px', color: 'var(--muted)' }}>
+              Add university-specific pathways (e.g. <strong>Triple Main</strong>, <strong>Single Discipline Honours</strong>) and disable any built-in pathways above that don&apos;t apply.
+            </p>
+            {customPathways.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '12px' }}>
+                {customPathways.map((cp, idx) => {
+                  const enabledInScope = isStreamScope
+                    ? cp.enabled !== false && !disabledPathwaySet.has(cp.id)
+                    : cp.enabled !== false;
+                  return (
+                    <div
+                      key={cp.id}
+                      style={{
+                        border: '1px solid var(--line)',
+                        borderRadius: '10px',
+                        padding: '10px 12px',
+                        backgroundColor: 'var(--bg)',
+                        opacity: enabledInScope ? 1 : 0.65,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '8px'
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: 1, minWidth: '220px' }}>
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer' }}>
+                            <input
+                              type="checkbox"
+                              checked={enabledInScope}
+                              disabled={isStreamScope && cp.enabled === false}
+                              onChange={(e) => {
+                                if (isStreamScope) {
+                                  togglePathwayInScope(cp.id, e.target.checked);
+                                } else {
+                                  updateDraft((prev) => ({
+                                    ...prev,
+                                    customPathways: (prev.customPathways || []).map((p, i) =>
+                                      i === idx ? { ...p, enabled: e.target.checked } : p
+                                    )
+                                  }));
+                                }
+                              }}
+                            />
+                            {isStreamScope ? `Active in ${ruleScope}` : 'Enabled'}
+                          </label>
+                          <input
+                            type="text"
+                            disabled={isStreamScope}
+                            value={cp.label}
+                            onChange={(e) =>
+                              updateDraft((prev) => ({
+                                ...prev,
+                                customPathways: (prev.customPathways || []).map((p, i) =>
+                                  i === idx ? { ...p, label: e.target.value } : p
+                                )
+                              }))
+                            }
+                            style={{ ...editorStyles.input, maxWidth: '280px', fontWeight: 700, backgroundColor: 'var(--panel)' }}
+                          />
+                        </div>
+                        {!isStreamScope && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateDraft((prev) => ({
+                                ...prev,
+                                customPathways: (prev.customPathways || []).filter((_, i) => i !== idx)
+                              }))
+                            }
+                            style={{ ...editorStyles.btn, padding: '5px', color: '#dc2626' }}
+                            title="Delete custom pathway"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        )}
+                      </div>
+                      {!isStreamScope && (
+                        <div style={editorStyles.fieldGrid}>
+                          {[
+                            { f: 'minDisciplineTotal', lbl: 'Min Total Disc. Cr' },
+                            { f: 'minMajorACredits', lbl: '1st Subj Min Cr' },
+                            { f: 'minMajorALevel300', lbl: '1st Subj L300+ Min' },
+                            { f: 'minMajorBCredits', lbl: '2nd Subj Min Cr' },
+                            { f: 'minThirdDiscCredits', lbl: '3rd Subj Min Cr' },
+                            { f: 'minOtherDiscCredits', lbl: 'Other Subj Min Cr' },
+                            { f: 'minDistinctDisciplines', lbl: 'Min Distinct Subjects' }
+                          ].map(({ f, lbl }) => (
+                            <div key={f}>
+                              <label style={editorStyles.fieldLabel}>{lbl}</label>
+                              <input
+                                type="number"
+                                min={f === 'minDistinctDisciplines' ? 1 : 0}
+                                value={cp[f] ?? 0}
+                                onChange={(e) =>
+                                  updateDraft((prev) => ({
+                                    ...prev,
+                                    customPathways: (prev.customPathways || []).map((p, i) =>
+                                      i === idx ? { ...p, [f]: Number(e.target.value) || 0 } : p
+                                    )
+                                  }))
+                                }
+                                style={{ ...editorStyles.input, backgroundColor: 'var(--panel)' }}
+                              />
+                            </div>
+                          ))}
+                          <div style={{ display: 'flex', alignItems: 'center', paddingTop: '18px' }}>
+                            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer' }}>
+                              <input
+                                type="checkbox"
+                                checked={Boolean(cp.includeInternship)}
+                                onChange={(e) =>
+                                  updateDraft((prev) => ({
+                                    ...prev,
+                                    customPathways: (prev.customPathways || []).map((p, i) =>
+                                      i === idx ? { ...p, includeInternship: e.target.checked } : p
+                                    )
+                                  }))
+                                }
+                              />
+                              Include Internship in Total
+                            </label>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            {!isStreamScope && (
+              <div style={{ display: 'flex', gap: '8px', alignItems: 'end', flexWrap: 'wrap' }}>
+                <div style={{ flex: '1 1 240px' }}>
+                  <label style={editorStyles.fieldLabel}>New Custom Pathway Name</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Triple Main (3 Equal Subjects)"
+                    value={newCustomPwLabel}
+                    onChange={(e) => setNewCustomPwLabel(e.target.value)}
+                    style={editorStyles.input}
+                  />
+                </div>
+                <button
+                  type="button"
+                  style={editorStyles.primaryBtn}
+                  onClick={() => {
+                    const label = newCustomPwLabel.trim();
+                    if (!label) {
+                      setStatus({ type: 'error', text: 'Enter a name for the custom pathway.' });
+                      return;
+                    }
+                    const baseId = makeSlug(label) || 'custom_pathway';
+                    let id = PATHWAY_KEYS.includes(baseId) ? `custom_${baseId}` : baseId;
+                    let n = 2;
+                    while (customPathways.some((p) => p.id === id) || PATHWAY_KEYS.includes(id)) {
+                      id = `${baseId}_${n}`;
+                      n += 1;
+                    }
+                    updateDraft((prev) => ({
+                      ...prev,
+                      customPathways: [
+                        ...(prev.customPathways || []),
+                        {
+                          id,
+                          label,
+                          enabled: true,
+                          minDisciplineTotal: 90,
+                          includeInternship: false,
+                          minMajorACredits: 30,
+                          minMajorALevel300: 0,
+                          minMajorBCredits: 30,
+                          minThirdDiscCredits: 30,
+                          minOtherDiscCredits: 0,
+                          minDistinctDisciplines: 3,
+                          roleStyle: 'multidisciplinary'
+                        }
+                      ]
+                    }));
+                    setNewCustomPwLabel('');
+                    setStatus({ type: 'success', text: `Added custom pathway "${label}". Adjust credit rules and click "Save & Apply Rules".` });
+                  }}
+                >
+                  <Plus size={13} /> Add Custom Pathway
+                </button>
+              </div>
+            )}
           </div>
 
           <div style={editorStyles.card}>

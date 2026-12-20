@@ -109,6 +109,8 @@ export const DEFAULT_BASE_RULES = {
   INTERNSHIP_CREDITS: 2,
   INTERNSHIP_MAX_MARKS: 50,
   INTERNSHIP_REQUIRED: true,
+  INTERNSHIP_DUE_BY_SEMESTER: 5,
+  INTERNSHIP_DEADLINE_STRICT: false,
   KKS_REQUIRED: true,
   disabledMandatoryRuleIds: [],
   disabledPathwayKeys: [],
@@ -282,6 +284,7 @@ export const DEFAULT_FYUGP_RULES_CONFIG = {
   courseClassification: cloneCourseClassification(DEFAULT_COURSE_CLASSIFICATION),
   mandatoryCourses: cloneMandatoryCourses(DEFAULT_MANDATORY_COURSES),
   pathwayConfig: clonePathwayConfig(DEFAULT_PATHWAY_CONFIG),
+  customPathways: [],
   baseRules: cloneBaseRules(DEFAULT_BASE_RULES),
   streamOverrides: {},
   kks: {
@@ -305,6 +308,7 @@ const NUMERIC_RULE_LIMITS = {
   FOUNDATION_TOTAL_CREDITS: [0, 300],
   INTERNSHIP_CREDITS: [0, 40],
   INTERNSHIP_MAX_MARKS: [1, 500],
+  INTERNSHIP_DUE_BY_SEMESTER: [0, 10],
   DISCIPLINE_3YR_MIN_CREDITS: [0, 400],
   MULTIDISC_MIN_CREDITS_WITH_INTERNSHIP: [0, 400],
   MAJOR_MIN_CREDITS: [0, 400],
@@ -326,6 +330,7 @@ const NUMERIC_RULE_LIMITS = {
 
 const BOOLEAN_RULE_KEYS = [
   'INTERNSHIP_REQUIRED',
+  'INTERNSHIP_DEADLINE_STRICT',
   'KKS_REQUIRED',
   'ENABLE_4YR_EXIT',
   'ENABLE_HONOURS_ENTRY',
@@ -564,7 +569,56 @@ const sanitizePathwayConfig = (rawPc) => {
   return out;
 };
 
-const sanitizeRulePatch = (rawPatch, validFoundationCodes = ['AEC', 'MDC', 'VAC', 'SEC']) => {
+const clampNum = (val, min, max, fallback = 0) => {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+};
+
+const sanitizeCustomPathways = (rawList) => {
+  if (!Array.isArray(rawList)) return [];
+  const reserved = new Set(PATHWAY_KEYS);
+  const seen = new Set();
+  const out = [];
+  for (let i = 0; i < rawList.length; i++) {
+    const item = rawList[i];
+    if (!item || typeof item !== 'object') continue;
+    const rawId = sanitizeSlugId(item.id || item.label, `custom_pw_${i + 1}`);
+    let id = reserved.has(rawId) ? `custom_${rawId}` : rawId;
+    let suffix = 2;
+    while (seen.has(id) || reserved.has(id)) {
+      id = `${rawId}_${suffix}`;
+      suffix += 1;
+    }
+    seen.add(id);
+    const label = String(item.label || id).trim().slice(0, 80) || id;
+    const roleStyle =
+      item.roleStyle === 'double_major' || item.roleStyle === 'multidisciplinary'
+        ? item.roleStyle
+        : 'major_minor';
+    out.push({
+      id,
+      label,
+      enabled: item.enabled !== false,
+      minDisciplineTotal: clampNum(item.minDisciplineTotal, 0, 400, 0),
+      includeInternship: Boolean(item.includeInternship),
+      minMajorACredits: clampNum(item.minMajorACredits, 0, 400, 0),
+      minMajorALevel300: Math.round(clampNum(item.minMajorALevel300, 0, 50, 0)),
+      minMajorBCredits: clampNum(item.minMajorBCredits, 0, 300, 0),
+      minThirdDiscCredits: clampNum(item.minThirdDiscCredits, 0, 200, 0),
+      minOtherDiscCredits: clampNum(item.minOtherDiscCredits, 0, 200, 0),
+      minDistinctDisciplines: Math.round(clampNum(item.minDistinctDisciplines, 1, 6, 1)),
+      roleStyle
+    });
+  }
+  return out;
+};
+
+const sanitizeRulePatch = (
+  rawPatch,
+  validFoundationCodes = ['AEC', 'MDC', 'VAC', 'SEC'],
+  validPathwayKeys = PATHWAY_KEYS
+) => {
   if (!rawPatch || typeof rawPatch !== 'object' || Array.isArray(rawPatch)) return {};
   const out = {};
 
@@ -594,7 +648,7 @@ const sanitizeRulePatch = (rawPatch, validFoundationCodes = ['AEC', 'MDC', 'VAC'
   }
 
   if (Array.isArray(rawPatch.disabledPathwayKeys)) {
-    const validPwSet = new Set(PATHWAY_KEYS);
+    const validPwSet = new Set(validPathwayKeys);
     out.disabledPathwayKeys = sanitizeKeywordList(rawPatch.disabledPathwayKeys, { upper: false })
       .filter((k) => validPwSet.has(k));
   }
@@ -630,6 +684,7 @@ export const sanitizeFyugpRulesConfig = (raw = null) => {
       courseClassification: cloneCourseClassification(DEFAULT_COURSE_CLASSIFICATION),
       mandatoryCourses: cloneMandatoryCourses(DEFAULT_MANDATORY_COURSES),
       pathwayConfig: clonePathwayConfig(DEFAULT_PATHWAY_CONFIG),
+      customPathways: [],
       baseRules: cloneBaseRules(DEFAULT_BASE_RULES),
       streamOverrides: {},
       kks: sanitizeKksLegacy(DEFAULT_KKS_CONFIG)
@@ -750,11 +805,13 @@ export const sanitizeFyugpRulesConfig = (raw = null) => {
       }
     : legacyKks;
 
-  // 4. Pathway config
+  // 4. Pathway config & custom university pathways
   const pathwayConfig = sanitizePathwayConfig(raw.pathwayConfig);
+  const customPathways = sanitizeCustomPathways(raw.customPathways);
+  const validPathwayKeys = [...PATHWAY_KEYS, ...customPathways.map((cp) => cp.id)];
 
-  // 5. Base rules (sync FOUNDATION_BREAKDOWN with configured foundationCategories)
-  const basePatch = sanitizeRulePatch(raw.baseRules, validFoundationCodes);
+  // 5. Base rules (sync FOUNDATION_BREAKDOWN & INTERNSHIP_DUE_BY_SEMESTER)
+  const basePatch = sanitizeRulePatch(raw.baseRules, validFoundationCodes, validPathwayKeys);
   const syncedBreakdown = {};
   for (let i = 0; i < courseClassification.foundationCategories.length; i++) {
     const fc = courseClassification.foundationCategories[i];
@@ -763,9 +820,21 @@ export const sanitizeFyugpRulesConfig = (raw = null) => {
         ? basePatch.FOUNDATION_BREAKDOWN[fc.code]
         : fc.minCredits;
   }
+  const hasExplicitBaseIntDue = basePatch.INTERNSHIP_DUE_BY_SEMESTER !== undefined;
+  const hasExplicitClassIntDue =
+    raw.courseClassification?.internship &&
+    raw.courseClassification.internship.dueBySemester !== undefined;
+  const syncedIntDue = hasExplicitBaseIntDue
+    ? Math.round(basePatch.INTERNSHIP_DUE_BY_SEMESTER)
+    : hasExplicitClassIntDue
+      ? courseClassification.internship.dueBySemester
+      : DEFAULT_BASE_RULES.INTERNSHIP_DUE_BY_SEMESTER;
+  courseClassification.internship.dueBySemester = syncedIntDue;
+
   const baseRules = {
     ...cloneBaseRules(DEFAULT_BASE_RULES),
     ...basePatch,
+    INTERNSHIP_DUE_BY_SEMESTER: syncedIntDue,
     FOUNDATION_BREAKDOWN: syncedBreakdown
   };
 
@@ -785,7 +854,7 @@ export const sanitizeFyugpRulesConfig = (raw = null) => {
     for (const [rawId, rawOverride] of Object.entries(raw.streamOverrides)) {
       const sId = sanitizeStreamId(rawId);
       if (!sId) continue;
-      const patch = sanitizeRulePatch(rawOverride, validFoundationCodes);
+      const patch = sanitizeRulePatch(rawOverride, validFoundationCodes, validPathwayKeys);
       if (Object.keys(patch).length > 0) {
         streamOverrides[sId] = patch;
       }
@@ -801,6 +870,7 @@ export const sanitizeFyugpRulesConfig = (raw = null) => {
     courseClassification,
     mandatoryCourses,
     pathwayConfig,
+    customPathways,
     baseRules,
     streamOverrides,
     kks

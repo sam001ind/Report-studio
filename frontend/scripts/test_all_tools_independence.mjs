@@ -6234,6 +6234,104 @@ await test('Foundation required vs extra credits, shortfall tracking, internship
   assert.equal(audit.absentOrFailedCount, 1);
 });
 
+await test('Configurable internship due semester (strict & per-stream) and custom university pathways (Triple Main)', async () => {
+  const { DEFAULT_FYUGP_RULES_CONFIG, sanitizeFyugpRulesConfig } = await import('../src/data/fyugpRulesConfig.js');
+  const { evaluateStudentFyugpEligibility } = await import('../src/utils/fyugpAuditHelpers.js');
+
+  const mk = (code, term, name = code) => ({ courseCode: code, courseName: name, programTermName: term, entries: [] });
+  const baseCourses = [
+    ...Array.from({ length: 8 }, (_, i) => mk(`KU${(i % 2) + 1}DSCBOT${101 + i}`, `BSc Botany-FYUGP-2024 SEMESTER ${(i % 2) + 1}`)), // 32 cr BOT
+    ...Array.from({ length: 8 }, (_, i) => mk(`KU${(i % 2) + 1}DSCCHE${101 + i}`, `BSc Botany-FYUGP-2024 SEMESTER ${(i % 2) + 1}`)), // 32 cr CHE
+    ...Array.from({ length: 8 }, (_, i) => mk(`KU${(i % 2) + 1}DSCZOO${101 + i}`, `BSc Botany-FYUGP-2024 SEMESTER ${(i % 2) + 1}`)), // 32 cr ZOO
+    mk('KU6INTERN301', 'BSc Botany-FYUGP-2024 SEMESTER VI', 'Internship')
+  ];
+
+  // 1. Strict Sem 5 deadline flags Sem 6 internship as late
+  const strictSem5Cfg = sanitizeFyugpRulesConfig({
+    ...DEFAULT_FYUGP_RULES_CONFIG,
+    mandatoryCourses: [],
+    courseClassification: {
+      ...DEFAULT_FYUGP_RULES_CONFIG.courseClassification,
+      foundationCategories: [],
+      internship: { ...DEFAULT_FYUGP_RULES_CONFIG.courseClassification.internship, dueBySemester: 5 }
+    },
+    pathwayConfig: {
+      singleMajor: { enabled: false, label: 'Single Major' },
+      majorWithMinor: { enabled: false, label: 'Major with Minor' },
+      majorWithMultipleDisciplines: { enabled: false, label: 'Major + 2' },
+      doubleMajor: { enabled: false, label: 'Double Major' },
+      multidisciplinary: { enabled: false, label: 'Multidisciplinary' }
+    },
+    customPathways: [
+      {
+        id: 'triple_main',
+        label: 'Triple Main (3 Equal Subjects)',
+        enabled: true,
+        minDisciplineTotal: 90,
+        includeInternship: false,
+        minMajorACredits: 30,
+        minMajorALevel300: 0,
+        minMajorBCredits: 30,
+        minThirdDiscCredits: 30,
+        minOtherDiscCredits: 0,
+        minDistinctDisciplines: 3,
+        roleStyle: 'multidisciplinary'
+      }
+    ],
+    baseRules: {
+      ...DEFAULT_FYUGP_RULES_CONFIG.baseRules,
+      EXIT_3YR_MIN_CREDITS: 98,
+      FOUNDATION_TOTAL_CREDITS: 0,
+      FOUNDATION_BREAKDOWN: {},
+      DISCIPLINE_3YR_MIN_CREDITS: 90,
+      INTERNSHIP_DUE_BY_SEMESTER: 5,
+      INTERNSHIP_DEADLINE_STRICT: true
+    },
+    streamOverrides: {
+      FYIMP: { INTERNSHIP_DUE_BY_SEMESTER: 8 },
+      SLL: { INTERNSHIP_DUE_BY_SEMESTER: 0, disabledPathwayKeys: ['triple_main'] }
+    }
+  });
+
+  const lateAudit = evaluateStudentFyugpEligibility(
+    { prn: '202400111', programTerms: ['BSc Botany-FYUGP-2024 SEMESTER VI'], courses: baseCourses },
+    null,
+    null,
+    strictSem5Cfg
+  );
+  assert.equal(lateAudit.internshipDueBySemester, 5);
+  assert.equal(lateAudit.internshipCourses[0].onTime, false);
+  assert.equal(lateAudit.detectedPathway, 'Triple Main (3 Equal Subjects)');
+  assert.ok(lateAudit.matchedPathways.includes('Triple Main (3 Equal Subjects)'));
+  assert.ok(lateAudit.exitPlanner.pathwayPlans.some((p) => p.key === 'triple_main' && p.isCustom));
+  assert.equal(lateAudit.exit3Yr.eligible, false);
+  assert.ok(lateAudit.exit3Yr.deficits.some((d) => d.includes('after Sem 5')));
+
+  // 2. Switching internship due semester to Sem 6 (or FYIMP -> Sem 8) passes!
+  const fyimpAudit = evaluateStudentFyugpEligibility(
+    { prn: '202400222', programTerms: ['Five Year Integrated-FYIMP-2024 SEMESTER VI'], courses: baseCourses },
+    null,
+    null,
+    strictSem5Cfg
+  );
+  assert.equal(fyimpAudit.internshipDueBySemester, 8);
+  assert.equal(fyimpAudit.internshipCourses[0].onTime, true);
+  assert.equal(fyimpAudit.exit3Yr.eligible, true);
+
+  // 3. SLL stream sets dueBySemester=0 (any semester) and disables triple_main custom pathway
+  const sllAudit = evaluateStudentFyugpEligibility(
+    { prn: '202400333', programTerms: ['BA Botany-SLL-2024 SEMESTER VI'], courses: baseCourses },
+    null,
+    null,
+    strictSem5Cfg
+  );
+  assert.equal(sllAudit.internshipDueBySemester, 0);
+  assert.equal(sllAudit.internshipCourses[0].onTime, true);
+  assert.equal(sllAudit.pathways.triple_main.enabled, false);
+  assert.equal(sllAudit.pathways.triple_main.met, false);
+  assert.equal(sllAudit.matchedPathways.length, 0);
+});
+
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);
 
 
