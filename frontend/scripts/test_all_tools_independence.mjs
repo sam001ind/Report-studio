@@ -5968,6 +5968,199 @@ await test('Audits real Kannur edge-case course codes, trailing-colon dedup, ter
   assert.equal(highDiscRes.exitPlanner.pathwayPlans.find((p) => p.key === 'singleMajor').disciplineNeededCredits, 8);
 });
 
+// -------------------------------------------------------------
+// 35. Multi-University Configurable Rules Engine (Zero Fixed MDC)
+// -------------------------------------------------------------
+console.log('\n[Test Suite 35: Multi-University Configurable Rules Engine]');
+
+await test('Custom university profile supports custom prefixes, foundation categories, per-category credits, mandatory in VAC & ANY category, disabled pathways/gates, and stream exemptions', async () => {
+  const {
+    DEFAULT_FYUGP_RULES_CONFIG,
+    createUniversityProfile,
+    cloneUniversityProfile,
+    sanitizeFyugpRulesConfig
+  } = await import('../src/data/fyugpRulesConfig.js');
+  const {
+    classifyFyugpCourse,
+    evaluateStudentFyugpEligibility
+  } = await import('../src/utils/fyugpAuditHelpers.js');
+
+  const customUnivCfg = sanitizeFyugpRulesConfig({
+    id: 'calicut_sample_2025',
+    universityName: 'Sample Multi-Univ',
+    schemeName: 'NEP 2025',
+    streams: [
+      { id: 'SLL', label: 'Distance', keywords: ['DISTANCE', 'SLL'], color: 'rose', enabled: true },
+      { id: 'FYUGP', label: 'Regular UG', keywords: ['FYUGP', 'REGULAR'], color: 'sky', enabled: true }
+    ],
+    courseClassification: {
+      universityPrefixes: ['CU', 'MGU'],
+      allowAnyTwoLetterPrefix: false,
+      foundationCategories: [
+        { code: 'AEC', label: 'Ability Enhancement', minCredits: 6, courseCredits: 3, aliases: ['AECC'] },
+        { code: 'GE', label: 'Generic Elective', minCredits: 8, courseCredits: 4, aliases: ['OEC'] },
+        { code: 'VAC', label: 'Value Added', minCredits: 4, courseCredits: 2, aliases: [] }
+      ],
+      disciplineCategories: ['DSC', 'DSE', 'CORE'],
+      majorPoolCategories: ['DSC', 'DSE', 'CORE'],
+      level300Min: 300,
+      internship: { codeKeywords: ['INT', 'OJT'], titleKeywords: ['INTERNSHIP', 'ON THE JOB'], dueBySemester: 6 }
+    },
+    mandatoryCourses: [
+      {
+        id: 'env_vac',
+        name: 'Environmental Studies',
+        enabled: true,
+        appliesToExit: 'exit3Yr',
+        allowedCategories: ['VAC'],
+        minCourses: 1,
+        targetSemester: 0,
+        subjectCodes: [],
+        explicitCourseCodes: [],
+        titleKeywords: ['ENVIRONMENTAL'],
+        clauseLabel: 'Univ. Reg. 4.1'
+      },
+      {
+        id: 'iks_any',
+        name: 'Indian Knowledge System',
+        enabled: true,
+        appliesToExit: 'exit3Yr',
+        allowedCategories: [], // ANY category!
+        minCourses: 1,
+        targetSemester: 0,
+        subjectCodes: [],
+        explicitCourseCodes: [],
+        titleKeywords: ['INDIAN KNOWLEDGE'],
+        clauseLabel: 'NEP Mandatory'
+      }
+    ],
+    pathwayConfig: {
+      singleMajor: { enabled: true, label: 'Major Track' },
+      majorWithMinor: { enabled: true, label: 'Major + Minor Track' },
+      majorWithMultipleDisciplines: { enabled: false, label: 'Multi-Disc' },
+      doubleMajor: { enabled: false, label: 'Double Major' },
+      multidisciplinary: { enabled: true, label: 'Interdisciplinary' }
+    },
+    baseRules: {
+      ...DEFAULT_FYUGP_RULES_CONFIG.baseRules,
+      EXIT_3YR_MIN_CREDITS: 26,
+      FOUNDATION_TOTAL_CREDITS: 18,
+      FOUNDATION_BREAKDOWN: { AEC: 6, GE: 8, VAC: 4 },
+      DISCIPLINE_3YR_MIN_CREDITS: 8,
+      MULTIDISC_MIN_CREDITS_WITH_INTERNSHIP: 10,
+      MAJOR_MIN_CREDITS: 8,
+      MAJOR_LEVEL_300_PLUS_MIN_COURSES: 1,
+      SINGLE_MAJOR_OTHER_DISCIPLINES_CREDITS: 0,
+      ENABLE_4YR_EXIT: false,
+      ENABLE_RESEARCH_ENTRY: false,
+      INTERNSHIP_REQUIRED: false,
+      HONOURS_RULE_LABEL: 'CU Honours Gate'
+    },
+    streamOverrides: {
+      SLL: {
+        disabledMandatoryRuleIds: ['env_vac']
+      }
+    }
+  });
+
+  // 1. Alias mapping & per-category credit weights (AECC -> AEC @ 3cr, GE @ 4cr, VAC @ 2cr, 3-letter prefix MGU)
+  const aecc = classifyFyugpCourse({ courseCode: 'MGU1AECCENG101', courseName: 'English' }, null, customUnivCfg);
+  assert.equal(aecc.category, 'AEC');
+  assert.equal(aecc.credits, 3);
+  const ge = classifyFyugpCourse({ courseCode: 'CU2GEPOL101', courseName: 'Politics' }, null, customUnivCfg);
+  assert.equal(ge.category, 'GE');
+  assert.equal(ge.credits, 4);
+  const vacMissing = classifyFyugpCourse({ courseCode: 'CU2VACYOG101', courseName: 'Yoga' }, null, customUnivCfg);
+  assert.equal(vacMissing.category, 'VAC');
+  assert.equal(vacMissing.credits, 2);
+  assert.equal(vacMissing.matchedMandatoryRuleIds.length, 0);
+
+  // 2. Mandatory course missing in VAC & ANY category
+  const incompleteStudent = {
+    prn: '20250001',
+    programTerms: ['BSc Physics-Regular-FYUGP-2025 SEMESTER III'],
+    courses: [
+      { courseCode: 'MGU1AECCENG101', courseName: 'English 1', programTermName: 'SEMESTER I' },
+      { courseCode: 'CU2AECCENG102', courseName: 'English 2', programTermName: 'SEMESTER II' },
+      { courseCode: 'CU1GEECO101', courseName: 'Economics 1', programTermName: 'SEMESTER I' },
+      { courseCode: 'CU2GEECO102', courseName: 'Economics 2', programTermName: 'SEMESTER II' },
+      { courseCode: 'CU1VACYOG101', courseName: 'Yoga', programTermName: 'SEMESTER I' },
+      { courseCode: 'CU2VACETH102', courseName: 'Ethics', programTermName: 'SEMESTER II' },
+      { courseCode: 'CU1COREPHY101', courseName: 'Mechanics', programTermName: 'SEMESTER I' },
+      { courseCode: 'CU3COREPHY301', courseName: 'Quantum Physics', programTermName: 'SEMESTER III' }
+    ]
+  };
+  const incAudit = evaluateStudentFyugpEligibility(incompleteStudent, null, null, customUnivCfg);
+  assert.equal(incAudit.foundationTotal, 18); // 3+3+4+4+2+2
+  assert.equal(incAudit.allMandatory3YrMet, false);
+  assert.equal(incAudit.missingMandatoryRules.length, 2);
+  assert.equal(incAudit.exit3Yr.eligible, false);
+  assert.equal(incAudit.exit4Yr.enabled, false);
+  assert.equal(incAudit.honoursResearchEntry.enabled, false);
+  assert.equal(incAudit.pathways.doubleMajor.enabled, false);
+  assert.equal(incAudit.exitPlanner.pathwayPlans.some((p) => p.key === 'doubleMajor'), false);
+  assert.equal(incAudit.honoursEntry.ruleLabel, 'CU Honours Gate');
+
+  // 3. Satisfy ENV in VAC + IKS in DSC/CORE (ANY category!) -> eligible!
+  const completeStudent = {
+    prn: '20250002',
+    programTerms: ['BSc Physics-Regular-FYUGP-2025 SEMESTER III'],
+    courses: [
+      ...incompleteStudent.courses.slice(0, 5),
+      { courseCode: 'CU2VACENV102', courseName: 'Environmental Studies', programTermName: 'SEMESTER II' },
+      incompleteStudent.courses[6],
+      { courseCode: 'CU3COREPHY301', courseName: 'Indian Knowledge System in Physics', programTermName: 'SEMESTER III' }
+    ]
+  };
+  const compAudit = evaluateStudentFyugpEligibility(completeStudent, null, null, customUnivCfg);
+  assert.equal(compAudit.allMandatory3YrMet, true);
+  assert.equal(compAudit.missingMandatoryRules.length, 0);
+  assert.equal(compAudit.exit3Yr.eligible, true);
+  assert.equal(compAudit.honoursEntry.eligible, true);
+  assert.equal(compAudit.detectedPathway, 'Major Track');
+
+  // 4. Per-stream exemption: SLL exempts env_vac, still requires iks_any
+  const sllStudent = {
+    prn: '20250003',
+    programTerms: ['BSc Physics-Distance-2025 SEMESTER III'],
+    courses: incompleteStudent.courses
+  };
+  const sllAudit = evaluateStudentFyugpEligibility(sllStudent, null, null, customUnivCfg);
+  const envStatus = sllAudit.mandatoryStatus.find((m) => m.id === 'env_vac');
+  const iksStatus = sllAudit.mandatoryStatus.find((m) => m.id === 'iks_any');
+  assert.equal(envStatus.exempt, true);
+  assert.equal(envStatus.met, true);
+  assert.equal(iksStatus.exempt, false);
+  assert.equal(iksStatus.met, false);
+
+  // 5. Explicit zero mandatory courses ([]) passes with no mandatory deficits
+  const zeroMandCfg = sanitizeFyugpRulesConfig({ ...customUnivCfg, mandatoryCourses: [] });
+  const zeroAudit = evaluateStudentFyugpEligibility(incompleteStudent, null, null, zeroMandCfg);
+  assert.equal(zeroAudit.mandatoryStatus.length, 0);
+  assert.equal(zeroAudit.allMandatory3YrMet, true);
+  assert.equal(zeroAudit.exit3Yr.eligible, true);
+
+  // 6. Profile creation & clone helpers + legacy v1 migration
+  const nepStarter = createUniversityProfile('MG University', { template: 'generic_nep' });
+  assert.equal(nepStarter.universityName, 'MG University');
+  assert.equal(nepStarter.mandatoryCourses[0].allowedCategories[0], 'VAC');
+  const cloned = cloneUniversityProfile(nepStarter, 'KTU University');
+  assert.equal(cloned.universityName, 'KTU University');
+  assert.notEqual(cloned.id, nepStarter.id);
+
+  const migratedLegacy = sanitizeFyugpRulesConfig({
+    version: 1,
+    streams: DEFAULT_FYUGP_RULES_CONFIG.streams,
+    baseRules: { ...DEFAULT_FYUGP_RULES_CONFIG.baseRules, EXIT_3YR_MIN_CREDITS: 128 },
+    kks: { semesterNumber: 4, languageSubjectCodes: ['ENG'], explicitCourseCodes: ['KU4MDCENG299'], titleKeywords: ['KERALA'] }
+  });
+  assert.equal(migratedLegacy.version, 2);
+  assert.equal(migratedLegacy.baseRules.EXIT_3YR_MIN_CREDITS, 128);
+  assert.equal(migratedLegacy.mandatoryCourses[0].id, 'kks_mdc');
+  assert.equal(migratedLegacy.mandatoryCourses[0].targetSemester, 4);
+  assert.deepEqual(migratedLegacy.mandatoryCourses[0].explicitCourseCodes, ['KU4MDCENG299']);
+});
+
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);
 
 

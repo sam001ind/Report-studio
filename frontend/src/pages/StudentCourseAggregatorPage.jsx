@@ -86,6 +86,7 @@ import {
   loadFyugpRulesConfig,
   getStreamBadgeStyle,
   FYUGP_RULES_STORAGE_KEY,
+  FYUGP_PROFILES_STORAGE_KEY,
   FYUGP_RULES_UPDATED_EVENT
 } from '../data/fyugpRulesConfig';
 import FyugpRulesEditor from '../components/FyugpRulesEditor';
@@ -495,7 +496,7 @@ const StudentCourseAggregatorPage = () => {
       setRulesConfig(loadFyugpRulesConfig());
     };
     const handleRulesStorage = (e) => {
-      if (!e.key || e.key === FYUGP_RULES_STORAGE_KEY) {
+      if (!e.key || e.key === FYUGP_RULES_STORAGE_KEY || e.key === FYUGP_PROFILES_STORAGE_KEY) {
         refreshRules();
       }
     };
@@ -1383,7 +1384,7 @@ const StudentCourseAggregatorPage = () => {
       if (audit.currentPathwayKey === 'multidisciplinary' || audit.pathways?.multidisciplinary?.met) stats.multidisciplinary += 1;
       if (audit.foundationTotal < aRules.FOUNDATION_TOTAL_CREDITS) stats.foundationDeficit += 1;
       if (aRules.INTERNSHIP_REQUIRED !== false && audit.internshipCredits < aRules.INTERNSHIP_CREDITS) stats.missingIntern += 1;
-      if (aRules.KKS_REQUIRED !== false && !audit.hasKks) stats.missingKks += 1;
+      if (audit.allMandatory3YrMet === false) stats.missingKks += 1;
 
       const tInfo = audit.transferInfo;
       if (tInfo) {
@@ -1474,7 +1475,7 @@ const StudentCourseAggregatorPage = () => {
         const aRules = audit.appliedRules || rulesConfig.baseRules;
         if (filterEligibility === 'foundation_deficit' && audit.foundationTotal >= aRules.FOUNDATION_TOTAL_CREDITS) return false;
         if (filterEligibility === 'missing_intern' && (aRules.INTERNSHIP_REQUIRED === false || audit.internshipCredits >= aRules.INTERNSHIP_CREDITS)) return false;
-        if (filterEligibility === 'missing_kks' && (aRules.KKS_REQUIRED === false || audit.hasKks)) return false;
+        if (filterEligibility === 'missing_kks' && audit.allMandatory3YrMet !== false) return false;
 
         if (filterMajorSubject !== 'ALL') {
           const matchesMajorA = audit.detectedMajor?.subjectCode === filterMajorSubject;
@@ -1576,17 +1577,19 @@ const StudentCourseAggregatorPage = () => {
     if (!selectedStudentAudit) return [];
     const a = selectedStudentAudit;
     const ar = selectedStudentRules;
-    const fBreak = ar.FOUNDATION_BREAKDOWN || { AEC: 12, MDC: 9, VAC: 9, SEC: 9 };
-    const kksReq = ar.KKS_REQUIRED !== false;
+    const fCats = Array.isArray(a.foundationCategories) ? a.foundationCategories : [];
     const internReq = ar.INTERNSHIP_REQUIRED !== false;
-    const kksSem = rulesConfig?.kks?.semesterNumber || 3;
+    const internDueSem = a.internshipDueBySemester ?? 5;
     const sem16Diff = Math.max(0, ar.EXIT_3YR_MIN_CREDITS - a.sem1to6Credits);
     const foundDiff = a.exitPlanner?.foundationNeededTotal ?? Math.max(0, ar.FOUNDATION_TOTAL_CREDITS - a.foundationTotal);
     const internDiff = internReq ? Math.max(0, ar.INTERNSHIP_CREDITS - a.internshipCredits) : 0;
     const discDiff = Math.max(0, ar.DISCIPLINE_3YR_MIN_CREDITS - a.totalDisciplineCredits);
     const sem18Diff = Math.max(0, ar.EXIT_4YR_MIN_CREDITS - a.totalCredits);
 
-    return [
+    const foundReqParts = fCats.map((fc) => `${fc.code} ${fc.minCredits}`).join(' · ');
+    const foundEarnParts = fCats.map((fc) => `${fc.code} ${a.foundationCredits?.[fc.code] ?? 0}`).join(' · ');
+
+    const rows = [
       {
         key: 'sem1to6',
         label: 'Total Sem 1–6 Credits (3-Yr Exit)',
@@ -1598,55 +1601,76 @@ const StudentCourseAggregatorPage = () => {
       {
         key: 'foundation',
         label: 'General Foundation Total',
-        required: `≥ ${ar.FOUNDATION_TOTAL_CREDITS} cr (AEC ${fBreak.AEC} · MDC ${fBreak.MDC} · VAC ${fBreak.VAC} · SEC ${fBreak.SEC})`,
-        earned: `${a.foundationTotal} cr (AEC ${a.foundationCredits.AEC} · MDC ${a.foundationCredits.MDC} · VAC ${a.foundationCredits.VAC} · SEC ${a.foundationCredits.SEC})`,
+        required: `≥ ${ar.FOUNDATION_TOTAL_CREDITS} cr${foundReqParts ? ` (${foundReqParts})` : ''}`,
+        earned: `${a.foundationTotal} cr${foundEarnParts ? ` (${foundEarnParts})` : ''}`,
         status: foundDiff === 0 && a.foundationTotal >= ar.FOUNDATION_TOTAL_CREDITS ? 'met' : 'need',
         statusText: foundDiff === 0 && a.foundationTotal >= ar.FOUNDATION_TOTAL_CREDITS ? 'Met ✓' : `Need +${foundDiff} cr`
-      },
-      {
-        key: 'kks',
-        label: 'Kerala Knowledge System (KKS / MDC 3)',
-        required: kksReq ? `Mandatory (${kksSem > 0 ? `Sem ${kksSem} Lang / ` : ''}Approved Kerala MDC)` : `Exempt (${a.programmeTag} override)`,
-        earned: a.hasKks
-          ? (a.kksCourses?.length ? a.kksCourses.map((k) => k.courseCode).filter(Boolean).join(', ') : 'Completed')
+      }
+    ];
+
+    // Dynamic Mandatory Course Rules (0..N — NOT fixed to KKS or MDC!)
+    const mandList = Array.isArray(a.mandatoryStatus) ? a.mandatoryStatus : [];
+    for (let i = 0; i < mandList.length; i++) {
+      const ms = mandList[i];
+      const catScope = ms.allowedCategories?.length ? ms.allowedCategories.join('/') : 'Any category';
+      const exitScope = ms.appliesToExit === 'exit4Yr' ? '4-Yr Exit' : ms.appliesToExit === 'both' ? '3-Yr & 4-Yr' : '3-Yr Exit';
+      rows.push({
+        key: `mand_${ms.id}`,
+        label: ms.name,
+        required: ms.exempt
+          ? `Exempt (${a.programmeTag} override)`
+          : `≥ ${ms.minCourses} in ${catScope} · ${exitScope}${ms.targetSemester > 0 ? ` (Sem ${ms.targetSemester})` : ''}${ms.clauseLabel ? ` · ${ms.clauseLabel}` : ''}`,
+        earned: ms.matchedCourses?.length
+          ? ms.matchedCourses.map((c) => c.courseCode || c.courseName).filter(Boolean).join(', ')
           : 'Not detected',
-        status: !kksReq ? 'exempt' : a.hasKks ? 'met' : 'need',
-        statusText: !kksReq ? 'Exempt ✓' : a.hasKks ? 'Met ✓' : 'Required'
-      },
+        status: ms.exempt ? 'exempt' : ms.met ? 'met' : 'need',
+        statusText: ms.exempt ? 'Exempt ✓' : ms.met ? 'Met ✓' : `Need ${ms.neededCourses}`
+      });
+    }
+
+    rows.push(
       {
         key: 'internship',
         label: 'Internship',
-        required: internReq ? `${ar.INTERNSHIP_CREDITS} cr / ${ar.INTERNSHIP_MAX_MARKS} marks (by Sem 5)` : `Exempt (${a.programmeTag} override)`,
+        required: internReq ? `${ar.INTERNSHIP_CREDITS} cr / ${ar.INTERNSHIP_MAX_MARKS} marks (by Sem ${internDueSem})` : `Exempt (${a.programmeTag} override)`,
         earned: `${a.internshipCredits} cr`,
         status: !internReq ? 'exempt' : internDiff === 0 ? 'met' : 'need',
         statusText: !internReq ? 'Exempt ✓' : internDiff === 0 ? 'Met ✓' : `Need +${internDiff} cr`
       },
       {
         key: 'discipline',
-        label: 'Discipline Pathway (DSC / DSE)',
+        label: 'Discipline Pathway',
         required: `≥ ${ar.DISCIPLINE_3YR_MIN_CREDITS} cr + Pathway met`,
         earned: `${a.totalDisciplineCredits} cr (${a.detectedPathway})`,
         status: discDiff === 0 && a.isPathwayCompleted ? 'met' : 'need',
         statusText: discDiff === 0 && a.isPathwayCompleted ? 'Met ✓' : discDiff > 0 ? `Need +${discDiff} cr` : 'Pathway Pending'
-      },
-      {
+      }
+    );
+
+    if (ar.ENABLE_4YR_EXIT !== false) {
+      rows.push({
         key: 'exit4yr',
         label: '4-Year UG Exit (Sem 1–8)',
         required: `≥ ${ar.EXIT_4YR_MIN_CREDITS} cr (Sem 7–8 ≥ ${ar.EXIT_4YR_SEM78_CREDITS} cr · Max ${ar.EXIT_4YR_MAX_CREDITS})`,
         earned: `${a.totalCredits} cr (Sem 7–8: ${a.sem7to8Credits} cr)`,
         status: a.exit4Yr.exceedsMax ? 'exceeds' : a.exit4Yr.eligible ? 'met' : 'need',
         statusText: a.exit4Yr.exceedsMax ? `Exceeds Max ${ar.EXIT_4YR_MAX_CREDITS}` : a.exit4Yr.eligible ? 'Eligible ✓' : sem18Diff > 0 ? `Need +${sem18Diff} cr` : '3-Yr Exit Pending'
-      },
-      {
+      });
+    }
+
+    if (ar.ENABLE_RESEARCH_ENTRY !== false) {
+      rows.push({
         key: 'research',
-        label: '4th-Year Honours w/ Research (Cl. 3.10)',
+        label: `4th-Year Honours w/ Research (${a.honoursResearchEntry?.ruleLabel || 'Clause 3.10'})`,
         required: `≥ ${ar.RESEARCH_MIN_PERCENT}% & CGPA ≥ ${ar.RESEARCH_MIN_CGPA} + 3-Yr Exit`,
         earned: a.cumulativePercent !== null ? `${a.cumulativePercent}% / CGPA ${a.estimatedCgpa}` : 'Marks not available',
         status: a.cumulativePercent === null ? 'pending' : a.honoursResearchEntry.clause3_10Met ? 'met' : 'need',
         statusText: a.cumulativePercent === null ? 'Pending Marks' : a.honoursResearchEntry.clause3_10Met ? 'Score Met ✓' : 'Below Threshold'
-      }
-    ];
-  }, [selectedStudentAudit, selectedStudentRules, rulesConfig]);
+      });
+    }
+
+    return rows;
+  }, [selectedStudentAudit, selectedStudentRules]);
 
   const totalPages = Math.max(1, Math.ceil(filteredStudents.length / pageSize));
   const safePage = Math.min(page, totalPages);
@@ -1755,7 +1779,8 @@ const StudentCourseAggregatorPage = () => {
     const wb = buildAggregatedStudentWorkbook(targetStudents, targetEntries, {
       includeFyugpAudit: true,
       collegeMap: collegeNameMap,
-      subjectMap: subjectCodeMap
+      subjectMap: subjectCodeMap,
+      rulesConfig
     });
     const stamp = new Date().toISOString().slice(0, 10);
     XLSX.writeFile(wb, `${filePrefix}_${stamp}.xlsx`);
@@ -1770,7 +1795,7 @@ const StudentCourseAggregatorPage = () => {
         const audit = fyugpAuditMap.get(st.studentKey);
         if (!audit) return false;
         const aRules = audit.appliedRules || rulesConfig.baseRules;
-        if (reportKey === 'missing_kks') return aRules.KKS_REQUIRED !== false && !audit.hasKks;
+        if (reportKey === 'missing_kks') return audit.allMandatory3YrMet === false;
         if (reportKey === 'missing_intern') return aRules.INTERNSHIP_REQUIRED !== false && audit.internshipCredits < aRules.INTERNSHIP_CREDITS;
         if (reportKey === 'foundation_deficit') return audit.foundationTotal < aRules.FOUNDATION_TOTAL_CREDITS;
         if (reportKey === 'exit3_eligible') return audit.exit3Yr.eligible;
@@ -1793,7 +1818,8 @@ const StudentCourseAggregatorPage = () => {
       reportTitle,
       collegeMap: collegeNameMap,
       subjectMap: subjectCodeMap,
-      auditMap: fyugpAuditMap
+      auditMap: fyugpAuditMap,
+      rulesConfig
     });
     const stamp = new Date().toISOString().slice(0, 10);
     XLSX.writeFile(wb, `${fileSlug}_${stamp}.xlsx`);
@@ -1986,9 +2012,9 @@ const StudentCourseAggregatorPage = () => {
             type="button"
             style={{ ...styles.btn, borderColor: '#0d9488', color: '#0d9488', backgroundColor: 'rgba(13, 148, 136, 0.08)' }}
             onClick={() => setRulesModalOpen(true)}
-            title="Configure FYUGP / FYIMP / SLL stream detection, credit targets, pathway thresholds, and KKS rules"
+            title={`Active Profile: ${rulesConfig?.universityName || 'Kannur University'} — ${rulesConfig?.schemeName || ''}`}
           >
-            <SlidersHorizontal size={14} /> Stream &amp; Audit Rules
+            <SlidersHorizontal size={14} /> Rules: {rulesConfig?.universityName || 'Kannur University'}
           </button>
 
           {allStudents.length > 0 && (
@@ -2987,12 +3013,12 @@ const StudentCourseAggregatorPage = () => {
                 <option value="multidisciplinary">Pathway: Multidisciplinary ({fyugpSummaryStats.multidisciplinary.toLocaleString()})</option>
                 <option value="exit3_eligible">3-Yr Exit Eligible ({fyugpSummaryStats.exit3Eligible.toLocaleString()})</option>
                 <option value="exit3_deficit">3-Yr Exit Deficit ({fyugpSummaryStats.exit3Deficit.toLocaleString()})</option>
-                <option value="honours_eligible">4-Yr Honours Cl. 10.3.1 ({fyugpSummaryStats.honoursEligible.toLocaleString()})</option>
-                <option value="research_eligible">Honours w/ Research ≥75% ({fyugpSummaryStats.researchEligible.toLocaleString()})</option>
-                <option value="exit4_eligible">4-Yr Exit 177 cr ({fyugpSummaryStats.exit4Eligible.toLocaleString()})</option>
-                <option value="foundation_deficit">Gen. Foundation Deficit &lt;39 cr ({fyugpSummaryStats.foundationDeficit.toLocaleString()})</option>
-                <option value="missing_intern">Missing Internship 2 cr ({fyugpSummaryStats.missingIntern.toLocaleString()})</option>
-                <option value="missing_kks">Missing KKS MDC 3 ({fyugpSummaryStats.missingKks.toLocaleString()})</option>
+                <option value="honours_eligible">4-Yr Honours ({rulesConfig?.baseRules?.HONOURS_RULE_LABEL || 'Cl. 10.3.1'}) ({fyugpSummaryStats.honoursEligible.toLocaleString()})</option>
+                <option value="research_eligible">Honours w/ Research ≥{rulesConfig?.baseRules?.RESEARCH_MIN_PERCENT ?? 75}% ({fyugpSummaryStats.researchEligible.toLocaleString()})</option>
+                <option value="exit4_eligible">4-Yr Exit {rulesConfig?.baseRules?.EXIT_4YR_MIN_CREDITS ?? 177} cr ({fyugpSummaryStats.exit4Eligible.toLocaleString()})</option>
+                <option value="foundation_deficit">Foundation Deficit &lt;{rulesConfig?.baseRules?.FOUNDATION_TOTAL_CREDITS ?? 39} cr ({fyugpSummaryStats.foundationDeficit.toLocaleString()})</option>
+                <option value="missing_intern">Missing Internship {rulesConfig?.baseRules?.INTERNSHIP_CREDITS ?? 2} cr ({fyugpSummaryStats.missingIntern.toLocaleString()})</option>
+                <option value="missing_kks">Missing Mandatory Courses ({fyugpSummaryStats.missingKks.toLocaleString()})</option>
               </select>
 
                 <button
@@ -3716,29 +3742,40 @@ const StudentCourseAggregatorPage = () => {
                           Pathway: <strong style={{ color: 'var(--ink)' }}>{audit.detectedPathway}</strong>
                         </span>
                         <span style={{ color: 'var(--muted)' }}>
-                          Foundation: <strong>{audit.foundationTotal}/{(audit.appliedRules || rulesConfig.baseRules).FOUNDATION_TOTAL_CREDITS}</strong> (AEC {audit.foundationCredits.AEC}/{(audit.appliedRules || rulesConfig.baseRules).FOUNDATION_BREAKDOWN.AEC} · MDC {audit.foundationCredits.MDC}/{(audit.appliedRules || rulesConfig.baseRules).FOUNDATION_BREAKDOWN.MDC} · VAC {audit.foundationCredits.VAC}/{(audit.appliedRules || rulesConfig.baseRules).FOUNDATION_BREAKDOWN.VAC} · SEC {audit.foundationCredits.SEC}/{(audit.appliedRules || rulesConfig.baseRules).FOUNDATION_BREAKDOWN.SEC})
+                          Foundation: <strong>{audit.foundationTotal}/{(audit.appliedRules || rulesConfig.baseRules).FOUNDATION_TOTAL_CREDITS}</strong>
+                          {(audit.foundationCategories || []).length > 0 && (
+                            <> ({(audit.foundationCategories || []).map((fc) => `${fc.code} ${audit.foundationCredits?.[fc.code] ?? 0}/${fc.minCredits}`).join(' · ')})</>
+                          )}
                         </span>
                         <span style={{ color: 'var(--muted)' }}>
                           Discipline: <strong>{audit.totalDisciplineCredits}/{(audit.appliedRules || rulesConfig.baseRules).DISCIPLINE_3YR_MIN_CREDITS}</strong>
                         </span>
-                        <span style={{
-                          padding: '2px 7px',
-                          borderRadius: '6px',
-                          backgroundColor: audit.internshipCredits >= 2 ? 'rgba(16, 185, 129, 0.12)' : 'rgba(245, 158, 11, 0.12)',
-                          color: audit.internshipCredits >= 2 ? '#059669' : '#b45309',
-                          fontWeight: 700
-                        }}>
-                          Intern {audit.internshipCredits >= 2 ? '✓ 2 cr' : '✗ 0/2'}
-                        </span>
-                        <span style={{
-                          padding: '2px 7px',
-                          borderRadius: '6px',
-                          backgroundColor: audit.hasKks ? 'rgba(16, 185, 129, 0.12)' : 'rgba(245, 158, 11, 0.12)',
-                          color: audit.hasKks ? '#059669' : '#b45309',
-                          fontWeight: 700
-                        }}>
-                          KKS {audit.hasKks ? '✓' : '✗'}
-                        </span>
+                        {(audit.appliedRules || rulesConfig.baseRules).INTERNSHIP_REQUIRED !== false && (
+                          <span style={{
+                            padding: '2px 7px',
+                            borderRadius: '6px',
+                            backgroundColor: audit.internshipCredits >= (audit.appliedRules || rulesConfig.baseRules).INTERNSHIP_CREDITS ? 'rgba(16, 185, 129, 0.12)' : 'rgba(245, 158, 11, 0.12)',
+                            color: audit.internshipCredits >= (audit.appliedRules || rulesConfig.baseRules).INTERNSHIP_CREDITS ? '#059669' : '#b45309',
+                            fontWeight: 700
+                          }}>
+                            Intern {audit.internshipCredits >= (audit.appliedRules || rulesConfig.baseRules).INTERNSHIP_CREDITS
+                              ? `✓ ${audit.internshipCredits} cr`
+                              : `✗ ${audit.internshipCredits}/${(audit.appliedRules || rulesConfig.baseRules).INTERNSHIP_CREDITS}`}
+                          </span>
+                        )}
+                        {(audit.mandatoryStatus || []).filter((ms) => ms.required && (ms.appliesToExit === 'exit3Yr' || ms.appliesToExit === 'both')).length > 0 && (
+                          <span style={{
+                            padding: '2px 7px',
+                            borderRadius: '6px',
+                            backgroundColor: audit.allMandatory3YrMet ? 'rgba(16, 185, 129, 0.12)' : 'rgba(245, 158, 11, 0.12)',
+                            color: audit.allMandatory3YrMet ? '#059669' : '#b45309',
+                            fontWeight: 700
+                          }}>
+                            {(audit.mandatoryStatus || []).length === 1 && audit.mandatoryStatus[0].id === 'kks_mdc'
+                              ? `KKS ${audit.mandatoryStatus[0].met ? '✓' : '✗'}`
+                              : `Mandatory ${audit.allMandatory3YrMet ? '✓' : `${audit.missingMandatoryRules?.length || 1} Short`}`}
+                          </span>
+                        )}
                         {audit.cumulativePercent !== null && (
                           <span style={{
                             padding: '2px 7px',
@@ -4140,7 +4177,7 @@ const StudentCourseAggregatorPage = () => {
                               </div>
                             ) : null}
                             <div style={{ fontWeight: 700, color: audit.exit3Yr.eligible ? '#059669' : 'var(--muted)' }}>
-                              {audit.totalCredits} cr &bull; {audit.exit3Yr.eligible ? '3-Yr Exit ✓' : `${audit.exit3Yr.creditsRemaining} cr to 133`}
+                              {audit.totalCredits} cr &bull; {audit.exit3Yr.eligible ? '3-Yr Exit ✓' : `${audit.exit3Yr.creditsRemaining} cr to ${(audit.appliedRules || rulesConfig.baseRules).EXIT_3YR_MIN_CREDITS}`}
                             </div>
                             <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
                               {audit.honoursEntry.eligible && (
@@ -4644,7 +4681,7 @@ const StudentCourseAggregatorPage = () => {
                     <div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                         <div style={{ fontSize: '13.5px', fontWeight: 800, color: 'var(--ink)' }}>
-                          {selectedStudentAudit.programmeTag} Degree Exit &amp; 4th-Year Progression Audit
+                          {selectedStudentAudit.universityName || 'University'} · {selectedStudentAudit.programmeTag} Degree Exit Audit
                         </div>
                         <span style={{
                           padding: '2px 8px',
@@ -4690,16 +4727,18 @@ const StudentCourseAggregatorPage = () => {
                       }}>
                         3-Yr Exit: {selectedStudentAudit.exit3Yr.eligible ? 'ELIGIBLE' : `${selectedStudentAudit.sem1to6Credits}/${selectedStudentRules.EXIT_3YR_MIN_CREDITS} cr`}
                       </span>
-                      <span style={{
-                        padding: '4px 10px',
-                        borderRadius: '999px',
-                        fontSize: '11.5px',
-                        fontWeight: 800,
-                        backgroundColor: selectedStudentAudit.exit4Yr.eligible ? 'rgba(16, 185, 129, 0.15)' : 'rgba(100, 116, 139, 0.14)',
-                        color: selectedStudentAudit.exit4Yr.eligible ? '#059669' : 'var(--muted)'
-                      }}>
-                        4-Yr Exit: {selectedStudentAudit.exit4Yr.eligible ? (selectedStudentAudit.exit4Yr.fastTrackEligible ? `ELIGIBLE (Fast-Track ${selectedStudentRules.FAST_TRACK_SEMESTERS} Sem)` : 'ELIGIBLE') : `${selectedStudentAudit.totalCredits}/${selectedStudentRules.EXIT_4YR_MIN_CREDITS} cr`}
-                      </span>
+                      {selectedStudentRules.ENABLE_4YR_EXIT !== false && (
+                        <span style={{
+                          padding: '4px 10px',
+                          borderRadius: '999px',
+                          fontSize: '11.5px',
+                          fontWeight: 800,
+                          backgroundColor: selectedStudentAudit.exit4Yr.eligible ? 'rgba(16, 185, 129, 0.15)' : 'rgba(100, 116, 139, 0.14)',
+                          color: selectedStudentAudit.exit4Yr.eligible ? '#059669' : 'var(--muted)'
+                        }}>
+                          4-Yr Exit: {selectedStudentAudit.exit4Yr.eligible ? (selectedStudentAudit.exit4Yr.fastTrackEligible ? `ELIGIBLE (Fast-Track ${selectedStudentRules.FAST_TRACK_SEMESTERS} Sem)` : 'ELIGIBLE') : `${selectedStudentAudit.totalCredits}/${selectedStudentRules.EXIT_4YR_MIN_CREDITS} cr`}
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -4788,7 +4827,7 @@ const StudentCourseAggregatorPage = () => {
                         Major &amp; Minor Identification (Derived from DSC / DSE Subject Codes)
                       </div>
                       <span style={{ fontSize: '11px', color: 'var(--muted)' }}>
-                        Code format: <code>KU</code> + <code>Sem</code> + <code>DSC/DSE</code> + <code>Subject (e.g. BOT = Botany)</code> + <code>Level</code>
+                        Code format: <code>{selectedStudentAudit.coursePrefixHint || 'KU'}</code> + <code>Sem</code> + <code>Category</code> + <code>Subject</code> + <code>Level</code>
                       </span>
                     </div>
                     {selectedStudentAudit.disciplines.length > 0 ? (
@@ -4851,19 +4890,25 @@ const StudentCourseAggregatorPage = () => {
                         General Foundation ({selectedStudentAudit.foundationTotal} / {selectedStudentRules.FOUNDATION_TOTAL_CREDITS} cr)
                       </div>
                       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px', color: 'var(--muted)' }}>
-                        <span>AEC: <strong style={{ color: selectedStudentAudit.foundationCredits.AEC >= selectedStudentRules.FOUNDATION_BREAKDOWN.AEC ? '#059669' : 'var(--ink)' }}>{selectedStudentAudit.foundationCredits.AEC}/{selectedStudentRules.FOUNDATION_BREAKDOWN.AEC} cr</strong></span>
-                        <span>MDC: <strong style={{ color: selectedStudentAudit.foundationCredits.MDC >= selectedStudentRules.FOUNDATION_BREAKDOWN.MDC ? '#059669' : 'var(--ink)' }}>{selectedStudentAudit.foundationCredits.MDC}/{selectedStudentRules.FOUNDATION_BREAKDOWN.MDC} cr</strong></span>
-                        <span>VAC: <strong style={{ color: selectedStudentAudit.foundationCredits.VAC >= selectedStudentRules.FOUNDATION_BREAKDOWN.VAC ? '#059669' : 'var(--ink)' }}>{selectedStudentAudit.foundationCredits.VAC}/{selectedStudentRules.FOUNDATION_BREAKDOWN.VAC} cr</strong></span>
-                        <span>SEC: <strong style={{ color: selectedStudentAudit.foundationCredits.SEC >= selectedStudentRules.FOUNDATION_BREAKDOWN.SEC ? '#059669' : 'var(--ink)' }}>{selectedStudentAudit.foundationCredits.SEC}/{selectedStudentRules.FOUNDATION_BREAKDOWN.SEC} cr</strong></span>
+                        {(selectedStudentAudit.foundationCategories || []).map((fc) => {
+                          const earned = selectedStudentAudit.foundationCredits?.[fc.code] ?? 0;
+                          return (
+                            <span key={fc.code}>
+                              {fc.code}: <strong style={{ color: earned >= fc.minCredits ? '#059669' : 'var(--ink)' }}>{earned}/{fc.minCredits} cr</strong>
+                            </span>
+                          );
+                        })}
                       </div>
-                      <div style={{ marginTop: '6px', fontWeight: 700, color: selectedStudentRules.KKS_REQUIRED === false || selectedStudentAudit.hasKks ? '#059669' : '#b45309' }}>
-                        Kerala Knowledge System — MDC 3 (Cl. 3.21 / 14.8.1):{' '}
-                        {selectedStudentRules.KKS_REQUIRED === false
-                          ? `Exempt by ${selectedStudentAudit.programmeTag} config ✓`
-                          : selectedStudentAudit.hasKks
-                            ? `Completed ✓${selectedStudentAudit.kksCourses?.length ? ` (${selectedStudentAudit.kksCourses.map((k) => k.courseCode).filter(Boolean).join(', ')})` : ''}`
-                            : `Not Detected (Requires Sem ${rulesConfig?.kks?.semesterNumber || 3} Language / Kerala-specific MDC)`}
-                      </div>
+                      {(selectedStudentAudit.mandatoryStatus || []).map((ms) => (
+                        <div key={ms.id} style={{ marginTop: '5px', fontWeight: 700, color: ms.exempt || ms.met ? '#059669' : '#b45309' }}>
+                          {ms.name} ({ms.allowedCategories?.length ? ms.allowedCategories.join('/') : 'Any'}):{' '}
+                          {ms.exempt
+                            ? `Exempt by ${selectedStudentAudit.programmeTag} config ✓`
+                            : ms.met
+                              ? `Completed ✓${ms.matchedCourses?.length ? ` (${ms.matchedCourses.map((k) => k.courseCode).filter(Boolean).join(', ')})` : ''}`
+                              : `Not Detected (${ms.matchedCount}/${ms.minCourses})`}
+                        </div>
+                      ))}
                     </div>
 
                     <div style={{ backgroundColor: 'var(--panel)', border: '1px solid var(--line)', borderRadius: '10px', padding: '10px 12px' }}>
@@ -4898,7 +4943,7 @@ const StudentCourseAggregatorPage = () => {
                         </span>
                       </div>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                        {Object.entries(selectedStudentAudit.pathways).map(([pwKey, pw]) => {
+                        {Object.entries(selectedStudentAudit.pathways).filter(([, pw]) => pw.enabled !== false).map(([pwKey, pw]) => {
                           const isCurrent = selectedStudentAudit.currentPathwayKey === pwKey;
                           const planObj = selectedStudentAudit.exitPlanner?.pathwayPlans?.find((p) => p.key === pwKey);
                           const discShort = planObj ? planObj.disciplineNeededCredits : 0;
@@ -4957,61 +5002,71 @@ const StudentCourseAggregatorPage = () => {
                     </div>
                   </div>
 
-                  {/* 4th-Year Progression Gates (Honours & Honours with Research) */}
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '10px', fontSize: '11.5px' }}>
-                    <div style={{
-                      backgroundColor: 'var(--panel)',
-                      border: `1px solid ${selectedStudentAudit.honoursEntry.eligible ? '#0284c7' : 'var(--line)'}`,
-                      borderRadius: '10px',
-                      padding: '10px 12px'
-                    }}>
-                      <div style={{ fontWeight: 800, color: selectedStudentAudit.honoursEntry.eligible ? '#0284c7' : 'var(--ink)', marginBottom: '4px' }}>
-                        4th-Year Entry A: UG Honours — {selectedStudentAudit.honoursEntry.eligible ? 'ELIGIBLE' : 'NOT YET ELIGIBLE'}
-                      </div>
-                      <div style={{ color: 'var(--muted)', lineHeight: 1.45 }}>
-                        <strong>Clause 10.3.1:</strong>{' '}
-                        {selectedStudentAudit.honoursEntry.clause10_3_1Met
-                          ? 'Satisfied ✓'
-                          : `Requires all ${selectedStudentRules.EXIT_3YR_MIN_CREDITS} Sem 1–6 credits (${selectedStudentRules.FOUNDATION_TOTAL_CREDITS} Foundation + ${selectedStudentRules.DISCIPLINE_3YR_MIN_CREDITS} Discipline${selectedStudentRules.INTERNSHIP_REQUIRED === false ? '' : ` + ${selectedStudentRules.INTERNSHIP_CREDITS} cr Internship`}).`}
-                      </div>
-                      {selectedStudentAudit.honoursEntry.doubleMajorRestriction && (
+                  {/* 4th-Year Progression Gates (Honours & Honours with Research — Conditionally Rendered) */}
+                  {(selectedStudentRules.ENABLE_HONOURS_ENTRY !== false || selectedStudentRules.ENABLE_RESEARCH_ENTRY !== false) && (
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '10px', fontSize: '11.5px' }}>
+                      {selectedStudentRules.ENABLE_HONOURS_ENTRY !== false && (
                         <div style={{
-                          marginTop: '6px',
-                          padding: '6px 8px',
-                          borderRadius: '7px',
-                          backgroundColor: 'rgba(245, 158, 11, 0.12)',
-                          color: '#b45309',
-                          fontWeight: 600,
-                          lineHeight: 1.4
+                          backgroundColor: 'var(--panel)',
+                          border: `1px solid ${selectedStudentAudit.honoursEntry.eligible ? '#0284c7' : 'var(--line)'}`,
+                          borderRadius: '10px',
+                          padding: '10px 12px'
                         }}>
-                          {selectedStudentAudit.honoursEntry.clause14_4Note}
+                          <div style={{ fontWeight: 800, color: selectedStudentAudit.honoursEntry.eligible ? '#0284c7' : 'var(--ink)', marginBottom: '4px' }}>
+                            4th-Year Entry A: UG Honours — {selectedStudentAudit.honoursEntry.eligible ? 'ELIGIBLE' : 'NOT YET ELIGIBLE'}
+                          </div>
+                          <div style={{ color: 'var(--muted)', lineHeight: 1.45 }}>
+                            <strong>{selectedStudentAudit.honoursEntry.ruleLabel || 'Clause 10.3.1'}:</strong>{' '}
+                            {selectedStudentAudit.honoursEntry.clause10_3_1Met
+                              ? 'Satisfied ✓'
+                              : `Requires all ${selectedStudentRules.EXIT_3YR_MIN_CREDITS} Sem 1–6 credits (${selectedStudentRules.FOUNDATION_TOTAL_CREDITS} Foundation + ${selectedStudentRules.DISCIPLINE_3YR_MIN_CREDITS} Discipline${selectedStudentRules.INTERNSHIP_REQUIRED === false ? '' : ` + ${selectedStudentRules.INTERNSHIP_CREDITS} cr Internship`}).`}
+                          </div>
+                          {selectedStudentAudit.honoursEntry.doubleMajorRestriction && (
+                            <div style={{
+                              marginTop: '6px',
+                              padding: '6px 8px',
+                              borderRadius: '7px',
+                              backgroundColor: 'rgba(245, 158, 11, 0.12)',
+                              color: '#b45309',
+                              fontWeight: 600,
+                              lineHeight: 1.4
+                            }}>
+                              {selectedStudentAudit.honoursEntry.clause14_4Note}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {selectedStudentRules.ENABLE_RESEARCH_ENTRY !== false && (
+                        <div style={{
+                          backgroundColor: 'var(--panel)',
+                          border: `1px solid ${selectedStudentAudit.honoursResearchEntry.eligible ? '#7c3aed' : 'var(--line)'}`,
+                          borderRadius: '10px',
+                          padding: '10px 12px'
+                        }}>
+                          <div style={{ fontWeight: 800, color: selectedStudentAudit.honoursResearchEntry.eligible ? '#7c3aed' : 'var(--ink)', marginBottom: '4px' }}>
+                            4th-Year Entry B: UG Honours with Research — {selectedStudentAudit.honoursResearchEntry.eligible ? 'ACADEMICALLY ELIGIBLE' : 'NOT YET ELIGIBLE'}
+                          </div>
+                          <div style={{ color: 'var(--muted)', lineHeight: 1.45 }}>
+                            <div>
+                              <strong>{selectedStudentAudit.honoursResearchEntry.ruleLabel || 'Clause 3.10'} (≥ {selectedStudentRules.RESEARCH_MIN_PERCENT}% &amp; CGPA ≥ {selectedStudentRules.RESEARCH_MIN_CGPA}):</strong>{' '}
+                              {selectedStudentAudit.cumulativePercent === null
+                                ? 'Marks not available yet'
+                                : selectedStudentAudit.honoursResearchEntry.clause3_10Met
+                                  ? `Met (${selectedStudentAudit.cumulativePercent}% / CGPA ${selectedStudentAudit.estimatedCgpa}) ✓`
+                                  : `Below threshold (${selectedStudentAudit.cumulativePercent}% / CGPA ${selectedStudentAudit.estimatedCgpa})`}
+                            </div>
+                            {selectedStudentAudit.honoursResearchEntry.clause3_9Note && (
+                              <div style={{ marginTop: '3px' }}>{selectedStudentAudit.honoursResearchEntry.clause3_9Note}</div>
+                            )}
+                            {selectedStudentAudit.honoursResearchEntry.clause3_11Note && (
+                              <div>{selectedStudentAudit.honoursResearchEntry.clause3_11Note}</div>
+                            )}
+                          </div>
                         </div>
                       )}
                     </div>
-
-                    <div style={{
-                      backgroundColor: 'var(--panel)',
-                      border: `1px solid ${selectedStudentAudit.honoursResearchEntry.eligible ? '#7c3aed' : 'var(--line)'}`,
-                      borderRadius: '10px',
-                      padding: '10px 12px'
-                    }}>
-                      <div style={{ fontWeight: 800, color: selectedStudentAudit.honoursResearchEntry.eligible ? '#7c3aed' : 'var(--ink)', marginBottom: '4px' }}>
-                        4th-Year Entry B: UG Honours with Research — {selectedStudentAudit.honoursResearchEntry.eligible ? 'ACADEMICALLY ELIGIBLE' : 'NOT YET ELIGIBLE'}
-                      </div>
-                      <div style={{ color: 'var(--muted)', lineHeight: 1.45 }}>
-                        <div>
-                          <strong>Clause 3.10 (≥ {selectedStudentRules.RESEARCH_MIN_PERCENT}% &amp; CGPA ≥ {selectedStudentRules.RESEARCH_MIN_CGPA}):</strong>{' '}
-                          {selectedStudentAudit.cumulativePercent === null
-                            ? 'Marks not available yet'
-                            : selectedStudentAudit.honoursResearchEntry.clause3_10Met
-                              ? `Met (${selectedStudentAudit.cumulativePercent}% / CGPA ${selectedStudentAudit.estimatedCgpa}) ✓`
-                              : `Below threshold (${selectedStudentAudit.cumulativePercent}% / CGPA ${selectedStudentAudit.estimatedCgpa})`}
-                        </div>
-                        <div style={{ marginTop: '3px' }}>{selectedStudentAudit.honoursResearchEntry.clause3_9Note}</div>
-                        <div>{selectedStudentAudit.honoursResearchEntry.clause3_11Note}</div>
-                      </div>
-                    </div>
-                  </div>
+                  )}
 
                   {/* Deficits List if any */}
                   {selectedStudentAudit.exit3Yr.deficits.length > 0 && (
@@ -5899,31 +5954,31 @@ const StudentCourseAggregatorPage = () => {
                   section: 'Compliance & Deficit Reports',
                   accent: '#b45309',
                   items: [
-                    { key: 'missing_kks', title: 'Students Missing Mandatory KKS (MDC 3 — Cl. 3.21 / 14.8.1)', slug: 'FYUGP_Missing_KKS_Students', count: fyugpSummaryStats.missingKks, filterType: 'eligibility' },
-                    { key: 'missing_intern', title: 'Students Missing Mandatory Internship (2 cr by Sem 5)', slug: 'FYUGP_Missing_Internship_Students', count: fyugpSummaryStats.missingIntern, filterType: 'eligibility' },
-                    { key: 'foundation_deficit', title: 'Students with General Foundation Deficit (< 39 cr)', slug: 'FYUGP_Foundation_Deficit_Students', count: fyugpSummaryStats.foundationDeficit, filterType: 'eligibility' },
-                    { key: 'exit3_deficit', title: '3-Year UG Exit Pending / Deficit Students', slug: 'FYUGP_3Yr_Exit_Deficit_Students', count: fyugpSummaryStats.exit3Deficit, filterType: 'eligibility' }
+                    { key: 'missing_kks', title: `Students Missing Mandatory Courses (${rulesConfig?.universityName || 'Configured Rules'})`, slug: 'Missing_Mandatory_Course_Students', count: fyugpSummaryStats.missingKks, filterType: 'eligibility' },
+                    { key: 'missing_intern', title: `Students Missing Mandatory Internship (${rulesConfig?.baseRules?.INTERNSHIP_CREDITS ?? 2} cr by Sem ${rulesConfig?.courseClassification?.internship?.dueBySemester ?? 5})`, slug: 'Missing_Internship_Students', count: fyugpSummaryStats.missingIntern, filterType: 'eligibility' },
+                    { key: 'foundation_deficit', title: `Students with General Foundation Deficit (< ${rulesConfig?.baseRules?.FOUNDATION_TOTAL_CREDITS ?? 39} cr)`, slug: 'Foundation_Deficit_Students', count: fyugpSummaryStats.foundationDeficit, filterType: 'eligibility' },
+                    { key: 'exit3_deficit', title: '3-Year UG Exit Pending / Deficit Students', slug: '3Yr_Exit_Deficit_Students', count: fyugpSummaryStats.exit3Deficit, filterType: 'eligibility' }
                   ]
                 },
                 {
                   section: 'Degree Pathway Reports',
                   accent: '#4338ca',
                   items: [
-                    { key: 'multidisciplinary', title: 'Multidisciplinary / Interdisciplinary Degree Students (94 cr)', slug: 'FYUGP_Multidisciplinary_Degree_Students', count: fyugpSummaryStats.multidisciplinary, filterType: 'eligibility' },
-                    { key: 'single_major', title: 'Single Major Pathway Students (68 Major + 24 Other)', slug: 'FYUGP_Single_Major_Students', count: fyugpSummaryStats.singleMajor, filterType: 'eligibility' },
-                    { key: 'major_with_minor', title: 'Major with Minor / Vocational Minor Students', slug: 'FYUGP_Major_With_Minor_Students', count: fyugpSummaryStats.majorWithMinor, filterType: 'eligibility' },
-                    { key: 'major_multi_disc', title: 'Major with Multiple Disciplines Students (68 + 12 + 12)', slug: 'FYUGP_Major_Multiple_Disciplines_Students', count: fyugpSummaryStats.majorMultiDisc, filterType: 'eligibility' },
-                    { key: 'double_major', title: 'Double Major Pathway Students (68 + 54 cr · Cl. 14.4)', slug: 'FYUGP_Double_Major_Students', count: fyugpSummaryStats.doubleMajor, filterType: 'eligibility' }
+                    { key: 'multidisciplinary', title: `${rulesConfig?.pathwayConfig?.multidisciplinary?.label || 'Multidisciplinary / Interdisciplinary'} Students (${rulesConfig?.baseRules?.MULTIDISC_MIN_CREDITS_WITH_INTERNSHIP ?? 94} cr)`, slug: 'Multidisciplinary_Degree_Students', count: fyugpSummaryStats.multidisciplinary, filterType: 'eligibility' },
+                    { key: 'single_major', title: `${rulesConfig?.pathwayConfig?.singleMajor?.label || 'Single Major'} Students (${rulesConfig?.baseRules?.MAJOR_MIN_CREDITS ?? 68} + ${rulesConfig?.baseRules?.SINGLE_MAJOR_OTHER_DISCIPLINES_CREDITS ?? 24} cr)`, slug: 'Single_Major_Students', count: fyugpSummaryStats.singleMajor, filterType: 'eligibility' },
+                    { key: 'major_with_minor', title: `${rulesConfig?.pathwayConfig?.majorWithMinor?.label || 'Major with Minor'} Students`, slug: 'Major_With_Minor_Students', count: fyugpSummaryStats.majorWithMinor, filterType: 'eligibility' },
+                    { key: 'major_multi_disc', title: `${rulesConfig?.pathwayConfig?.majorWithMultipleDisciplines?.label || 'Major with Multiple Disciplines'} Students (${rulesConfig?.baseRules?.MAJOR_MIN_CREDITS ?? 68} + ${rulesConfig?.baseRules?.MULTI_DISC_EACH_MINOR_CREDITS ?? 12} + ${rulesConfig?.baseRules?.MULTI_DISC_EACH_MINOR_CREDITS ?? 12})`, slug: 'Major_Multiple_Disciplines_Students', count: fyugpSummaryStats.majorMultiDisc, filterType: 'eligibility' },
+                    { key: 'double_major', title: `${rulesConfig?.pathwayConfig?.doubleMajor?.label || 'Double Major'} Students (${rulesConfig?.baseRules?.MAJOR_MIN_CREDITS ?? 68} + ${rulesConfig?.baseRules?.DOUBLE_MAJOR_B_MIN_CREDITS ?? 54} cr)`, slug: 'Double_Major_Students', count: fyugpSummaryStats.doubleMajor, filterType: 'eligibility' }
                   ]
                 },
                 {
                   section: 'Exit & 4th-Year Progression Reports',
                   accent: '#059669',
                   items: [
-                    { key: 'exit3_eligible', title: '3-Year UG Degree Exit Eligible (133 cr)', slug: 'FYUGP_3Yr_Exit_Eligible_Students', count: fyugpSummaryStats.exit3Eligible, filterType: 'eligibility' },
-                    { key: 'honours_eligible', title: '4-Year UG Honours Entry Eligible (Clause 10.3.1)', slug: 'FYUGP_4Yr_Honours_Eligible_Students', count: fyugpSummaryStats.honoursEligible, filterType: 'eligibility' },
-                    { key: 'research_eligible', title: '4-Year UG Honours with Research Eligible (Cl. 3.10 ≥ 75%)', slug: 'FYUGP_4Yr_Honours_Research_Students', count: fyugpSummaryStats.researchEligible, filterType: 'eligibility' },
-                    { key: 'exit4_eligible', title: '4-Year UG Degree Exit Eligible (177 cr)', slug: 'FYUGP_4Yr_Exit_Eligible_Students', count: fyugpSummaryStats.exit4Eligible, filterType: 'eligibility' }
+                    { key: 'exit3_eligible', title: `3-Year UG Degree Exit Eligible (${rulesConfig?.baseRules?.EXIT_3YR_MIN_CREDITS ?? 133} cr)`, slug: '3Yr_Exit_Eligible_Students', count: fyugpSummaryStats.exit3Eligible, filterType: 'eligibility' },
+                    { key: 'honours_eligible', title: `4-Year UG Honours Entry Eligible (${rulesConfig?.baseRules?.HONOURS_RULE_LABEL || 'Clause 10.3.1'})`, slug: '4Yr_Honours_Eligible_Students', count: fyugpSummaryStats.honoursEligible, filterType: 'eligibility' },
+                    { key: 'research_eligible', title: `4-Year UG Honours with Research Eligible (${rulesConfig?.baseRules?.RESEARCH_SCORE_RULE_LABEL || 'Cl. 3.10'} ≥ ${rulesConfig?.baseRules?.RESEARCH_MIN_PERCENT ?? 75}%)`, slug: '4Yr_Honours_Research_Students', count: fyugpSummaryStats.researchEligible, filterType: 'eligibility' },
+                    { key: 'exit4_eligible', title: `4-Year UG Degree Exit Eligible (${rulesConfig?.baseRules?.EXIT_4YR_MIN_CREDITS ?? 177} cr)`, slug: '4Yr_Exit_Eligible_Students', count: fyugpSummaryStats.exit4Eligible, filterType: 'eligibility' }
                   ]
                 },
                 {

@@ -4424,7 +4424,7 @@ export default function MasterLookupDefinitionPage() {
           </div>
         )}
 
-        {/* View Mode 2d: CONFIGURABLE FYUGP / FYIMP / SLL STREAM & AUDIT RULES */}
+        {/* View Mode 2d: MULTI-UNIVERSITY ACADEMIC RULES & STREAMS */}
         {viewMode === 'fyugp_rules' && (
           <div style={{
             background: 'var(--panel)',
@@ -4434,10 +4434,10 @@ export default function MasterLookupDefinitionPage() {
             boxShadow: '0 2px 8px rgba(0,0,0,0.02)'
           }}>
             <FyugpRulesEditor
-              onSaved={() => {
+              onSaved={(savedProfile) => {
                 setStatusAlert({
                   type: 'success',
-                  text: 'Saved FYUGP / FYIMP / SLL academic rules. Student Course Aggregator will apply them immediately.'
+                  text: `Saved ${savedProfile?.universityName || 'university'} academic rules. Student Course Aggregator will apply them immediately.`
                 });
               }}
             />

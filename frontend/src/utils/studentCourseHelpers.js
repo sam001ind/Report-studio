@@ -1,6 +1,7 @@
 import * as XLSX from 'xlsx';
 import JSZip from 'jszip';
 import { detectStudentProgrammeStream, evaluateStudentFyugpEligibility } from './fyugpAuditHelpers.js';
+import { getActiveFyugpRulesConfig } from '../data/fyugpRulesConfig.js';
 
 export const STUDENT_COURSE_SOURCE_HEADERS = [
   'Faculty',
@@ -1178,16 +1179,52 @@ const forceTextColumnsOnSheet = (ws, textColIndices = []) => {
   }
 };
 
+const buildDynamicFoundationAndMandatoryCols = (audit, cfg, { reportStyle = false } = {}) => {
+  const bRules = audit?.appliedRules || cfg?.baseRules || {};
+  const fCats = audit?.foundationCategories || cfg?.courseClassification?.foundationCategories || [];
+  const fCreds = audit?.foundationCredits || {};
+  const cols = {};
+  cols[reportStyle ? `Foundation (${bRules.FOUNDATION_TOTAL_CREDITS ?? 39})` : `Foundation Total (${bRules.FOUNDATION_TOTAL_CREDITS ?? 39})`] = audit ? audit.foundationTotal : '';
+  for (let i = 0; i < fCats.length; i++) {
+    const fc = fCats[i];
+    const target = fc.minCredits ?? bRules.FOUNDATION_BREAKDOWN?.[fc.code] ?? 0;
+    cols[`${fc.code} (${target})`] = audit ? (fCreds[fc.code] ?? 0) : '';
+  }
+
+  const mRules = Array.isArray(cfg?.mandatoryCourses) ? cfg.mandatoryCourses.filter((r) => r.enabled !== false) : [];
+  const isDefaultSingleKks = mRules.length === 1 && mRules[0].id === 'kks_mdc';
+  if (isDefaultSingleKks) {
+    cols[reportStyle ? 'KKS Met (MDC 3)' : 'KKS Met'] = audit ? (audit.hasKks ? 'Yes' : 'No') : '';
+    cols[reportStyle ? 'KKS Course Code' : 'KKS Course'] = audit ? (audit.kksCourses?.map((k) => k.courseCode).filter(Boolean).join(', ') || '-') : '';
+  } else if (mRules.length > 0) {
+    const mStatus = audit?.mandatoryStatus || [];
+    cols['Mandatory Rules Met'] = audit ? (audit.allMandatory3YrMet ? 'Yes' : 'No') : '';
+    for (let i = 0; i < mRules.length; i++) {
+      const rule = mRules[i];
+      const ms = mStatus.find((m) => m.id === rule.id);
+      cols[`${rule.name} (${rule.allowedCategories?.length ? rule.allowedCategories.join('/') : 'Any'})`] = audit
+        ? ms?.exempt
+          ? 'Exempt'
+          : ms?.met
+            ? `Yes${ms.matchedCourses?.length ? ` (${ms.matchedCourses.map((c) => c.courseCode).filter(Boolean).join(', ')})` : ''}`
+            : `No (${ms?.matchedCount ?? 0}/${rule.minCourses})`
+        : '';
+    }
+  }
+  return cols;
+};
+
 export const buildAggregatedStudentWorkbook = (
   students = [],
   rawEntries = [],
-  { includeFyugpAudit = false, collegeMap = null, subjectMap = null } = {}
+  { includeFyugpAudit = false, collegeMap = null, subjectMap = null, rulesConfig = null } = {}
 ) => {
   const wb = XLSX.utils.book_new();
+  const activeCfg = rulesConfig || getActiveFyugpRulesConfig();
 
   // Sheet 1: One row per student (PRN + Seat Number) with all selected courses across uploaded programme terms
   const summaryRows = students.map((st, idx) => {
-    const stream = detectStudentProgrammeStream(st.programTerms);
+    const stream = detectStudentProgrammeStream(st.programTerms, activeCfg);
     return {
       'Sl No': idx + 1,
       PRN: st.prn,
@@ -1314,13 +1351,18 @@ export const buildAggregatedStudentWorkbook = (
   XLSX.utils.book_append_sheet(wb, detailWs, 'Full_Consolidated_Records');
 
   if (includeFyugpAudit) {
+    const baseR = activeCfg?.baseRules || {};
     const auditRows = students.map((st, idx) => {
-      const audit = evaluateStudentFyugpEligibility(st, subjectMap, collegeMap);
+      const audit = evaluateStudentFyugpEligibility(st, subjectMap, collegeMap, activeCfg);
       const tInfo = audit.transferInfo || {};
+      const aRules = audit.appliedRules || baseR;
+      const dynCols = buildDynamicFoundationAndMandatoryCols(audit, activeCfg);
+      const honoursColLabel = `4-Yr Honours Entry (${aRules.HONOURS_RULE_LABEL === 'Clause 10.3.1' ? 'Cl. 10.3.1' : (aRules.HONOURS_RULE_LABEL || 'Cl. 10.3.1')})`;
       return {
         'Sl No': idx + 1,
         PRN: st.prn,
         'Seat Numbers': st.seatNumbers.join(', ') || st.seatNumber,
+        University: audit.universityName || activeCfg?.universityName || '',
         'Programme Stream': audit.programmeTag,
         'College Code': tInfo.currentCollegeCode || '-',
         'College Name': tInfo.currentCollegeName || '-',
@@ -1333,15 +1375,9 @@ export const buildAggregatedStudentWorkbook = (
         'Total Credits': audit.totalCredits,
         'Sem 1-6 Credits': audit.sem1to6Credits,
         'Sem 7-8 Credits': audit.sem7to8Credits,
-        'Foundation Total (39)': audit.foundationTotal,
-        'AEC (12)': audit.foundationCredits.AEC,
-        'MDC (9)': audit.foundationCredits.MDC,
-        'KKS Met': audit.hasKks ? 'Yes' : 'No',
-        'KKS Course': audit.kksCourses?.map((k) => k.courseCode).filter(Boolean).join(', ') || '-',
-        'VAC (9)': audit.foundationCredits.VAC,
-        'SEC (9)': audit.foundationCredits.SEC,
-        'Internship (2)': audit.internshipCredits,
-        'Discipline Credits (92)': audit.totalDisciplineCredits,
+        ...dynCols,
+        [`Internship (${aRules.INTERNSHIP_CREDITS})`]: audit.internshipCredits,
+        [`Discipline Credits (${aRules.DISCIPLINE_3YR_MIN_CREDITS})`]: audit.totalDisciplineCredits,
         'Major Subject (DSC/DSE)': audit.majorA.subjectLabel,
         'Major Credits': audit.majorA.credits,
         'Major L300+ Courses': audit.majorA.level300PlusCount,
@@ -1356,22 +1392,28 @@ export const buildAggregatedStudentWorkbook = (
           .join(' | ') || '-',
         'Sem 1-6 %': audit.cumulativePercent !== null ? audit.cumulativePercent : 'N/A',
         'Est. CGPA': audit.estimatedCgpa !== null ? audit.estimatedCgpa : 'N/A',
-        '3-Yr UG Exit (133 cr)': audit.exit3Yr.eligible
+        [`3-Yr UG Exit (${aRules.EXIT_3YR_MIN_CREDITS} cr)`]: audit.exit3Yr.eligible
           ? 'Eligible'
           : audit.exit3Yr.exceedsMax
-            ? 'Exceeds 180 Max'
+            ? `Exceeds ${aRules.EXIT_3YR_MAX_CREDITS} Max`
             : `Not Yet (${audit.exit3Yr.creditsRemaining} cr short)`,
-        '4-Yr Honours Entry (Cl. 10.3.1)': audit.honoursEntry.eligible ? 'Eligible' : 'Not Eligible',
-        'Double Major Cl. 14.4 Note': audit.honoursEntry.clause14_4Note || '-',
-        '4-Yr Honours w/ Research (Cl. 3.10 >=75%)': audit.honoursResearchEntry.eligible
-          ? 'Academic Eligible (Verify Cl. 3.9 & 3.11)'
-          : 'Not Eligible',
-        '4-Yr UG Exit (177 cr)': audit.exit4Yr.eligible
-          ? 'Eligible'
-          : audit.exit4Yr.exceedsMax
-            ? 'Exceeds 240 Max'
-            : `Not Yet (${audit.exit4Yr.creditsRemaining} cr short)`,
-        'Fast-Track (7 Sem)': audit.exit4Yr.fastTrackEligible ? 'Yes' : 'No',
+        [honoursColLabel]: audit.honoursEntry.enabled === false
+          ? 'Disabled'
+          : audit.honoursEntry.eligible ? 'Eligible' : 'Not Eligible',
+        'Double Major Note': audit.honoursEntry.clause14_4Note || '-',
+        '4-Yr Honours w/ Research': audit.honoursResearchEntry.enabled === false
+          ? 'Disabled'
+          : audit.honoursResearchEntry.eligible
+            ? 'Academic Eligible'
+            : 'Not Eligible',
+        [`4-Yr UG Exit (${aRules.EXIT_4YR_MIN_CREDITS} cr)`]: audit.exit4Yr.enabled === false
+          ? 'Disabled'
+          : audit.exit4Yr.eligible
+            ? 'Eligible'
+            : audit.exit4Yr.exceedsMax
+              ? `Exceeds ${aRules.EXIT_4YR_MAX_CREDITS} Max`
+              : `Not Yet (${audit.exit4Yr.creditsRemaining} cr short)`,
+        [`Fast-Track (${aRules.FAST_TRACK_SEMESTERS} Sem)`]: audit.exit4Yr.fastTrackEligible ? 'Yes' : 'No',
         'Max Duration Year': audit.maxCompletionYear || 'N/A',
         'Closest Exit Pathway': audit.exitPlanner?.closestPathway?.label || audit.detectedPathway,
         'Next-Sem Credits Needed (Subject-Wise)': audit.exitPlanner?.recommendedActionLine || '-',
@@ -1382,6 +1424,7 @@ export const buildAggregatedStudentWorkbook = (
       };
     });
 
+    const emptyDynCols = buildDynamicFoundationAndMandatoryCols(null, activeCfg);
     const auditWs = XLSX.utils.json_to_sheet(
       auditRows.length > 0
         ? auditRows
@@ -1390,6 +1433,7 @@ export const buildAggregatedStudentWorkbook = (
               'Sl No': '',
               PRN: '',
               'Seat Numbers': '',
+              University: '',
               'Programme Stream': '',
               'College Code': '',
               'College Name': '',
@@ -1402,48 +1446,15 @@ export const buildAggregatedStudentWorkbook = (
               'Total Credits': '',
               'Sem 1-6 Credits': '',
               'Sem 7-8 Credits': '',
-              'Foundation Total (39)': '',
-              'AEC (12)': '',
-              'MDC (9)': '',
-              'KKS Met': '',
-              'KKS Course': '',
-              'VAC (9)': '',
-              'SEC (9)': '',
-              'Internship (2)': '',
-              'Discipline Credits (92)': '',
-              'Major Subject (DSC/DSE)': '',
-              'Major Credits': '',
-              'Major L300+ Courses': '',
-              'Minor / Major B Subject': '',
-              'Minor / Major B Credits': '',
-              'Minor 2 Subject': '',
-              'Minor 2 Credits': '',
-              'All DSC/DSE Disciplines': '',
-              'Sem 1-6 %': '',
-              'Est. CGPA': '',
-              '3-Yr UG Exit (133 cr)': '',
-              '4-Yr Honours Entry (Cl. 10.3.1)': '',
-              'Double Major Cl. 14.4 Note': '',
-              '4-Yr Honours w/ Research (Cl. 3.10 >=75%)': '',
-              '4-Yr UG Exit (177 cr)': '',
-              'Fast-Track (7 Sem)': '',
-              'Max Duration Year': '',
-              'Closest Exit Pathway': '',
-              'Next-Sem Credits Needed (Subject-Wise)': '',
+              ...emptyDynCols,
               'Deficits / Remarks': ''
             }
           ]
     );
     auditWs['!cols'] = [
-      { wch: 7 }, { wch: 20 }, { wch: 22 }, { wch: 15 },
+      { wch: 7 }, { wch: 20 }, { wch: 22 }, { wch: 22 }, { wch: 15 },
       { wch: 13 }, { wch: 36 }, { wch: 24 }, { wch: 16 }, { wch: 44 }, { wch: 17 }, { wch: 38 },
-      { wch: 28 }, { wch: 13 },
-      { wch: 14 }, { wch: 14 }, { wch: 18 }, { wch: 10 }, { wch: 10 },
-      { wch: 10 }, { wch: 10 }, { wch: 10 }, { wch: 14 }, { wch: 18 },
-      { wch: 26 }, { wch: 14 }, { wch: 18 }, { wch: 26 }, { wch: 18 },
-      { wch: 24 }, { wch: 14 }, { wch: 48 },
-      { wch: 11 }, { wch: 11 }, { wch: 24 }, { wch: 26 }, { wch: 46 },
-      { wch: 34 }, { wch: 24 }, { wch: 16 }, { wch: 16 }, { wch: 52 }
+      { wch: 28 }, { wch: 13 }, { wch: 14 }, { wch: 14 }, { wch: 18 }
     ];
     forceTextColumnsOnSheet(auditWs, [1, 2]);
     XLSX.utils.book_append_sheet(wb, auditWs, 'FYUGP_Eligibility_Audit');
@@ -1453,25 +1464,33 @@ export const buildAggregatedStudentWorkbook = (
 };
 
 /**
- * Builds a fast, targeted 2-sheet FYUGP Audit Report workbook (Report_Summary + Students_Audit_List)
- * without writing hundreds of thousands of raw assessment entries — ideal for instant downloads like
- * "Missing KKS Students", "Multidisciplinary Degree Students", "College Transfers", etc.
+ * Builds a fast, targeted 2-sheet Audit Report workbook (Report_Summary + Students_Audit_List)
+ * dynamically adapted to the active University Profile.
  */
 export const buildFyugpAuditReportWorkbook = (
   students = [],
-  { reportTitle = 'FYUGP Eligibility & Pathway Report', collegeMap = null, subjectMap = null, auditMap = null } = {}
+  { reportTitle = 'FYUGP Eligibility & Pathway Report', collegeMap = null, subjectMap = null, auditMap = null, rulesConfig = null } = {}
 ) => {
   const wb = XLSX.utils.book_new();
-  const streamCounts = { FYUGP: 0, FYIMP: 0, SLL: 0, Other: 0 };
+  const activeCfg = rulesConfig || getActiveFyugpRulesConfig();
+  const streamCounts = new Map();
+  for (const s of (activeCfg?.streams || [])) {
+    if (s?.id && s.enabled !== false) streamCounts.set(s.id, 0);
+  }
+  streamCounts.set('Other', 0);
   const pathwayCounts = new Map();
   const collegeSet = new Set();
 
   const rows = students.map((st, idx) => {
-    const audit = (auditMap && auditMap.get(st.studentKey)) || evaluateStudentFyugpEligibility(st, subjectMap, collegeMap);
+    const audit =
+      (auditMap && auditMap.get(st.studentKey)) ||
+      evaluateStudentFyugpEligibility(st, subjectMap, collegeMap, activeCfg);
     const tInfo = audit.transferInfo || {};
+    const aRules = audit.appliedRules || activeCfg?.baseRules || {};
+    const dynCols = buildDynamicFoundationAndMandatoryCols(audit, activeCfg, { reportStyle: true });
 
-    if (streamCounts[audit.programmeTag] !== undefined) streamCounts[audit.programmeTag] += 1;
-    else streamCounts.Other += 1;
+    const tagKey = streamCounts.has(audit.programmeTag) ? audit.programmeTag : 'Other';
+    streamCounts.set(tagKey, (streamCounts.get(tagKey) || 0) + 1);
     const pwKey = audit.detectedPathway || 'In Progress';
     pathwayCounts.set(pwKey, (pathwayCounts.get(pwKey) || 0) + 1);
     if (tInfo.currentCollegeCode) collegeSet.add(tInfo.currentCollegeCode);
@@ -1480,6 +1499,7 @@ export const buildFyugpAuditReportWorkbook = (
       'Sl No': idx + 1,
       PRN: st.prn,
       'Seat Numbers': (st.seatNumbers && st.seatNumbers.join(', ')) || st.seatNumber || '',
+      University: audit.universityName || activeCfg?.universityName || '',
       'Programme Stream': audit.programmeTag,
       'College Code': tInfo.currentCollegeCode || '-',
       'College Name': tInfo.currentCollegeName || '-',
@@ -1499,32 +1519,32 @@ export const buildFyugpAuditReportWorkbook = (
       'Total Credits': audit.totalCredits,
       'Sem 1-6 Credits': audit.sem1to6Credits,
       'Sem 7-8 Credits': audit.sem7to8Credits,
-      'Foundation (39)': audit.foundationTotal,
-      'AEC (12)': audit.foundationCredits.AEC,
-      'MDC (9)': audit.foundationCredits.MDC,
-      'KKS Met (MDC 3)': audit.hasKks ? 'Yes' : 'No',
-      'KKS Course Code': audit.kksCourses?.map((k) => k.courseCode).filter(Boolean).join(', ') || '-',
-      'VAC (9)': audit.foundationCredits.VAC,
-      'SEC (9)': audit.foundationCredits.SEC,
-      'Internship (2)': audit.internshipCredits,
-      'Discipline (92)': audit.totalDisciplineCredits,
+      ...dynCols,
+      [`Internship (${aRules.INTERNSHIP_CREDITS})`]: audit.internshipCredits,
+      [`Discipline (${aRules.DISCIPLINE_3YR_MIN_CREDITS})`]: audit.totalDisciplineCredits,
       'Sem 1-6 %': audit.cumulativePercent !== null ? audit.cumulativePercent : 'N/A',
       'Est. CGPA': audit.estimatedCgpa !== null ? audit.estimatedCgpa : 'N/A',
-      '3-Yr UG Exit (133 cr)': audit.exit3Yr.eligible
+      [`3-Yr UG Exit (${aRules.EXIT_3YR_MIN_CREDITS} cr)`]: audit.exit3Yr.eligible
         ? 'Eligible'
         : audit.exit3Yr.exceedsMax
-          ? 'Exceeds 180 Max'
+          ? `Exceeds ${aRules.EXIT_3YR_MAX_CREDITS} Max`
           : `Not Yet (${audit.exit3Yr.creditsRemaining} cr short)`,
-      '4-Yr Honours (Cl. 10.3.1)': audit.honoursEntry.eligible ? 'Eligible' : 'Not Eligible',
-      'Double Major Cl. 14.4': audit.honoursEntry.clause14_4Note || '-',
-      'Honours w/ Research (Cl. 3.10 >=75%)': audit.honoursResearchEntry.eligible
-        ? 'Academic Eligible (Verify Cl. 3.9 & 3.11)'
-        : 'Not Eligible',
-      '4-Yr UG Exit (177 cr)': audit.exit4Yr.eligible
-        ? 'Eligible'
-        : audit.exit4Yr.exceedsMax
-          ? 'Exceeds 240 Max'
-          : `Not Yet (${audit.exit4Yr.creditsRemaining} cr short)`,
+      '4-Yr Honours Entry': audit.honoursEntry.enabled === false
+        ? 'Disabled'
+        : audit.honoursEntry.eligible ? 'Eligible' : 'Not Eligible',
+      'Double Major Note': audit.honoursEntry.clause14_4Note || '-',
+      'Honours w/ Research': audit.honoursResearchEntry.enabled === false
+        ? 'Disabled'
+        : audit.honoursResearchEntry.eligible
+          ? 'Academic Eligible'
+          : 'Not Eligible',
+      [`4-Yr UG Exit (${aRules.EXIT_4YR_MIN_CREDITS} cr)`]: audit.exit4Yr.enabled === false
+        ? 'Disabled'
+        : audit.exit4Yr.eligible
+          ? 'Eligible'
+          : audit.exit4Yr.exceedsMax
+            ? `Exceeds ${aRules.EXIT_4YR_MAX_CREDITS} Max`
+            : `Not Yet (${audit.exit4Yr.creditsRemaining} cr short)`,
       'Closest Exit Pathway': audit.exitPlanner?.closestPathway?.label || audit.detectedPathway,
       'Next-Sem Credits Needed (Subject-Wise)': audit.exitPlanner?.recommendedActionLine || '-',
       'Deficits / Remarks':
@@ -1537,15 +1557,13 @@ export const buildFyugpAuditReportWorkbook = (
   // Sheet 1: Report Summary
   const summaryAoa = [
     [reportTitle],
+    ['University Profile', `${activeCfg?.universityName || 'Default'} — ${activeCfg?.schemeName || ''}`.trim()],
     ['Generated On', new Date().toLocaleString()],
     ['Total Students in Report', students.length],
     ['Distinct Colleges Represented', collegeSet.size],
     [],
     ['Programme Stream Breakdown', 'Students'],
-    ['FYUGP', streamCounts.FYUGP],
-    ['FYIMP', streamCounts.FYIMP],
-    ['SLL', streamCounts.SLL],
-    ['Other', streamCounts.Other],
+    ...Array.from(streamCounts.entries()),
     [],
     ['Pathway Breakdown', 'Students'],
     ...Array.from(pathwayCounts.entries())
@@ -1553,22 +1571,19 @@ export const buildFyugpAuditReportWorkbook = (
       .map(([pw, cnt]) => [pw, cnt])
   ];
   const summaryWs = XLSX.utils.aoa_to_sheet(summaryAoa);
-  summaryWs['!cols'] = [{ wch: 42 }, { wch: 24 }];
+  summaryWs['!cols'] = [{ wch: 42 }, { wch: 28 }];
   XLSX.utils.book_append_sheet(wb, summaryWs, 'Report_Summary');
 
   // Sheet 2: Students Audit List
   const listWs = XLSX.utils.json_to_sheet(
     rows.length > 0
       ? rows
-      : [{ 'Sl No': '', PRN: '', 'Seat Numbers': '', 'Programme Stream': '', 'Deficits / Remarks': 'No matching students' }]
+      : [{ 'Sl No': '', PRN: '', 'Seat Numbers': '', University: '', 'Programme Stream': '', 'Deficits / Remarks': 'No matching students' }]
   );
   listWs['!cols'] = [
-    { wch: 7 }, { wch: 20 }, { wch: 22 }, { wch: 15 },
+    { wch: 7 }, { wch: 20 }, { wch: 22 }, { wch: 22 }, { wch: 15 },
     { wch: 13 }, { wch: 34 }, { wch: 15 }, { wch: 42 }, { wch: 16 }, { wch: 36 },
-    { wch: 28 }, { wch: 26 }, { wch: 13 }, { wch: 16 }, { wch: 26 }, { wch: 17 }, { wch: 22 },
-    { wch: 13 }, { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 10 }, { wch: 10 }, { wch: 15 }, { wch: 18 },
-    { wch: 10 }, { wch: 10 }, { wch: 13 }, { wch: 14 }, { wch: 11 }, { wch: 11 },
-    { wch: 24 }, { wch: 24 }, { wch: 44 }, { wch: 34 }, { wch: 24 }, { wch: 52 }
+    { wch: 28 }, { wch: 26 }, { wch: 13 }, { wch: 16 }, { wch: 26 }, { wch: 17 }, { wch: 22 }
   ];
   forceTextColumnsOnSheet(listWs, [1, 2]);
   XLSX.utils.book_append_sheet(wb, listWs, 'Students_Audit_List');
