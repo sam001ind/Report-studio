@@ -1,20 +1,14 @@
 /**
- * Kannur University FYUGP Credit, Degree Exit (3-Year / 4-Year) & 4th-Year Progression Audit Engine
+ * Multi-University FYUGP / NEP Academic Credit, Degree Exit & Progression Audit Engine
  *
- * Implements:
- * - 3-Year UG Degree Exit (After Semester 6): 133 cr min (max extra 180 cr)
- *   - General Foundation (39 cr / 13 courses @ 3 cr): AEC (12), MDC (9 incl. 1 KKS), VAC (9), SEC (9)
- *   - Internship (2 cr, 50 marks, mandatory by end of Sem 5, e.g. KU5INTERN301 / KUSINTERN301)
- *   - Discipline-Specific Pathway (92 cr / 23 courses @ 4 cr):
- *     Single Major, Major with Minor / Vocational Minor, Major with Multiple Disciplines,
- *     Double Major (68 + 54), Multidisciplinary / Interdisciplinary (94 cr incl. internship)
- * - 4-Year UG Degree Exit (After Semester 8): 177 cr min (133 Sem 1-6 + 44 Sem 7-8; max extra 240 cr),
- *   8-year max duration from admission, Fast-track exit in N-1 (7) semesters.
- * - 4th-Year Entry Conditions (Progression to Semester 7):
- *   A. 4-Year UG Honours: Clause 10.3.1 (133 cr Sem 1-6) + Clause 14.4 Double Major restriction
- *      (choose Major A or Major B; if Major B, +14 cr at Level 300-399 in Major B during 4th year).
- *   B. 4-Year UG Honours with Research: 133 cr + Clause 3.10 (>=75% / CGPA >= 7.5 across Sem 1-6)
- *      + Clause 3.9 (Research dept / >=2 PhD faculty) + Clause 3.11 (PhD mentor).
+ * Fully driven by the active University Profile in fyugpRulesConfig.js (Kannur University
+ * FYUGP 2024 Regulations by default):
+ * - Configurable course-code prefixes, foundation categories (with optional per-category credits
+ *   & aliases), discipline categories, major/minor pool categories, level cutoff & internship rules.
+ * - Generalized 0..N mandatory course rules (NOT fixed to KKS or MDC — can target any foundation
+ *   category, discipline category, or ANY category, with per-stream exemption toggles).
+ * - Configurable pathway labels/enablement, exit credit caps, 4th-year Honours / Research gates,
+ *   and clause/policy text notes.
  */
 
 import { KANNUR_SUBJECT_NAMES } from './adesSimulationHelpers.js';
@@ -22,14 +16,13 @@ import { getActiveSubjectCodeMap } from '../data/subjectIdentificationData.js';
 import {
   DEFAULT_BASE_RULES,
   DEFAULT_KKS_CONFIG,
+  DEFAULT_PATHWAY_CONFIG,
   getActiveFyugpRulesConfig,
   resolveStreamRules,
   sanitizeFyugpRulesConfig
 } from '../data/fyugpRulesConfig.js';
 
 export const FYUGP_RULES = DEFAULT_BASE_RULES;
-
-const FOUNDATION_CATS = new Set(['AEC', 'MDC', 'VAC', 'SEC']);
 
 // KU-FYUGP Regulations 2024 Clauses 14.8.1 & 14.8.3:
 // MDC 3 (Kerala Knowledge System) in Semester III is offered by Language disciplines
@@ -60,6 +53,191 @@ const parseSemesterNumberFromText = (text = '') => {
   return 0;
 };
 
+const compiledContextCache = new WeakMap();
+
+const compileRulesContext = (rawConfig) => {
+  const cfgRef = rawConfig || getActiveFyugpRulesConfig();
+  if (compiledContextCache.has(cfgRef)) {
+    return compiledContextCache.get(cfgRef);
+  }
+
+  const cfg = rawConfig ? sanitizeFyugpRulesConfig(rawConfig) : cfgRef;
+  const cc = cfg.courseClassification;
+  const foundationList = Array.isArray(cc?.foundationCategories) ? cc.foundationCategories : [];
+  const disciplineList = Array.isArray(cc?.disciplineCategories) && cc.disciplineCategories.length > 0
+    ? cc.disciplineCategories
+    : ['DSC'];
+  const majorPoolSet = new Set(
+    Array.isArray(cc?.majorPoolCategories) && cc.majorPoolCategories.length > 0
+      ? cc.majorPoolCategories
+      : disciplineList
+  );
+  const level300Min = Number.isFinite(Number(cc?.level300Min)) ? Number(cc.level300Min) : 300;
+
+  // Map every foundation category code & alias -> canonical foundation entry
+  const foundationByCode = new Map();
+  const catTokenToCanonical = new Map();
+  for (let i = 0; i < foundationList.length; i++) {
+    const fc = foundationList[i];
+    foundationByCode.set(fc.code, fc);
+    catTokenToCanonical.set(fc.code, fc.code);
+    if (Array.isArray(fc.aliases)) {
+      for (let j = 0; j < fc.aliases.length; j++) {
+        const al = fc.aliases[j];
+        if (al && !catTokenToCanonical.has(al)) {
+          catTokenToCanonical.set(al, fc.code);
+        }
+      }
+    }
+  }
+  for (let i = 0; i < disciplineList.length; i++) {
+    const dc = disciplineList[i];
+    if (dc && !catTokenToCanonical.has(dc)) {
+      catTokenToCanonical.set(dc, dc);
+    }
+  }
+
+  const allCatTokens = Array.from(catTokenToCanonical.keys()).sort((a, b) => b.length - a.length);
+  const allCatPattern = allCatTokens.length > 0 ? allCatTokens.map(escapeRegexLiteral).join('|') : 'DSC';
+
+  // University code prefix pattern
+  const prefixParts = [];
+  const configuredPrefixes = Array.isArray(cc?.universityPrefixes)
+    ? [...cc.universityPrefixes].sort((a, b) => b.length - a.length)
+    : [];
+  for (let i = 0; i < configuredPrefixes.length; i++) {
+    if (configuredPrefixes[i]) prefixParts.push(escapeRegexLiteral(configuredPrefixes[i]));
+  }
+  if (cc?.allowAnyTwoLetterPrefix !== false) {
+    prefixParts.push('[A-Z]{2}');
+  }
+  const prefixPattern = prefixParts.length > 0 ? prefixParts.join('|') : '[A-Z]{2,4}';
+
+  // Internship patterns
+  const intCodeKws = Array.isArray(cc?.internship?.codeKeywords)
+    ? [...cc.internship.codeKeywords].sort((a, b) => b.length - a.length)
+    : ['INTERN', 'INT', 'OJT'];
+  const longIntCodeKws = intCodeKws.filter((k) => k.length >= 4);
+  const intTitleKws = Array.isArray(cc?.internship?.titleKeywords)
+    ? cc.internship.titleKeywords
+    : ['INTERNSHIP'];
+
+  const intPrefixRe =
+    intCodeKws.length > 0
+      ? new RegExp(`^(?:${prefixPattern})0*[1-8S](?:${intCodeKws.map(escapeRegexLiteral).join('|')})`)
+      : null;
+  const intAnywhereRe =
+    longIntCodeKws.length > 0
+      ? new RegExp(`(?:${longIntCodeKws.map(escapeRegexLiteral).join('|')})`)
+      : null;
+  const intSemRe = new RegExp(`^(?:${prefixPattern})0*([1-8])`);
+  const intTitleChecks = intTitleKws
+    .filter(Boolean)
+    .map((kw) => {
+      const upper = String(kw).toUpperCase();
+      if (/^[A-Z0-9]+$/.test(upper)) {
+        return new RegExp(`\\b${escapeRegexLiteral(upper)}\\b`);
+      }
+      return upper;
+    });
+
+  const stdCodeRe = new RegExp(`^(?:${prefixPattern})0*([1-8S])(${allCatPattern})\\d?([A-Z]{2,4})(\\d{3})`);
+  const catFallbackRe = new RegExp(`(${allCatPattern})`);
+  const subjFallbackRe = new RegExp(`(?:${allCatPattern})\\d?([A-Z]{2,4})`);
+
+  // Pre-compile mandatory rules
+  const compiledMandatory = (Array.isArray(cfg.mandatoryCourses) ? cfg.mandatoryCourses : [])
+    .filter((r) => r && r.enabled !== false)
+    .map((r) => ({
+      ...r,
+      allowedCatSet: new Set(Array.isArray(r.allowedCategories) ? r.allowedCategories : []),
+      subjectCodeSet: new Set(Array.isArray(r.subjectCodes) ? r.subjectCodes : []),
+      explicitCodeSet: new Set(Array.isArray(r.explicitCourseCodes) ? r.explicitCourseCodes : []),
+      titleKwsUpper: (Array.isArray(r.titleKeywords) ? r.titleKeywords : [])
+        .map((kw) => String(kw || '').toUpperCase())
+        .filter(Boolean)
+    }));
+
+  const ctx = {
+    cfg,
+    foundationList,
+    foundationByCode,
+    catTokenToCanonical,
+    majorPoolSet,
+    level300Min,
+    dueBySemester: Number.isFinite(Number(cc?.internship?.dueBySemester))
+      ? Number(cc.internship.dueBySemester)
+      : 5,
+    intPrefixRe,
+    intAnywhereRe,
+    intSemRe,
+    intTitleChecks,
+    stdCodeRe,
+    catFallbackRe,
+    subjFallbackRe,
+    compiledMandatory,
+    defaultFallbackDisc: disciplineList[0] || 'DSC'
+  };
+
+  compiledContextCache.set(cfgRef, ctx);
+  return ctx;
+};
+
+const evaluateMandatoryRulesForCourse = (
+  ctx,
+  { code, normalizedCode, nameUpper, category, subjectCode, semester, isInternship }
+) => {
+  const matchedIds = [];
+  const matches = [];
+  let isKks = false;
+  let kksReason = '';
+
+  for (let i = 0; i < ctx.compiledMandatory.length; i++) {
+    const rule = ctx.compiledMandatory[i];
+    const isExplicit = rule.explicitCodeSet.has(normalizedCode);
+    const catAllowed = rule.allowedCatSet.size === 0 || rule.allowedCatSet.has(category);
+    const hasTitleKw =
+      rule.titleKwsUpper.length > 0 && rule.titleKwsUpper.some((kw) => nameUpper.includes(kw));
+    const hasCodeToken =
+      rule.subjectCodeSet.size > 0 &&
+      rule.subjectCodeSet.has(subjectCode) &&
+      (rule.targetSemester === 0 || semester === rule.targetSemester);
+    const hasShortCodeMatch = rule.id === 'kks_mdc' && (subjectCode === 'KKS' || /KKS/.test(code));
+
+    // Explicit approved codes match regardless of category; other matchers respect allowedCategories
+    const matched = isExplicit || (!isInternship && catAllowed && (hasTitleKw || hasCodeToken || hasShortCodeMatch)) ||
+      (isInternship && rule.allowedCatSet.size === 0 && hasTitleKw);
+
+    if (!matched) continue;
+
+    let reason;
+    if (isExplicit) {
+      reason = rule.id === 'kks_mdc' ? 'Approved KKS course code list' : `Approved ${rule.name} code list`;
+    } else if (hasCodeToken) {
+      reason =
+        rule.id === 'kks_mdc'
+          ? `Cl. 14.8.1/14.8.3 Sem ${rule.targetSemester} Language MDC 3 (KS)`
+          : `${rule.clauseLabel ? `${rule.clauseLabel} ` : ''}${rule.targetSemester > 0 ? `Sem ${rule.targetSemester} ` : ''}${subjectCode} match`;
+    } else if (hasTitleKw) {
+      reason =
+        rule.id === 'kks_mdc'
+          ? 'Cl. 3.21 Kerala-specific MDC (KS)'
+          : `${rule.clauseLabel ? `${rule.clauseLabel} ` : ''}Title keyword match`;
+    } else {
+      reason = 'KKS MDC';
+    }
+
+    matchedIds.push(rule.id);
+    matches.push({ ruleId: rule.id, ruleName: rule.name, reason });
+    if (rule.id === 'kks_mdc') {
+      isKks = true;
+      kksReason = reason;
+    }
+  }
+
+  return { matchedIds, matches, isKks, kksReason };
+};
+
 export const resolveKannurSubjectName = (subjectCode = '', customSubjectMap = null) => {
   const code = String(subjectCode || '').trim().toUpperCase();
   if (!code || code === '-' || code === 'GEN') return '';
@@ -84,7 +262,7 @@ const SEAT_MODE_LABELS = {
 };
 
 /**
- * Decodes a Kannur University Seat Number such as "SS24BOTR010":
+ * Decodes a University Seat Number such as "SS24BOTR010":
  * - SS  -> College Code (resolved via College Email Directory / Master)
  * - 24  -> Admission Year (2024)
  * - BOT -> Programme / Subject Code (resolved via Subject Identification Master -> Botany)
@@ -175,7 +353,6 @@ export const analyzeStudentTransfers = (student = {}, collegeMap = null, customS
     }
   }
 
-  // Fallback to student.seatNumbers if termsBreakdown did not populate seatNumbers
   if (seatTimeline.length === 0) {
     const fallbackSeats = Array.isArray(student.seatNumbers)
       ? student.seatNumbers
@@ -188,7 +365,6 @@ export const analyzeStudentTransfers = (student = {}, collegeMap = null, customS
     }
   }
 
-  // Collapse consecutive identical seats for clean display while keeping earliest/latest semester context
   const distinctSeats = [];
   const seenSeatRaw = new Set();
   for (let i = 0; i < seatTimeline.length; i++) {
@@ -263,12 +439,8 @@ export const analyzeStudentTransfers = (student = {}, collegeMap = null, customS
 };
 
 /**
- * Detects Kannur University Programme Stream (FYUGP, FYIMP, SLL, or Other)
+ * Detects Programme Stream (FYUGP, FYIMP, SLL, custom streams, or Other)
  * and optional scheme/admission year directly from the Program Term Name string.
- * Examples:
- * - "Bachelor of Science in Botany(with Credits)-Regular-FYUGP-2024-Botany-BSc Year I SEMESTER I" -> FYUGP (2024)
- * - "Five Year Integrated Masters Programme in Clinical Psychology(with Credits)-Regular-FYIMP-2025-..." -> FYIMP (2025)
- * - "Bachelor of Arts in History(with Credits)-SLL-2024-History-BA Year I SEMESTER I" -> SLL (2024)
  */
 export const detectProgrammeStream = (programTermName = '', rulesConfig = null) => {
   const text = String(programTermName || '').trim();
@@ -276,7 +448,8 @@ export const detectProgrammeStream = (programTermName = '', rulesConfig = null) 
     return { tag: 'Other', tags: [], admissionYearFromTerm: null };
   }
 
-  const cfg = rulesConfig ? sanitizeFyugpRulesConfig(rulesConfig) : getActiveFyugpRulesConfig();
+  const ctx = compileRulesContext(rulesConfig);
+  const cfg = ctx.cfg;
   const activeStreams = (Array.isArray(cfg?.streams) ? cfg.streams : []).filter((s) => s && s.enabled !== false);
   const tags = [];
 
@@ -289,7 +462,6 @@ export const detectProgrammeStream = (programTermName = '', rulesConfig = null) 
     }
   }
 
-  // Primary stream follows configured priority order (default: SLL > FYIMP > FYUGP > Other)
   const tag = tags.length > 0 ? tags[0] : 'Other';
 
   const yearTokens = Array.from(new Set([...activeStreams.map((s) => escapeRegexLiteral(s.id)), 'REGULAR', 'PRIVATE']));
@@ -302,7 +474,6 @@ export const detectProgrammeStream = (programTermName = '', rulesConfig = null) 
 
 /**
  * Detects a student's primary programme stream tag across all their uploaded Programme Terms.
- * Uses the latest chronological term for the primary tag while preserving all distinct tags.
  */
 export const detectStudentProgrammeStream = (programTerms = [], rulesConfig = null) => {
   const list = Array.isArray(programTerms) ? programTerms : [];
@@ -330,11 +501,6 @@ export const detectStudentProgrammeStream = (programTerms = [], rulesConfig = nu
   };
 };
 
-/**
- * Classifies a Kannur University FYUGP course into category, discipline/subject code,
- * full subject name, level (100/200/300/400), semester number, KKS flag, and standard credit value.
- * Supports both single-digit and zero-padded semesters (e.g. KU1DSCBOT101, KU01DSCBOT101).
- */
 export const normalizeFyugpCourseCode = (code = '') =>
   String(code || '')
     .trim()
@@ -343,71 +509,91 @@ export const normalizeFyugpCourseCode = (code = '') =>
     .replace(/[#:,;]+$/g, '');
 
 /**
- * Classifies a Kannur University FYUGP course into category, discipline/subject code,
- * full subject name, level (100/200/300/400), semester number, KKS flag, and standard credit value.
- * Supports single-digit/zero-padded semesters, stray spaces/punctuation, digit sub-codes (KU1AEC2ENG101),
- * trailing markers ((C)/C), and autonomous 2-letter prefixes (NG3MDCENG201).
+ * Classifies a course according to the active University Profile's courseClassification,
+ * credit weights, and generalized 0..N mandatoryCourses rules.
  */
 export const classifyFyugpCourse = (course = {}, customSubjectMap = null, rulesConfig = null, streamTag = '') => {
   const code = String(course.courseCode || '').trim().toUpperCase();
   const compactCode = normalizeFyugpCourseCode(code);
+  const normalizedCode = compactCode.replace(/[^A-Z0-9]/g, '');
   const name = String(course.courseName || '').trim();
   const nameUpper = name.toUpperCase();
   const termName = String(course.programTermName || '');
   const termSem = parseSemesterNumberFromText(termName);
-  const cfg = rulesConfig ? sanitizeFyugpRulesConfig(rulesConfig) : getActiveFyugpRulesConfig();
+
+  const ctx = compileRulesContext(rulesConfig);
+  const cfg = ctx.cfg;
   const effectiveStreamTag = streamTag || detectProgrammeStream(termName, cfg).tag;
   const rules = resolveStreamRules(cfg, effectiveStreamTag);
-  const kksCfg = cfg.kks || DEFAULT_KKS_CONFIG;
+  const streamOverride = effectiveStreamTag && cfg?.streamOverrides ? cfg.streamOverrides[effectiveStreamTag] : null;
+  const hasStreamFoundationCrOverride =
+    streamOverride && streamOverride.FOUNDATION_COURSE_CREDITS !== undefined;
 
-  // 1. Internship detection (e.g. KU5INTERN301, KUSINTERN301, KU4INTHMC201, or course name INTERNSHIP)
+  // 1. Configurable Internship detection (code prefix keywords, long code keywords, title keywords)
+  const isInternshipByTitle = ctx.intTitleChecks.some((check) =>
+    check instanceof RegExp ? check.test(nameUpper) : nameUpper.includes(check)
+  );
   const isInternship =
-    /^KU0*[1-8S]INT(?:ERN)?\d*/.test(compactCode) ||
-    /INTERN/.test(compactCode) ||
-    /\bINTERNSHIP\b/.test(nameUpper);
+    (ctx.intPrefixRe && ctx.intPrefixRe.test(compactCode)) ||
+    (ctx.intAnywhereRe && ctx.intAnywhereRe.test(compactCode)) ||
+    isInternshipByTitle;
 
   if (isInternship) {
-    const semDigit = compactCode.match(/^KU0*([1-8])/);
+    const semDigit = compactCode.match(ctx.intSemRe);
     const codeSem = semDigit ? parseInt(semDigit[1], 10) : 0;
-    const semester = termSem || codeSem || 5;
+    const semester = termSem || codeSem || ctx.dueBySemester || 5;
     const lvlMatch = compactCode.match(/(\d{3})$/);
+    const level = lvlMatch ? parseInt(lvlMatch[1], 10) : 301;
+    const mand = evaluateMandatoryRulesForCourse(ctx, {
+      code,
+      normalizedCode,
+      nameUpper,
+      category: 'INT',
+      subjectCode: 'INTERN',
+      semester,
+      isInternship: true
+    });
     return {
       category: 'INT',
+      rawCategory: 'INT',
       group: 'internship',
       subjectCode: 'INTERN',
       subjectName: 'Internship',
       subjectLabel: 'INTERN - Internship',
       semester,
-      level: lvlMatch ? parseInt(lvlMatch[1], 10) : 301,
+      level,
       credits: rules.INTERNSHIP_CREDITS,
-      isKks: false,
+      isKks: mand.isKks,
+      kksReason: mand.kksReason,
+      matchedMandatoryRuleIds: mand.matchedIds,
+      mandatoryMatches: mand.matches,
       isInternship: true,
       isFoundation: false,
       isDiscipline: false,
       isDscOrDse: false,
-      isLevel300Plus: true,
-      isLevel300To399: true
+      isLevel300Plus: level >= ctx.level300Min,
+      isLevel300To399: level >= ctx.level300Min && level < ctx.level300Min + 100
     };
   }
 
-  // 2. Standard Kannur FYUGP pattern (handles stray spaces, trailing punctuation, digit sub-codes, and (C)/C suffixes)
-  const stdMatch = compactCode.match(/^(?:KU|[A-Z]{2})0*([1-8S])(AEC|MDC|VAC|SEC|DSC|DSE|CAP|PRO|RES|PRJ|DIS)\d?([A-Z]{2,4})(\d{3})/);
+  // 2. Dynamic course code parsing driven by configured prefixes, foundation categories (+ aliases) & discipline categories
+  const stdMatch = compactCode.match(ctx.stdCodeRe);
   let codeSem = 0;
-  let category;
+  let rawCategory;
   let subjectCode;
   let level;
 
   if (stdMatch) {
     codeSem = stdMatch[1] === 'S' ? 0 : parseInt(stdMatch[1], 10);
-    category = stdMatch[2];
+    rawCategory = stdMatch[2];
     subjectCode = stdMatch[3];
     level = parseInt(stdMatch[4], 10);
   } else {
-    const catFallback = compactCode.match(/(AEC|MDC|VAC|SEC|DSC|DSE|CAP|PRO|RES|PRJ|DIS)/);
-    category = catFallback ? catFallback[1] : 'DSC';
-    const subjFallback = compactCode.match(/(?:AEC|MDC|VAC|SEC|DSC|DSE|CAP|PRO|RES|PRJ|DIS)\d?([A-Z]{2,4})/);
+    const catFallback = compactCode.match(ctx.catFallbackRe);
+    rawCategory = catFallback ? catFallback[1] : ctx.defaultFallbackDisc;
+    const subjFallback = compactCode.match(ctx.subjFallbackRe);
     let rawSubj = subjFallback ? subjFallback[1] : 'GEN';
-    // Strip trailing repeated placeholder letters from real codes like KU007VACMBGXXXXXXX / KU5VACCSCWWWW
+    // Strip trailing repeated placeholder letters from codes like KU007VACMBGXXXXXXX / KU5VACCSCWWWW
     if (/(?:X{2,}|W{2,})$/.test(compactCode) && rawSubj.length === 4 && (rawSubj.endsWith('X') || rawSubj.endsWith('W'))) {
       rawSubj = rawSubj.slice(0, 3);
     }
@@ -416,45 +602,40 @@ export const classifyFyugpCourse = (course = {}, customSubjectMap = null, rulesC
     level = lvlFallback ? parseInt(lvlFallback[1], 10) : 100;
   }
 
-  // Authoritative semester prefers explicit Program Term Name (prevents placeholder codes like KU007VACMBGXXXXXXX landing in Sem 7)
+  const category = ctx.catTokenToCanonical.get(rawCategory) || rawCategory;
   const semester = termSem || codeSem || 0;
+  const foundationCatCfg = ctx.foundationByCode.get(category) || null;
+  const isFoundation = Boolean(foundationCatCfg);
+  const isDscOrDse = ctx.majorPoolSet.has(category);
 
-  const isFoundation = FOUNDATION_CATS.has(category);
-  const isDscOrDse = category === 'DSC' || category === 'DSE';
-  const normalizedCode = compactCode.replace(/[^A-Z0-9]/g, '');
-  const isExplicitKksCode =
-    Array.isArray(kksCfg.explicitCourseCodes) && kksCfg.explicitCourseCodes.includes(normalizedCode);
-  const hasKeralaTitle =
-    Array.isArray(kksCfg.titleKeywords) &&
-    kksCfg.titleKeywords.some((kw) => kw && nameUpper.includes(String(kw).toUpperCase()));
-  const kksLangSet = new Set(Array.isArray(kksCfg.languageSubjectCodes) ? kksCfg.languageSubjectCodes : []);
-  const targetKksSem = Number(kksCfg.semesterNumber || 0);
-  const isSem3LanguageMdc =
-    category === 'MDC' && targetKksSem > 0 && semester === targetKksSem && kksLangSet.has(subjectCode);
-  const isKks =
-    isExplicitKksCode ||
-    (category === 'MDC' &&
-      (subjectCode === 'KKS' ||
-        /KKS/.test(code) ||
-        hasKeralaTitle ||
-        isSem3LanguageMdc));
-  const kksReason = !isKks
-    ? ''
-    : isExplicitKksCode
-      ? 'Approved KKS course code list'
-      : isSem3LanguageMdc
-        ? `Cl. 14.8.1/14.8.3 Sem ${targetKksSem} Language MDC 3 (KS)`
-        : hasKeralaTitle
-          ? 'Cl. 3.21 Kerala-specific MDC (KS)'
-          : 'KKS MDC';
+  const mand = evaluateMandatoryRulesForCourse(ctx, {
+    code,
+    normalizedCode,
+    nameUpper,
+    category,
+    subjectCode,
+    semester,
+    isInternship: false
+  });
 
-  // Configurable credit assignment: Foundation (AEC/MDC/VAC/SEC) default 3 cr; Discipline/Capstone/Research default 4 cr
-  const credits = isFoundation ? rules.FOUNDATION_COURSE_CREDITS : rules.DISCIPLINE_COURSE_CREDITS;
+  // Per-category credit weight (if configured on foundation category and stream did not override default foundation credits)
+  let credits;
+  if (isFoundation) {
+    if (!hasStreamFoundationCrOverride && foundationCatCfg.courseCredits && foundationCatCfg.courseCredits > 0) {
+      credits = foundationCatCfg.courseCredits;
+    } else {
+      credits = rules.FOUNDATION_COURSE_CREDITS;
+    }
+  } else {
+    credits = rules.DISCIPLINE_COURSE_CREDITS;
+  }
+
   const subjectName = resolveKannurSubjectName(subjectCode, customSubjectMap);
   const subjectLabel = formatKannurSubjectLabel(subjectCode, customSubjectMap);
 
   return {
     category,
+    rawCategory,
     group: isFoundation ? 'foundation' : 'discipline',
     subjectCode,
     subjectName,
@@ -462,14 +643,16 @@ export const classifyFyugpCourse = (course = {}, customSubjectMap = null, rulesC
     semester,
     level,
     credits,
-    isKks,
-    kksReason,
+    isKks: mand.isKks,
+    kksReason: mand.kksReason,
+    matchedMandatoryRuleIds: mand.matchedIds,
+    mandatoryMatches: mand.matches,
     isInternship: false,
     isFoundation,
     isDiscipline: !isFoundation,
     isDscOrDse,
-    isLevel300Plus: level >= 300,
-    isLevel300To399: level >= 300 && level <= 399
+    isLevel300Plus: level >= ctx.level300Min,
+    isLevel300To399: level >= ctx.level300Min && level < ctx.level300Min + 100
   };
 };
 
@@ -479,9 +662,6 @@ const parseNumericVal = (v) => {
   return Number.isFinite(n) && n >= 0 ? n : NaN;
 };
 
-/**
- * Estimates obtained & max marks for a course across its distinct assessment components (CE/ESE, TH/PR).
- */
 const computeCourseMarksSummary = (course, classified, rules = DEFAULT_BASE_RULES) => {
   const entries = Array.isArray(course.entries) ? course.entries : [];
   if (entries.length === 0) return { obtained: 0, max: 0, hasMarks: false };
@@ -520,9 +700,7 @@ const inferAdmissionYearFromPrn = (prn = '') => {
 };
 
 /**
- * Evaluates a single aggregated student object against Kannur University FYUGP
- * 3-Year Exit, 4-Year Exit, 4-Year Honours Entry (Clauses 10.3.1 & 14.4),
- * and 4-Year Honours with Research Entry (Clauses 3.9, 3.10, 3.11).
+ * Evaluates a single aggregated student object against the active University Profile rules.
  */
 export const evaluateStudentFyugpEligibility = (
   student = {},
@@ -531,18 +709,47 @@ export const evaluateStudentFyugpEligibility = (
   rulesConfig = null
 ) => {
   const courses = Array.isArray(student.courses) ? student.courses : [];
-  const cfg = rulesConfig ? sanitizeFyugpRulesConfig(rulesConfig) : getActiveFyugpRulesConfig();
+  const ctx = compileRulesContext(rulesConfig);
+  const cfg = ctx.cfg;
   const termNames = Array.isArray(student.programTerms) && student.programTerms.length > 0
     ? student.programTerms
     : courses.map((c) => c.programTermName).filter(Boolean);
   const streamInfo = detectStudentProgrammeStream(termNames, cfg);
   const rules = resolveStreamRules(cfg, streamInfo.primaryTag);
+  const streamOverride = streamInfo.primaryTag && cfg?.streamOverrides ? cfg.streamOverrides[streamInfo.primaryTag] : null;
+  const hasStreamFoundationCrOverride =
+    streamOverride && streamOverride.FOUNDATION_COURSE_CREDITS !== undefined;
   const seenCourseCodes = new Set();
 
-  const foundationCredits = { AEC: 0, MDC: 0, VAC: 0, SEC: 0 };
-  const foundationCounts = { AEC: 0, MDC: 0, VAC: 0, SEC: 0 };
-  let hasKks = false;
-  const kksCourses = [];
+  // Initialize dynamic foundation credit & count maps for all configured categories
+  const foundationCredits = {};
+  const foundationCounts = {};
+  const foundationCategories = ctx.foundationList.map((fc) => {
+    foundationCredits[fc.code] = 0;
+    foundationCounts[fc.code] = 0;
+    const minCredits =
+      rules.FOUNDATION_BREAKDOWN?.[fc.code] !== undefined
+        ? rules.FOUNDATION_BREAKDOWN[fc.code]
+        : fc.minCredits;
+    const effectiveCourseCredits =
+      !hasStreamFoundationCrOverride && fc.courseCredits && fc.courseCredits > 0
+        ? fc.courseCredits
+        : rules.FOUNDATION_COURSE_CREDITS;
+    return {
+      code: fc.code,
+      label: fc.label,
+      minCredits,
+      courseCredits: effectiveCourseCredits,
+      aliases: fc.aliases || []
+    };
+  });
+
+  // Track matches for every enabled mandatory course rule (works across Foundation, Discipline & Internship)
+  const mandatoryMatchesMap = new Map();
+  for (let i = 0; i < ctx.compiledMandatory.length; i++) {
+    mandatoryMatchesMap.set(ctx.compiledMandatory[i].id, []);
+  }
+
   let internshipCredits = 0;
   let internshipCompletedBySem5 = false;
   let internshipCount = 0;
@@ -557,13 +764,11 @@ export const evaluateStudentFyugpEligibility = (
   let sem1to6Max = 0;
   const semestersPresent = new Set();
 
-  // Discipline breakdown (DSC/DSE/etc. grouped by 3-letter subjectCode)
   const discMap = new Map();
 
   for (let i = 0; i < courses.length; i++) {
     const course = courses[i];
     const cleanCode = normalizeFyugpCourseCode(course.courseCode);
-    // A student can only earn credits for a given normalized courseCode once (prevents double-counting supplementary/transfer/punctuation repeats)
     const dedupeKey = cleanCode
       ? `CODE:${cleanCode}`
       : `NAME:${String(course.courseName || '').trim().toUpperCase()}||${String(course.programTermName || '').trim().toUpperCase()}`;
@@ -586,10 +791,26 @@ export const evaluateStudentFyugpEligibility = (
       sem1to6Max += markInfo.max;
     }
 
+    // Record mandatory rule matches regardless of course category!
+    if (Array.isArray(info.mandatoryMatches) && info.mandatoryMatches.length > 0) {
+      for (let m = 0; m < info.mandatoryMatches.length; m++) {
+        const mm = info.mandatoryMatches[m];
+        const bucket = mandatoryMatchesMap.get(mm.ruleId);
+        if (bucket) {
+          bucket.push({
+            courseCode: course.courseCode || '',
+            courseName: course.courseName || '',
+            category: info.category,
+            reason: mm.reason || mm.ruleName
+          });
+        }
+      }
+    }
+
     if (info.isInternship) {
       internshipCredits += info.credits;
       internshipCount += 1;
-      if (info.semester === 0 || info.semester <= 5) {
+      if (info.semester === 0 || info.semester <= ctx.dueBySemester) {
         internshipCompletedBySem5 = true;
       }
       continue;
@@ -598,14 +819,6 @@ export const evaluateStudentFyugpEligibility = (
     if (info.isFoundation) {
       foundationCredits[info.category] = (foundationCredits[info.category] || 0) + info.credits;
       foundationCounts[info.category] = (foundationCounts[info.category] || 0) + 1;
-      if (info.isKks) {
-        hasKks = true;
-        kksCourses.push({
-          courseCode: course.courseCode || '',
-          courseName: course.courseName || '',
-          reason: info.kksReason || 'MDC 3 (KS)'
-        });
-      }
       continue;
     }
 
@@ -636,8 +849,55 @@ export const evaluateStudentFyugpEligibility = (
     if (info.semester > 0) dRec.semesters.add(info.semester);
   }
 
-  const foundationTotal =
-    foundationCredits.AEC + foundationCredits.MDC + foundationCredits.VAC + foundationCredits.SEC;
+  const foundationTotal = Object.values(foundationCredits).reduce((sum, v) => sum + (Number(v) || 0), 0);
+
+  // Build generalized mandatory course statuses
+  const disabledMandatorySet = new Set(Array.isArray(rules.disabledMandatoryRuleIds) ? rules.disabledMandatoryRuleIds : []);
+  const mandatoryStatus = ctx.compiledMandatory.map((rule) => {
+    const matchedCourses = mandatoryMatchesMap.get(rule.id) || [];
+    const exempt =
+      disabledMandatorySet.has(rule.id) || (rule.id === 'kks_mdc' && rules.KKS_REQUIRED === false);
+    const required = !exempt;
+    const met = exempt || matchedCourses.length >= rule.minCourses;
+    const neededCourses = exempt ? 0 : Math.max(0, rule.minCourses - matchedCourses.length);
+    return {
+      id: rule.id,
+      name: rule.name,
+      enabled: true,
+      exempt,
+      required,
+      met,
+      matchedCount: matchedCourses.length,
+      minCourses: rule.minCourses,
+      neededCourses,
+      matchedCourses,
+      allowedCategories: Array.isArray(rule.allowedCategories) ? [...rule.allowedCategories] : [],
+      appliesToExit: rule.appliesToExit || 'exit3Yr',
+      targetSemester: rule.targetSemester || 0,
+      clauseLabel: rule.clauseLabel || ''
+    };
+  });
+
+  const mand3YrRules = mandatoryStatus.filter(
+    (ms) => ms.appliesToExit === 'exit3Yr' || ms.appliesToExit === 'both'
+  );
+  const mand4YrRules = mandatoryStatus.filter(
+    (ms) => ms.appliesToExit === 'exit4Yr' || ms.appliesToExit === 'both'
+  );
+  const missingMandatoryRules = mandatoryStatus.filter((ms) => ms.required && !ms.met);
+  const missingMandatory3Yr = mand3YrRules.filter((ms) => ms.required && !ms.met);
+  const missingMandatory4Yr = mand4YrRules.filter((ms) => ms.required && !ms.met);
+  const allMandatory3YrMet = missingMandatory3Yr.length === 0;
+  const allMandatory4YrMet = missingMandatory4Yr.length === 0;
+
+  // Backward-compatible KKS fields
+  const kksRuleStatus = mandatoryStatus.find((ms) => ms.id === 'kks_mdc');
+  const hasKks = kksRuleStatus
+    ? kksRuleStatus.matchedCount >= kksRuleStatus.minCourses
+    : allMandatory3YrMet;
+  const kksCourses = kksRuleStatus
+    ? kksRuleStatus.matchedCourses
+    : mand3YrRules.flatMap((ms) => ms.matchedCourses);
 
   const disciplines = Array.from(discMap.values())
     .map((d) => ({
@@ -671,54 +931,63 @@ export const evaluateStudentFyugpEligibility = (
   const thirdDisc = disciplines[2] || emptyDisc;
   const otherDisciplinesCredits = Math.max(0, totalDisciplineCredits - majorA.credits);
 
-  // Evaluate 5 Official 3-Year Discipline Pathways (using active configurable rules)
+  // Configurable pathways (respect global pathwayConfig & stream disabledPathwayKeys)
+  const disabledPwSet = new Set(Array.isArray(rules.disabledPathwayKeys) ? rules.disabledPathwayKeys : []);
+  const isPwEnabled = (key) => cfg.pathwayConfig?.[key]?.enabled !== false && !disabledPwSet.has(key);
+  const getPwLabel = (key) => cfg.pathwayConfig?.[key]?.label || DEFAULT_PATHWAY_CONFIG[key].label;
   const hasMinDisciplineTotal = totalDisciplineCredits >= rules.DISCIPLINE_3YR_MIN_CREDITS;
+
+  const makePathway = (key, rawMet, detail) => {
+    const enabled = isPwEnabled(key);
+    return {
+      label: getPwLabel(key),
+      enabled,
+      met: enabled && rawMet,
+      detail: enabled ? detail : 'Disabled in active university/stream rules'
+    };
+  };
+
   const pathways = {
-    singleMajor: {
-      label: 'Single Major',
-      met:
-        hasMinDisciplineTotal &&
+    singleMajor: makePathway(
+      'singleMajor',
+      hasMinDisciplineTotal &&
         majorA.credits >= rules.MAJOR_MIN_CREDITS &&
         majorA.level300PlusCount >= rules.MAJOR_LEVEL_300_PLUS_MIN_COURSES &&
         otherDisciplinesCredits >= rules.SINGLE_MAJOR_OTHER_DISCIPLINES_CREDITS,
-      detail: `Major (${majorA.subjectCode}): ${majorA.credits}/${rules.MAJOR_MIN_CREDITS} cr, L300+: ${majorA.level300PlusCount}/${rules.MAJOR_LEVEL_300_PLUS_MIN_COURSES}, Other: ${otherDisciplinesCredits}/${rules.SINGLE_MAJOR_OTHER_DISCIPLINES_CREDITS} cr`
-    },
-    majorWithMinor: {
-      label: 'Major with Minor / Vocational Minor',
-      met:
-        hasMinDisciplineTotal &&
+      `Major (${majorA.subjectCode}): ${majorA.credits}/${rules.MAJOR_MIN_CREDITS} cr, L${ctx.level300Min}+: ${majorA.level300PlusCount}/${rules.MAJOR_LEVEL_300_PLUS_MIN_COURSES}, Other: ${otherDisciplinesCredits}/${rules.SINGLE_MAJOR_OTHER_DISCIPLINES_CREDITS} cr`
+    ),
+    majorWithMinor: makePathway(
+      'majorWithMinor',
+      hasMinDisciplineTotal &&
         majorA.credits >= rules.MAJOR_MIN_CREDITS &&
         majorB.credits >= rules.MINOR_MIN_CREDITS,
-      detail: `Major (${majorA.subjectCode}): ${majorA.credits}/${rules.MAJOR_MIN_CREDITS} cr + Minor (${majorB.subjectCode}): ${majorB.credits}/${rules.MINOR_MIN_CREDITS} cr`
-    },
-    majorWithMultipleDisciplines: {
-      label: 'Major with Multiple Disciplines',
-      met:
-        hasMinDisciplineTotal &&
+      `Major (${majorA.subjectCode}): ${majorA.credits}/${rules.MAJOR_MIN_CREDITS} cr + Minor (${majorB.subjectCode}): ${majorB.credits}/${rules.MINOR_MIN_CREDITS} cr`
+    ),
+    majorWithMultipleDisciplines: makePathway(
+      'majorWithMultipleDisciplines',
+      hasMinDisciplineTotal &&
         majorA.credits >= rules.MAJOR_MIN_CREDITS &&
         majorB.credits >= rules.MULTI_DISC_EACH_MINOR_CREDITS &&
         thirdDisc.credits >= rules.MULTI_DISC_EACH_MINOR_CREDITS,
-      detail: `Major (${majorA.subjectCode}): ${majorA.credits}/${rules.MAJOR_MIN_CREDITS} cr + 2 Disciplines (${majorB.subjectCode}: ${majorB.credits}/${rules.MULTI_DISC_EACH_MINOR_CREDITS}, ${thirdDisc.subjectCode}: ${thirdDisc.credits}/${rules.MULTI_DISC_EACH_MINOR_CREDITS})`
-    },
-    doubleMajor: {
-      label: 'Double Major',
-      met:
-        hasMinDisciplineTotal &&
+      `Major (${majorA.subjectCode}): ${majorA.credits}/${rules.MAJOR_MIN_CREDITS} cr + 2 Disciplines (${majorB.subjectCode}: ${majorB.credits}/${rules.MULTI_DISC_EACH_MINOR_CREDITS}, ${thirdDisc.subjectCode}: ${thirdDisc.credits}/${rules.MULTI_DISC_EACH_MINOR_CREDITS})`
+    ),
+    doubleMajor: makePathway(
+      'doubleMajor',
+      hasMinDisciplineTotal &&
         majorA.credits >= rules.MAJOR_MIN_CREDITS &&
         majorB.credits >= rules.DOUBLE_MAJOR_B_MIN_CREDITS,
-      detail: `Major A (${majorA.subjectCode}): ${majorA.credits}/${rules.MAJOR_MIN_CREDITS} cr + Major B (${majorB.subjectCode}): ${majorB.credits}/${rules.DOUBLE_MAJOR_B_MIN_CREDITS} cr`
-    },
-    multidisciplinary: {
-      label: 'Multidisciplinary / Interdisciplinary',
-      met:
-        totalDisciplineCredits + internshipCredits >= rules.MULTIDISC_MIN_CREDITS_WITH_INTERNSHIP &&
+      `Major A (${majorA.subjectCode}): ${majorA.credits}/${rules.MAJOR_MIN_CREDITS} cr + Major B (${majorB.subjectCode}): ${majorB.credits}/${rules.DOUBLE_MAJOR_B_MIN_CREDITS} cr`
+    ),
+    multidisciplinary: makePathway(
+      'multidisciplinary',
+      totalDisciplineCredits + internshipCredits >= rules.MULTIDISC_MIN_CREDITS_WITH_INTERNSHIP &&
         disciplines.length >= 2,
-      detail: `Combined Discipline + Internship: ${totalDisciplineCredits + internshipCredits}/${rules.MULTIDISC_MIN_CREDITS_WITH_INTERNSHIP} cr across ${disciplines.length} discipline(s)`
-    }
+      `Combined Discipline + Internship: ${totalDisciplineCredits + internshipCredits}/${rules.MULTIDISC_MIN_CREDITS_WITH_INTERNSHIP} cr across ${disciplines.length} discipline(s)`
+    )
   };
 
   const matchedPathways = Object.values(pathways)
-    .filter((p) => p.met)
+    .filter((p) => p.enabled && p.met)
     .map((p) => p.label);
 
   let currentPathwayKey = 'none';
@@ -741,7 +1010,6 @@ export const evaluateStudentFyugpEligibility = (
     currentPathwayKey = 'multidisciplinary';
     detectedPathway = pathways.multidisciplinary.label;
   } else if (majorA.credits > 0) {
-    // Classify current in-progress pathway for Sem 1-5 students based on configured DSC/DSE thresholds
     const termCombined = (Array.isArray(student.programTerms) ? student.programTerms.join(' ') : '').toUpperCase();
     const isExplicitMultidiscTerm = /MULTIDISCIPLINARY|INTERDISCIPLINARY/.test(termCombined);
     const isBalancedMultiDisc =
@@ -749,29 +1017,37 @@ export const evaluateStudentFyugpEligibility = (
       majorA.credits - majorB.credits <= rules.IN_PROGRESS_BALANCED_MULTIDISC_MAX_GAP &&
       majorB.credits - thirdDisc.credits <= rules.IN_PROGRESS_BALANCED_MULTIDISC_MAX_GAP;
 
-    if (isExplicitMultidiscTerm || isBalancedMultiDisc) {
+    if (pathways.multidisciplinary.enabled && (isExplicitMultidiscTerm || isBalancedMultiDisc)) {
       currentPathwayKey = 'multidisciplinary';
-      detectedPathway = 'Multidisciplinary / Interdisciplinary (In Progress)';
+      detectedPathway = `${pathways.multidisciplinary.label} (In Progress)`;
     } else if (
-      majorB.credits >= rules.IN_PROGRESS_DOUBLE_MAJOR_MIN_B ||
-      (majorB.credits >= rules.IN_PROGRESS_DOUBLE_MAJOR_RATIO_MIN_B &&
-        majorB.credits >= majorA.credits * rules.IN_PROGRESS_DOUBLE_MAJOR_RATIO)
+      pathways.doubleMajor.enabled &&
+      (majorB.credits >= rules.IN_PROGRESS_DOUBLE_MAJOR_MIN_B ||
+        (majorB.credits >= rules.IN_PROGRESS_DOUBLE_MAJOR_RATIO_MIN_B &&
+          majorB.credits >= majorA.credits * rules.IN_PROGRESS_DOUBLE_MAJOR_RATIO))
     ) {
       currentPathwayKey = 'doubleMajor';
-      detectedPathway = 'Double Major (In Progress)';
+      detectedPathway = `${pathways.doubleMajor.label} (In Progress)`;
     } else if (
+      pathways.majorWithMultipleDisciplines.enabled &&
       disciplines.length >= 3 &&
       majorB.credits >= rules.IN_PROGRESS_MULTI_DISC_MIN_EACH_MINOR &&
       thirdDisc.credits >= rules.IN_PROGRESS_MULTI_DISC_MIN_EACH_MINOR
     ) {
       currentPathwayKey = 'majorWithMultipleDisciplines';
-      detectedPathway = 'Major with Multiple Disciplines (In Progress)';
-    } else if (majorB.credits >= rules.IN_PROGRESS_MINOR_MIN_B) {
+      detectedPathway = `${pathways.majorWithMultipleDisciplines.label} (In Progress)`;
+    } else if (pathways.majorWithMinor.enabled && majorB.credits >= rules.IN_PROGRESS_MINOR_MIN_B) {
       currentPathwayKey = 'majorWithMinor';
-      detectedPathway = 'Major with Minor (In Progress)';
-    } else {
+      detectedPathway = `${pathways.majorWithMinor.label} (In Progress)`;
+    } else if (pathways.singleMajor.enabled) {
       currentPathwayKey = 'singleMajor';
-      detectedPathway = 'Single Major (In Progress)';
+      detectedPathway = `${pathways.singleMajor.label} (In Progress)`;
+    } else {
+      const firstEnabledKey = Object.keys(pathways).find((k) => pathways[k].enabled);
+      if (firstEnabledKey) {
+        currentPathwayKey = firstEnabledKey;
+        detectedPathway = `${pathways[firstEnabledKey].label} (In Progress)`;
+      }
     }
   }
 
@@ -780,31 +1056,33 @@ export const evaluateStudentFyugpEligibility = (
   if (sem1to6Credits < rules.EXIT_3YR_MIN_CREDITS) {
     exit3YrDeficits.push(`Total Sem 1–6 credits: ${sem1to6Credits}/${rules.EXIT_3YR_MIN_CREDITS} cr`);
   }
-  if (foundationCredits.AEC < rules.FOUNDATION_BREAKDOWN.AEC) {
-    exit3YrDeficits.push(`AEC: ${foundationCredits.AEC}/${rules.FOUNDATION_BREAKDOWN.AEC} cr`);
+
+  let hasComponentFoundationDeficit = false;
+  for (let i = 0; i < foundationCategories.length; i++) {
+    const fc = foundationCategories[i];
+    const earned = foundationCredits[fc.code] || 0;
+    if (earned < fc.minCredits) {
+      hasComponentFoundationDeficit = true;
+      exit3YrDeficits.push(`${fc.code}: ${earned}/${fc.minCredits} cr`);
+    }
   }
-  if (foundationCredits.MDC < rules.FOUNDATION_BREAKDOWN.MDC) {
-    exit3YrDeficits.push(`MDC: ${foundationCredits.MDC}/${rules.FOUNDATION_BREAKDOWN.MDC} cr`);
-  }
-  if (rules.KKS_REQUIRED !== false && !hasKks) {
-    exit3YrDeficits.push('Missing mandatory Kerala Knowledge System (MDC)');
-  }
-  if (foundationCredits.VAC < rules.FOUNDATION_BREAKDOWN.VAC) {
-    exit3YrDeficits.push(`VAC: ${foundationCredits.VAC}/${rules.FOUNDATION_BREAKDOWN.VAC} cr`);
-  }
-  if (foundationCredits.SEC < rules.FOUNDATION_BREAKDOWN.SEC) {
-    exit3YrDeficits.push(`SEC: ${foundationCredits.SEC}/${rules.FOUNDATION_BREAKDOWN.SEC} cr`);
-  }
-  const hasComponentFoundationDeficit =
-    foundationCredits.AEC < rules.FOUNDATION_BREAKDOWN.AEC ||
-    foundationCredits.MDC < rules.FOUNDATION_BREAKDOWN.MDC ||
-    foundationCredits.VAC < rules.FOUNDATION_BREAKDOWN.VAC ||
-    foundationCredits.SEC < rules.FOUNDATION_BREAKDOWN.SEC;
   if (!hasComponentFoundationDeficit && foundationTotal < rules.FOUNDATION_TOTAL_CREDITS) {
     exit3YrDeficits.push(`Foundation Total: ${foundationTotal}/${rules.FOUNDATION_TOTAL_CREDITS} cr`);
   }
+
+  // Generalized mandatory course deficits for 3-Yr exit
+  for (let i = 0; i < missingMandatory3Yr.length; i++) {
+    const ms = missingMandatory3Yr[i];
+    if (ms.id === 'kks_mdc') {
+      exit3YrDeficits.push('Missing mandatory Kerala Knowledge System (MDC)');
+    } else {
+      const scopeLabel = ms.allowedCategories.length > 0 ? ms.allowedCategories.join('/') : 'Any';
+      exit3YrDeficits.push(`Missing mandatory ${ms.name} (${scopeLabel}): ${ms.matchedCount}/${ms.minCourses}`);
+    }
+  }
+
   if (rules.INTERNSHIP_REQUIRED !== false && internshipCredits < rules.INTERNSHIP_CREDITS) {
-    exit3YrDeficits.push(`Internship: ${internshipCredits}/${rules.INTERNSHIP_CREDITS} cr (mandatory by Sem 5)`);
+    exit3YrDeficits.push(`Internship: ${internshipCredits}/${rules.INTERNSHIP_CREDITS} cr (mandatory by Sem ${ctx.dueBySemester})`);
   }
   if (totalDisciplineCredits < rules.DISCIPLINE_3YR_MIN_CREDITS) {
     exit3YrDeficits.push(`Discipline Pathway: ${totalDisciplineCredits}/${rules.DISCIPLINE_3YR_MIN_CREDITS} cr`);
@@ -815,20 +1093,36 @@ export const evaluateStudentFyugpEligibility = (
   const exit3YrExceedsMax = sem1to6Credits > rules.EXIT_3YR_MAX_CREDITS;
   const exit3YrEligible = exit3YrDeficits.length === 0 && !exit3YrExceedsMax;
 
-  // 2. 4-Year UG Degree Exit Check (After Semester 8)
+  // 2. 4-Year UG Degree Exit Check (toggleable via ENABLE_4YR_EXIT)
+  const enable4YrExit = rules.ENABLE_4YR_EXIT !== false;
+  const enableHonoursEntry = rules.ENABLE_HONOURS_ENTRY !== false;
+  const enableResearchEntry = rules.ENABLE_RESEARCH_ENTRY !== false;
+
   const exit4YrDeficits = [];
-  if (totalCredits < rules.EXIT_4YR_MIN_CREDITS) {
-    exit4YrDeficits.push(`Total credits: ${totalCredits}/${rules.EXIT_4YR_MIN_CREDITS} cr`);
+  if (enable4YrExit) {
+    if (totalCredits < rules.EXIT_4YR_MIN_CREDITS) {
+      exit4YrDeficits.push(`Total credits: ${totalCredits}/${rules.EXIT_4YR_MIN_CREDITS} cr`);
+    }
+    if (sem1to6Credits < rules.EXIT_3YR_MIN_CREDITS) {
+      exit4YrDeficits.push(`Sem 1–6 prerequisite: ${sem1to6Credits}/${rules.EXIT_3YR_MIN_CREDITS} cr`);
+    }
+    if (sem7to8Credits < rules.EXIT_4YR_SEM78_CREDITS && totalCredits < rules.EXIT_4YR_MIN_CREDITS) {
+      exit4YrDeficits.push(`Sem 7–8 credits: ${sem7to8Credits}/${rules.EXIT_4YR_SEM78_CREDITS} cr`);
+    }
+    for (let i = 0; i < missingMandatory4Yr.length; i++) {
+      const ms = missingMandatory4Yr[i];
+      const scopeLabel = ms.allowedCategories.length > 0 ? ms.allowedCategories.join('/') : 'Any';
+      exit4YrDeficits.push(`Missing mandatory ${ms.name} (${scopeLabel}): ${ms.matchedCount}/${ms.minCourses}`);
+    }
   }
-  if (sem1to6Credits < rules.EXIT_3YR_MIN_CREDITS) {
-    exit4YrDeficits.push(`Sem 1–6 prerequisite: ${sem1to6Credits}/${rules.EXIT_3YR_MIN_CREDITS} cr`);
-  }
-  if (sem7to8Credits < rules.EXIT_4YR_SEM78_CREDITS && totalCredits < rules.EXIT_4YR_MIN_CREDITS) {
-    exit4YrDeficits.push(`Sem 7–8 credits: ${sem7to8Credits}/${rules.EXIT_4YR_SEM78_CREDITS} cr`);
-  }
-  const exit4YrExceedsMax = totalCredits > rules.EXIT_4YR_MAX_CREDITS;
-  const exit4YrEligible = exit3YrEligible && totalCredits >= rules.EXIT_4YR_MIN_CREDITS && !exit4YrExceedsMax;
-  if (!exit3YrEligible && exit4YrDeficits.length === 0) {
+  const exit4YrExceedsMax = enable4YrExit && totalCredits > rules.EXIT_4YR_MAX_CREDITS;
+  const exit4YrEligible =
+    enable4YrExit &&
+    exit3YrEligible &&
+    allMandatory4YrMet &&
+    totalCredits >= rules.EXIT_4YR_MIN_CREDITS &&
+    !exit4YrExceedsMax;
+  if (enable4YrExit && !exit3YrEligible && exit4YrDeficits.length === 0) {
     exit4YrDeficits.push('3-Year Exit criteria not yet satisfied');
   }
 
@@ -839,16 +1133,17 @@ export const evaluateStudentFyugpEligibility = (
     streamInfo.admissionYearFromTerm;
   const maxCompletionYear = admissionYear ? admissionYear + rules.MAX_YEARS_DURATION : null;
   const maxSemesterReached = semestersPresent.size > 0 ? Math.max(...Array.from(semestersPresent)) : 0;
-  const fastTrackEligible = exit4YrEligible && maxSemesterReached > 0 && maxSemesterReached <= rules.FAST_TRACK_SEMESTERS;
+  const fastTrackEligible =
+    enable4YrExit &&
+    exit4YrEligible &&
+    maxSemesterReached > 0 &&
+    maxSemesterReached <= rules.FAST_TRACK_SEMESTERS;
 
-  // 3. 4th-Year Entry A: 4-Year UG Honours (Clauses 10.3.1 & 14.4)
+  // 3. 4th-Year Entry A: 4-Year UG Honours
   const foundationComponentsMet =
     foundationTotal >= rules.FOUNDATION_TOTAL_CREDITS &&
-    foundationCredits.AEC >= rules.FOUNDATION_BREAKDOWN.AEC &&
-    foundationCredits.MDC >= rules.FOUNDATION_BREAKDOWN.MDC &&
-    foundationCredits.VAC >= rules.FOUNDATION_BREAKDOWN.VAC &&
-    foundationCredits.SEC >= rules.FOUNDATION_BREAKDOWN.SEC &&
-    (rules.KKS_REQUIRED === false || hasKks);
+    !hasComponentFoundationDeficit &&
+    allMandatory3YrMet;
   const disciplineAndInternMet =
     rules.INTERNSHIP_REQUIRED === false
       ? totalDisciplineCredits >= rules.DISCIPLINE_3YR_MIN_CREDITS
@@ -860,14 +1155,15 @@ export const evaluateStudentFyugpEligibility = (
     disciplineAndInternMet;
 
   const isDoubleMajor = pathways.doubleMajor.met;
+  const doubleMajorLabel = rules.DOUBLE_MAJOR_RULE_LABEL || 'Clause 14.4';
   const doubleMajorClause14_4Note = isDoubleMajor
-    ? `Clause 14.4: Double Major (${majorA.subjectLabel} + ${majorB.subjectLabel}) does not extend to 4th year. Choose ${majorA.subjectLabel} for Honours directly, or choose ${majorB.subjectLabel} and earn +${rules.DOUBLE_MAJOR_B_HONOURS_BRIDGE_CREDITS} bridge credits at Level 300–399 in ${majorB.subjectCode} during 4th year.`
+    ? `${doubleMajorLabel}: Double Major (${majorA.subjectLabel} + ${majorB.subjectLabel}) does not extend to 4th year. Choose ${majorA.subjectLabel} for Honours directly, or choose ${majorB.subjectLabel} and earn +${rules.DOUBLE_MAJOR_B_HONOURS_BRIDGE_CREDITS} bridge credits at Level ${ctx.level300Min}–${ctx.level300Min + 99} in ${majorB.subjectCode} during 4th year.`
     : '';
 
-  // Assign official FYUGP Major / Minor roles to each DSC/DSE discipline
+  // Assign Major / Minor roles to each discipline
   const disciplineRoleByCode = {};
   if (disciplines.length > 0) {
-    if (isDoubleMajor || detectedPathway.startsWith('Double Major')) {
+    if (isDoubleMajor || currentPathwayKey === 'doubleMajor') {
       disciplines[0].role = 'Major A';
       disciplineRoleByCode[disciplines[0].subjectCode] = 'Major A';
       if (disciplines[1]) {
@@ -903,13 +1199,13 @@ export const evaluateStudentFyugpEligibility = (
   }
 
   const detectedMajor = disciplines[0] || emptyDisc;
-  const detectedMinors = isDoubleMajor || detectedPathway.startsWith('Double Major')
+  const detectedMinors = isDoubleMajor || currentPathwayKey === 'doubleMajor'
     ? []
     : disciplines.slice(1).filter((d) => d.role === 'Minor' || d.role === 'Minor 1' || d.role === 'Minor 2');
   const primaryMinor = detectedMinors[0] || emptyDisc;
   const secondaryMinor = detectedMinors[1] || emptyDisc;
 
-  // 4. 4th-Year Entry B: 4-Year UG Honours with Research (Clauses 3.9, 3.10, 3.11)
+  // 4. 4th-Year Entry B: 4-Year UG Honours with Research
   const cumulativePercent = sem1to6Max > 0 ? Number(((sem1to6Obtained / sem1to6Max) * 100).toFixed(2)) : null;
   const estimatedCgpa = cumulativePercent !== null ? Number((cumulativePercent / 10).toFixed(2)) : null;
   const clause3_10Met =
@@ -917,65 +1213,57 @@ export const evaluateStudentFyugpEligibility = (
     cumulativePercent >= rules.RESEARCH_MIN_PERCENT &&
     estimatedCgpa !== null &&
     estimatedCgpa >= rules.RESEARCH_MIN_CGPA;
-  const honoursWithResearchAcademicEligible = clause10_3_1Met && clause3_10Met;
+  const honoursWithResearchAcademicEligible = enableResearchEntry && clause10_3_1Met && clause3_10Met;
 
-  // 5. Semester 6 / Exit Course Selection Planner (Exact Subject-Wise & Foundation Credits Needed)
-  const foundCourseCr = rules.FOUNDATION_COURSE_CREDITS || 3;
+  // 5. Dynamic Semester / Exit Course Selection Planner
   const discCourseCr = rules.DISCIPLINE_COURSE_CREDITS || 4;
-  const kksRequired = rules.KKS_REQUIRED !== false;
   const internshipRequired = rules.INTERNSHIP_REQUIRED !== false;
 
-  const foundationNeeds = [
-    {
-      key: 'AEC',
-      label: 'AEC',
-      current: foundationCredits.AEC,
-      target: rules.FOUNDATION_BREAKDOWN.AEC,
-      neededCredits: Math.max(0, rules.FOUNDATION_BREAKDOWN.AEC - foundationCredits.AEC),
-      neededCourses: Math.ceil(Math.max(0, rules.FOUNDATION_BREAKDOWN.AEC - foundationCredits.AEC) / foundCourseCr),
-      note: ''
-    },
-    {
-      key: 'MDC',
-      label: 'MDC',
-      current: foundationCredits.MDC,
-      target: rules.FOUNDATION_BREAKDOWN.MDC,
-      neededCredits: Math.max(
-        0,
-        rules.FOUNDATION_BREAKDOWN.MDC - foundationCredits.MDC,
-        kksRequired && !hasKks ? foundCourseCr : 0
-      ),
-      neededCourses: Math.ceil(
-        Math.max(0, rules.FOUNDATION_BREAKDOWN.MDC - foundationCredits.MDC, kksRequired && !hasKks ? foundCourseCr : 0) / foundCourseCr
-      ),
-      note: kksRequired && !hasKks ? 'Include 1 mandatory KKS (MDC 3)' : ''
-    },
-    {
-      key: 'VAC',
-      label: 'VAC',
-      current: foundationCredits.VAC,
-      target: rules.FOUNDATION_BREAKDOWN.VAC,
-      neededCredits: Math.max(0, rules.FOUNDATION_BREAKDOWN.VAC - foundationCredits.VAC),
-      neededCourses: Math.ceil(Math.max(0, rules.FOUNDATION_BREAKDOWN.VAC - foundationCredits.VAC) / foundCourseCr),
-      note: ''
-    },
-    {
-      key: 'SEC',
-      label: 'SEC',
-      current: foundationCredits.SEC,
-      target: rules.FOUNDATION_BREAKDOWN.SEC,
-      neededCredits: Math.max(0, rules.FOUNDATION_BREAKDOWN.SEC - foundationCredits.SEC),
-      neededCourses: Math.ceil(Math.max(0, rules.FOUNDATION_BREAKDOWN.SEC - foundationCredits.SEC) / foundCourseCr),
-      note: ''
+  const singleCatMandatoryCoveredIds = new Set();
+  const foundationNeeds = foundationCategories.map((fc) => {
+    const current = foundationCredits[fc.code] || 0;
+    const catCr = fc.courseCredits > 0 ? fc.courseCredits : rules.FOUNDATION_COURSE_CREDITS || 3;
+    const targetingRules = missingMandatory3Yr.filter(
+      (ms) => ms.allowedCategories.length === 1 && ms.allowedCategories[0] === fc.code
+    );
+    let mandatoryExtraCr = 0;
+    const notes = [];
+    for (let j = 0; j < targetingRules.length; j++) {
+      const tr = targetingRules[j];
+      singleCatMandatoryCoveredIds.add(tr.id);
+      mandatoryExtraCr = Math.max(mandatoryExtraCr, tr.neededCourses * catCr);
+      notes.push(
+        tr.id === 'kks_mdc'
+          ? 'Include 1 mandatory KKS (MDC 3)'
+          : `Include ${tr.neededCourses} mandatory ${tr.name}`
+      );
     }
-  ];
+    const neededCredits = Math.max(0, fc.minCredits - current, mandatoryExtraCr);
+    return {
+      key: fc.code,
+      label: fc.code,
+      fullLabel: fc.label,
+      current,
+      target: fc.minCredits,
+      neededCredits,
+      neededCourses: neededCredits > 0 ? Math.ceil(neededCredits / catCr) : 0,
+      note: notes.join('; ')
+    };
+  });
+
+  // Unmet mandatory rules not pinned to a single foundation category (e.g. ANY category, multi-category, or DSC)
+  const crossCategoryMandatoryNeeds = missingMandatory3Yr.filter(
+    (ms) => !singleCatMandatoryCoveredIds.has(ms.id)
+  );
 
   const componentDeficitSum = foundationNeeds.reduce((sum, f) => sum + f.neededCredits, 0);
   const foundationNeededTotal = Math.max(
     componentDeficitSum,
     Math.max(0, rules.FOUNDATION_TOTAL_CREDITS - foundationTotal)
   );
-  const internshipNeededCredits = internshipRequired ? Math.max(0, rules.INTERNSHIP_CREDITS - internshipCredits) : 0;
+  const internshipNeededCredits = internshipRequired
+    ? Math.max(0, rules.INTERNSHIP_CREDITS - internshipCredits)
+    : 0;
   const baseNonDiscNeeded = foundationNeededTotal + internshipNeededCredits;
 
   const majorLabel = majorA.subjectCode !== '-' ? majorA.subjectLabel : 'Major Discipline';
@@ -991,13 +1279,15 @@ export const evaluateStudentFyugpEligibility = (
       currentCredits,
       targetCredits,
       neededCredits,
-      neededCourses: Math.ceil(neededCredits / discCourseCr),
+      neededCourses: neededCredits > 0 ? Math.ceil(neededCredits / discCourseCr) : 0,
       extraNote
     };
   };
 
   const formatPlanSummary = (subjectNeeds = [], met = false) => {
-    if (met && baseNonDiscNeeded === 0) return 'All criteria satisfied ✓';
+    if (met && baseNonDiscNeeded === 0 && crossCategoryMandatoryNeeds.length === 0) {
+      return 'All criteria satisfied ✓';
+    }
     const parts = [];
     for (let i = 0; i < subjectNeeds.length; i++) {
       const sn = subjectNeeds[i];
@@ -1011,8 +1301,13 @@ export const evaluateStudentFyugpEligibility = (
     for (let i = 0; i < foundationNeeds.length; i++) {
       const fn = foundationNeeds[i];
       if (fn.neededCredits > 0) {
-        parts.push(`${fn.neededCredits} cr ${fn.label}${fn.note ? ' (KKS)' : ''}`);
+        parts.push(`${fn.neededCredits} cr ${fn.label}${fn.note ? ` (${fn.note})` : ''}`);
       }
+    }
+    for (let i = 0; i < crossCategoryMandatoryNeeds.length; i++) {
+      const cm = crossCategoryMandatoryNeeds[i];
+      const scope = cm.allowedCategories.length > 0 ? cm.allowedCategories.join('/') : 'Any';
+      parts.push(`${cm.neededCourses} mandatory ${cm.name} (${scope})`);
     }
     if (internshipNeededCredits > 0) {
       parts.push(`${internshipNeededCredits} cr Internship`);
@@ -1028,7 +1323,7 @@ export const evaluateStudentFyugpEligibility = (
       majorLabel,
       majorA.credits,
       rules.MAJOR_MIN_CREDITS,
-      l300Deficit > 0 ? `incl. ${l300Deficit} L300+` : ''
+      l300Deficit > 0 ? `incl. ${l300Deficit} L${ctx.level300Min}+` : ''
     ),
     makeSubjectNeed(
       'Other Disciplines',
@@ -1065,7 +1360,9 @@ export const evaluateStudentFyugpEligibility = (
     )
   ];
 
-  const buildPathwayPlan = (key, label, met, subjectNeeds) => {
+  const buildPathwayPlan = (key, subjectNeeds) => {
+    const label = getPwLabel(key);
+    const met = pathways[key].met;
     const subjectNeedsSum = subjectNeeds.reduce((s, n) => s + n.neededCredits, 0);
     const disciplineNeededCredits =
       key === 'multidisciplinary'
@@ -1088,21 +1385,22 @@ export const evaluateStudentFyugpEligibility = (
   };
 
   const pathwayPlans = [
-    buildPathwayPlan('singleMajor', 'Single Major', pathways.singleMajor.met, singleMajorNeeds),
-    buildPathwayPlan('majorWithMinor', 'Major with Minor / Vocational Minor', pathways.majorWithMinor.met, majorWithMinorNeeds),
-    buildPathwayPlan('majorWithMultipleDisciplines', 'Major with Multiple Disciplines', pathways.majorWithMultipleDisciplines.met, majorMultiDiscNeeds),
-    buildPathwayPlan('doubleMajor', 'Double Major', pathways.doubleMajor.met, doubleMajorNeeds),
-    buildPathwayPlan('multidisciplinary', 'Multidisciplinary / Interdisciplinary', pathways.multidisciplinary.met, multidiscNeeds)
-  ].sort((a, b) => {
-    if (a.met !== b.met) return a.met ? -1 : 1;
-    return a.totalAdditionalCredits - b.totalAdditionalCredits;
-  });
+    pathways.singleMajor.enabled ? buildPathwayPlan('singleMajor', singleMajorNeeds) : null,
+    pathways.majorWithMinor.enabled ? buildPathwayPlan('majorWithMinor', majorWithMinorNeeds) : null,
+    pathways.majorWithMultipleDisciplines.enabled ? buildPathwayPlan('majorWithMultipleDisciplines', majorMultiDiscNeeds) : null,
+    pathways.doubleMajor.enabled ? buildPathwayPlan('doubleMajor', doubleMajorNeeds) : null,
+    pathways.multidisciplinary.enabled ? buildPathwayPlan('multidisciplinary', multidiscNeeds) : null
+  ]
+    .filter(Boolean)
+    .sort((a, b) => {
+      if (a.met !== b.met) return a.met ? -1 : 1;
+      return a.totalAdditionalCredits - b.totalAdditionalCredits;
+    });
 
   if (pathwayPlans.length > 0) {
     pathwayPlans[0].isClosest = true;
   }
 
-  // All secondary disciplines (useful when a student has 2+ minors to compare how many credits each needs)
   const secondaryMinorOptions = disciplines.slice(1).map((d) => ({
     subjectCode: d.subjectCode,
     subjectLabel: d.subjectLabel,
@@ -1123,6 +1421,7 @@ export const evaluateStudentFyugpEligibility = (
   const exitPlanner = {
     foundationNeeds,
     foundationNeededTotal,
+    mandatoryNeeds: missingMandatory3Yr,
     internshipNeededCredits,
     pathwayPlans,
     closestPathway,
@@ -1131,6 +1430,9 @@ export const evaluateStudentFyugpEligibility = (
   };
 
   return {
+    profileId: cfg.id,
+    universityName: cfg.universityName,
+    schemeName: cfg.schemeName,
     programmeTag: streamInfo.primaryTag,
     programmeTags: streamInfo.tags,
     transferInfo,
@@ -1138,8 +1440,13 @@ export const evaluateStudentFyugpEligibility = (
     sem1to6Credits,
     sem7to8Credits,
     foundationTotal,
+    foundationCategories,
     foundationCredits,
     foundationCounts,
+    mandatoryStatus,
+    allMandatory3YrMet,
+    allMandatory4YrMet,
+    missingMandatoryRules,
     hasKks,
     kksCourses,
     internshipCredits,
@@ -1171,6 +1478,13 @@ export const evaluateStudentFyugpEligibility = (
     maxCompletionYear,
     maxSemesterReached,
     appliedRules: rules,
+    coursePrefixHint:
+      Array.isArray(cfg.courseClassification?.universityPrefixes) &&
+      cfg.courseClassification.universityPrefixes.length > 0
+        ? cfg.courseClassification.universityPrefixes[0]
+        : 'XX',
+    level300Min: ctx.level300Min,
+    internshipDueBySemester: ctx.dueBySemester,
     hasCustomStreamOverride: Boolean(
       cfg?.streamOverrides?.[streamInfo.primaryTag] &&
         Object.keys(cfg.streamOverrides[streamInfo.primaryTag]).length > 0
@@ -1182,6 +1496,7 @@ export const evaluateStudentFyugpEligibility = (
       deficits: exit3YrDeficits
     },
     exit4Yr: {
+      enabled: enable4YrExit,
       eligible: exit4YrEligible,
       exceedsMax: exit4YrExceedsMax,
       creditsRemaining: Math.max(0, rules.EXIT_4YR_MIN_CREDITS - totalCredits),
@@ -1189,17 +1504,25 @@ export const evaluateStudentFyugpEligibility = (
       deficits: exit4YrDeficits
     },
     honoursEntry: {
-      eligible: clause10_3_1Met,
+      enabled: enableHonoursEntry,
+      eligible: enableHonoursEntry && clause10_3_1Met,
       clause10_3_1Met,
+      ruleLabel: rules.HONOURS_RULE_LABEL || 'Clause 10.3.1',
       doubleMajorRestriction: isDoubleMajor,
       clause14_4Note: doubleMajorClause14_4Note
     },
     honoursResearchEntry: {
+      enabled: enableResearchEntry,
       eligible: honoursWithResearchAcademicEligible,
       clause10_3_1Met,
       clause3_10Met,
-      clause3_9Note: 'Clause 3.9: Offering department must be a recognized research department or have ≥ 2 PhD faculty (subject to seat capacity).',
-      clause3_11Note: 'Clause 3.11: Student must be mentored by a faculty member holding a PhD.'
+      ruleLabel: rules.RESEARCH_SCORE_RULE_LABEL || 'Clause 3.10',
+      clause3_9Note:
+        rules.RESEARCH_DEPT_NOTE ||
+        'Clause 3.9: Offering department must be a recognized research department or have ≥ 2 PhD faculty (subject to seat capacity).',
+      clause3_11Note:
+        rules.RESEARCH_MENTOR_NOTE ||
+        'Clause 3.11: Student must be mentored by a faculty member holding a PhD.'
     },
     exitPlanner
   };

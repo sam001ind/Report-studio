@@ -1,12 +1,16 @@
 /**
- * Configurable Academic Stream & Audit Rules Store (FYUGP / FYIMP / SLL / Custom Streams)
+ * Configurable Multi-University Academic Stream & Audit Rules Store
+ * (FYUGP / FYIMP / SLL / Custom Streams & University Profiles)
  *
  * Stores ONLY non-PII rule configuration in localStorage (mirrored in memory for fast reads
  * across 1M+ student course rows) and broadcasts a live event whenever rules are updated.
  */
 
 export const FYUGP_RULES_STORAGE_KEY = 'opsgrid_fyugp_rules_config_v1';
+export const FYUGP_PROFILES_STORAGE_KEY = 'opsgrid_fyugp_rules_profiles_v2';
 export const FYUGP_RULES_UPDATED_EVENT = 'opsgrid:fyugp-rules-updated';
+
+export const DEFAULT_PROFILE_ID = 'kannur_fyugp_2024';
 
 export const STREAM_COLOR_PALETTES = {
   sky: {
@@ -47,12 +51,50 @@ export const STREAM_COLOR_PALETTES = {
   }
 };
 
+export const PATHWAY_KEYS = [
+  'singleMajor',
+  'majorWithMinor',
+  'majorWithMultipleDisciplines',
+  'doubleMajor',
+  'multidisciplinary'
+];
+
+export const DEFAULT_PATHWAY_CONFIG = {
+  singleMajor: { enabled: true, label: 'Single Major' },
+  majorWithMinor: { enabled: true, label: 'Major with Minor / Vocational Minor' },
+  majorWithMultipleDisciplines: { enabled: true, label: 'Major with Multiple Disciplines' },
+  doubleMajor: { enabled: true, label: 'Double Major' },
+  multidisciplinary: { enabled: true, label: 'Multidisciplinary / Interdisciplinary' }
+};
+
+export const DEFAULT_COURSE_CLASSIFICATION = {
+  universityPrefixes: ['KU'],
+  allowAnyTwoLetterPrefix: true,
+  foundationCategories: [
+    { code: 'AEC', label: 'Ability Enhancement Course', minCredits: 12, courseCredits: null, aliases: ['AECC'] },
+    { code: 'MDC', label: 'Multidisciplinary Course', minCredits: 9, courseCredits: null, aliases: ['IDC'] },
+    { code: 'VAC', label: 'Value Added Course', minCredits: 9, courseCredits: null, aliases: [] },
+    { code: 'SEC', label: 'Skill Enhancement Course', minCredits: 9, courseCredits: null, aliases: [] }
+  ],
+  disciplineCategories: ['DSC', 'DSE', 'CAP', 'PRO', 'RES', 'PRJ', 'DIS'],
+  majorPoolCategories: ['DSC', 'DSE'],
+  level300Min: 300,
+  internship: {
+    codeKeywords: ['INTERN', 'INT', 'OJT'],
+    titleKeywords: ['INTERNSHIP', 'ON THE JOB TRAINING'],
+    dueBySemester: 5
+  }
+};
+
 export const DEFAULT_BASE_RULES = {
   EXIT_3YR_MIN_CREDITS: 133,
   EXIT_3YR_MAX_CREDITS: 180,
   EXIT_4YR_MIN_CREDITS: 177,
   EXIT_4YR_SEM78_CREDITS: 44,
   EXIT_4YR_MAX_CREDITS: 240,
+  ENABLE_4YR_EXIT: true,
+  ENABLE_HONOURS_ENTRY: true,
+  ENABLE_RESEARCH_ENTRY: true,
   MAX_YEARS_DURATION: 8,
   FAST_TRACK_SEMESTERS: 7,
   FOUNDATION_COURSE_CREDITS: 3,
@@ -68,6 +110,8 @@ export const DEFAULT_BASE_RULES = {
   INTERNSHIP_MAX_MARKS: 50,
   INTERNSHIP_REQUIRED: true,
   KKS_REQUIRED: true,
+  disabledMandatoryRuleIds: [],
+  disabledPathwayKeys: [],
   DISCIPLINE_3YR_MIN_CREDITS: 92,
   MULTIDISC_MIN_CREDITS_WITH_INTERNSHIP: 94,
   MAJOR_MIN_CREDITS: 68,
@@ -84,7 +128,14 @@ export const DEFAULT_BASE_RULES = {
   IN_PROGRESS_MINOR_MIN_B: 12,
   IN_PROGRESS_BALANCED_MULTIDISC_MAX_GAP: 8,
   RESEARCH_MIN_PERCENT: 75,
-  RESEARCH_MIN_CGPA: 7.5
+  RESEARCH_MIN_CGPA: 7.5,
+  HONOURS_RULE_LABEL: 'Clause 10.3.1',
+  DOUBLE_MAJOR_RULE_LABEL: 'Clause 14.4',
+  RESEARCH_SCORE_RULE_LABEL: 'Clause 3.10',
+  RESEARCH_DEPT_NOTE:
+    'Clause 3.9: Offering department must be a recognized research department or have ≥ 2 PhD faculty (subject to seat capacity).',
+  RESEARCH_MENTOR_NOTE:
+    'Clause 3.11: Student must be mentored by a faculty member holding a PhD.'
 };
 
 export const DEFAULT_STREAMS = [
@@ -133,18 +184,104 @@ export const DEFAULT_KKS_CONFIG = {
   ]
 };
 
+export const DEFAULT_MANDATORY_COURSES = [
+  {
+    id: 'kks_mdc',
+    name: 'Kerala Knowledge System (KKS)',
+    enabled: true,
+    appliesToExit: 'exit3Yr',
+    allowedCategories: ['MDC'],
+    minCourses: 1,
+    targetSemester: DEFAULT_KKS_CONFIG.semesterNumber,
+    subjectCodes: [...DEFAULT_KKS_CONFIG.languageSubjectCodes],
+    explicitCourseCodes: [...DEFAULT_KKS_CONFIG.explicitCourseCodes],
+    titleKeywords: [...DEFAULT_KKS_CONFIG.titleKeywords],
+    clauseLabel: 'Cl. 3.21 / 14.8.1'
+  }
+];
+
+const cloneCourseClassification = (cc = DEFAULT_COURSE_CLASSIFICATION) => ({
+  universityPrefixes: Array.isArray(cc?.universityPrefixes) ? [...cc.universityPrefixes] : ['KU'],
+  allowAnyTwoLetterPrefix: cc?.allowAnyTwoLetterPrefix !== false,
+  foundationCategories: Array.isArray(cc?.foundationCategories)
+    ? cc.foundationCategories.map((c) => ({
+        code: c.code,
+        label: c.label,
+        minCredits: c.minCredits,
+        courseCredits: c.courseCredits ?? null,
+        aliases: Array.isArray(c.aliases) ? [...c.aliases] : []
+      }))
+    : DEFAULT_COURSE_CLASSIFICATION.foundationCategories.map((c) => ({ ...c, aliases: [...c.aliases] })),
+  disciplineCategories: Array.isArray(cc?.disciplineCategories)
+    ? [...cc.disciplineCategories]
+    : [...DEFAULT_COURSE_CLASSIFICATION.disciplineCategories],
+  majorPoolCategories: Array.isArray(cc?.majorPoolCategories)
+    ? [...cc.majorPoolCategories]
+    : [...DEFAULT_COURSE_CLASSIFICATION.majorPoolCategories],
+  level300Min: Number.isFinite(Number(cc?.level300Min)) ? Number(cc.level300Min) : 300,
+  internship: {
+    codeKeywords: Array.isArray(cc?.internship?.codeKeywords)
+      ? [...cc.internship.codeKeywords]
+      : [...DEFAULT_COURSE_CLASSIFICATION.internship.codeKeywords],
+    titleKeywords: Array.isArray(cc?.internship?.titleKeywords)
+      ? [...cc.internship.titleKeywords]
+      : [...DEFAULT_COURSE_CLASSIFICATION.internship.titleKeywords],
+    dueBySemester: Number.isFinite(Number(cc?.internship?.dueBySemester))
+      ? Number(cc.internship.dueBySemester)
+      : DEFAULT_COURSE_CLASSIFICATION.internship.dueBySemester
+  }
+});
+
+const cloneMandatoryCourses = (list = DEFAULT_MANDATORY_COURSES) =>
+  (Array.isArray(list) ? list : []).map((rule) => ({
+    id: rule.id,
+    name: rule.name,
+    enabled: rule.enabled !== false,
+    appliesToExit: rule.appliesToExit || 'exit3Yr',
+    allowedCategories: Array.isArray(rule.allowedCategories) ? [...rule.allowedCategories] : [],
+    minCourses: Number.isFinite(Number(rule.minCourses)) ? Number(rule.minCourses) : 1,
+    targetSemester: Number.isFinite(Number(rule.targetSemester)) ? Number(rule.targetSemester) : 0,
+    subjectCodes: Array.isArray(rule.subjectCodes) ? [...rule.subjectCodes] : [],
+    explicitCourseCodes: Array.isArray(rule.explicitCourseCodes) ? [...rule.explicitCourseCodes] : [],
+    titleKeywords: Array.isArray(rule.titleKeywords) ? [...rule.titleKeywords] : [],
+    clauseLabel: String(rule.clauseLabel || '')
+  }));
+
+const clonePathwayConfig = (pc = DEFAULT_PATHWAY_CONFIG) => {
+  const out = {};
+  for (const key of PATHWAY_KEYS) {
+    out[key] = {
+      enabled: pc?.[key]?.enabled !== false,
+      label: String(pc?.[key]?.label || DEFAULT_PATHWAY_CONFIG[key].label)
+    };
+  }
+  return out;
+};
+
 export const cloneBaseRules = (rules = DEFAULT_BASE_RULES) => ({
   ...DEFAULT_BASE_RULES,
   ...(rules || {}),
   FOUNDATION_BREAKDOWN: {
-    ...DEFAULT_BASE_RULES.FOUNDATION_BREAKDOWN,
+    ...(rules?.FOUNDATION_BREAKDOWN ? {} : DEFAULT_BASE_RULES.FOUNDATION_BREAKDOWN),
     ...(rules?.FOUNDATION_BREAKDOWN || {})
-  }
+  },
+  disabledMandatoryRuleIds: Array.isArray(rules?.disabledMandatoryRuleIds)
+    ? [...rules.disabledMandatoryRuleIds]
+    : [],
+  disabledPathwayKeys: Array.isArray(rules?.disabledPathwayKeys)
+    ? [...rules.disabledPathwayKeys]
+    : []
 });
 
 export const DEFAULT_FYUGP_RULES_CONFIG = {
-  version: 1,
+  version: 2,
+  id: DEFAULT_PROFILE_ID,
+  universityName: 'Kannur University',
+  schemeName: 'FYUGP 2024 Regulations',
   streams: DEFAULT_STREAMS.map((s) => ({ ...s, keywords: [...s.keywords] })),
+  courseClassification: cloneCourseClassification(DEFAULT_COURSE_CLASSIFICATION),
+  mandatoryCourses: cloneMandatoryCourses(DEFAULT_MANDATORY_COURSES),
+  pathwayConfig: clonePathwayConfig(DEFAULT_PATHWAY_CONFIG),
   baseRules: cloneBaseRules(DEFAULT_BASE_RULES),
   streamOverrides: {},
   kks: {
@@ -187,12 +324,45 @@ const NUMERIC_RULE_LIMITS = {
   RESEARCH_MIN_CGPA: [0, 10]
 };
 
+const BOOLEAN_RULE_KEYS = [
+  'INTERNSHIP_REQUIRED',
+  'KKS_REQUIRED',
+  'ENABLE_4YR_EXIT',
+  'ENABLE_HONOURS_ENTRY',
+  'ENABLE_RESEARCH_ENTRY'
+];
+
+const TEXT_RULE_KEYS = [
+  'HONOURS_RULE_LABEL',
+  'DOUBLE_MAJOR_RULE_LABEL',
+  'RESEARCH_SCORE_RULE_LABEL',
+  'RESEARCH_DEPT_NOTE',
+  'RESEARCH_MENTOR_NOTE'
+];
+
+const sanitizeSlugId = (val = '', fallback = 'custom_profile') => {
+  const cleaned = String(val || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 48);
+  return cleaned || fallback;
+};
+
 const sanitizeStreamId = (val = '') =>
   String(val || '')
     .trim()
     .toUpperCase()
     .replace(/[^A-Z0-9_-]/g, '')
     .slice(0, 20);
+
+const sanitizeCategoryCode = (val = '') =>
+  String(val || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 12);
 
 const sanitizeKeywordList = (list, { upper = false } = {}) => {
   const arr = Array.isArray(list)
@@ -214,7 +384,187 @@ const sanitizeKeywordList = (list, { upper = false } = {}) => {
   return out;
 };
 
-const sanitizeRulePatch = (rawPatch, baseDefaults = DEFAULT_BASE_RULES) => {
+const sanitizeCourseClassification = (rawCc) => {
+  if (!rawCc || typeof rawCc !== 'object' || Array.isArray(rawCc)) {
+    return cloneCourseClassification(DEFAULT_COURSE_CLASSIFICATION);
+  }
+
+  const rawPrefixes =
+    Array.isArray(rawCc.universityPrefixes) || typeof rawCc.universityPrefixes === 'string'
+      ? sanitizeKeywordList(rawCc.universityPrefixes, { upper: true })
+          .map((p) => p.replace(/[^A-Z0-9]/g, '').slice(0, 8))
+          .filter(Boolean)
+      : [...DEFAULT_COURSE_CLASSIFICATION.universityPrefixes];
+
+  // Foundation categories: allow 0..N categories (if field explicitly provided as array)
+  let foundationCategories;
+  if (Array.isArray(rawCc.foundationCategories)) {
+    const seenCodes = new Set();
+    foundationCategories = [];
+    for (let i = 0; i < rawCc.foundationCategories.length; i++) {
+      const item = rawCc.foundationCategories[i];
+      if (!item || typeof item !== 'object') continue;
+      const code = sanitizeCategoryCode(item.code);
+      if (!code || code.length < 2 || seenCodes.has(code)) continue;
+      seenCodes.add(code);
+      const minCrNum = Number(item.minCredits);
+      const minCredits = Number.isFinite(minCrNum) ? Math.min(200, Math.max(0, minCrNum)) : 0;
+      const rawCourseCr = item.courseCredits;
+      const courseCrNum = rawCourseCr === null || rawCourseCr === undefined || rawCourseCr === '' ? NaN : Number(rawCourseCr);
+      const courseCredits =
+        Number.isFinite(courseCrNum) && courseCrNum > 0
+          ? Math.min(20, Math.max(0.5, courseCrNum))
+          : null;
+      const aliases = sanitizeKeywordList(item.aliases, { upper: true })
+        .map((a) => sanitizeCategoryCode(a))
+        .filter((a) => a && a.length >= 2 && a !== code);
+      foundationCategories.push({
+        code,
+        label: String(item.label || code).trim().slice(0, 60) || code,
+        minCredits,
+        courseCredits,
+        aliases
+      });
+    }
+  } else {
+    foundationCategories = DEFAULT_COURSE_CLASSIFICATION.foundationCategories.map((c) => ({
+      ...c,
+      aliases: [...c.aliases]
+    }));
+  }
+
+  // Discipline categories: ensure at least 1
+  const rawDisc =
+    Array.isArray(rawCc.disciplineCategories) || typeof rawCc.disciplineCategories === 'string'
+      ? sanitizeKeywordList(rawCc.disciplineCategories, { upper: true })
+          .map((c) => sanitizeCategoryCode(c))
+          .filter((c) => c && c.length >= 2)
+      : [...DEFAULT_COURSE_CLASSIFICATION.disciplineCategories];
+  const disciplineCategories = rawDisc.length > 0 ? rawDisc : ['DSC'];
+
+  const rawMajorPool =
+    Array.isArray(rawCc.majorPoolCategories) || typeof rawCc.majorPoolCategories === 'string'
+      ? sanitizeKeywordList(rawCc.majorPoolCategories, { upper: true })
+          .map((c) => sanitizeCategoryCode(c))
+          .filter((c) => c && disciplineCategories.includes(c))
+      : DEFAULT_COURSE_CLASSIFICATION.majorPoolCategories.filter((c) => disciplineCategories.includes(c));
+  const majorPoolCategories = rawMajorPool.length > 0 ? rawMajorPool : [...disciplineCategories];
+
+  const lvlNum = Number(rawCc.level300Min);
+  const level300Min = Number.isFinite(lvlNum) && lvlNum >= 0 && lvlNum <= 900 ? Math.round(lvlNum) : 300;
+
+  const rawInt = rawCc.internship && typeof rawCc.internship === 'object' ? rawCc.internship : {};
+  const intCodeKws =
+    Array.isArray(rawInt.codeKeywords) || typeof rawInt.codeKeywords === 'string'
+      ? sanitizeKeywordList(rawInt.codeKeywords, { upper: true })
+          .map((k) => k.replace(/[^A-Z0-9]/g, ''))
+          .filter((k) => k.length >= 2)
+      : [...DEFAULT_COURSE_CLASSIFICATION.internship.codeKeywords];
+  const intTitleKws =
+    Array.isArray(rawInt.titleKeywords) || typeof rawInt.titleKeywords === 'string'
+      ? sanitizeKeywordList(rawInt.titleKeywords, { upper: true })
+      : [...DEFAULT_COURSE_CLASSIFICATION.internship.titleKeywords];
+  const dueSemNum = Number(rawInt.dueBySemester);
+  const dueBySemester =
+    Number.isFinite(dueSemNum) && dueSemNum >= 0 && dueSemNum <= 10
+      ? Math.round(dueSemNum)
+      : DEFAULT_COURSE_CLASSIFICATION.internship.dueBySemester;
+
+  return {
+    universityPrefixes: rawPrefixes,
+    allowAnyTwoLetterPrefix: rawCc.allowAnyTwoLetterPrefix !== false,
+    foundationCategories,
+    disciplineCategories,
+    majorPoolCategories,
+    level300Min,
+    internship: {
+      codeKeywords: intCodeKws,
+      titleKeywords: intTitleKws,
+      dueBySemester
+    }
+  };
+};
+
+const sanitizeKksLegacy = (rawKks) => {
+  const rk = rawKks && typeof rawKks === 'object' ? rawKks : {};
+  const semNum = Number(rk.semesterNumber);
+  return {
+    semesterNumber:
+      Number.isFinite(semNum) && semNum >= 0 && semNum <= 8
+        ? Math.round(semNum)
+        : DEFAULT_KKS_CONFIG.semesterNumber,
+    languageSubjectCodes:
+      Array.isArray(rk.languageSubjectCodes) || typeof rk.languageSubjectCodes === 'string'
+        ? sanitizeKeywordList(rk.languageSubjectCodes, { upper: true })
+            .map((c) => c.replace(/[^A-Z0-9]/g, ''))
+            .filter(Boolean)
+        : [...DEFAULT_KKS_CONFIG.languageSubjectCodes],
+    explicitCourseCodes:
+      Array.isArray(rk.explicitCourseCodes) || typeof rk.explicitCourseCodes === 'string'
+        ? sanitizeKeywordList(rk.explicitCourseCodes, { upper: true })
+            .map((c) => c.replace(/[^A-Z0-9]/g, ''))
+            .filter(Boolean)
+        : [...DEFAULT_KKS_CONFIG.explicitCourseCodes],
+    titleKeywords:
+      Array.isArray(rk.titleKeywords) || typeof rk.titleKeywords === 'string'
+        ? sanitizeKeywordList(rk.titleKeywords, { upper: false })
+        : [...DEFAULT_KKS_CONFIG.titleKeywords]
+  };
+};
+
+const sanitizeMandatoryRule = (item, validCategorySet, index = 0) => {
+  if (!item || typeof item !== 'object') return null;
+  const id = sanitizeSlugId(item.id || item.name, `mandatory_${index + 1}`);
+  const name = String(item.name || id).trim().slice(0, 80) || id;
+  const appliesToExit =
+    item.appliesToExit === 'exit4Yr' || item.appliesToExit === 'both' ? item.appliesToExit : 'exit3Yr';
+  const rawCats =
+    Array.isArray(item.allowedCategories) || typeof item.allowedCategories === 'string'
+      ? sanitizeKeywordList(item.allowedCategories, { upper: true })
+          .map((c) => sanitizeCategoryCode(c))
+          .filter((c) => c && (validCategorySet.size === 0 || validCategorySet.has(c)))
+      : [];
+  const minCoursesNum = Number(item.minCourses);
+  const minCourses =
+    Number.isFinite(minCoursesNum) && minCoursesNum >= 1 && minCoursesNum <= 20
+      ? Math.round(minCoursesNum)
+      : 1;
+  const semNum = Number(item.targetSemester);
+  const targetSemester =
+    Number.isFinite(semNum) && semNum >= 0 && semNum <= 10 ? Math.round(semNum) : 0;
+
+  return {
+    id,
+    name,
+    enabled: item.enabled !== false,
+    appliesToExit,
+    allowedCategories: rawCats, // [] = ANY category
+    minCourses,
+    targetSemester,
+    subjectCodes: sanitizeKeywordList(item.subjectCodes, { upper: true })
+      .map((c) => c.replace(/[^A-Z0-9]/g, ''))
+      .filter(Boolean),
+    explicitCourseCodes: sanitizeKeywordList(item.explicitCourseCodes, { upper: true })
+      .map((c) => c.replace(/[^A-Z0-9]/g, ''))
+      .filter(Boolean),
+    titleKeywords: sanitizeKeywordList(item.titleKeywords, { upper: false }),
+    clauseLabel: String(item.clauseLabel || '').trim().slice(0, 80)
+  };
+};
+
+const sanitizePathwayConfig = (rawPc) => {
+  const out = {};
+  for (const key of PATHWAY_KEYS) {
+    const src = rawPc && typeof rawPc === 'object' ? rawPc[key] : null;
+    out[key] = {
+      enabled: src?.enabled !== false,
+      label: String(src?.label || DEFAULT_PATHWAY_CONFIG[key].label).trim().slice(0, 80) || DEFAULT_PATHWAY_CONFIG[key].label
+    };
+  }
+  return out;
+};
+
+const sanitizeRulePatch = (rawPatch, validFoundationCodes = ['AEC', 'MDC', 'VAC', 'SEC']) => {
   if (!rawPatch || typeof rawPatch !== 'object' || Array.isArray(rawPatch)) return {};
   const out = {};
 
@@ -222,24 +572,43 @@ const sanitizeRulePatch = (rawPatch, baseDefaults = DEFAULT_BASE_RULES) => {
     if (rawPatch[key] === undefined || rawPatch[key] === null || rawPatch[key] === '') continue;
     const num = Number(rawPatch[key]);
     if (!Number.isFinite(num)) continue;
-    const clamped = Math.min(bounds[1], Math.max(bounds[0], num));
-    out[key] = clamped;
+    out[key] = Math.min(bounds[1], Math.max(bounds[0], num));
   }
 
-  for (const boolKey of ['INTERNSHIP_REQUIRED', 'KKS_REQUIRED']) {
+  for (const boolKey of BOOLEAN_RULE_KEYS) {
     if (typeof rawPatch[boolKey] === 'boolean') {
       out[boolKey] = rawPatch[boolKey];
     }
   }
 
+  for (const txtKey of TEXT_RULE_KEYS) {
+    if (typeof rawPatch[txtKey] === 'string') {
+      out[txtKey] = rawPatch[txtKey].trim().slice(0, 300);
+    }
+  }
+
+  if (Array.isArray(rawPatch.disabledMandatoryRuleIds)) {
+    out.disabledMandatoryRuleIds = sanitizeKeywordList(rawPatch.disabledMandatoryRuleIds, { upper: false })
+      .map((id) => sanitizeSlugId(id, ''))
+      .filter(Boolean);
+  }
+
+  if (Array.isArray(rawPatch.disabledPathwayKeys)) {
+    const validPwSet = new Set(PATHWAY_KEYS);
+    out.disabledPathwayKeys = sanitizeKeywordList(rawPatch.disabledPathwayKeys, { upper: false })
+      .filter((k) => validPwSet.has(k));
+  }
+
   if (rawPatch.FOUNDATION_BREAKDOWN && typeof rawPatch.FOUNDATION_BREAKDOWN === 'object') {
+    const allowedSet = new Set(validFoundationCodes);
     const fbOut = {};
-    for (const cat of ['AEC', 'MDC', 'VAC', 'SEC']) {
-      const v = rawPatch.FOUNDATION_BREAKDOWN[cat];
+    for (const [rawCat, v] of Object.entries(rawPatch.FOUNDATION_BREAKDOWN)) {
+      const cat = sanitizeCategoryCode(rawCat);
+      if (!cat || !allowedSet.has(cat)) continue;
       if (v === undefined || v === null || v === '') continue;
       const num = Number(v);
       if (Number.isFinite(num)) {
-        fbOut[cat] = Math.min(100, Math.max(0, num));
+        fbOut[cat] = Math.min(200, Math.max(0, num));
       }
     }
     if (Object.keys(fbOut).length > 0) {
@@ -247,25 +616,29 @@ const sanitizeRulePatch = (rawPatch, baseDefaults = DEFAULT_BASE_RULES) => {
     }
   }
 
-  if (out === undefined) return baseDefaults;
   return out;
 };
 
 export const sanitizeFyugpRulesConfig = (raw = null) => {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return {
-      version: 1,
+      version: 2,
+      id: DEFAULT_PROFILE_ID,
+      universityName: 'Kannur University',
+      schemeName: 'FYUGP 2024 Regulations',
       streams: DEFAULT_STREAMS.map((s) => ({ ...s, keywords: [...s.keywords] })),
+      courseClassification: cloneCourseClassification(DEFAULT_COURSE_CLASSIFICATION),
+      mandatoryCourses: cloneMandatoryCourses(DEFAULT_MANDATORY_COURSES),
+      pathwayConfig: clonePathwayConfig(DEFAULT_PATHWAY_CONFIG),
       baseRules: cloneBaseRules(DEFAULT_BASE_RULES),
       streamOverrides: {},
-      kks: {
-        semesterNumber: DEFAULT_KKS_CONFIG.semesterNumber,
-        languageSubjectCodes: [...DEFAULT_KKS_CONFIG.languageSubjectCodes],
-        explicitCourseCodes: [...DEFAULT_KKS_CONFIG.explicitCourseCodes],
-        titleKeywords: [...DEFAULT_KKS_CONFIG.titleKeywords]
-      }
+      kks: sanitizeKksLegacy(DEFAULT_KKS_CONFIG)
     };
   }
+
+  const id = sanitizeSlugId(raw.id || raw.universityName, DEFAULT_PROFILE_ID);
+  const universityName = String(raw.universityName || 'Kannur University').trim().slice(0, 80) || 'Kannur University';
+  const schemeName = String(raw.schemeName || 'FYUGP 2024 Regulations').trim().slice(0, 80) || 'UG Regulations';
 
   // 1. Streams
   const seenIds = new Set();
@@ -274,15 +647,15 @@ export const sanitizeFyugpRulesConfig = (raw = null) => {
   for (let i = 0; i < rawStreams.length; i++) {
     const item = rawStreams[i];
     if (!item || typeof item !== 'object') continue;
-    const id = sanitizeStreamId(item.id);
-    if (!id || id.length < 2 || seenIds.has(id)) continue;
-    seenIds.add(id);
+    const sId = sanitizeStreamId(item.id);
+    if (!sId || sId.length < 2 || seenIds.has(sId)) continue;
+    seenIds.add(sId);
     const keywords = sanitizeKeywordList(item.keywords, { upper: true });
-    if (keywords.length === 0) keywords.push(id);
+    if (keywords.length === 0) keywords.push(sId);
     const color = STREAM_COLOR_PALETTES[item.color] ? item.color : 'slate';
     streams.push({
-      id,
-      label: String(item.label || id).trim().slice(0, 60) || id,
+      id: sId,
+      label: String(item.label || sId).trim().slice(0, 60) || sId,
       keywords,
       color,
       enabled: item.enabled !== false
@@ -294,51 +667,140 @@ export const sanitizeFyugpRulesConfig = (raw = null) => {
     }
   }
 
-  // 2. Base rules
-  const basePatch = sanitizeRulePatch(raw.baseRules);
+  // 2. Course classification
+  const courseClassification = sanitizeCourseClassification(raw.courseClassification);
+  const validFoundationCodes = courseClassification.foundationCategories.map((c) => c.code);
+  const validCategorySet = new Set([
+    ...validFoundationCodes,
+    ...courseClassification.disciplineCategories
+  ]);
+
+  // 3. Mandatory course rules (supports explicit empty array [] for zero mandatory rules,
+  //    or synthesizes default kks_mdc from legacy raw.kks when mandatoryCourses is absent)
+  const legacyKks = sanitizeKksLegacy(raw.kks);
+  let mandatoryCourses = [];
+  if (Array.isArray(raw.mandatoryCourses)) {
+    const seenRuleIds = new Set();
+    for (let i = 0; i < raw.mandatoryCourses.length; i++) {
+      const cleanedRule = sanitizeMandatoryRule(raw.mandatoryCourses[i], validCategorySet, i);
+      if (!cleanedRule) continue;
+      let uniqueId = cleanedRule.id;
+      let suffix = 2;
+      while (seenRuleIds.has(uniqueId)) {
+        uniqueId = `${cleanedRule.id}_${suffix}`;
+        suffix += 1;
+      }
+      cleanedRule.id = uniqueId;
+      seenRuleIds.add(uniqueId);
+      mandatoryCourses.push(cleanedRule);
+    }
+  } else {
+    mandatoryCourses = [
+      {
+        id: 'kks_mdc',
+        name: 'Kerala Knowledge System (KKS)',
+        enabled: true,
+        appliesToExit: 'exit3Yr',
+        allowedCategories: validCategorySet.has('MDC') ? ['MDC'] : [],
+        minCourses: 1,
+        targetSemester: legacyKks.semesterNumber,
+        subjectCodes: [...legacyKks.languageSubjectCodes],
+        explicitCourseCodes: [...legacyKks.explicitCourseCodes],
+        titleKeywords: [...legacyKks.titleKeywords],
+        clauseLabel: 'Cl. 3.21 / 14.8.1'
+      }
+    ];
+  }
+
+  // Keep legacy kks object synced with kks_mdc rule if present;
+  // if caller spread DEFAULT_FYUGP_RULES_CONFIG and only modified raw.kks, honor raw.kks!
+  const kksIdx = mandatoryCourses.findIndex((r) => r.id === 'kks_mdc');
+  const kksRule = kksIdx >= 0 ? mandatoryCourses[kksIdx] : null;
+  const kksRuleMatchesDefault =
+    kksRule &&
+    kksRule.targetSemester === DEFAULT_KKS_CONFIG.semesterNumber &&
+    JSON.stringify(kksRule.explicitCourseCodes) === JSON.stringify(DEFAULT_KKS_CONFIG.explicitCourseCodes) &&
+    JSON.stringify(kksRule.subjectCodes) === JSON.stringify(DEFAULT_KKS_CONFIG.languageSubjectCodes) &&
+    JSON.stringify(kksRule.titleKeywords) === JSON.stringify(DEFAULT_KKS_CONFIG.titleKeywords);
+  const rawKksModified =
+    raw.kks &&
+    typeof raw.kks === 'object' &&
+    (legacyKks.semesterNumber !== DEFAULT_KKS_CONFIG.semesterNumber ||
+      JSON.stringify(legacyKks.explicitCourseCodes) !== JSON.stringify(DEFAULT_KKS_CONFIG.explicitCourseCodes) ||
+      JSON.stringify(legacyKks.languageSubjectCodes) !== JSON.stringify(DEFAULT_KKS_CONFIG.languageSubjectCodes) ||
+      JSON.stringify(legacyKks.titleKeywords) !== JSON.stringify(DEFAULT_KKS_CONFIG.titleKeywords));
+
+  if (kksRule && kksRuleMatchesDefault && rawKksModified) {
+    mandatoryCourses[kksIdx] = {
+      ...kksRule,
+      targetSemester: legacyKks.semesterNumber,
+      subjectCodes: [...legacyKks.languageSubjectCodes],
+      explicitCourseCodes: [...legacyKks.explicitCourseCodes],
+      titleKeywords: [...legacyKks.titleKeywords]
+    };
+  }
+
+  const finalKksRule = kksIdx >= 0 ? mandatoryCourses[kksIdx] : null;
+  const kks = finalKksRule
+    ? {
+        semesterNumber: finalKksRule.targetSemester,
+        languageSubjectCodes: [...finalKksRule.subjectCodes],
+        explicitCourseCodes: [...finalKksRule.explicitCourseCodes],
+        titleKeywords: [...finalKksRule.titleKeywords]
+      }
+    : legacyKks;
+
+  // 4. Pathway config
+  const pathwayConfig = sanitizePathwayConfig(raw.pathwayConfig);
+
+  // 5. Base rules (sync FOUNDATION_BREAKDOWN with configured foundationCategories)
+  const basePatch = sanitizeRulePatch(raw.baseRules, validFoundationCodes);
+  const syncedBreakdown = {};
+  for (let i = 0; i < courseClassification.foundationCategories.length; i++) {
+    const fc = courseClassification.foundationCategories[i];
+    syncedBreakdown[fc.code] =
+      basePatch.FOUNDATION_BREAKDOWN && basePatch.FOUNDATION_BREAKDOWN[fc.code] !== undefined
+        ? basePatch.FOUNDATION_BREAKDOWN[fc.code]
+        : fc.minCredits;
+  }
   const baseRules = {
     ...cloneBaseRules(DEFAULT_BASE_RULES),
     ...basePatch,
-    FOUNDATION_BREAKDOWN: {
-      ...DEFAULT_BASE_RULES.FOUNDATION_BREAKDOWN,
-      ...(basePatch.FOUNDATION_BREAKDOWN || {})
-    }
+    FOUNDATION_BREAKDOWN: syncedBreakdown
   };
 
-  // 3. Per-stream overrides (only keep valid partial patches)
+  // Sync KKS_REQUIRED <-> disabledMandatoryRuleIds for baseRules
+  const baseDisabled = new Set(baseRules.disabledMandatoryRuleIds || []);
+  if (basePatch.KKS_REQUIRED === false && !baseDisabled.has('kks_mdc')) {
+    baseDisabled.add('kks_mdc');
+  } else if (basePatch.KKS_REQUIRED === true && !Array.isArray(basePatch.disabledMandatoryRuleIds)) {
+    baseDisabled.delete('kks_mdc');
+  }
+  baseRules.disabledMandatoryRuleIds = Array.from(baseDisabled);
+  baseRules.KKS_REQUIRED = !baseDisabled.has('kks_mdc');
+
+  // 6. Per-stream overrides (only keep valid partial patches)
   const streamOverrides = {};
   if (raw.streamOverrides && typeof raw.streamOverrides === 'object' && !Array.isArray(raw.streamOverrides)) {
     for (const [rawId, rawOverride] of Object.entries(raw.streamOverrides)) {
-      const id = sanitizeStreamId(rawId);
-      if (!id) continue;
-      const patch = sanitizeRulePatch(rawOverride);
+      const sId = sanitizeStreamId(rawId);
+      if (!sId) continue;
+      const patch = sanitizeRulePatch(rawOverride, validFoundationCodes);
       if (Object.keys(patch).length > 0) {
-        streamOverrides[id] = patch;
+        streamOverrides[sId] = patch;
       }
     }
   }
 
-  // 4. KKS rules
-  const rawKks = raw.kks && typeof raw.kks === 'object' ? raw.kks : {};
-  const semNum = Number(rawKks.semesterNumber);
-  const kks = {
-    semesterNumber: Number.isFinite(semNum) && semNum >= 0 && semNum <= 8
-      ? Math.round(semNum)
-      : DEFAULT_KKS_CONFIG.semesterNumber,
-    languageSubjectCodes: Array.isArray(rawKks.languageSubjectCodes) || typeof rawKks.languageSubjectCodes === 'string'
-      ? sanitizeKeywordList(rawKks.languageSubjectCodes, { upper: true }).map((c) => c.replace(/[^A-Z0-9]/g, '')).filter(Boolean)
-      : [...DEFAULT_KKS_CONFIG.languageSubjectCodes],
-    explicitCourseCodes: Array.isArray(rawKks.explicitCourseCodes) || typeof rawKks.explicitCourseCodes === 'string'
-      ? sanitizeKeywordList(rawKks.explicitCourseCodes, { upper: true }).map((c) => c.replace(/[^A-Z0-9]/g, '')).filter(Boolean)
-      : [...DEFAULT_KKS_CONFIG.explicitCourseCodes],
-    titleKeywords: Array.isArray(rawKks.titleKeywords) || typeof rawKks.titleKeywords === 'string'
-      ? sanitizeKeywordList(rawKks.titleKeywords, { upper: false })
-      : [...DEFAULT_KKS_CONFIG.titleKeywords]
-  };
-
   return {
-    version: 1,
+    version: 2,
+    id,
+    universityName,
+    schemeName,
     streams,
+    courseClassification,
+    mandatoryCourses,
+    pathwayConfig,
     baseRules,
     streamOverrides,
     kks
@@ -350,17 +812,41 @@ export const resolveStreamRules = (config = null, streamTag = '') => {
   const base = cloneBaseRules(cfg?.baseRules || DEFAULT_BASE_RULES);
   const tag = sanitizeStreamId(streamTag);
   const override = tag && cfg?.streamOverrides ? cfg.streamOverrides[tag] : null;
-  if (!override || typeof override !== 'object') {
-    return base;
+  const merged =
+    override && typeof override === 'object'
+      ? {
+          ...base,
+          ...override,
+          FOUNDATION_BREAKDOWN: {
+            ...base.FOUNDATION_BREAKDOWN,
+            ...(override.FOUNDATION_BREAKDOWN || {})
+          }
+        }
+      : base;
+
+  // Ensure disabledMandatoryRuleIds and legacy KKS_REQUIRED stay perfectly in sync
+  const disabledSet = new Set(
+    Array.isArray(override?.disabledMandatoryRuleIds)
+      ? override.disabledMandatoryRuleIds
+      : Array.isArray(base.disabledMandatoryRuleIds)
+        ? base.disabledMandatoryRuleIds
+        : []
+  );
+  if (override?.KKS_REQUIRED === false) {
+    disabledSet.add('kks_mdc');
+  } else if (override?.KKS_REQUIRED === true && !Array.isArray(override?.disabledMandatoryRuleIds)) {
+    disabledSet.delete('kks_mdc');
   }
-  return {
-    ...base,
-    ...override,
-    FOUNDATION_BREAKDOWN: {
-      ...base.FOUNDATION_BREAKDOWN,
-      ...(override.FOUNDATION_BREAKDOWN || {})
-    }
-  };
+  merged.disabledMandatoryRuleIds = Array.from(disabledSet);
+  merged.KKS_REQUIRED = !disabledSet.has('kks_mdc');
+
+  merged.disabledPathwayKeys = Array.isArray(override?.disabledPathwayKeys)
+    ? [...override.disabledPathwayKeys]
+    : Array.isArray(base.disabledPathwayKeys)
+      ? [...base.disabledPathwayKeys]
+      : [];
+
+  return merged;
 };
 
 export const getStreamBadgeStyle = (tag = '', config = null) => {
@@ -374,59 +860,317 @@ export const getStreamBadgeStyle = (tag = '', config = null) => {
   return { bg: palette.bg, border: palette.border, color: palette.color };
 };
 
-let memoryCachedConfig = null;
+export const createUniversityProfile = (
+  name = 'New University',
+  { schemeName = 'UG Regulations', template = 'generic_nep', baseProfile = null } = {}
+) => {
+  const cleanName = String(name || 'New University').trim().slice(0, 80) || 'New University';
+  const cleanScheme = String(schemeName || 'UG Regulations').trim().slice(0, 80) || 'UG Regulations';
+  const id = `${sanitizeSlugId(cleanName, 'univ')}_${Date.now().toString(36).slice(-4)}`;
 
-export const loadFyugpRulesConfig = () => {
+  if (template === 'clone' && baseProfile) {
+    return cloneUniversityProfile(baseProfile, cleanName, cleanScheme);
+  }
+
+  if (template === 'kannur') {
+    return sanitizeFyugpRulesConfig({
+      ...DEFAULT_FYUGP_RULES_CONFIG,
+      id,
+      universityName: cleanName,
+      schemeName: cleanScheme
+    });
+  }
+
+  if (template === 'blank') {
+    return sanitizeFyugpRulesConfig({
+      id,
+      universityName: cleanName,
+      schemeName: cleanScheme,
+      streams: [
+        { id: 'FYUGP', label: 'Regular UG', keywords: ['FYUGP', 'REGULAR', 'UG'], color: 'sky', enabled: true }
+      ],
+      courseClassification: {
+        universityPrefixes: [],
+        allowAnyTwoLetterPrefix: true,
+        foundationCategories: [
+          { code: 'AEC', label: 'Ability Enhancement Course', minCredits: 8, courseCredits: 2, aliases: ['AECC'] },
+          { code: 'VAC', label: 'Value Added Course', minCredits: 6, courseCredits: 2, aliases: [] }
+        ],
+        disciplineCategories: ['DSC', 'DSE', 'CORE', 'ELEC', 'PROJ'],
+        majorPoolCategories: ['DSC', 'DSE', 'CORE', 'ELEC'],
+        level300Min: 300,
+        internship: {
+          codeKeywords: ['INTERN', 'INT', 'OJT'],
+          titleKeywords: ['INTERNSHIP', 'ON THE JOB TRAINING'],
+          dueBySemester: 5
+        }
+      },
+      mandatoryCourses: [],
+      pathwayConfig: clonePathwayConfig(DEFAULT_PATHWAY_CONFIG),
+      baseRules: {
+        ...cloneBaseRules(DEFAULT_BASE_RULES),
+        FOUNDATION_TOTAL_CREDITS: 14,
+        FOUNDATION_BREAKDOWN: { AEC: 8, VAC: 6 },
+        EXIT_3YR_MIN_CREDITS: 120,
+        EXIT_4YR_MIN_CREDITS: 160,
+        EXIT_4YR_SEM78_CREDITS: 40,
+        DISCIPLINE_3YR_MIN_CREDITS: 84,
+        MULTIDISC_MIN_CREDITS_WITH_INTERNSHIP: 86,
+        ENABLE_4YR_EXIT: true,
+        ENABLE_HONOURS_ENTRY: true,
+        ENABLE_RESEARCH_ENTRY: false,
+        HONOURS_RULE_LABEL: 'Honours Gate',
+        DOUBLE_MAJOR_RULE_LABEL: 'Double Major Note',
+        RESEARCH_SCORE_RULE_LABEL: 'Research Score Gate'
+      },
+      streamOverrides: {}
+    });
+  }
+
+  // Default: 'generic_nep' multi-university NEP 2020 starter (mandatory in VAC, NOT MDC!)
+  return sanitizeFyugpRulesConfig({
+    id,
+    universityName: cleanName,
+    schemeName: cleanScheme,
+    streams: [
+      { id: 'SLL', label: 'Open / Distance / Private', keywords: ['SLL', 'PRIVATE', 'DISTANCE', 'ODL'], color: 'rose', enabled: true },
+      { id: 'FYIMP', label: '5-Year Integrated', keywords: ['FYIMP', 'FIVE YEAR INTEGRATED', 'INTEGRATED'], color: 'violet', enabled: true },
+      { id: 'FYUGP', label: '4-Year UG (NEP)', keywords: ['FYUGP', 'NEP', 'FOUR YEAR', 'REGULAR'], color: 'sky', enabled: true }
+    ],
+    courseClassification: {
+      universityPrefixes: [],
+      allowAnyTwoLetterPrefix: true,
+      foundationCategories: [
+        { code: 'AEC', label: 'Ability Enhancement Course', minCredits: 8, courseCredits: 2, aliases: ['AECC', 'MIL'] },
+        { code: 'MDC', label: 'Multidisciplinary Course', minCredits: 9, courseCredits: 3, aliases: ['IDC', 'OEC'] },
+        { code: 'VAC', label: 'Value Added Course', minCredits: 6, courseCredits: 2, aliases: [] },
+        { code: 'SEC', label: 'Skill Enhancement Course', minCredits: 9, courseCredits: 3, aliases: [] },
+        { code: 'GE', label: 'Generic Elective', minCredits: 8, courseCredits: 4, aliases: [] }
+      ],
+      disciplineCategories: ['DSC', 'DSE', 'CORE', 'ELEC', 'CAP', 'PRO', 'RES', 'PRJ', 'DIS'],
+      majorPoolCategories: ['DSC', 'DSE', 'CORE', 'ELEC'],
+      level300Min: 300,
+      internship: {
+        codeKeywords: ['INTERN', 'INT', 'OJT', 'APPRENTICE'],
+        titleKeywords: ['INTERNSHIP', 'ON THE JOB TRAINING', 'FIELD WORK'],
+        dueBySemester: 5
+      }
+    },
+    mandatoryCourses: [
+      {
+        id: 'env_studies_vac',
+        name: 'Environmental Studies (VAC)',
+        enabled: true,
+        appliesToExit: 'exit3Yr',
+        allowedCategories: ['VAC'],
+        minCourses: 1,
+        targetSemester: 0,
+        subjectCodes: ['ENV', 'EVS'],
+        explicitCourseCodes: [],
+        titleKeywords: ['ENVIRONMENTAL', 'ENVIRONMENT STUDIES', 'EVS'],
+        clauseLabel: 'NEP Mandatory VAC'
+      }
+    ],
+    pathwayConfig: clonePathwayConfig(DEFAULT_PATHWAY_CONFIG),
+    baseRules: {
+      ...cloneBaseRules(DEFAULT_BASE_RULES),
+      FOUNDATION_TOTAL_CREDITS: 40,
+      FOUNDATION_BREAKDOWN: { AEC: 8, MDC: 9, VAC: 6, SEC: 9, GE: 8 },
+      EXIT_3YR_MIN_CREDITS: 120,
+      EXIT_4YR_MIN_CREDITS: 160,
+      EXIT_4YR_SEM78_CREDITS: 40,
+      DISCIPLINE_3YR_MIN_CREDITS: 78,
+      MULTIDISC_MIN_CREDITS_WITH_INTERNSHIP: 80,
+      HONOURS_RULE_LABEL: 'University Honours Gate',
+      DOUBLE_MAJOR_RULE_LABEL: 'Double Major Progression Rule',
+      RESEARCH_SCORE_RULE_LABEL: 'Research Eligibility Score Gate'
+    },
+    streamOverrides: {}
+  });
+};
+
+export const cloneUniversityProfile = (profile, newName = '', newSchemeName = '') => {
+  const base = sanitizeFyugpRulesConfig(profile || DEFAULT_FYUGP_RULES_CONFIG);
+  const universityName = String(newName || `${base.universityName} (Copy)`).trim().slice(0, 80);
+  const schemeName = String(newSchemeName || base.schemeName).trim().slice(0, 80);
+  const id = `${sanitizeSlugId(universityName, 'univ')}_${Date.now().toString(36).slice(-4)}`;
+  return sanitizeFyugpRulesConfig({
+    ...base,
+    id,
+    universityName,
+    schemeName
+  });
+};
+
+let memoryCachedStore = null;
+
+const createDefaultProfilesStore = () => {
+  const kannur = sanitizeFyugpRulesConfig(DEFAULT_FYUGP_RULES_CONFIG);
+  return {
+    version: 2,
+    activeProfileId: kannur.id,
+    profiles: [kannur]
+  };
+};
+
+const sanitizeProfilesStore = (rawStore) => {
+  if (!rawStore || typeof rawStore !== 'object' || !Array.isArray(rawStore.profiles)) {
+    return createDefaultProfilesStore();
+  }
+  const seenIds = new Set();
+  const profiles = [];
+  for (let i = 0; i < rawStore.profiles.length; i++) {
+    const cleaned = sanitizeFyugpRulesConfig(rawStore.profiles[i]);
+    let uniqueId = cleaned.id;
+    let counter = 2;
+    while (seenIds.has(uniqueId)) {
+      uniqueId = `${cleaned.id}_${counter}`;
+      counter += 1;
+    }
+    cleaned.id = uniqueId;
+    seenIds.add(uniqueId);
+    profiles.push(cleaned);
+  }
+  if (profiles.length === 0) {
+    return createDefaultProfilesStore();
+  }
+  const activeProfileId = seenIds.has(rawStore.activeProfileId)
+    ? rawStore.activeProfileId
+    : profiles[0].id;
+  return {
+    version: 2,
+    activeProfileId,
+    profiles
+  };
+};
+
+const dispatchRulesUpdated = (detail = {}) => {
+  try {
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new CustomEvent(FYUGP_RULES_UPDATED_EVENT, { detail }));
+    }
+  } catch {
+    // Ignore dispatch errors in non-browser contexts
+  }
+};
+
+const persistProfilesStore = (store, detail = {}) => {
+  const cleanStore = sanitizeProfilesStore(store);
+  memoryCachedStore = cleanStore;
+  const active =
+    cleanStore.profiles.find((p) => p.id === cleanStore.activeProfileId) || cleanStore.profiles[0];
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
-      const raw = window.localStorage.getItem(FYUGP_RULES_STORAGE_KEY);
-      if (raw) {
-        const clean = sanitizeFyugpRulesConfig(JSON.parse(raw));
-        memoryCachedConfig = clean;
-        return clean;
+      window.localStorage.setItem(FYUGP_PROFILES_STORAGE_KEY, JSON.stringify(cleanStore));
+      // Mirror active profile to v1 key for smooth downgrade/legacy listener compatibility
+      window.localStorage.setItem(FYUGP_RULES_STORAGE_KEY, JSON.stringify(active));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  dispatchRulesUpdated({ version: 2, activeProfileId: cleanStore.activeProfileId, ...detail });
+  return cleanStore;
+};
+
+export const loadUniversityProfilesStore = () => {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const rawV2 = window.localStorage.getItem(FYUGP_PROFILES_STORAGE_KEY);
+      if (rawV2) {
+        const cleanStore = sanitizeProfilesStore(JSON.parse(rawV2));
+        memoryCachedStore = cleanStore;
+        return cleanStore;
+      }
+      // Seamless auto-migration from legacy single-profile v1 storage
+      const rawV1 = window.localStorage.getItem(FYUGP_RULES_STORAGE_KEY);
+      if (rawV1) {
+        const migrated = sanitizeFyugpRulesConfig(JSON.parse(rawV1));
+        const store = {
+          version: 2,
+          activeProfileId: migrated.id,
+          profiles: [migrated]
+        };
+        memoryCachedStore = store;
+        window.localStorage.setItem(FYUGP_PROFILES_STORAGE_KEY, JSON.stringify(store));
+        return store;
       }
     }
   } catch {
     // Fallback to defaults
   }
-  const defaults = sanitizeFyugpRulesConfig(DEFAULT_FYUGP_RULES_CONFIG);
-  memoryCachedConfig = defaults;
-  return defaults;
+  const defaultStore = createDefaultProfilesStore();
+  memoryCachedStore = defaultStore;
+  return defaultStore;
+};
+
+export const saveUniversityProfilesStore = (store) => persistProfilesStore(store);
+
+export const setActiveUniversityProfile = (profileId) => {
+  const store = memoryCachedStore || loadUniversityProfilesStore();
+  if (!store.profiles.some((p) => p.id === profileId)) {
+    return store;
+  }
+  return persistProfilesStore({ ...store, activeProfileId: profileId }, { switched: true });
+};
+
+export const upsertUniversityProfile = (profile, { makeActive = true } = {}) => {
+  const store = memoryCachedStore || loadUniversityProfilesStore();
+  const cleanProfile = sanitizeFyugpRulesConfig(profile);
+  const idx = store.profiles.findIndex((p) => p.id === cleanProfile.id);
+  const nextProfiles =
+    idx >= 0
+      ? store.profiles.map((p, i) => (i === idx ? cleanProfile : p))
+      : [...store.profiles, cleanProfile];
+  return persistProfilesStore({
+    ...store,
+    profiles: nextProfiles,
+    activeProfileId: makeActive ? cleanProfile.id : store.activeProfileId
+  });
+};
+
+export const deleteUniversityProfile = (profileId) => {
+  const store = memoryCachedStore || loadUniversityProfilesStore();
+  if (store.profiles.length <= 1) return store;
+  const nextProfiles = store.profiles.filter((p) => p.id !== profileId);
+  const nextActiveId =
+    store.activeProfileId === profileId ? nextProfiles[0].id : store.activeProfileId;
+  return persistProfilesStore(
+    { ...store, profiles: nextProfiles, activeProfileId: nextActiveId },
+    { deletedProfileId: profileId }
+  );
+};
+
+export const loadFyugpRulesConfig = () => {
+  const store = loadUniversityProfilesStore();
+  return store.profiles.find((p) => p.id === store.activeProfileId) || store.profiles[0];
 };
 
 export const getActiveFyugpRulesConfig = () => {
-  if (memoryCachedConfig) return memoryCachedConfig;
+  if (memoryCachedStore) {
+    return (
+      memoryCachedStore.profiles.find((p) => p.id === memoryCachedStore.activeProfileId) ||
+      memoryCachedStore.profiles[0]
+    );
+  }
   return loadFyugpRulesConfig();
 };
 
 export const saveFyugpRulesConfig = (config) => {
-  const clean = sanitizeFyugpRulesConfig(config);
-  memoryCachedConfig = clean;
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.setItem(FYUGP_RULES_STORAGE_KEY, JSON.stringify(clean));
-    }
-    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
-      window.dispatchEvent(new CustomEvent(FYUGP_RULES_UPDATED_EVENT, { detail: { version: clean.version } }));
-    }
-  } catch {
-    // Ignore storage errors
-  }
-  return clean;
+  const store = upsertUniversityProfile(config, { makeActive: true });
+  return store.profiles.find((p) => p.id === store.activeProfileId) || store.profiles[0];
 };
 
 export const resetFyugpRulesConfig = () => {
-  const defaults = sanitizeFyugpRulesConfig(DEFAULT_FYUGP_RULES_CONFIG);
-  memoryCachedConfig = defaults;
+  const defaultStore = createDefaultProfilesStore();
+  memoryCachedStore = defaultStore;
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.removeItem(FYUGP_PROFILES_STORAGE_KEY);
       window.localStorage.removeItem(FYUGP_RULES_STORAGE_KEY);
-    }
-    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
-      window.dispatchEvent(new CustomEvent(FYUGP_RULES_UPDATED_EVENT, { detail: { reset: true } }));
     }
   } catch {
     // Ignore storage errors
   }
-  return defaults;
+  dispatchRulesUpdated({ reset: true, activeProfileId: defaultStore.activeProfileId });
+  return defaultStore.profiles[0];
 };

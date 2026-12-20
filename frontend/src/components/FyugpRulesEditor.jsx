@@ -15,15 +15,26 @@ import {
   Tag,
   GraduationCap,
   GitBranch,
-  Sparkles
+  Layers,
+  ShieldCheck,
+  Building2,
+  Copy
 } from 'lucide-react';
 import {
   DEFAULT_BASE_RULES,
+  DEFAULT_COURSE_CLASSIFICATION,
+  DEFAULT_PATHWAY_CONFIG,
+  PATHWAY_KEYS,
   STREAM_COLOR_PALETTES,
-  loadFyugpRulesConfig,
-  saveFyugpRulesConfig,
+  cloneUniversityProfile,
+  createUniversityProfile,
+  deleteUniversityProfile,
+  loadUniversityProfilesStore,
   resetFyugpRulesConfig,
-  sanitizeFyugpRulesConfig
+  sanitizeFyugpRulesConfig,
+  saveFyugpRulesConfig,
+  setActiveUniversityProfile,
+  upsertUniversityProfile
 } from '../data/fyugpRulesConfig';
 import { detectProgrammeStream } from '../utils/fyugpAuditHelpers';
 
@@ -98,7 +109,7 @@ const editorStyles = {
   },
   fieldGrid: {
     display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))',
+    gridTemplateColumns: 'repeat(auto-fill, minmax(205px, 1fr))',
     gap: '10px'
   },
   fieldLabel: {
@@ -111,10 +122,11 @@ const editorStyles = {
 };
 
 const TABS = [
-  { key: 'streams', label: 'Stream Detection', icon: Tag },
-  { key: 'credits', label: 'Credits & Exit Rules', icon: GraduationCap },
-  { key: 'pathways', label: 'Pathway Thresholds', icon: GitBranch },
-  { key: 'kks', label: 'KKS (MDC 3) Rules', icon: Sparkles }
+  { key: 'streams', label: 'Streams', icon: Tag },
+  { key: 'categories', label: 'Course Categories & Codes', icon: Layers },
+  { key: 'mandatory', label: 'Mandatory Courses', icon: ShieldCheck },
+  { key: 'credits', label: 'Credits, Exits & Gates', icon: GraduationCap },
+  { key: 'pathways', label: 'Pathways', icon: GitBranch }
 ];
 
 const splitCsvList = (text = '', { upper = false } = {}) =>
@@ -123,14 +135,33 @@ const splitCsvList = (text = '', { upper = false } = {}) =>
     .map((s) => (upper ? s.trim().toUpperCase() : s.trim()))
     .filter(Boolean);
 
+const makeSlug = (val = '') =>
+  String(val || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 36);
+
+const getActiveProfileFromStore = (store) =>
+  store.profiles.find((p) => p.id === store.activeProfileId) || store.profiles[0];
+
 const FyugpRulesEditor = ({ onSaved, onClose }) => {
   const importInputRef = useRef(null);
-  const [draft, setDraft] = useState(() => loadFyugpRulesConfig());
+  const [profilesStore, setProfilesStore] = useState(() => loadUniversityProfilesStore());
+  const [draft, setDraft] = useState(() => getActiveProfileFromStore(loadUniversityProfilesStore()));
   const [activeTab, setActiveTab] = useState('streams');
   const [ruleScope, setRuleScope] = useState('BASE'); // 'BASE' or stream.id
   const [isDirty, setIsDirty] = useState(false);
-  const [status, setStatus] = useState(null); // { type: 'success' | 'error', text }
+  const [status, setStatus] = useState(null);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [confirmDeleteProfile, setConfirmDeleteProfile] = useState(false);
+
+  // New University Profile inline panel state
+  const [showNewProfile, setShowNewProfile] = useState(false);
+  const [newUnivName, setNewUnivName] = useState('');
+  const [newSchemeName, setNewSchemeName] = useState('NEP 2020 / UG Regulations');
+  const [newUnivTemplate, setNewUnivTemplate] = useState('generic_nep');
 
   // Add new stream form state
   const [newStreamId, setNewStreamId] = useState('');
@@ -138,24 +169,106 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
   const [newStreamKeywords, setNewStreamKeywords] = useState('');
   const [newStreamColor, setNewStreamColor] = useState('emerald');
 
+  // Add new foundation category state
+  const [newCatCode, setNewCatCode] = useState('');
+  const [newCatLabel, setNewCatLabel] = useState('');
+  const [newCatMinCredits, setNewCatMinCredits] = useState('6');
+  const [newCatCourseCredits, setNewCatCourseCredits] = useState('');
+  const [newCatAliases, setNewCatAliases] = useState('');
+
+  // Add new mandatory rule state
+  const [newMandName, setNewMandName] = useState('');
+  const [newMandCats, setNewMandCats] = useState(['VAC']);
+  const [newMandAnyCat, setNewMandAnyCat] = useState(false);
+  const [newMandExit, setNewMandExit] = useState('exit3Yr');
+  const [newMandKeywords, setNewMandKeywords] = useState('');
+  const [newMandClause, setNewMandClause] = useState('');
+
   // Live stream tester
   const [testTerm, setTestTerm] = useState(
     'Bachelor of Science in Botany(with Credits)-Regular-FYUGP-2024-Botany-BSc Year I SEMESTER I'
   );
 
+  const foundationCategories =
+    draft.courseClassification?.foundationCategories || DEFAULT_COURSE_CLASSIFICATION.foundationCategories;
+  const disciplineCategories =
+    draft.courseClassification?.disciplineCategories || DEFAULT_COURSE_CLASSIFICATION.disciplineCategories;
+  const allSelectableCategories = Array.from(
+    new Set([...foundationCategories.map((c) => c.code), ...disciplineCategories])
+  );
+  const mandatoryCourses = Array.isArray(draft.mandatoryCourses) ? draft.mandatoryCourses : [];
+  const pathwayConfig = draft.pathwayConfig || DEFAULT_PATHWAY_CONFIG;
+
   const updateDraft = (updater) => {
-    setDraft((prev) => {
-      const next = typeof updater === 'function' ? updater(prev) : updater;
-      return next;
-    });
+    setDraft((prev) => (typeof updater === 'function' ? updater(prev) : updater));
     setIsDirty(true);
     setStatus(null);
     setConfirmReset(false);
   };
 
+  // Profile management actions
+  const handleSwitchProfile = (profileId) => {
+    const nextStore = setActiveUniversityProfile(profileId);
+    setProfilesStore(nextStore);
+    setDraft(getActiveProfileFromStore(nextStore));
+    setRuleScope('BASE');
+    setIsDirty(false);
+    setConfirmDeleteProfile(false);
+    const active = getActiveProfileFromStore(nextStore);
+    setStatus({ type: 'success', text: `Switched active university profile to "${active.universityName}".` });
+    if (typeof onSaved === 'function') onSaved(active);
+  };
+
+  const handleCreateProfile = () => {
+    const cleanName = newUnivName.trim();
+    if (!cleanName) {
+      setStatus({ type: 'error', text: 'Enter a University / Institution name first.' });
+      return;
+    }
+    const created = createUniversityProfile(cleanName, {
+      schemeName: newSchemeName.trim() || 'UG Regulations',
+      template: newUnivTemplate,
+      baseProfile: draft
+    });
+    const nextStore = upsertUniversityProfile(created, { makeActive: true });
+    setProfilesStore(nextStore);
+    setDraft(getActiveProfileFromStore(nextStore));
+    setRuleScope('BASE');
+    setIsDirty(false);
+    setShowNewProfile(false);
+    setNewUnivName('');
+    setStatus({ type: 'success', text: `Created and activated "${created.universityName}" (${created.schemeName}).` });
+    if (typeof onSaved === 'function') onSaved(created);
+  };
+
+  const handleCloneActiveProfile = () => {
+    const cloned = cloneUniversityProfile(draft, `${draft.universityName} (Copy)`, draft.schemeName);
+    const nextStore = upsertUniversityProfile(cloned, { makeActive: true });
+    setProfilesStore(nextStore);
+    setDraft(getActiveProfileFromStore(nextStore));
+    setRuleScope('BASE');
+    setIsDirty(false);
+    setStatus({ type: 'success', text: `Cloned profile as "${cloned.universityName}".` });
+    if (typeof onSaved === 'function') onSaved(cloned);
+  };
+
+  const handleDeleteActiveProfile = () => {
+    if (profilesStore.profiles.length <= 1) return;
+    const removedName = draft.universityName;
+    const nextStore = deleteUniversityProfile(draft.id);
+    setProfilesStore(nextStore);
+    const nextActive = getActiveProfileFromStore(nextStore);
+    setDraft(nextActive);
+    setRuleScope('BASE');
+    setIsDirty(false);
+    setConfirmDeleteProfile(false);
+    setStatus({ type: 'success', text: `Deleted profile "${removedName}". Now using "${nextActive.universityName}".` });
+    if (typeof onSaved === 'function') onSaved(nextActive);
+  };
+
   // Helper to read effective value for the active ruleScope ('BASE' or stream override)
   const isStreamScope = ruleScope !== 'BASE';
-  const currentOverride = isStreamScope ? (draft.streamOverrides?.[ruleScope] || {}) : {};
+  const currentOverride = isStreamScope ? draft.streamOverrides?.[ruleScope] || {} : {};
   const hasStreamOverride = isStreamScope && Object.keys(currentOverride).length > 0;
 
   const getRuleValue = (key) => {
@@ -165,19 +278,29 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
     return draft.baseRules?.[key] ?? DEFAULT_BASE_RULES[key];
   };
 
-  const getFoundationValue = (cat) => {
-    if (isStreamScope && currentOverride.FOUNDATION_BREAKDOWN?.[cat] !== undefined) {
-      return currentOverride.FOUNDATION_BREAKDOWN[cat];
+  const getFoundationValue = (catCode) => {
+    if (isStreamScope && currentOverride.FOUNDATION_BREAKDOWN?.[catCode] !== undefined) {
+      return currentOverride.FOUNDATION_BREAKDOWN[catCode];
     }
-    return draft.baseRules?.FOUNDATION_BREAKDOWN?.[cat] ?? DEFAULT_BASE_RULES.FOUNDATION_BREAKDOWN[cat];
+    if (draft.baseRules?.FOUNDATION_BREAKDOWN?.[catCode] !== undefined) {
+      return draft.baseRules.FOUNDATION_BREAKDOWN[catCode];
+    }
+    const cat = foundationCategories.find((c) => c.code === catCode);
+    return cat ? cat.minCredits : 0;
   };
 
   const isRuleOverridden = (key) => isStreamScope && currentOverride[key] !== undefined;
-  const isFoundationOverridden = (cat) =>
-    isStreamScope && currentOverride.FOUNDATION_BREAKDOWN?.[cat] !== undefined;
+  const isFoundationOverridden = (catCode) =>
+    isStreamScope && currentOverride.FOUNDATION_BREAKDOWN?.[catCode] !== undefined;
 
-  const setRuleValue = (key, rawValue, { isBoolean = false } = {}) => {
-    const val = isBoolean ? Boolean(rawValue) : rawValue === '' ? '' : Number(rawValue);
+  const setRuleValue = (key, rawValue, { isBoolean = false, isText = false } = {}) => {
+    const val = isBoolean
+      ? Boolean(rawValue)
+      : isText
+        ? String(rawValue ?? '')
+        : rawValue === ''
+          ? ''
+          : Number(rawValue);
     updateDraft((prev) => {
       if (!isStreamScope) {
         return {
@@ -205,17 +328,24 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
     });
   };
 
-  const setFoundationValue = (cat, rawValue) => {
+  const setFoundationValue = (catCode, rawValue) => {
     const val = rawValue === '' ? '' : Number(rawValue);
     updateDraft((prev) => {
       if (!isStreamScope) {
+        const nextCats = (prev.courseClassification?.foundationCategories || []).map((c) =>
+          c.code === catCode ? { ...c, minCredits: val === '' ? 0 : val } : c
+        );
         return {
           ...prev,
+          courseClassification: {
+            ...prev.courseClassification,
+            foundationCategories: nextCats
+          },
           baseRules: {
             ...prev.baseRules,
             FOUNDATION_BREAKDOWN: {
               ...prev.baseRules.FOUNDATION_BREAKDOWN,
-              [cat]: val
+              [catCode]: val
             }
           }
         };
@@ -224,9 +354,9 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
       const prevStream = prevOverrides[ruleScope] || {};
       const nextFb = { ...(prevStream.FOUNDATION_BREAKDOWN || {}) };
       if (val === '' || val === undefined) {
-        delete nextFb[cat];
+        delete nextFb[catCode];
       } else {
-        nextFb[cat] = val;
+        nextFb[catCode] = val;
       }
       const nextStream = { ...prevStream };
       if (Object.keys(nextFb).length === 0) {
@@ -244,6 +374,101 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
     });
   };
 
+  const getDisabledMandatorySet = () => {
+    const list =
+      isStreamScope && Array.isArray(currentOverride.disabledMandatoryRuleIds)
+        ? currentOverride.disabledMandatoryRuleIds
+        : Array.isArray(draft.baseRules?.disabledMandatoryRuleIds)
+          ? draft.baseRules.disabledMandatoryRuleIds
+          : [];
+    return new Set(list);
+  };
+
+  const toggleMandatoryExemptInScope = (ruleId, isExempt) => {
+    updateDraft((prev) => {
+      const currentList =
+        isStreamScope && Array.isArray(prev.streamOverrides?.[ruleScope]?.disabledMandatoryRuleIds)
+          ? prev.streamOverrides[ruleScope].disabledMandatoryRuleIds
+          : Array.isArray(prev.baseRules?.disabledMandatoryRuleIds)
+            ? prev.baseRules.disabledMandatoryRuleIds
+            : [];
+      const set = new Set(currentList);
+      if (isExempt) set.add(ruleId);
+      else set.delete(ruleId);
+      const nextList = Array.from(set);
+
+      if (!isStreamScope) {
+        return {
+          ...prev,
+          baseRules: {
+            ...prev.baseRules,
+            disabledMandatoryRuleIds: nextList,
+            KKS_REQUIRED: !set.has('kks_mdc')
+          }
+        };
+      }
+      const prevOverrides = prev.streamOverrides || {};
+      const nextStream = {
+        ...(prevOverrides[ruleScope] || {}),
+        disabledMandatoryRuleIds: nextList
+      };
+      if (ruleId === 'kks_mdc') {
+        nextStream.KKS_REQUIRED = !isExempt;
+      }
+      return {
+        ...prev,
+        streamOverrides: { ...prevOverrides, [ruleScope]: nextStream }
+      };
+    });
+  };
+
+  const getDisabledPathwaySet = () => {
+    const list =
+      isStreamScope && Array.isArray(currentOverride.disabledPathwayKeys)
+        ? currentOverride.disabledPathwayKeys
+        : Array.isArray(draft.baseRules?.disabledPathwayKeys)
+          ? draft.baseRules.disabledPathwayKeys
+          : [];
+    return new Set(list);
+  };
+
+  const togglePathwayInScope = (pwKey, enabled) => {
+    if (!isStreamScope) {
+      updateDraft((prev) => ({
+        ...prev,
+        pathwayConfig: {
+          ...prev.pathwayConfig,
+          [pwKey]: {
+            ...(prev.pathwayConfig?.[pwKey] || DEFAULT_PATHWAY_CONFIG[pwKey]),
+            enabled
+          }
+        }
+      }));
+      return;
+    }
+    updateDraft((prev) => {
+      const prevOverrides = prev.streamOverrides || {};
+      const currentList = Array.isArray(prevOverrides[ruleScope]?.disabledPathwayKeys)
+        ? prevOverrides[ruleScope].disabledPathwayKeys
+        : Array.isArray(prev.baseRules?.disabledPathwayKeys)
+          ? prev.baseRules.disabledPathwayKeys
+          : [];
+      const set = new Set(currentList);
+      if (enabled) set.delete(pwKey);
+      else set.add(pwKey);
+      return {
+        ...prev,
+        streamOverrides: {
+          ...prevOverrides,
+          [ruleScope]: {
+            ...(prevOverrides[ruleScope] || {}),
+            disabledPathwayKeys: Array.from(set)
+          }
+        }
+      };
+    });
+  };
+
   const clearCurrentStreamOverride = () => {
     if (!isStreamScope) return;
     updateDraft((prev) => {
@@ -253,6 +478,7 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
     });
   };
 
+  // Stream actions
   const moveStream = (idx, delta) => {
     const target = idx + delta;
     if (target < 0 || target >= draft.streams.length) return;
@@ -265,10 +491,10 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
   };
 
   const updateStreamField = (idx, field, value) => {
-    updateDraft((prev) => {
-      const list = prev.streams.map((s, i) => (i === idx ? { ...s, [field]: value } : s));
-      return { ...prev, streams: list };
-    });
+    updateDraft((prev) => ({
+      ...prev,
+      streams: prev.streams.map((s, i) => (i === idx ? { ...s, [field]: value } : s))
+    }));
   };
 
   const removeStream = (idx) => {
@@ -316,11 +542,191 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
     setStatus({ type: 'success', text: `Added stream "${cleanId}". Click "Save & Apply Rules" to activate.` });
   };
 
+  // Foundation category CRUD
+  const updateFoundationCat = (idx, field, value) => {
+    updateDraft((prev) => {
+      const list = [...(prev.courseClassification?.foundationCategories || [])];
+      const oldItem = list[idx];
+      if (!oldItem) return prev;
+      const nextItem = { ...oldItem, [field]: value };
+      list[idx] = nextItem;
+      const nextBreakdown = { ...(prev.baseRules?.FOUNDATION_BREAKDOWN || {}) };
+      if (field === 'minCredits') {
+        nextBreakdown[oldItem.code] = value === '' ? 0 : Number(value) || 0;
+      }
+      return {
+        ...prev,
+        courseClassification: {
+          ...prev.courseClassification,
+          foundationCategories: list
+        },
+        baseRules: {
+          ...prev.baseRules,
+          FOUNDATION_BREAKDOWN: nextBreakdown
+        }
+      };
+    });
+  };
+
+  const removeFoundationCat = (idx) => {
+    const removed = foundationCategories[idx];
+    if (!removed) return;
+    updateDraft((prev) => {
+      const nextList = (prev.courseClassification?.foundationCategories || []).filter((_, i) => i !== idx);
+      const nextBreakdown = { ...(prev.baseRules?.FOUNDATION_BREAKDOWN || {}) };
+      delete nextBreakdown[removed.code];
+      return {
+        ...prev,
+        courseClassification: {
+          ...prev.courseClassification,
+          foundationCategories: nextList
+        },
+        baseRules: {
+          ...prev.baseRules,
+          FOUNDATION_BREAKDOWN: nextBreakdown
+        }
+      };
+    });
+  };
+
+  const handleAddFoundationCat = () => {
+    const code = String(newCatCode || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '');
+    if (code.length < 2) {
+      setStatus({ type: 'error', text: 'Category code must be at least 2 characters (e.g. GE, IDC, MIL).' });
+      return;
+    }
+    if (foundationCategories.some((c) => c.code === code)) {
+      setStatus({ type: 'error', text: `Foundation category "${code}" already exists.` });
+      return;
+    }
+    const minCr = Math.max(0, Number(newCatMinCredits) || 0);
+    const courseCrRaw = newCatCourseCredits.trim();
+    const courseCr = courseCrRaw ? Math.max(0.5, Number(courseCrRaw) || 0) : null;
+    const aliases = splitCsvList(newCatAliases, { upper: true }).filter((a) => a !== code);
+    updateDraft((prev) => ({
+      ...prev,
+      courseClassification: {
+        ...prev.courseClassification,
+        foundationCategories: [
+          ...(prev.courseClassification?.foundationCategories || []),
+          {
+            code,
+            label: newCatLabel.trim() || code,
+            minCredits: minCr,
+            courseCredits: courseCr,
+            aliases
+          }
+        ]
+      },
+      baseRules: {
+        ...prev.baseRules,
+        FOUNDATION_BREAKDOWN: {
+          ...(prev.baseRules?.FOUNDATION_BREAKDOWN || {}),
+          [code]: minCr
+        }
+      }
+    }));
+    setNewCatCode('');
+    setNewCatLabel('');
+    setNewCatMinCredits('6');
+    setNewCatCourseCredits('');
+    setNewCatAliases('');
+    setStatus({ type: 'success', text: `Added foundation category "${code}". Update Foundation Total Min Credits if needed and save.` });
+  };
+
+  // Mandatory rules CRUD
+  const updateMandatoryRule = (idx, field, value) => {
+    updateDraft((prev) => ({
+      ...prev,
+      mandatoryCourses: (prev.mandatoryCourses || []).map((r, i) =>
+        i === idx ? { ...r, [field]: value } : r
+      )
+    }));
+  };
+
+  const toggleMandatoryRuleCategory = (idx, catCode) => {
+    updateDraft((prev) => ({
+      ...prev,
+      mandatoryCourses: (prev.mandatoryCourses || []).map((r, i) => {
+        if (i !== idx) return r;
+        const set = new Set(Array.isArray(r.allowedCategories) ? r.allowedCategories : []);
+        if (set.has(catCode)) set.delete(catCode);
+        else set.add(catCode);
+        return { ...r, allowedCategories: Array.from(set) };
+      })
+    }));
+  };
+
+  const removeMandatoryRule = (idx) => {
+    const removed = mandatoryCourses[idx];
+    updateDraft((prev) => {
+      const nextRules = (prev.mandatoryCourses || []).filter((_, i) => i !== idx);
+      const nextBaseDisabled = (prev.baseRules?.disabledMandatoryRuleIds || []).filter(
+        (id) => id !== removed?.id
+      );
+      return {
+        ...prev,
+        mandatoryCourses: nextRules,
+        baseRules: {
+          ...prev.baseRules,
+          disabledMandatoryRuleIds: nextBaseDisabled
+        }
+      };
+    });
+  };
+
+  const handleAddMandatoryRule = () => {
+    const cleanName = newMandName.trim();
+    if (!cleanName) {
+      setStatus({ type: 'error', text: 'Enter a name for the mandatory course rule (e.g. Environmental Studies).' });
+      return;
+    }
+    const baseId = makeSlug(cleanName) || 'mandatory_rule';
+    let id = baseId;
+    let suffix = 2;
+    while (mandatoryCourses.some((r) => r.id === id)) {
+      id = `${baseId}_${suffix}`;
+      suffix += 1;
+    }
+    const allowedCategories = newMandAnyCat ? [] : [...newMandCats];
+    updateDraft((prev) => ({
+      ...prev,
+      mandatoryCourses: [
+        ...(prev.mandatoryCourses || []),
+        {
+          id,
+          name: cleanName,
+          enabled: true,
+          appliesToExit: newMandExit,
+          allowedCategories,
+          minCourses: 1,
+          targetSemester: 0,
+          subjectCodes: [],
+          explicitCourseCodes: [],
+          titleKeywords: splitCsvList(newMandKeywords, { upper: false }),
+          clauseLabel: newMandClause.trim()
+        }
+      ]
+    }));
+    setNewMandName('');
+    setNewMandKeywords('');
+    setNewMandClause('');
+    setStatus({
+      type: 'success',
+      text: `Added mandatory course rule "${cleanName}" (${allowedCategories.length ? allowedCategories.join(', ') : 'ANY category'}). Click "Save & Apply Rules" to activate.`
+    });
+  };
+
   const handleSave = () => {
     const saved = saveFyugpRulesConfig(draft);
+    const reloadedStore = loadUniversityProfilesStore();
+    setProfilesStore(reloadedStore);
     setDraft(saved);
     setIsDirty(false);
-    setStatus({ type: 'success', text: 'Rules saved and applied live across the portal.' });
+    setStatus({ type: 'success', text: `Saved "${saved.universityName}" rules and applied live across the portal.` });
     if (typeof onSaved === 'function') {
       onSaved(saved);
     }
@@ -328,11 +734,13 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
 
   const handleResetDefaults = () => {
     const restored = resetFyugpRulesConfig();
+    const reloadedStore = loadUniversityProfilesStore();
+    setProfilesStore(reloadedStore);
     setDraft(restored);
     setRuleScope('BASE');
     setIsDirty(false);
     setConfirmReset(false);
-    setStatus({ type: 'success', text: 'Restored default Kannur University FYUGP / FYIMP / SLL rules.' });
+    setStatus({ type: 'success', text: 'Restored default Kannur University FYUGP / FYIMP / SLL profile.' });
     if (typeof onSaved === 'function') {
       onSaved(restored);
     }
@@ -344,12 +752,12 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `fyugp_stream_audit_rules_${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `${clean.id || 'university_rules'}_${new Date().toISOString().slice(0, 10)}.json`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    setStatus({ type: 'success', text: 'Exported rules configuration JSON file.' });
+    setStatus({ type: 'success', text: `Exported "${clean.universityName}" profile JSON.` });
   };
 
   const handleImportJson = async (file) => {
@@ -360,7 +768,7 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
       const sanitized = sanitizeFyugpRulesConfig(parsed);
       setDraft(sanitized);
       setIsDirty(true);
-      setStatus({ type: 'success', text: `Imported "${file.name}". Review and click "Save & Apply Rules".` });
+      setStatus({ type: 'success', text: `Imported "${file.name}" as "${sanitized.universityName}". Review and click "Save & Apply Rules".` });
     } catch (err) {
       setStatus({ type: 'error', text: err?.message || 'Invalid rules JSON file.' });
     } finally {
@@ -373,6 +781,9 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
     const m = draft.streams.find((s) => s.id === liveTestResult.tag);
     return STREAM_COLOR_PALETTES[m?.color || 'slate'] || STREAM_COLOR_PALETTES.slate;
   })();
+
+  const disabledMandatorySet = getDisabledMandatorySet();
+  const disabledPathwaySet = getDisabledPathwaySet();
 
   const renderNumberField = (key, label, { step = 1, hint = '' } = {}) => {
     const overridden = isRuleOverridden(key);
@@ -497,10 +908,10 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
           </div>
           <div>
             <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800 }}>
-              Configurable FYUGP / FYIMP / SLL Rules
+              Multi-University Academic Rules &amp; Stream Engine
             </h3>
             <p style={{ margin: '2px 0 0 0', fontSize: '11.5px', color: 'var(--muted)' }}>
-              Customize stream keywords, priority, credit targets, pathway thresholds, per-stream overrides, and KKS rules.
+              Create separate profiles per university with custom course categories, prefixes, credits, mandatory courses (any category!), and pathways.
             </p>
           </div>
         </div>
@@ -546,6 +957,140 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
         </div>
       </div>
 
+      {/* University Profile Switcher Bar */}
+      <div style={{
+        ...editorStyles.card,
+        padding: '11px 13px',
+        backgroundColor: 'var(--bg)',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '10px'
+      }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'end', justifyContent: 'space-between' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'end', flex: 1, minWidth: '280px' }}>
+            <div style={{ minWidth: '230px', flex: '1 1 240px' }}>
+              <label style={editorStyles.fieldLabel}>
+                <Building2 size={11} style={{ display: 'inline', verticalAlign: '-1px', marginRight: '4px' }} />
+                Active University Profile ({profilesStore.profiles.length})
+              </label>
+              <select
+                value={profilesStore.activeProfileId}
+                onChange={(e) => handleSwitchProfile(e.target.value)}
+                style={{ ...editorStyles.input, backgroundColor: 'var(--panel)', fontWeight: 700 }}
+              >
+                {profilesStore.profiles.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.universityName} — {p.schemeName}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div style={{ minWidth: '170px', flex: '1 1 180px' }}>
+              <label style={editorStyles.fieldLabel}>University Name</label>
+              <input
+                type="text"
+                value={draft.universityName || ''}
+                onChange={(e) => updateDraft((prev) => ({ ...prev, universityName: e.target.value }))}
+                style={{ ...editorStyles.input, backgroundColor: 'var(--panel)' }}
+              />
+            </div>
+            <div style={{ minWidth: '170px', flex: '1 1 180px' }}>
+              <label style={editorStyles.fieldLabel}>Regulation / Scheme Name</label>
+              <input
+                type="text"
+                value={draft.schemeName || ''}
+                onChange={(e) => updateDraft((prev) => ({ ...prev, schemeName: e.target.value }))}
+                style={{ ...editorStyles.input, backgroundColor: 'var(--panel)' }}
+              />
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+            <button
+              type="button"
+              style={{ ...editorStyles.btn, borderColor: 'var(--accent)', color: 'var(--accent-glow, var(--accent))' }}
+              onClick={() => setShowNewProfile((v) => !v)}
+            >
+              <Plus size={13} /> New University
+            </button>
+            <button type="button" style={editorStyles.btn} onClick={handleCloneActiveProfile}>
+              <Copy size={13} /> Clone
+            </button>
+            {profilesStore.profiles.length > 1 && (
+              !confirmDeleteProfile ? (
+                <button
+                  type="button"
+                  style={{ ...editorStyles.btn, color: '#dc2626' }}
+                  onClick={() => setConfirmDeleteProfile(true)}
+                >
+                  <Trash2 size={13} /> Delete
+                </button>
+              ) : (
+                <>
+                  <button type="button" style={editorStyles.dangerBtn} onClick={handleDeleteActiveProfile}>
+                    Confirm Delete
+                  </button>
+                  <button type="button" style={editorStyles.btn} onClick={() => setConfirmDeleteProfile(false)}>
+                    Cancel
+                  </button>
+                </>
+              )
+            )}
+          </div>
+        </div>
+
+        {showNewProfile && (
+          <div style={{
+            paddingTop: '10px',
+            borderTop: '1px dashed var(--line)',
+            display: 'grid',
+            gridTemplateColumns: '1.2fr 1.1fr 1.3fr auto auto',
+            gap: '8px',
+            alignItems: 'end'
+          }}>
+            <div>
+              <label style={editorStyles.fieldLabel}>New University Name</label>
+              <input
+                type="text"
+                placeholder="e.g. University of Calicut"
+                value={newUnivName}
+                onChange={(e) => setNewUnivName(e.target.value)}
+                style={{ ...editorStyles.input, backgroundColor: 'var(--panel)' }}
+              />
+            </div>
+            <div>
+              <label style={editorStyles.fieldLabel}>Regulation / Scheme</label>
+              <input
+                type="text"
+                placeholder="e.g. CU-FYUGP 2024"
+                value={newSchemeName}
+                onChange={(e) => setNewSchemeName(e.target.value)}
+                style={{ ...editorStyles.input, backgroundColor: 'var(--panel)' }}
+              />
+            </div>
+            <div>
+              <label style={editorStyles.fieldLabel}>Starter Template</label>
+              <select
+                value={newUnivTemplate}
+                onChange={(e) => setNewUnivTemplate(e.target.value)}
+                style={{ ...editorStyles.input, backgroundColor: 'var(--panel)' }}
+              >
+                <option value="generic_nep">Generic NEP-2020 (Mandatory in VAC, +GE)</option>
+                <option value="clone">Clone Current Profile</option>
+                <option value="kannur">Kannur University FYUGP 2024</option>
+                <option value="blank">Minimal / Blank (0 Mandatory Rules)</option>
+              </select>
+            </div>
+            <button type="button" style={editorStyles.primaryBtn} onClick={handleCreateProfile}>
+              Create
+            </button>
+            <button type="button" style={editorStyles.btn} onClick={() => setShowNewProfile(false)}>
+              Cancel
+            </button>
+          </div>
+        )}
+      </div>
+
       {/* Status alert */}
       {status && (
         <div
@@ -588,6 +1133,12 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
               }}
             >
               <Icon size={13} /> {tab.label}
+              {tab.key === 'mandatory' && (
+                <span style={{ fontSize: '10.5px', opacity: 0.85 }}>({mandatoryCourses.length})</span>
+              )}
+              {tab.key === 'categories' && (
+                <span style={{ fontSize: '10.5px', opacity: 0.85 }}>({foundationCategories.length})</span>
+              )}
             </button>
           );
         })}
@@ -764,7 +1315,6 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
             </div>
           </div>
 
-          {/* Live Stream Tester */}
           <div style={editorStyles.card}>
             <h4 style={editorStyles.sectionTitle}>Live Stream Detection Tester</h4>
             <input
@@ -799,12 +1349,605 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
         </div>
       )}
 
-      {/* Tab 2: Credits & Exit Rules */}
+      {/* Tab 2: Course Categories & Code Parsing */}
+      {activeTab === 'categories' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <div style={editorStyles.card}>
+            <h4 style={editorStyles.sectionTitle}>Course Code Parsing &amp; University Prefixes</h4>
+            <p style={{ margin: '0 0 10px 0', fontSize: '11.5px', color: 'var(--muted)' }}>
+              Define how this university formats course codes (e.g. <code>KU1DSCBOT101</code>, <code>CU2VACENV101</code>, <code>MG3CORECHE201</code>).
+            </p>
+            <div style={editorStyles.fieldGrid}>
+              <div>
+                <label style={editorStyles.fieldLabel}>University Code Prefixes (comma-separated)</label>
+                <input
+                  type="text"
+                  placeholder="e.g. KU, CU, MG, MGU"
+                  value={(draft.courseClassification?.universityPrefixes || []).join(', ')}
+                  onChange={(e) =>
+                    updateDraft((prev) => ({
+                      ...prev,
+                      courseClassification: {
+                        ...prev.courseClassification,
+                        universityPrefixes: splitCsvList(e.target.value, { upper: true })
+                      }
+                    }))
+                  }
+                  style={editorStyles.input}
+                />
+              </div>
+              <div>
+                <label style={editorStyles.fieldLabel}>Discipline Category Codes</label>
+                <input
+                  type="text"
+                  placeholder="DSC, DSE, CORE, ELEC, CAP, PRO"
+                  value={(draft.courseClassification?.disciplineCategories || []).join(', ')}
+                  onChange={(e) =>
+                    updateDraft((prev) => ({
+                      ...prev,
+                      courseClassification: {
+                        ...prev.courseClassification,
+                        disciplineCategories: splitCsvList(e.target.value, { upper: true })
+                      }
+                    }))
+                  }
+                  style={editorStyles.input}
+                />
+              </div>
+              <div>
+                <label style={editorStyles.fieldLabel}>Major / Minor Pool Categories</label>
+                <input
+                  type="text"
+                  placeholder="DSC, DSE"
+                  value={(draft.courseClassification?.majorPoolCategories || []).join(', ')}
+                  onChange={(e) =>
+                    updateDraft((prev) => ({
+                      ...prev,
+                      courseClassification: {
+                        ...prev.courseClassification,
+                        majorPoolCategories: splitCsvList(e.target.value, { upper: true })
+                      }
+                    }))
+                  }
+                  style={editorStyles.input}
+                />
+              </div>
+              <div>
+                <label style={editorStyles.fieldLabel}>Upper-Level Course Cutoff (L300+)</label>
+                <input
+                  type="number"
+                  step={50}
+                  value={draft.courseClassification?.level300Min ?? 300}
+                  onChange={(e) =>
+                    updateDraft((prev) => ({
+                      ...prev,
+                      courseClassification: {
+                        ...prev.courseClassification,
+                        level300Min: Number(e.target.value) || 300
+                      }
+                    }))
+                  }
+                  style={editorStyles.input}
+                />
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', paddingTop: '18px' }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '7px', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={draft.courseClassification?.allowAnyTwoLetterPrefix !== false}
+                    onChange={(e) =>
+                      updateDraft((prev) => ({
+                        ...prev,
+                        courseClassification: {
+                          ...prev.courseClassification,
+                          allowAnyTwoLetterPrefix: e.target.checked
+                        }
+                      }))
+                    }
+                  />
+                  Allow any 2-letter prefix (e.g. NG, CU)
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div style={editorStyles.card}>
+            <h4 style={editorStyles.sectionTitle}>
+              General Foundation Categories ({foundationCategories.length}) — Add, Rename or Remove
+            </h4>
+            <p style={{ margin: '0 0 10px 0', fontSize: '11.5px', color: 'var(--muted)' }}>
+              Add university-specific baskets such as <code>GE</code>, <code>IDC</code>, <code>AECC</code>, or <code>MIL</code>. Leave <em>Cr/Course</em> blank to inherit the default foundation credit weight.
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              {foundationCategories.map((cat, idx) => (
+                <div
+                  key={cat.code}
+                  style={{
+                    border: '1px solid var(--line)',
+                    borderRadius: '10px',
+                    backgroundColor: 'var(--bg)',
+                    padding: '9px 11px',
+                    display: 'grid',
+                    gridTemplateColumns: '85px 1.3fr 100px 100px 1.1fr auto',
+                    gap: '8px',
+                    alignItems: 'end'
+                  }}
+                >
+                  <div>
+                    <label style={editorStyles.fieldLabel}>Code</label>
+                    <input type="text" value={cat.code} disabled style={{ ...editorStyles.input, fontWeight: 800, opacity: 0.85 }} />
+                  </div>
+                  <div>
+                    <label style={editorStyles.fieldLabel}>Full Name / Label</label>
+                    <input
+                      type="text"
+                      value={cat.label}
+                      onChange={(e) => updateFoundationCat(idx, 'label', e.target.value)}
+                      style={editorStyles.input}
+                    />
+                  </div>
+                  <div>
+                    <label style={editorStyles.fieldLabel}>Min Credits</label>
+                    <input
+                      type="number"
+                      value={cat.minCredits}
+                      onChange={(e) => updateFoundationCat(idx, 'minCredits', e.target.value)}
+                      style={editorStyles.input}
+                    />
+                  </div>
+                  <div>
+                    <label style={editorStyles.fieldLabel}>Cr / Course</label>
+                    <input
+                      type="number"
+                      step={0.5}
+                      placeholder={`${draft.baseRules?.FOUNDATION_COURSE_CREDITS ?? 3}`}
+                      value={cat.courseCredits ?? ''}
+                      onChange={(e) =>
+                        updateFoundationCat(idx, 'courseCredits', e.target.value === '' ? null : Number(e.target.value))
+                      }
+                      style={editorStyles.input}
+                    />
+                  </div>
+                  <div>
+                    <label style={editorStyles.fieldLabel}>Aliases (comma-sep.)</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. AECC"
+                      value={(cat.aliases || []).join(', ')}
+                      onChange={(e) => updateFoundationCat(idx, 'aliases', splitCsvList(e.target.value, { upper: true }))}
+                      style={editorStyles.input}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => removeFoundationCat(idx)}
+                    title={`Remove ${cat.code}`}
+                    style={{ ...editorStyles.btn, padding: '6px', color: '#dc2626' }}
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            <div style={{ marginTop: '12px', paddingTop: '12px', borderTop: '1px dashed var(--line)' }}>
+              <div style={{ fontSize: '12px', fontWeight: 700, marginBottom: '8px' }}>+ Add Foundation Category</div>
+              <div style={{ display: 'grid', gridTemplateColumns: '95px 1.3fr 100px 100px 1.1fr auto', gap: '8px', alignItems: 'end' }}>
+                <div>
+                  <label style={editorStyles.fieldLabel}>Code</label>
+                  <input type="text" placeholder="e.g. GE" value={newCatCode} onChange={(e) => setNewCatCode(e.target.value)} style={editorStyles.input} />
+                </div>
+                <div>
+                  <label style={editorStyles.fieldLabel}>Label</label>
+                  <input type="text" placeholder="Generic Elective" value={newCatLabel} onChange={(e) => setNewCatLabel(e.target.value)} style={editorStyles.input} />
+                </div>
+                <div>
+                  <label style={editorStyles.fieldLabel}>Min Cr</label>
+                  <input type="number" value={newCatMinCredits} onChange={(e) => setNewCatMinCredits(e.target.value)} style={editorStyles.input} />
+                </div>
+                <div>
+                  <label style={editorStyles.fieldLabel}>Cr / Course</label>
+                  <input type="number" step={0.5} placeholder="Default" value={newCatCourseCredits} onChange={(e) => setNewCatCourseCredits(e.target.value)} style={editorStyles.input} />
+                </div>
+                <div>
+                  <label style={editorStyles.fieldLabel}>Aliases</label>
+                  <input type="text" placeholder="e.g. OEC" value={newCatAliases} onChange={(e) => setNewCatAliases(e.target.value)} style={editorStyles.input} />
+                </div>
+                <button type="button" style={editorStyles.primaryBtn} onClick={handleAddFoundationCat}>
+                  <Plus size={13} /> Add
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div style={editorStyles.card}>
+            <h4 style={editorStyles.sectionTitle}>Internship / OJT Detection Rules</h4>
+            <div style={editorStyles.fieldGrid}>
+              <div>
+                <label style={editorStyles.fieldLabel}>Code Keywords (comma-separated)</label>
+                <input
+                  type="text"
+                  value={(draft.courseClassification?.internship?.codeKeywords || []).join(', ')}
+                  onChange={(e) =>
+                    updateDraft((prev) => ({
+                      ...prev,
+                      courseClassification: {
+                        ...prev.courseClassification,
+                        internship: {
+                          ...prev.courseClassification.internship,
+                          codeKeywords: splitCsvList(e.target.value, { upper: true })
+                        }
+                      }
+                    }))
+                  }
+                  style={editorStyles.input}
+                />
+              </div>
+              <div>
+                <label style={editorStyles.fieldLabel}>Title Keywords (comma-separated)</label>
+                <input
+                  type="text"
+                  value={(draft.courseClassification?.internship?.titleKeywords || []).join(', ')}
+                  onChange={(e) =>
+                    updateDraft((prev) => ({
+                      ...prev,
+                      courseClassification: {
+                        ...prev.courseClassification,
+                        internship: {
+                          ...prev.courseClassification.internship,
+                          titleKeywords: splitCsvList(e.target.value, { upper: true })
+                        }
+                      }
+                    }))
+                  }
+                  style={editorStyles.input}
+                />
+              </div>
+              <div>
+                <label style={editorStyles.fieldLabel}>Due By Semester</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={10}
+                  value={draft.courseClassification?.internship?.dueBySemester ?? 5}
+                  onChange={(e) =>
+                    updateDraft((prev) => ({
+                      ...prev,
+                      courseClassification: {
+                        ...prev.courseClassification,
+                        internship: {
+                          ...prev.courseClassification.internship,
+                          dueBySemester: Number(e.target.value) || 0
+                        }
+                      }
+                    }))
+                  }
+                  style={editorStyles.input}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Tab 3: Mandatory Course Rules (NOT Fixed to MDC!) */}
+      {activeTab === 'mandatory' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          {renderScopeBar()}
+          <div style={editorStyles.card}>
+            <h4 style={editorStyles.sectionTitle}>
+              Mandatory Course Conditions ({mandatoryCourses.length}) — Works in ANY Category
+            </h4>
+            <p style={{ margin: '0 0 12px 0', fontSize: '11.5px', color: 'var(--muted)' }}>
+              Mandatory courses are <strong>not fixed to MDC</strong>. You can require 0, 1, or multiple courses inside <code>VAC</code>, <code>AEC</code>, <code>SEC</code>, <code>DSC</code>, or <strong>ANY category</strong>, and exempt individual streams (e.g. SLL / Private) using the scope pills above.
+            </p>
+
+            {mandatoryCourses.length === 0 ? (
+              <div style={{
+                padding: '18px',
+                textAlign: 'center',
+                border: '1px dashed var(--line)',
+                borderRadius: '10px',
+                color: 'var(--muted)',
+                fontSize: '12px'
+              }}>
+                No mandatory course rules configured for this university. Students will not be flagged for missing mandatory courses.
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                {mandatoryCourses.map((rule, idx) => {
+                  const isAnyCat = !Array.isArray(rule.allowedCategories) || rule.allowedCategories.length === 0;
+                  const isExemptInScope = disabledMandatorySet.has(rule.id);
+                  return (
+                    <div
+                      key={rule.id}
+                      style={{
+                        border: `1px solid ${rule.enabled && !isExemptInScope ? 'rgba(13, 148, 136, 0.35)' : 'var(--line)'}`,
+                        backgroundColor: 'var(--bg)',
+                        borderRadius: '10px',
+                        padding: '12px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '10px',
+                        opacity: rule.enabled ? 1 : 0.65
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', flex: 1 }}>
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer' }}>
+                            <input
+                              type="checkbox"
+                              checked={rule.enabled !== false}
+                              onChange={(e) => updateMandatoryRule(idx, 'enabled', e.target.checked)}
+                            />
+                            Active
+                          </label>
+                          <input
+                            type="text"
+                            value={rule.name}
+                            onChange={(e) => updateMandatoryRule(idx, 'name', e.target.value)}
+                            style={{ ...editorStyles.input, maxWidth: '280px', fontWeight: 700, backgroundColor: 'var(--panel)' }}
+                          />
+                          <span style={{
+                            padding: '2px 8px',
+                            borderRadius: '999px',
+                            fontSize: '10.5px',
+                            fontWeight: 700,
+                            backgroundColor: isExemptInScope ? 'rgba(100,116,139,0.15)' : 'rgba(13,148,136,0.14)',
+                            color: isExemptInScope ? 'var(--muted)' : '#0f766e'
+                          }}>
+                            {isExemptInScope
+                              ? `Exempt (${ruleScope === 'BASE' ? 'All Streams' : ruleScope})`
+                              : isAnyCat
+                                ? 'ANY Category'
+                                : rule.allowedCategories.join(', ')}
+                          </span>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '11.5px', fontWeight: 700, color: isExemptInScope ? '#b45309' : 'var(--ink)', cursor: 'pointer' }}>
+                            <input
+                              type="checkbox"
+                              checked={isExemptInScope}
+                              onChange={(e) => toggleMandatoryExemptInScope(rule.id, e.target.checked)}
+                            />
+                            Exempt in {ruleScope === 'BASE' ? 'All Streams' : ruleScope}
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => removeMandatoryRule(idx)}
+                            style={{ ...editorStyles.btn, padding: '5px', color: '#dc2626' }}
+                            title="Delete mandatory rule"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Allowed categories selector */}
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', fontSize: '11.5px' }}>
+                        <span style={{ fontWeight: 700, color: 'var(--muted)' }}>Allowed Categories:</span>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontWeight: isAnyCat ? 800 : 600, cursor: 'pointer' }}>
+                          <input
+                            type="checkbox"
+                            checked={isAnyCat}
+                            onChange={(e) => {
+                              if (e.target.checked) updateMandatoryRule(idx, 'allowedCategories', []);
+                              else updateMandatoryRule(idx, 'allowedCategories', foundationCategories[0] ? [foundationCategories[0].code] : []);
+                            }}
+                          />
+                          ANY Category
+                        </label>
+                        {!isAnyCat && allSelectableCategories.map((catCode) => {
+                          const checked = Array.isArray(rule.allowedCategories) && rule.allowedCategories.includes(catCode);
+                          return (
+                            <label
+                              key={catCode}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px',
+                                padding: '2px 7px',
+                                borderRadius: '6px',
+                                border: `1px solid ${checked ? 'var(--accent)' : 'var(--line)'}`,
+                                backgroundColor: checked ? 'var(--accent-soft)' : 'var(--panel)',
+                                fontWeight: checked ? 700 : 500,
+                                cursor: 'pointer'
+                              }}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => toggleMandatoryRuleCategory(idx, catCode)}
+                              />
+                              {catCode}
+                            </label>
+                          );
+                        })}
+                      </div>
+
+                      <div style={editorStyles.fieldGrid}>
+                        <div>
+                          <label style={editorStyles.fieldLabel}>Applies To Exit</label>
+                          <select
+                            value={rule.appliesToExit || 'exit3Yr'}
+                            onChange={(e) => updateMandatoryRule(idx, 'appliesToExit', e.target.value)}
+                            style={{ ...editorStyles.input, backgroundColor: 'var(--panel)' }}
+                          >
+                            <option value="exit3Yr">3-Year Exit</option>
+                            <option value="exit4Yr">4-Year Exit</option>
+                            <option value="both">Both 3-Yr &amp; 4-Yr Exit</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label style={editorStyles.fieldLabel}>Min Courses Required</label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={20}
+                            value={rule.minCourses ?? 1}
+                            onChange={(e) => updateMandatoryRule(idx, 'minCourses', Math.max(1, Number(e.target.value) || 1))}
+                            style={{ ...editorStyles.input, backgroundColor: 'var(--panel)' }}
+                          />
+                        </div>
+                        <div>
+                          <label style={editorStyles.fieldLabel}>Subject-Code Match Semester (0 = Any)</label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={10}
+                            value={rule.targetSemester ?? 0}
+                            onChange={(e) => updateMandatoryRule(idx, 'targetSemester', Math.max(0, Number(e.target.value) || 0))}
+                            style={{ ...editorStyles.input, backgroundColor: 'var(--panel)' }}
+                          />
+                        </div>
+                        <div>
+                          <label style={editorStyles.fieldLabel}>Clause / Reference Label</label>
+                          <input
+                            type="text"
+                            placeholder="e.g. Cl. 3.21 / NEP VAC"
+                            value={rule.clauseLabel || ''}
+                            onChange={(e) => updateMandatoryRule(idx, 'clauseLabel', e.target.value)}
+                            style={{ ...editorStyles.input, backgroundColor: 'var(--panel)' }}
+                          />
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '8px' }}>
+                        <div>
+                          <label style={editorStyles.fieldLabel}>Title Keywords (comma-separated)</label>
+                          <textarea
+                            rows={2}
+                            value={(rule.titleKeywords || []).join(', ')}
+                            onChange={(e) => updateMandatoryRule(idx, 'titleKeywords', splitCsvList(e.target.value, { upper: false }))}
+                            style={{ ...editorStyles.input, backgroundColor: 'var(--panel)', resize: 'vertical' }}
+                          />
+                        </div>
+                        <div>
+                          <label style={editorStyles.fieldLabel}>Subject Codes (optional, comma-sep.)</label>
+                          <textarea
+                            rows={2}
+                            placeholder="e.g. MAL, ENG, ENV"
+                            value={(rule.subjectCodes || []).join(', ')}
+                            onChange={(e) => updateMandatoryRule(idx, 'subjectCodes', splitCsvList(e.target.value, { upper: true }))}
+                            style={{ ...editorStyles.input, backgroundColor: 'var(--panel)', resize: 'vertical' }}
+                          />
+                        </div>
+                        <div>
+                          <label style={editorStyles.fieldLabel}>Explicit Approved Course Codes</label>
+                          <textarea
+                            rows={2}
+                            placeholder="e.g. KU3MDCMAL103, CU2VACENV101"
+                            value={(rule.explicitCourseCodes || []).join(', ')}
+                            onChange={(e) => updateMandatoryRule(idx, 'explicitCourseCodes', splitCsvList(e.target.value, { upper: true }))}
+                            style={{ ...editorStyles.input, backgroundColor: 'var(--panel)', resize: 'vertical' }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Add new mandatory rule */}
+            <div style={{ marginTop: '14px', paddingTop: '12px', borderTop: '1px dashed var(--line)' }}>
+              <div style={{ fontSize: '12px', fontWeight: 700, marginBottom: '8px' }}>+ Add Mandatory Course Rule</div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr 1.2fr 1fr auto', gap: '8px', alignItems: 'end', marginBottom: '8px' }}>
+                <div>
+                  <label style={editorStyles.fieldLabel}>Rule Name</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Environmental Studies"
+                    value={newMandName}
+                    onChange={(e) => setNewMandName(e.target.value)}
+                    style={editorStyles.input}
+                  />
+                </div>
+                <div>
+                  <label style={editorStyles.fieldLabel}>Applies To</label>
+                  <select value={newMandExit} onChange={(e) => setNewMandExit(e.target.value)} style={editorStyles.input}>
+                    <option value="exit3Yr">3-Year Exit</option>
+                    <option value="exit4Yr">4-Year Exit</option>
+                    <option value="both">Both 3-Yr &amp; 4-Yr</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={editorStyles.fieldLabel}>Title Keywords</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. ENVIRONMENTAL, EVS"
+                    value={newMandKeywords}
+                    onChange={(e) => setNewMandKeywords(e.target.value)}
+                    style={editorStyles.input}
+                  />
+                </div>
+                <div>
+                  <label style={editorStyles.fieldLabel}>Clause / Ref</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Reg. 5.2"
+                    value={newMandClause}
+                    onChange={(e) => setNewMandClause(e.target.value)}
+                    style={editorStyles.input}
+                  />
+                </div>
+                <button type="button" style={editorStyles.primaryBtn} onClick={handleAddMandatoryRule}>
+                  <Plus size={13} /> Add Rule
+                </button>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', fontSize: '11.5px' }}>
+                <span style={{ fontWeight: 700, color: 'var(--muted)' }}>Target Category:</span>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', cursor: 'pointer', fontWeight: 700 }}>
+                  <input type="checkbox" checked={newMandAnyCat} onChange={(e) => setNewMandAnyCat(e.target.checked)} />
+                  ANY Category
+                </label>
+                {!newMandAnyCat && allSelectableCategories.map((c) => {
+                  const checked = newMandCats.includes(c);
+                  return (
+                    <label key={c} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setNewMandCats((prev) =>
+                            prev.includes(c) ? prev.filter((x) => x !== c) : [...prev, c]
+                          )
+                        }
+                      />
+                      {c}
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Tab 4: Credits, Exits & Progression Gates */}
       {activeTab === 'credits' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           {renderScopeBar()}
           <div style={editorStyles.card}>
-            <h4 style={editorStyles.sectionTitle}>3-Year &amp; 4-Year Exit Credit Targets</h4>
+            <h4 style={editorStyles.sectionTitle}>3-Year &amp; 4-Year Exit Credit Targets &amp; Toggleable Gates</h4>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '16px', marginBottom: '12px', padding: '9px 12px', borderRadius: '9px', backgroundColor: 'var(--bg)', border: '1px solid var(--line)' }}>
+              {[
+                { key: 'ENABLE_4YR_EXIT', label: 'Enable 4-Year UG Exit' },
+                { key: 'ENABLE_HONOURS_ENTRY', label: 'Enable 4th-Year Honours Gate' },
+                { key: 'ENABLE_RESEARCH_ENTRY', label: 'Enable Honours w/ Research Gate' },
+                { key: 'INTERNSHIP_REQUIRED', label: 'Internship Mandatory for Exit' }
+              ].map((toggle) => (
+                <label key={toggle.key} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={getRuleValue(toggle.key) !== false}
+                    onChange={(e) => setRuleValue(toggle.key, e.target.checked, { isBoolean: true })}
+                  />
+                  {toggle.label}
+                  {isRuleOverridden(toggle.key) && <span style={{ color: '#0d9488', fontWeight: 800 }}>•</span>}
+                </label>
+              ))}
+            </div>
             <div style={editorStyles.fieldGrid}>
               {renderNumberField('EXIT_3YR_MIN_CREDITS', '3-Yr Exit Min Credits')}
               {renderNumberField('EXIT_3YR_MAX_CREDITS', '3-Yr Exit Max Extra Credits')}
@@ -817,46 +1960,34 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
           </div>
 
           <div style={editorStyles.card}>
-            <h4 style={editorStyles.sectionTitle}>Course Credit Weights &amp; Internship</h4>
+            <h4 style={editorStyles.sectionTitle}>Default Course Credit Weights &amp; Internship</h4>
             <div style={editorStyles.fieldGrid}>
-              {renderNumberField('FOUNDATION_COURSE_CREDITS', 'Foundation Course Credits (AEC/MDC/VAC/SEC)', { step: 0.5 })}
-              {renderNumberField('DISCIPLINE_COURSE_CREDITS', 'Discipline Course Credits (DSC/DSE)', { step: 0.5 })}
+              {renderNumberField('FOUNDATION_COURSE_CREDITS', 'Default Foundation Cr / Course', { step: 0.5 })}
+              {renderNumberField('DISCIPLINE_COURSE_CREDITS', 'Discipline Cr / Course', { step: 0.5 })}
               {renderNumberField('INTERNSHIP_CREDITS', 'Internship Credits')}
               {renderNumberField('INTERNSHIP_MAX_MARKS', 'Internship Max Marks')}
-              <div style={{ display: 'flex', alignItems: 'center', paddingTop: '18px' }}>
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '7px', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={getRuleValue('INTERNSHIP_REQUIRED') !== false}
-                    onChange={(e) => setRuleValue('INTERNSHIP_REQUIRED', e.target.checked, { isBoolean: true })}
-                  />
-                  Internship Mandatory for Exit
-                  {isRuleOverridden('INTERNSHIP_REQUIRED') && (
-                    <span style={{ color: '#0d9488', fontWeight: 800 }}>• Custom</span>
-                  )}
-                </label>
-              </div>
             </div>
           </div>
 
           <div style={editorStyles.card}>
-            <h4 style={editorStyles.sectionTitle}>General Foundation Minimum Credits</h4>
+            <h4 style={editorStyles.sectionTitle}>General Foundation Minimum Credits (Dynamic)</h4>
             <div style={editorStyles.fieldGrid}>
               {renderNumberField('FOUNDATION_TOTAL_CREDITS', 'Foundation Total Min Credits')}
-              {['AEC', 'MDC', 'VAC', 'SEC'].map((cat) => {
-                const ov = isFoundationOverridden(cat);
+              {foundationCategories.map((cat) => {
+                const ov = isFoundationOverridden(cat.code);
                 return (
-                  <div key={cat}>
+                  <div key={cat.code}>
                     <label style={editorStyles.fieldLabel}>
-                      {cat} Min Credits
+                      {cat.code} Min Credits
                       {ov && <span style={{ color: '#0d9488', marginLeft: '5px', fontWeight: 800 }}>• Custom</span>}
                     </label>
                     <input
                       type="number"
-                      value={getFoundationValue(cat)}
-                      onChange={(e) => setFoundationValue(cat, e.target.value)}
+                      value={getFoundationValue(cat.code)}
+                      onChange={(e) => setFoundationValue(cat.code, e.target.value)}
                       style={{ ...editorStyles.input, borderColor: ov ? '#0d9488' : 'var(--line)' }}
                     />
+                    <div style={{ fontSize: '10px', color: 'var(--muted)', marginTop: '2px' }}>{cat.label}</div>
                   </div>
                 );
               })}
@@ -864,19 +1995,122 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
           </div>
 
           <div style={editorStyles.card}>
-            <h4 style={editorStyles.sectionTitle}>4th-Year Honours with Research Gate (Clause 3.10)</h4>
+            <h4 style={editorStyles.sectionTitle}>Honours &amp; Research Score Gate + Policy Notes</h4>
             <div style={editorStyles.fieldGrid}>
               {renderNumberField('RESEARCH_MIN_PERCENT', 'Min Cumulative % (Sem 1–6)', { step: 0.5 })}
               {renderNumberField('RESEARCH_MIN_CGPA', 'Min Estimated CGPA', { step: 0.1 })}
+              <div>
+                <label style={editorStyles.fieldLabel}>Honours Gate Label</label>
+                <input
+                  type="text"
+                  value={getRuleValue('HONOURS_RULE_LABEL') || ''}
+                  onChange={(e) => setRuleValue('HONOURS_RULE_LABEL', e.target.value, { isText: true })}
+                  style={editorStyles.input}
+                />
+              </div>
+              <div>
+                <label style={editorStyles.fieldLabel}>Double Major Rule Label</label>
+                <input
+                  type="text"
+                  value={getRuleValue('DOUBLE_MAJOR_RULE_LABEL') || ''}
+                  onChange={(e) => setRuleValue('DOUBLE_MAJOR_RULE_LABEL', e.target.value, { isText: true })}
+                  style={editorStyles.input}
+                />
+              </div>
+              <div>
+                <label style={editorStyles.fieldLabel}>Research Score Rule Label</label>
+                <input
+                  type="text"
+                  value={getRuleValue('RESEARCH_SCORE_RULE_LABEL') || ''}
+                  onChange={(e) => setRuleValue('RESEARCH_SCORE_RULE_LABEL', e.target.value, { isText: true })}
+                  style={editorStyles.input}
+                />
+              </div>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '10px', marginTop: '10px' }}>
+              <div>
+                <label style={editorStyles.fieldLabel}>Research Dept Policy Note</label>
+                <textarea
+                  rows={2}
+                  value={getRuleValue('RESEARCH_DEPT_NOTE') || ''}
+                  onChange={(e) => setRuleValue('RESEARCH_DEPT_NOTE', e.target.value, { isText: true })}
+                  style={{ ...editorStyles.input, resize: 'vertical' }}
+                />
+              </div>
+              <div>
+                <label style={editorStyles.fieldLabel}>Research Mentor Policy Note</label>
+                <textarea
+                  rows={2}
+                  value={getRuleValue('RESEARCH_MENTOR_NOTE') || ''}
+                  onChange={(e) => setRuleValue('RESEARCH_MENTOR_NOTE', e.target.value, { isText: true })}
+                  style={{ ...editorStyles.input, resize: 'vertical' }}
+                />
+              </div>
             </div>
           </div>
         </div>
       )}
 
-      {/* Tab 3: Pathway Thresholds */}
+      {/* Tab 5: Pathway Enable/Disable & Thresholds */}
       {activeTab === 'pathways' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           {renderScopeBar()}
+          <div style={editorStyles.card}>
+            <h4 style={editorStyles.sectionTitle}>Enabled Pathways &amp; Labels</h4>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              {PATHWAY_KEYS.map((pwKey) => {
+                const globallyEnabled = pathwayConfig[pwKey]?.enabled !== false;
+                const enabledInScope = isStreamScope
+                  ? globallyEnabled && !disabledPathwaySet.has(pwKey)
+                  : globallyEnabled;
+                return (
+                  <div
+                    key={pwKey}
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'auto 1fr',
+                      gap: '10px',
+                      alignItems: 'center',
+                      padding: '8px 10px',
+                      borderRadius: '8px',
+                      border: '1px solid var(--line)',
+                      backgroundColor: 'var(--bg)',
+                      opacity: enabledInScope ? 1 : 0.6
+                    }}
+                  >
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, cursor: 'pointer', minWidth: '100px' }}>
+                      <input
+                        type="checkbox"
+                        checked={enabledInScope}
+                        disabled={isStreamScope && !globallyEnabled}
+                        onChange={(e) => togglePathwayInScope(pwKey, e.target.checked)}
+                      />
+                      {enabledInScope ? 'Enabled' : 'Disabled'}
+                    </label>
+                    <input
+                      type="text"
+                      value={pathwayConfig[pwKey]?.label || DEFAULT_PATHWAY_CONFIG[pwKey].label}
+                      disabled={isStreamScope}
+                      onChange={(e) =>
+                        updateDraft((prev) => ({
+                          ...prev,
+                          pathwayConfig: {
+                            ...prev.pathwayConfig,
+                            [pwKey]: {
+                              ...(prev.pathwayConfig?.[pwKey] || DEFAULT_PATHWAY_CONFIG[pwKey]),
+                              label: e.target.value
+                            }
+                          }
+                        }))
+                      }
+                      style={{ ...editorStyles.input, backgroundColor: 'var(--panel)' }}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
           <div style={editorStyles.card}>
             <h4 style={editorStyles.sectionTitle}>Completed 3-Year Discipline Pathway Thresholds</h4>
             <div style={editorStyles.fieldGrid}>
@@ -888,14 +2122,14 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
               {renderNumberField('MINOR_MIN_CREDITS', 'Minor Min Credits')}
               {renderNumberField('MULTI_DISC_EACH_MINOR_CREDITS', 'Multi-Discipline Each Minor Cr')}
               {renderNumberField('DOUBLE_MAJOR_B_MIN_CREDITS', 'Double Major B Min Credits')}
-              {renderNumberField('DOUBLE_MAJOR_B_HONOURS_BRIDGE_CREDITS', 'Major B Honours Bridge Cr (Cl. 14.4)')}
+              {renderNumberField('DOUBLE_MAJOR_B_HONOURS_BRIDGE_CREDITS', 'Major B Honours Bridge Cr')}
             </div>
           </div>
 
           <div style={editorStyles.card}>
             <h4 style={editorStyles.sectionTitle}>In-Progress Pathway Detection Thresholds (Sem 1–5)</h4>
             <p style={{ margin: '0 0 10px 0', fontSize: '11.5px', color: 'var(--muted)' }}>
-              Controls how students who have not yet reached 92 discipline credits are grouped into current in-progress pathways.
+              Controls how students who have not yet reached the completed discipline credit target are grouped into current in-progress pathways.
             </p>
             <div style={editorStyles.fieldGrid}>
               {renderNumberField('IN_PROGRESS_DOUBLE_MAJOR_MIN_B', 'Double Major: Min Major B Credits')}
@@ -904,102 +2138,6 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
               {renderNumberField('IN_PROGRESS_MULTI_DISC_MIN_EACH_MINOR', 'Major + Multi-Disc: Min Each Minor Cr')}
               {renderNumberField('IN_PROGRESS_MINOR_MIN_B', 'Major + Minor: Min Minor Credits')}
               {renderNumberField('IN_PROGRESS_BALANCED_MULTIDISC_MAX_GAP', 'Balanced Multidisc Max Cr Gap', { hint: 'Max gap between Top 3 subjects' })}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Tab 4: KKS (MDC 3) Rules */}
-      {activeTab === 'kks' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-          {renderScopeBar()}
-          <div style={editorStyles.card}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
-              <h4 style={{ ...editorStyles.sectionTitle, margin: 0 }}>Kerala Knowledge System (MDC 3) Rules</h4>
-              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '7px', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}>
-                <input
-                  type="checkbox"
-                  checked={getRuleValue('KKS_REQUIRED') !== false}
-                  onChange={(e) => setRuleValue('KKS_REQUIRED', e.target.checked, { isBoolean: true })}
-                />
-                KKS Mandatory for 3-Year Exit ({ruleScope === 'BASE' ? 'All Streams' : ruleScope})
-                {isRuleOverridden('KKS_REQUIRED') && (
-                  <span style={{ color: '#0d9488', fontWeight: 800 }}>• Custom</span>
-                )}
-              </label>
-            </div>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <div style={{ maxWidth: '220px' }}>
-                <label style={editorStyles.fieldLabel}>Language MDC KKS Semester (0 = disable)</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={8}
-                  value={draft.kks?.semesterNumber ?? 3}
-                  onChange={(e) =>
-                    updateDraft((prev) => ({
-                      ...prev,
-                      kks: { ...prev.kks, semesterNumber: Number(e.target.value) || 0 }
-                    }))
-                  }
-                  style={editorStyles.input}
-                />
-              </div>
-
-              <div>
-                <label style={editorStyles.fieldLabel}>Language Subject Codes (comma-separated)</label>
-                <textarea
-                  rows={2}
-                  value={(draft.kks?.languageSubjectCodes || []).join(', ')}
-                  onChange={(e) =>
-                    updateDraft((prev) => ({
-                      ...prev,
-                      kks: {
-                        ...prev.kks,
-                        languageSubjectCodes: splitCsvList(e.target.value, { upper: true })
-                      }
-                    }))
-                  }
-                  style={{ ...editorStyles.input, resize: 'vertical' }}
-                />
-              </div>
-
-              <div>
-                <label style={editorStyles.fieldLabel}>Explicit Approved KKS Course Codes (comma or newline separated)</label>
-                <textarea
-                  rows={2}
-                  value={(draft.kks?.explicitCourseCodes || []).join(', ')}
-                  onChange={(e) =>
-                    updateDraft((prev) => ({
-                      ...prev,
-                      kks: {
-                        ...prev.kks,
-                        explicitCourseCodes: splitCsvList(e.target.value, { upper: true })
-                      }
-                    }))
-                  }
-                  style={{ ...editorStyles.input, resize: 'vertical' }}
-                />
-              </div>
-
-              <div>
-                <label style={editorStyles.fieldLabel}>KKS Title Keywords (comma-separated)</label>
-                <textarea
-                  rows={2}
-                  value={(draft.kks?.titleKeywords || []).join(', ')}
-                  onChange={(e) =>
-                    updateDraft((prev) => ({
-                      ...prev,
-                      kks: {
-                        ...prev.kks,
-                        titleKeywords: splitCsvList(e.target.value, { upper: false })
-                      }
-                    }))
-                  }
-                  style={{ ...editorStyles.input, resize: 'vertical' }}
-                />
-              </div>
             </div>
           </div>
         </div>
