@@ -571,6 +571,8 @@ const StudentCourseAggregatorPage = () => {
   const [pageSize, setPageSize] = useState(25);
   const [expandedCards, setExpandedCards] = useState({});
   const [selectedStudentKey, setSelectedStudentKey] = useState(null);
+  const [foundationCodesStudentKey, setFoundationCodesStudentKey] = useState(null);
+  const showFoundationCourseCodes = Boolean(selectedStudentKey) && foundationCodesStudentKey === selectedStudentKey;
 
   // Bulk selection & confirmations
   const [selectedKeys, setSelectedKeys] = useState([]);
@@ -1588,13 +1590,22 @@ const StudentCourseAggregatorPage = () => {
 
     const foundReqParts = fCats.map((fc) => `${fc.code} ${fc.minCredits}`).join(' · ');
     const foundEarnParts = fCats.map((fc) => `${fc.code} ${a.foundationCredits?.[fc.code] ?? 0}`).join(' · ');
+    const internCodesLabel = Array.isArray(a.internshipCourses)
+      ? a.internshipCourses.map((c) => c.courseCode).filter(Boolean).join(', ')
+      : '';
+    const internMarksLabel = a.internshipMarksSummary?.hasMarks
+      ? `${a.internshipMarksSummary.obtained}/${a.internshipMarksSummary.max} marks`
+      : '';
+    const internExtras = [internCodesLabel, internMarksLabel].filter(Boolean).join(' · ');
 
     const rows = [
       {
         key: 'sem1to6',
         label: 'Total Sem 1–6 Credits (3-Yr Exit)',
         required: `≥ ${ar.EXIT_3YR_MIN_CREDITS} cr (Max ${ar.EXIT_3YR_MAX_CREDITS})`,
-        earned: `${a.sem1to6Credits} cr`,
+        earned: a.sem1to6ExtraCredits > 0
+          ? `${a.sem1to6Credits} cr (${a.sem1to6EffectiveRequiredCredits} req + ${a.sem1to6ExtraCredits} extra)`
+          : `${a.sem1to6Credits} cr`,
         status: a.exit3Yr.exceedsMax ? 'exceeds' : sem16Diff === 0 ? 'met' : 'need',
         statusText: a.exit3Yr.exceedsMax ? `Exceeds Max ${ar.EXIT_3YR_MAX_CREDITS}` : sem16Diff === 0 ? 'Met ✓' : `Need +${sem16Diff} cr`
       },
@@ -1602,7 +1613,9 @@ const StudentCourseAggregatorPage = () => {
         key: 'foundation',
         label: 'General Foundation Total',
         required: `≥ ${ar.FOUNDATION_TOTAL_CREDITS} cr${foundReqParts ? ` (${foundReqParts})` : ''}`,
-        earned: `${a.foundationTotal} cr${foundEarnParts ? ` (${foundEarnParts})` : ''}`,
+        earned: a.foundationExtraCredits > 0
+          ? `${a.foundationRequiredEarned}/${ar.FOUNDATION_TOTAL_CREDITS} req cr (+${a.foundationExtraCredits} extra · ${a.foundationTotal} total)${foundEarnParts ? ` (${foundEarnParts})` : ''}`
+          : `${a.foundationTotal} cr${foundEarnParts ? ` (${foundEarnParts})` : ''}`,
         status: foundDiff === 0 && a.foundationTotal >= ar.FOUNDATION_TOTAL_CREDITS ? 'met' : 'need',
         statusText: foundDiff === 0 && a.foundationTotal >= ar.FOUNDATION_TOTAL_CREDITS ? 'Met ✓' : `Need +${foundDiff} cr`
       }
@@ -1633,7 +1646,7 @@ const StudentCourseAggregatorPage = () => {
         key: 'internship',
         label: 'Internship',
         required: internReq ? `${ar.INTERNSHIP_CREDITS} cr / ${ar.INTERNSHIP_MAX_MARKS} marks (by Sem ${internDueSem})` : `Exempt (${a.programmeTag} override)`,
-        earned: `${a.internshipCredits} cr`,
+        earned: internExtras ? `${a.internshipCredits} cr (${internExtras})` : `${a.internshipCredits} cr`,
         status: !internReq ? 'exempt' : internDiff === 0 ? 'met' : 'need',
         statusText: !internReq ? 'Exempt ✓' : internDiff === 0 ? 'Met ✓' : `Need +${internDiff} cr`
       },
@@ -4886,21 +4899,126 @@ const StudentCourseAggregatorPage = () => {
                   {/* Credit Breakdown Grid */}
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '10px', fontSize: '11.5px' }}>
                     <div style={{ backgroundColor: 'var(--panel)', border: '1px solid var(--line)', borderRadius: '10px', padding: '10px 12px' }}>
-                      <div style={{ fontWeight: 800, marginBottom: '6px', color: 'var(--ink)' }}>
-                        General Foundation ({selectedStudentAudit.foundationTotal} / {selectedStudentRules.FOUNDATION_TOTAL_CREDITS} cr)
-                      </div>
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px', color: 'var(--muted)' }}>
-                        {(selectedStudentAudit.foundationCategories || []).map((fc) => {
-                          const earned = selectedStudentAudit.foundationCredits?.[fc.code] ?? 0;
-                          return (
-                            <span key={fc.code}>
-                              {fc.code}: <strong style={{ color: earned >= fc.minCredits ? '#059669' : 'var(--ink)' }}>{earned}/{fc.minCredits} cr</strong>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', flexWrap: 'wrap', marginBottom: '5px' }}>
+                        <div style={{ fontWeight: 800, color: 'var(--ink)' }}>
+                          General Foundation
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
+                          <span style={{
+                            padding: '1px 7px',
+                            borderRadius: '999px',
+                            fontSize: '10.5px',
+                            fontWeight: 800,
+                            backgroundColor: selectedStudentAudit.foundationShortfallCredits === 0 ? 'rgba(16, 185, 129, 0.14)' : 'rgba(245, 158, 11, 0.15)',
+                            color: selectedStudentAudit.foundationShortfallCredits === 0 ? '#059669' : '#b45309'
+                          }}>
+                            {selectedStudentAudit.foundationRequiredEarned}/{selectedStudentRules.FOUNDATION_TOTAL_CREDITS} req cr
+                          </span>
+                          {selectedStudentAudit.foundationExtraCredits > 0 && (
+                            <span style={{
+                              padding: '1px 7px',
+                              borderRadius: '999px',
+                              fontSize: '10.5px',
+                              fontWeight: 700,
+                              backgroundColor: 'rgba(2, 132, 199, 0.12)',
+                              color: '#0369a1'
+                            }}>
+                              +{selectedStudentAudit.foundationExtraCredits} extra
                             </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setFoundationCodesStudentKey((prev) =>
+                                prev === selectedStudentKey ? null : selectedStudentKey
+                              )
+                            }
+                            style={{
+                              background: 'var(--bg)',
+                              border: '1px solid var(--line)',
+                              borderRadius: '6px',
+                              padding: '1px 6px',
+                              fontSize: '10px',
+                              fontWeight: 700,
+                              color: 'var(--muted)',
+                              cursor: 'pointer'
+                            }}
+                          >
+                            {showFoundationCourseCodes ? 'Hide Codes' : 'Codes'}
+                          </button>
+                        </div>
+                      </div>
+                      <div style={{ fontSize: '10.5px', color: 'var(--muted)', marginBottom: '6px' }}>
+                        Total earned: <strong style={{ color: 'var(--ink)' }}>{selectedStudentAudit.foundationTotal} cr</strong> · {selectedStudentAudit.foundationCoursesCount ?? 0} course(s)
+                        {selectedStudentAudit.foundationShortfallCredits > 0 && (
+                          <span style={{ color: '#b45309', fontWeight: 700 }}>
+                            {' '}· Short {selectedStudentAudit.foundationShortfallCredits} cr
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '5px', color: 'var(--muted)' }}>
+                        {(selectedStudentAudit.foundationCategories || []).map((fc) => {
+                          const earned = fc.earned ?? selectedStudentAudit.foundationCredits?.[fc.code] ?? 0;
+                          const shortfall = fc.shortfallCredits ?? Math.max(0, fc.minCredits - earned);
+                          const extra = fc.extraCredits ?? Math.max(0, earned - fc.minCredits);
+                          const count = fc.count ?? selectedStudentAudit.foundationCounts?.[fc.code] ?? 0;
+                          return (
+                            <div
+                              key={fc.code}
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: '4px',
+                                padding: '3px 6px',
+                                borderRadius: '6px',
+                                backgroundColor: shortfall > 0 ? 'rgba(245, 158, 11, 0.1)' : 'var(--bg)',
+                                border: `1px solid ${shortfall > 0 ? 'rgba(245, 158, 11, 0.3)' : 'var(--line)'}`
+                              }}
+                            >
+                              <span>
+                                {fc.code}:{' '}
+                                <strong style={{ color: shortfall > 0 ? '#b45309' : '#059669' }}>
+                                  {earned}/{fc.minCredits} cr
+                                </strong>
+                                <span style={{ fontSize: '10px', color: 'var(--muted)' }}> ({count})</span>
+                              </span>
+                              {shortfall > 0 ? (
+                                <span style={{ fontSize: '10px', fontWeight: 800, color: '#b45309' }}>-{shortfall}</span>
+                              ) : extra > 0 ? (
+                                <span style={{ fontSize: '10px', fontWeight: 700, color: '#0369a1' }}>+{extra}</span>
+                              ) : null}
+                            </div>
                           );
                         })}
                       </div>
+                      {showFoundationCourseCodes && (
+                        <div style={{
+                          marginTop: '7px',
+                          padding: '6px 8px',
+                          borderRadius: '7px',
+                          backgroundColor: 'var(--bg)',
+                          border: '1px dashed var(--line)',
+                          fontSize: '10.5px',
+                          color: 'var(--muted)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '3px'
+                        }}>
+                          {(selectedStudentAudit.foundationCategories || []).map((fc) => (
+                            <div key={`${fc.code}_codes`} style={{ lineHeight: 1.35 }}>
+                              <strong style={{ color: 'var(--ink)' }}>{fc.code} ({fc.courses?.length || 0}):</strong>{' '}
+                              {fc.courses?.length
+                                ? fc.courses
+                                    .map((c) => `${c.courseCode || c.courseName}${c.semester > 0 ? ` [S${c.semester}]` : ''}`)
+                                    .join(', ')
+                                : 'None'}
+                            </div>
+                          ))}
+                        </div>
+                      )}
                       {(selectedStudentAudit.mandatoryStatus || []).map((ms) => (
-                        <div key={ms.id} style={{ marginTop: '5px', fontWeight: 700, color: ms.exempt || ms.met ? '#059669' : '#b45309' }}>
+                        <div key={ms.id} style={{ marginTop: '6px', fontWeight: 700, color: ms.exempt || ms.met ? '#059669' : '#b45309' }}>
                           {ms.name} ({ms.allowedCategories?.length ? ms.allowedCategories.join('/') : 'Any'}):{' '}
                           {ms.exempt
                             ? `Exempt by ${selectedStudentAudit.programmeTag} config ✓`
@@ -4916,18 +5034,70 @@ const StudentCourseAggregatorPage = () => {
                         Internship &amp; Credit Caps
                       </div>
                       <div style={{ color: selectedStudentRules.INTERNSHIP_REQUIRED === false || selectedStudentAudit.internshipCredits >= selectedStudentRules.INTERNSHIP_CREDITS ? '#059669' : '#b45309', fontWeight: 700 }}>
-                        Internship ({selectedStudentRules.INTERNSHIP_CREDITS} cr / {selectedStudentRules.INTERNSHIP_MAX_MARKS} marks):{' '}
+                        Internship ({selectedStudentRules.INTERNSHIP_CREDITS} cr / {selectedStudentRules.INTERNSHIP_MAX_MARKS} marks · by Sem {selectedStudentAudit.internshipDueBySemester ?? 5}):{' '}
                         {selectedStudentRules.INTERNSHIP_REQUIRED === false
                           ? `Exempt by ${selectedStudentAudit.programmeTag} config ✓`
                           : selectedStudentAudit.internshipCredits >= selectedStudentRules.INTERNSHIP_CREDITS
                             ? `Completed (${selectedStudentAudit.internshipCredits} cr) ✓`
                             : `Pending (${selectedStudentAudit.internshipCredits}/${selectedStudentRules.INTERNSHIP_CREDITS} cr)`}
                       </div>
-                      <div style={{ marginTop: '5px', color: 'var(--muted)' }}>
-                        Sem 1–6: <strong>{selectedStudentAudit.sem1to6Credits} cr</strong> (Min {selectedStudentRules.EXIT_3YR_MIN_CREDITS} · Max {selectedStudentRules.EXIT_3YR_MAX_CREDITS})
+                      {Array.isArray(selectedStudentAudit.internshipCourses) && selectedStudentAudit.internshipCourses.length > 0 && (
+                        <div style={{ marginTop: '3px', fontSize: '10.5px', color: 'var(--muted)', display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                          {selectedStudentAudit.internshipCourses.map((ic, idx) => (
+                            <div key={`${ic.courseCode || 'int'}_${idx}`}>
+                              <strong style={{ color: 'var(--ink)' }}>{ic.courseCode || 'Internship'}</strong>
+                              {ic.semester > 0 ? ` · Sem ${ic.semester}` : ''}
+                              {ic.semester > 0 && (
+                                <span style={{ color: ic.onTime ? '#059669' : '#b45309', fontWeight: 700 }}>
+                                  {ic.onTime ? ' · On time ✓' : ` · After Sem ${selectedStudentAudit.internshipDueBySemester ?? 5}`}
+                                </span>
+                              )}
+                              {ic.hasMarks ? ` · ${ic.obtainedMarks}/${ic.maxMarks} marks` : ''}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      <div style={{ marginTop: '7px', color: 'var(--muted)' }}>
+                        Sem 1–6: <strong style={{ color: 'var(--ink)' }}>{selectedStudentAudit.sem1to6Credits} cr</strong> (Min {selectedStudentRules.EXIT_3YR_MIN_CREDITS} · Max {selectedStudentRules.EXIT_3YR_MAX_CREDITS})
+                        <div style={{ fontSize: '10.5px', marginTop: '2px' }}>
+                          Required: <strong>{selectedStudentAudit.sem1to6EffectiveRequiredCredits ?? selectedStudentAudit.sem1to6Credits}/{selectedStudentRules.EXIT_3YR_MIN_CREDITS} cr</strong>
+                          {(selectedStudentAudit.sem1to6ExtraCredits ?? 0) > 0 && (
+                            <> · <span style={{ color: '#0369a1', fontWeight: 700 }}>+{selectedStudentAudit.sem1to6ExtraCredits} extra cr</span></>
+                          )}
+                          {' · '}
+                          {selectedStudentAudit.exit3Yr.exceedsMax ? (
+                            <span style={{ color: '#dc2626', fontWeight: 700 }}>Exceeds max cap!</span>
+                          ) : (
+                            <span>{selectedStudentAudit.sem1to6HeadroomCredits ?? 0} cr headroom</span>
+                          )}
+                        </div>
                       </div>
-                      <div style={{ color: 'var(--muted)' }}>
-                        Sem 7–8: <strong>{selectedStudentAudit.sem7to8Credits} cr</strong> (Min {selectedStudentRules.EXIT_4YR_SEM78_CREDITS} · Total Min {selectedStudentRules.EXIT_4YR_MIN_CREDITS} · Max {selectedStudentRules.EXIT_4YR_MAX_CREDITS})
+                      {selectedStudentRules.ENABLE_4YR_EXIT !== false && (
+                        <div style={{ marginTop: '5px', color: 'var(--muted)' }}>
+                          Sem 7–8: <strong style={{ color: 'var(--ink)' }}>{selectedStudentAudit.sem7to8Credits} cr</strong> (Min {selectedStudentRules.EXIT_4YR_SEM78_CREDITS} · Total Min {selectedStudentRules.EXIT_4YR_MIN_CREDITS} · Max {selectedStudentRules.EXIT_4YR_MAX_CREDITS})
+                          <div style={{ fontSize: '10.5px', marginTop: '2px' }}>
+                            {selectedStudentAudit.exit4Yr.exceedsMax ? (
+                              <span style={{ color: '#dc2626', fontWeight: 700 }}>Exceeds 4-Yr max cap!</span>
+                            ) : (
+                              <span>{selectedStudentAudit.sem1to8HeadroomCredits ?? 0} cr headroom under {selectedStudentRules.EXIT_4YR_MAX_CREDITS} cap</span>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                      <div style={{ marginTop: '6px', paddingTop: '5px', borderTop: '1px dashed var(--line)', fontSize: '10.5px', color: 'var(--muted)' }}>
+                        Max Duration: <strong>{selectedStudentRules.MAX_YEARS_DURATION} yrs</strong>
+                        {selectedStudentAudit.maxCompletionYear ? ` (Limit ${selectedStudentAudit.maxCompletionYear})` : ''}
+                        {selectedStudentRules.ENABLE_4YR_EXIT !== false && (
+                          <> · Fast-Track: <strong>{selectedStudentRules.FAST_TRACK_SEMESTERS} Sem</strong>{selectedStudentAudit.exit4Yr.fastTrackEligible ? ' ✓' : ''}</>
+                        )}
+                      </div>
+                      <div style={{ marginTop: '4px', fontSize: '10px', color: 'var(--muted)' }}>
+                        Credits based on enrolled unique courses.
+                        {(selectedStudentAudit.absentOrFailedCount ?? 0) > 0 && (
+                          <span style={{ display: 'inline-block', marginLeft: '5px', color: '#b45309', fontWeight: 700 }}>
+                            ⚠ {selectedStudentAudit.absentOrFailedCount} course(s) with AB/Fail/0 marks
+                          </span>
+                        )}
                       </div>
                     </div>
 
