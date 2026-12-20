@@ -5698,6 +5698,146 @@ await test('Sem 6 / Exit Credit Planner calculates exact per-subject credits nee
   assert.equal(multiAudit.currentPathwayKey, 'multidisciplinary');
 });
 
+console.log('\n[Test Suite 34: Configurable FYUGP / FYIMP / SLL Academic Rules Engine]');
+
+await test('Supports custom stream addition, priority reordering, per-stream overrides, custom pathway thresholds, explicit KKS whitelist, and safe sanitization', async () => {
+  const {
+    DEFAULT_FYUGP_RULES_CONFIG,
+    sanitizeFyugpRulesConfig,
+    resolveStreamRules
+  } = await import('../src/data/fyugpRulesConfig.js');
+  const {
+    detectProgrammeStream,
+    classifyFyugpCourse,
+    evaluateStudentFyugpEligibility
+  } = await import('../src/utils/fyugpAuditHelpers.js');
+
+  // 1. Custom stream addition (BVOC) & priority reordering
+  const customCfg = sanitizeFyugpRulesConfig({
+    ...DEFAULT_FYUGP_RULES_CONFIG,
+    streams: [
+      { id: 'BVOC', label: 'B.Voc', keywords: ['BVOC', 'B.VOC', 'VOCATIONAL'], color: 'emerald', enabled: true },
+      { id: 'FYUGP', label: 'FYUGP', keywords: ['FYUGP'], color: 'sky', enabled: true },
+      { id: 'SLL', label: 'SLL', keywords: ['SLL', 'PRIVATE'], color: 'rose', enabled: true }
+    ]
+  });
+  const bvocStream = detectProgrammeStream('Bachelor of Vocation-B.Voc.-2025-Software Year I SEMESTER I', customCfg);
+  assert.equal(bvocStream.tag, 'BVOC');
+  assert.deepEqual(bvocStream.tags, ['BVOC']);
+
+  // Priority reordering: FYUGP ranked ahead of SLL flips primary tag while keeping both tags
+  const dualStream = detectProgrammeStream('BA History-SLL-FYUGP-2024 Year I SEMESTER I', customCfg);
+  assert.equal(dualStream.tag, 'FYUGP');
+  assert.deepEqual(dualStream.tags, ['FYUGP', 'SLL']);
+
+  // 2. Per-stream rule overrides (SLL exempt from Internship & KKS, FYUGP still enforces both)
+  const overrideCfg = sanitizeFyugpRulesConfig({
+    ...DEFAULT_FYUGP_RULES_CONFIG,
+    streamOverrides: {
+      SLL: { INTERNSHIP_REQUIRED: false, KKS_REQUIRED: false }
+    }
+  });
+  assert.equal(resolveStreamRules(overrideCfg, 'SLL').INTERNSHIP_REQUIRED, false);
+  assert.equal(resolveStreamRules(overrideCfg, 'FYUGP').INTERNSHIP_REQUIRED, true);
+
+  const mk = (courseCode, courseName = 'Test Course', term = '') => ({
+    courseCode,
+    courseName,
+    programTermName: term,
+    entries: []
+  });
+
+  const sllAudit = evaluateStudentFyugpEligibility(
+    {
+      prn: '2024012600001111',
+      programTerms: ['BA History-SLL-2024 Year I SEMESTER I'],
+      courses: [mk('KU1DSCHIS101')]
+    },
+    null,
+    null,
+    overrideCfg
+  );
+  assert.equal(sllAudit.programmeTag, 'SLL');
+  assert.equal(sllAudit.exit3Yr.deficits.some((d) => /Internship/i.test(d)), false);
+  assert.equal(sllAudit.exit3Yr.deficits.some((d) => /Kerala Knowledge System/i.test(d)), false);
+
+  const fyugpAudit = evaluateStudentFyugpEligibility(
+    {
+      prn: '2024012600002222',
+      programTerms: ['BA History-Regular-FYUGP-2024 Year I SEMESTER I'],
+      courses: [mk('KU1DSCHIS101')]
+    },
+    null,
+    null,
+    overrideCfg
+  );
+  assert.equal(fyugpAudit.programmeTag, 'FYUGP');
+  assert.equal(fyugpAudit.exit3Yr.deficits.some((d) => /Internship/i.test(d)), true);
+  assert.equal(fyugpAudit.exit3Yr.deficits.some((d) => /Kerala Knowledge System/i.test(d)), true);
+
+  // 3. Custom in-progress threshold (raising multi-disc min from 12 -> 16 moves 44/12/12 to Major with Minor)
+  const strictMultiCfg = sanitizeFyugpRulesConfig({
+    ...DEFAULT_FYUGP_RULES_CONFIG,
+    baseRules: {
+      ...DEFAULT_FYUGP_RULES_CONFIG.baseRules,
+      IN_PROGRESS_MULTI_DISC_MIN_EACH_MINOR: 16
+    }
+  });
+  const bot44Che12Zoo12 = [
+    ...Array.from({ length: 11 }, (_, i) => mk(`KU${Math.min(5, Math.floor(i / 2) + 1)}DSCBOT${101 + i}`)),
+    ...Array.from({ length: 3 }, (_, i) => mk(`KU${i + 1}DSCCHE${101 + i}`)),
+    ...Array.from({ length: 3 }, (_, i) => mk(`KU${i + 1}DSCZOO${101 + i}`))
+  ];
+  const defaultRes = evaluateStudentFyugpEligibility({
+    prn: '2024012600003333',
+    programTerms: ['BSc Botany-Regular-FYUGP-2024 Year III SEMESTER V'],
+    courses: bot44Che12Zoo12
+  });
+  assert.equal(defaultRes.currentPathwayKey, 'majorWithMultipleDisciplines');
+
+  const strictRes = evaluateStudentFyugpEligibility(
+    {
+      prn: '2024012600003333',
+      programTerms: ['BSc Botany-Regular-FYUGP-2024 Year III SEMESTER V'],
+      courses: bot44Che12Zoo12
+    },
+    null,
+    null,
+    strictMultiCfg
+  );
+  assert.equal(strictRes.currentPathwayKey, 'majorWithMinor');
+
+  // 4. Explicit KKS course code whitelist matching
+  const kksCfg = sanitizeFyugpRulesConfig({
+    ...DEFAULT_FYUGP_RULES_CONFIG,
+    kks: {
+      ...DEFAULT_FYUGP_RULES_CONFIG.kks,
+      explicitCourseCodes: ['KU2MDCBOT199']
+    }
+  });
+  const kksCheck = classifyFyugpCourse(
+    { courseCode: 'KU2MDCBOT199', courseName: 'Regional Heritage Study', programTermName: 'BSc Botany-FYUGP-2024 SEMESTER II' },
+    null,
+    kksCfg
+  );
+  assert.equal(kksCheck.isKks, true);
+
+  // 5. Malformed / partial JSON sanitization safely returns complete valid config
+  const fallbackCfg = sanitizeFyugpRulesConfig({
+    streams: [{ id: 'x' }, { id: 'CUSTOM', keywords: [] }],
+    baseRules: { EXIT_3YR_MIN_CREDITS: -50, RESEARCH_MIN_PERCENT: 999 },
+    streamOverrides: { BAD: 'not-an-object', CUSTOM: { INTERNSHIP_CREDITS: 4 } },
+    kks: { semesterNumber: 99 }
+  });
+  assert.equal(fallbackCfg.streams.length, 1);
+  assert.equal(fallbackCfg.streams[0].id, 'CUSTOM');
+  assert.deepEqual(fallbackCfg.streams[0].keywords, ['CUSTOM']);
+  assert.equal(fallbackCfg.baseRules.EXIT_3YR_MIN_CREDITS, 0);
+  assert.equal(fallbackCfg.baseRules.RESEARCH_MIN_PERCENT, 100);
+  assert.equal(fallbackCfg.streamOverrides.CUSTOM.INTERNSHIP_CREDITS, 4);
+  assert.equal(fallbackCfg.kks.semesterNumber, 3);
+});
+
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);
 
 
