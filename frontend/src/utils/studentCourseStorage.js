@@ -1090,7 +1090,11 @@ export const appendEntriesToIndexedDb = async (
 /**
  * Streams & decrypts large datasets from browser IndexedDB in small batches to keep peak RAM low.
  */
-export const loadEntriesFromIndexedDb = async (userId = null, onProgress = null) => {
+export const loadEntriesFromIndexedDb = async (userId = null, onProgress = null, options = {}) => {
+  const { signal = null } = options || {};
+  if (signal?.aborted) {
+    return { ok: false, aborted: true, entries: [], count: 0, savedAt: '', skippedChunks: 0 };
+  }
   if (!isSessionVaultUnlocked()) {
     return { ok: false, entries: [], error: 'Session vault is locked.' };
   }
@@ -1104,6 +1108,9 @@ export const loadEntriesFromIndexedDb = async (userId = null, onProgress = null)
         req.onerror = () => reject(req.error);
       });
 
+      if (signal?.aborted) {
+        return { ok: false, aborted: true, entries: [], count: 0, savedAt: '', skippedChunks: 0 };
+      }
       if (!meta || (userId && meta.userId && meta.userId !== userId)) {
         return { ok: true, entries: [], count: 0, savedAt: '' };
       }
@@ -1114,6 +1121,9 @@ export const loadEntriesFromIndexedDb = async (userId = null, onProgress = null)
       let skippedChunks = 0;
 
       for (let start = 0; start < chunkCount; start += IDB_STREAM_BATCH) {
+        if (signal?.aborted) {
+          return { ok: false, aborted: true, entries: [], count: 0, savedAt: '', skippedChunks };
+        }
         const end = Math.min(start + IDB_STREAM_BATCH, chunkCount);
         const batchKeys = [];
         for (let i = start; i < end; i++) {
@@ -1123,6 +1133,9 @@ export const loadEntriesFromIndexedDb = async (userId = null, onProgress = null)
         const tx = db.transaction(STUDENT_COURSE_IDB_STORE, 'readonly');
         const store = tx.objectStore(STUDENT_COURSE_IDB_STORE);
         const batchRecords = await Promise.all(batchKeys.map((k) => idbReq(store.get(k))));
+        if (signal?.aborted) {
+          return { ok: false, aborted: true, entries: [], count: 0, savedAt: '', skippedChunks };
+        }
 
         for (let b = 0; b < batchRecords.length; b++) {
           const rec = batchRecords[b];
@@ -1143,7 +1156,14 @@ export const loadEntriesFromIndexedDb = async (userId = null, onProgress = null)
         }
 
         if (typeof onProgress === 'function') {
-          onProgress({ done: out.length, total: Math.max(total, out.length) });
+          const safeTotal = Math.max(total, out.length, 1);
+          const chunkApproxDone =
+            chunkCount > 0 ? Math.min(safeTotal, Math.round((end / chunkCount) * safeTotal)) : out.length;
+          onProgress({
+            done: Math.max(out.length, chunkApproxDone),
+            total: safeTotal,
+            loadedCount: out.length
+          });
         }
         await yieldToMainThread();
       }
@@ -1221,8 +1241,11 @@ export const buildStudentCourseBackupBlob = async (entries = []) => {
 export const parseStudentCourseBackupBytes = async (
   input,
   onProgress = null,
-  { dedupe = true } = {}
+  { dedupe = true, signal = null } = {}
 ) => {
+  if (signal?.aborted) {
+    return { entries: [], count: 0, savedAt: '', aborted: true };
+  }
   if (typeof input === 'string') {
     const firstNl = input.indexOf('\n');
     const firstLine = (firstNl === -1 ? input : input.slice(0, firstNl)).trim();
@@ -1241,14 +1264,20 @@ export const parseStudentCourseBackupBytes = async (
         const seen = dedupe ? new Set() : null;
         let pos = firstNl === -1 ? input.length : firstNl + 1;
         let lineIdx = 0;
+        let lastProgressTs = Date.now();
         while (pos < input.length) {
+          if (signal?.aborted) {
+            return { entries: [], count: 0, savedAt: '', aborted: true };
+          }
           const nl = input.indexOf('\n', pos);
           const line = (nl === -1 ? input.slice(pos) : input.slice(pos, nl)).trim();
           pos = nl === -1 ? input.length : nl + 1;
           if (!line) continue;
           parseV2BackupChunkLine(line, out, seen);
           lineIdx += 1;
-          if (lineIdx % 15 === 0) {
+          const nowTs = Date.now();
+          if (lineIdx === 1 || (lineIdx % 4 === 0 && nowTs - lastProgressTs >= 50)) {
+            lastProgressTs = nowTs;
             if (typeof onProgress === 'function') {
               onProgress({ done: out.length, total: Math.max(headerMeta.count || 0, out.length) });
             }
@@ -1256,7 +1285,7 @@ export const parseStudentCourseBackupBytes = async (
           }
         }
         if (typeof onProgress === 'function') {
-          onProgress({ done: out.length, total: out.length });
+          onProgress({ done: out.length, total: Math.max(out.length, 1) });
         }
         return {
           entries: out,
@@ -1310,8 +1339,13 @@ export const parseStudentCourseBackupBytes = async (
   const out = [];
   const seen = dedupe ? new Set() : null;
   let linesProcessed = 0;
+  let lastProgressTs = Date.now();
 
   while (true) {
+    if (signal?.aborted) {
+      reader.cancel().catch(() => {});
+      return { entries: [], count: 0, savedAt: '', aborted: true };
+    }
     const { value, done } = await reader.read();
     if (done) break;
     const chunkText = decoder.decode(value, { stream: true });
@@ -1373,11 +1407,17 @@ export const parseStudentCourseBackupBytes = async (
 
       parseV2BackupChunkLine(line, out, seen);
       linesProcessed += 1;
-      if (linesProcessed % 15 === 0) {
+      const nowTs = Date.now();
+      if (linesProcessed === 1 || (linesProcessed % 4 === 0 && nowTs - lastProgressTs >= 50)) {
+        lastProgressTs = nowTs;
         if (typeof onProgress === 'function') {
           onProgress({ done: out.length, total: Math.max(headerMeta?.count || 0, out.length) });
         }
         await yieldToMainThread();
+        if (signal?.aborted) {
+          reader.cancel().catch(() => {});
+          return { entries: [], count: 0, savedAt: '', aborted: true };
+        }
       }
     }
   }
@@ -1390,7 +1430,7 @@ export const parseStudentCourseBackupBytes = async (
       parseV2BackupChunkLine(rem, out, seen);
     }
     if (typeof onProgress === 'function') {
-      onProgress({ done: out.length, total: out.length });
+      onProgress({ done: out.length, total: Math.max(out.length, 1) });
     }
     return {
       entries: out,
@@ -1510,8 +1550,13 @@ export const saveEntriesToLocalDiskVault = async (
 export const loadEntriesFromLocalDiskVault = async (
   userId = null,
   accessToken = '',
-  onProgress = null
+  onProgress = null,
+  options = {}
 ) => {
+  const { signal = null } = options || {};
+  if (signal?.aborted) {
+    return { ok: false, aborted: true, available: true, exists: true, entries: [], count: 0, savedAt: '' };
+  }
   if (!isLocalDiskVaultHost() || !userId || !accessToken) {
     return { ok: false, unsupported: true, available: false, exists: false, entries: [], count: 0, savedAt: '' };
   }
@@ -1519,7 +1564,8 @@ export const loadEntriesFromLocalDiskVault = async (
     const res = await fetch(LOCAL_DISK_VAULT_ENDPOINT, {
       method: 'GET',
       headers: buildDiskVaultHeaders(userId, accessToken),
-      cache: 'no-store'
+      cache: 'no-store',
+      signal
     });
     if (res.status === 204) {
       return { ok: true, available: true, exists: false, entries: [], count: 0, savedAt: '' };
@@ -1537,7 +1583,13 @@ export const loadEntriesFromLocalDiskVault = async (
     }
     const savedAt = String(res.headers.get('X-Vault-Saved-At') || '');
     const buf = await res.arrayBuffer();
-    const parsed = await parseStudentCourseBackupBytes(buf, onProgress, { dedupe: false });
+    if (signal?.aborted) {
+      return { ok: false, aborted: true, available: true, exists: true, entries: [], count: 0, savedAt: '' };
+    }
+    const parsed = await parseStudentCourseBackupBytes(buf, onProgress, { dedupe: false, signal });
+    if (parsed?.aborted) {
+      return { ok: false, aborted: true, available: true, exists: true, entries: [], count: 0, savedAt: '' };
+    }
     return {
       ok: true,
       available: true,
@@ -1547,6 +1599,9 @@ export const loadEntriesFromLocalDiskVault = async (
       savedAt: savedAt || parsed.savedAt || ''
     };
   } catch (err) {
+    if (signal?.aborted || err?.name === 'AbortError') {
+      return { ok: false, aborted: true, available: true, exists: true, entries: [], count: 0, savedAt: '' };
+    }
     return {
       ok: false,
       available: false,

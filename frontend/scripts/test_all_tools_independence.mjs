@@ -6450,6 +6450,42 @@ await test('KU-FYUGP 2024 audit fixes: N-1 fast-track (3-Yr=5, 4-Yr=7), N+2 slow
   assert.equal(withProjAudit.exit4Yr.eligible, true);
 });
 
+await test('Local vault backup parser reports monotonic progress and supports AbortSignal cancellation', async () => {
+  const sample = Array.from({ length: 12000 }, (_, i) => ({
+    prn: String(2025012600000000n + BigInt(i)),
+    seatNumber: `SS25BOTR${String(i % 100).padStart(3, '0')}`,
+    courseCode: 'KU1DSCBOT101',
+    courseName: 'Plant Diversity',
+    programTermName: 'BSc Botany-Regular-FYUGP-2025 SEMESTER I',
+    marks: '40',
+    sourceFile: 'monotonic_test.xlsx'
+  }));
+  const { blob } = await buildStudentCourseBackupBlob(sample);
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+
+  const ticks = [];
+  const parsed = await parseStudentCourseBackupBytes(bytes, (prog) => {
+    ticks.push(prog);
+  });
+  assert.equal(parsed.count, 12000);
+  assert.ok(ticks.length >= 2, 'Should emit at least an initial and final progress tick');
+  for (let i = 1; i < ticks.length; i++) {
+    assert.ok(
+      ticks[i].done >= ticks[i - 1].done,
+      `Progress must be monotonic: ${ticks[i - 1].done} -> ${ticks[i].done}`
+    );
+  }
+  const last = ticks[ticks.length - 1];
+  assert.equal(last.done, last.total);
+  assert.equal(last.done, 12000);
+
+  const ac = new AbortController();
+  ac.abort();
+  const cancelled = await parseStudentCourseBackupBytes(bytes, null, { signal: ac.signal });
+  assert.equal(cancelled.aborted, true);
+  assert.equal(cancelled.entries.length, 0);
+});
+
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);
 
 
