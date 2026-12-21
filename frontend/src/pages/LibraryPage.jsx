@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { supabase } from '../supabaseClient';
 import { getEncryptedStorageItem, setEncryptedStorageItem } from '../utils/securityCrypto';
 import { Sparkles, TableProperties, Plus, ArrowRight, FileText, Trash2, FolderOpen } from 'lucide-react';
+import { confirmDialog } from '../components/ui/feedback';
 
 const LibraryPage = ({ onLoadConfig, onLoadTemplate }) => {
   const [configs, setConfigs] = useState([]);
@@ -78,7 +79,7 @@ const LibraryPage = ({ onLoadConfig, onLoadTemplate }) => {
   }, [fetchLibrary]);
 
   const deleteItem = async (table, id) => {
-    if (!window.confirm('Are you sure you want to delete this item?')) return;
+    if (!(await confirmDialog({ title: 'Delete item?', message: 'Are you sure you want to delete this item?', confirmLabel: 'Delete' }))) return;
     
     try {
       await supabase.from(table).delete().eq('id', id);

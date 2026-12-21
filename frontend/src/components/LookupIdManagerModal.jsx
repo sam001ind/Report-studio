@@ -36,6 +36,7 @@ import {
   buildMasterLookupTemplateSpec
 } from '../utils/excelTemplateBuilder';
 import useEscapeKey from '../utils/useEscapeKey';
+import { confirmDialog } from './ui/feedback';
 
 const TAB_ICONS = {
   program: BookOpen,
@@ -411,8 +412,8 @@ export default function LookupIdManagerModal({
     });
   };
 
-  const handleResetToDefaults = () => {
-    if (window.confirm('Reset all defined IDs to official Kannur University defaults? Custom entries will be replaced.')) {
+  const handleResetToDefaults = async () => {
+    if ((await confirmDialog({ title: 'Reset lookup IDs?', message: 'Reset all defined IDs to official Kannur University defaults? Custom entries will be replaced.', confirmLabel: 'Reset to defaults' }))) {
       onSaveLookups(DEFAULT_LOOKUP_DATA);
       saveLookupsToStorage(DEFAULT_LOOKUP_DATA);
       setEditingIdx(null);

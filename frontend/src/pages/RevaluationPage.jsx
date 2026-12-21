@@ -12,6 +12,7 @@ import { forceTextColumns } from '../utils/paymentReconciliationHelpers';
 import { loadSavedUserDetails, fetchUserDetailsFromSupabase } from '../data/userDetailsData';
 import { neutralizeFormulaCell } from '../utils/securityGuard';
 import { downloadGuidedExcelTemplate, EXCEL_IMPORT_TEMPLATES } from '../utils/excelTemplateBuilder';
+import { confirmDialog } from '../components/ui/feedback';
 
 const RevaluationPage = () => {
   const navigate = useNavigate();
@@ -350,7 +351,7 @@ const RevaluationPage = () => {
   };
 
   const handleDeleteSavedDataset = async (id) => {
-    if (!window.confirm("Are you sure you want to delete this dataset?")) return;
+    if (!(await confirmDialog({ title: 'Delete dataset?', message: "Are you sure you want to delete this dataset?", confirmLabel: 'Delete' }))) return;
     const { error } = await supabase.from('configs').delete().eq('id', id);
     if (error) {
       alert("Error deleting dataset: " + error.message);
