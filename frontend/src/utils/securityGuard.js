@@ -7,6 +7,7 @@
  * - Frame-busting clickjacking defense
  * - Structured security audit event logging
  */
+import { logActivity, logAuthFailure } from './activityLog';
 
 const THROTTLE_STORAGE_KEY = '__rs_auth_throttle_v1';
 const AUDIT_BUFFER_KEY = '__rs_security_audit_buffer_v1';
@@ -289,20 +290,31 @@ export const logSecurityEvent = async (
     }
   }
 
-  if (supabaseClient && userId) {
-    try {
-      await supabaseClient.from('security_audit_logs').insert([
-        {
-          event_type: entry.event_type,
-          user_id: userId,
-          email: entry.email,
-          severity: entry.severity,
-          detail: entry.detail
-        }
-      ]);
-    } catch {
-      // Ignore quietly if table is not created yet
+  // Write to the Admin History Log (public.activity_log). The server stamps the
+  // signed-in user; for admin actions `email` is the account that was acted on.
+  try {
+    const action = entry.event_type.toLowerCase();
+    const isAdminAction = action.startsWith('admin_');
+    const mappedSeverity =
+      entry.severity === 'high' || entry.severity === 'critical'
+        ? 'critical'
+        : entry.severity === 'warning'
+          ? 'warning'
+          : 'info';
+    if (userId) {
+      await logActivity(action, {
+        category: isAdminAction ? 'admin' : 'security',
+        severity: mappedSeverity,
+        target: isAdminAction ? entry.email : null,
+        detail: { message: entry.detail },
+        toolKey: isAdminAction ? 'admin' : null,
+        immediate: true
+      });
+    } else if (supabaseClient && ['login_failed', 'lockout_triggered', 'lockout_blocked'].includes(action)) {
+      await logAuthFailure(entry.email, action, entry.detail);
     }
+  } catch {
+    // Logging must never block sign-in or admin actions
   }
 
   return entry;

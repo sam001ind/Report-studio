@@ -14,7 +14,10 @@ import {
   ExternalLink,
   AlertTriangle,
   Sliders,
-  Tags
+  Tags,
+  History,
+  Users,
+  ShieldAlert
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToolCatalog } from '../context/ToolCatalogContext';
@@ -22,7 +25,9 @@ import CategoryManagerModal from '../components/CategoryManagerModal';
 import ToolTopBar from '../components/ToolTopBar';
 import useEscapeKey from '../utils/useEscapeKey';
 import { supabase } from '../supabaseClient';
-import { getLocalSecurityAuditLog, logSecurityEvent } from '../utils/securityGuard';
+import { logSecurityEvent } from '../utils/securityGuard';
+import ActivityHistoryPanel from '../components/admin/ActivityHistoryPanel';
+import { toast, confirmDialog } from '../components/ui/feedback';
 import {
   TOOL_CATALOG,
   ALL_TOOL_KEYS,
@@ -232,6 +237,7 @@ const getEffectiveToolsList = (u) => {
 };
 
 const TOOL_TITLE_BY_KEY = Object.fromEntries(TOOL_CATALOG.map((t) => [t.key, t.title]));
+const SECURITY_PRESET = { category: 'security' };
 
 const AdminDashboard = () => {
   const { user: currentUser, profile, loading: authLoading, refreshAccessMetadata } = useAuth();
@@ -239,7 +245,8 @@ const AdminDashboard = () => {
   const navigate = useNavigate();
   const [categoryModalOpen, setCategoryModalOpen] = useState(false);
   const [users, setUsers] = useState([]);
-  const [auditLogs, setAuditLogs] = useState([]);
+  const [activeTab, setActiveTab] = useState('staff'); // 'staff' | 'history' | 'security'
+  const [historyPreset, setHistoryPreset] = useState(null);
   const [loading, setLoading] = useState(true);
   const [staffSearch, setStaffSearch] = useState('');
   const [rpcMissingNotice, setRpcMissingNotice] = useState('');
@@ -317,20 +324,6 @@ const AdminDashboard = () => {
 
     setUsers(loadedUsers);
 
-    let logs = getLocalSecurityAuditLog();
-    try {
-      const { data: dbLogs, error: logErr } = await supabase
-        .from('security_audit_logs')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .limit(40);
-      if (!logErr && Array.isArray(dbLogs) && dbLogs.length > 0) {
-        logs = dbLogs;
-      }
-    } catch {
-      // Fall back to session audit buffer
-    }
-    setAuditLogs(logs);
     setLoading(false);
   }, []);
 
@@ -483,10 +476,7 @@ const AdminDashboard = () => {
           pendingEmail: cleanEmail
         });
       } else {
-        setStatusBanner({
-          type: 'success',
-          text: `Saved access & ${formIsAdmin ? 'full admin' : `${normalizedTools.length} selected`} tool permissions for ${cleanEmail}.`
-        });
+        toast.success(`Saved access & ${formIsAdmin ? 'full admin' : `${normalizedTools.length} selected`} tool permissions for ${cleanEmail}.`);
       }
     } catch (err) {
       setModalError(err?.message || 'Failed saving staff user permissions. Make sure migration v3 SQL was executed in Supabase.');
@@ -521,7 +511,7 @@ const AdminDashboard = () => {
         .update({ is_active: nextActive })
         .eq('email', emailLower);
       if (directErr) {
-        setStatusBanner({ type: 'error', text: `Failed updating ${emailLower}: ${error.message}` });
+        toast.error(`Failed updating ${emailLower}: ${error.message}`);
         return;
       }
     }
@@ -534,19 +524,19 @@ const AdminDashboard = () => {
       detail: `${nextActive ? 'Re-enabled' : 'Disabled'} portal access for ${emailLower}`
     });
 
-    setStatusBanner({
-      type: 'success',
-      text: `${emailLower} has been ${nextActive ? 'activated' : 'disabled'}.`
-    });
+    toast.success(`${emailLower} has been ${nextActive ? 'enabled' : 'disabled'}.`);
     fetchDashboardData();
   };
 
   const handleDeleteUser = async (u) => {
     const emailLower = (u.email || '').trim().toLowerCase();
     if (emailLower === currentEmailLower) return;
-    if (!window.confirm(`Remove "${emailLower}" from OpsGrid Workbench access? They will immediately lose portal & database access.`)) {
-      return;
-    }
+    const confirmed = await confirmDialog({
+      title: 'Remove user access?',
+      message: `${emailLower} will immediately lose access to the portal and its data. You can add them again later.`,
+      confirmLabel: 'Remove access'
+    });
+    if (!confirmed) return;
 
     const { error } = await supabase.rpc('admin_delete_staff_access', { p_email: emailLower });
     if (error) {
@@ -555,7 +545,7 @@ const AdminDashboard = () => {
         .delete()
         .eq('email', emailLower);
       if (directDelErr) {
-        setStatusBanner({ type: 'error', text: `Failed removing ${emailLower}: ${error.message}` });
+        toast.error(`Failed removing ${emailLower}: ${error.message}`);
         return;
       }
     }
@@ -568,7 +558,7 @@ const AdminDashboard = () => {
       detail: `Removed authorized access for ${emailLower}`
     });
 
-    setStatusBanner({ type: 'success', text: `Removed access for ${emailLower}.` });
+    toast.success(`Removed access for ${emailLower}.`);
     fetchDashboardData();
   };
 
@@ -608,21 +598,29 @@ const AdminDashboard = () => {
   }, [toolSearch, categories, catalogTools]);
 
   if (authLoading || loading || !profile?.is_admin) {
-    return <div style={styles.container}>Loading Admin Access &amp; Security Console...</div>;
+    return (
+      <div className="ui-page" aria-busy="true">
+        <span className="ui-skeleton" style={{ height: 28, width: 320, marginBottom: 18 }} />
+        <div className="ui-stat-grid">
+          {[0, 1, 2, 3].map((i) => <span key={i} className="ui-skeleton" style={{ height: 78 }} />)}
+        </div>
+        <span className="ui-skeleton" style={{ height: 320 }} />
+      </div>
+    );
   }
 
   return (
     <div style={{ minHeight: '100vh', backgroundColor: 'var(--bg)', color: 'var(--ink)' }}>
       <ToolTopBar
         title="Admin Access & Security Dashboard"
-        subtitle="Add staff accounts, manage roles, select exact visible tools per user, and review security logs."
+        subtitle="Manage staff access and tools, and review the full history of everything done in the portal."
         icon={Shield}
         maxWidth="1400px"
         actions={
           <>
             <button
               type="button"
-              style={styles.primaryBtn}
+              className="ui-btn ui-btn--primary"
               onClick={openAddModal}
               title="Authorize a new user and choose their allowed tools"
             >
@@ -630,13 +628,13 @@ const AdminDashboard = () => {
             </button>
             <button
               type="button"
-              style={styles.btn}
+              className="ui-btn"
               onClick={() => setCategoryModalOpen(true)}
               title="Add, rename, remove categories or change tool categories"
             >
               <Tags size={14} /> Manage Categories
             </button>
-            <button type="button" style={styles.btn} onClick={fetchDashboardData}>
+            <button type="button" className="ui-btn" onClick={fetchDashboardData}>
               <RefreshCw size={14} /> Refresh
             </button>
           </>
@@ -728,58 +726,98 @@ const AdminDashboard = () => {
         </div>
       )}
 
+      <div className="ui-tabs" role="tablist" aria-label="Admin sections">
+        <button type="button" role="tab" className="ui-tab" aria-selected={activeTab === 'staff'} onClick={() => setActiveTab('staff')}>
+          <Users size={15} /> Staff &amp; Access <span className="ui-tab__count">{summaryStats.total}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          className="ui-tab"
+          aria-selected={activeTab === 'history'}
+          onClick={() => {
+            setHistoryPreset(null);
+            setActiveTab('history');
+          }}
+        >
+          <History size={15} /> History Log
+        </button>
+        <button type="button" role="tab" className="ui-tab" aria-selected={activeTab === 'security'} onClick={() => setActiveTab('security')}>
+          <ShieldAlert size={15} /> Security Events
+        </button>
+      </div>
+
+      {activeTab === 'history' && (
+        <ActivityHistoryPanel users={users} toolTitles={TOOL_TITLE_BY_KEY} presetFilters={historyPreset} />
+      )}
+
+      {activeTab === 'security' && (
+        <ActivityHistoryPanel
+          users={users}
+          toolTitles={TOOL_TITLE_BY_KEY}
+          presetFilters={SECURITY_PRESET}
+          showSummary={false}
+          title="Security Events"
+        />
+      )}
+
+      {activeTab === 'staff' && (
+      <>
       {/* Summary Stats */}
-      <div style={styles.statsRow}>
-        <div style={styles.statCard}>
-          <div style={styles.statLabel}>Authorized Accounts</div>
-          <div style={styles.statValue}>{summaryStats.total}</div>
+      <div className="ui-stat-grid">
+        <div className="ui-stat">
+          <div className="ui-stat__label">Authorized Accounts</div>
+          <div className="ui-stat__value">{summaryStats.total}</div>
         </div>
-        <div style={styles.statCard}>
-          <div style={styles.statLabel}>Administrators</div>
-          <div style={styles.statValue}>{summaryStats.admins}</div>
+        <div className="ui-stat">
+          <div className="ui-stat__label">Administrators</div>
+          <div className="ui-stat__value">{summaryStats.admins}</div>
         </div>
-        <div style={styles.statCard}>
-          <div style={styles.statLabel}>Active Staff</div>
-          <div style={styles.statValue}>{summaryStats.active}</div>
+        <div className="ui-stat">
+          <div className="ui-stat__label">Active Staff</div>
+          <div className="ui-stat__value">{summaryStats.active}</div>
         </div>
-        <div style={styles.statCard}>
-          <div style={styles.statLabel}>Pending Auth Password</div>
-          <div style={styles.statValue}>{summaryStats.pendingAuth}</div>
+        <div className="ui-stat">
+          <div className="ui-stat__label">Pending Auth Password</div>
+          <div className="ui-stat__value" style={{ color: summaryStats.pendingAuth ? 'var(--warning-ink)' : undefined }}>
+            {summaryStats.pendingAuth}
+          </div>
         </div>
       </div>
 
       {/* Staff & Tool Access Table */}
-      <div style={styles.card}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px', flexWrap: 'wrap', gap: '12px' }}>
-          <h2 style={{ margin: 0, fontSize: '16px', fontWeight: 700 }}>
+      <div className="ui-card">
+        <div className="ui-card__header">
+          <h2 className="ui-card__title">
             Staff Accounts &amp; Tool Permissions
           </h2>
-          <div style={{ position: 'relative', flex: '1 1 240px', maxWidth: '320px' }}>
-            <Search size={14} style={{ position: 'absolute', left: '11px', top: '50%', transform: 'translateY(-50%)', color: 'var(--muted)' }} />
+          <div className="ui-search">
+            <Search size={14} />
             <input
-              type="text"
+              type="search"
+              className="ui-input"
               value={staffSearch}
               onChange={(e) => setStaffSearch(e.target.value)}
               placeholder="Search user by name or email..."
-              style={styles.searchInput}
+              aria-label="Search staff"
             />
           </div>
         </div>
-
-        <table style={styles.table}>
+        <div className="ui-table-wrap">
+        <table className="ui-table">
           <thead>
             <tr>
-              <th style={styles.th}>Staff Member</th>
-              <th style={styles.th}>Role</th>
-              <th style={styles.th}>Account Status</th>
-              <th style={styles.th}>Selected Tools (See &amp; Use)</th>
-              <th style={{ ...styles.th, textAlign: 'right' }}>Actions</th>
+              <th>Staff Member</th>
+              <th>Role</th>
+              <th>Account Status</th>
+              <th>Selected Tools (See &amp; Use)</th>
+              <th style={{ textAlign: 'right' }}>Actions</th>
             </tr>
           </thead>
           <tbody>
             {filteredUsers.length === 0 ? (
               <tr>
-                <td colSpan={5} style={{ ...styles.td, textAlign: 'center', color: 'var(--muted)', padding: '28px' }}>
+                <td colSpan={5} className="ui-table__empty">
                   No users found matching your filter.
                 </td>
               </tr>
@@ -792,7 +830,7 @@ const AdminDashboard = () => {
 
                 return (
                   <tr key={emailLower || u.id}>
-                    <td style={styles.td}>
+                    <td>
                       <div style={{ fontWeight: 700, color: 'var(--ink)' }}>
                         {u.full_name || 'Staff Account'}{' '}
                         {isSelf && <span style={styles.pill('accent')}>You</span>}
@@ -807,7 +845,7 @@ const AdminDashboard = () => {
                       </div>
                     </td>
 
-                    <td style={styles.td}>
+                    <td>
                       {u.is_admin ? (
                         <span style={styles.pill('accent')}>Administrator</span>
                       ) : (
@@ -815,7 +853,7 @@ const AdminDashboard = () => {
                       )}
                     </td>
 
-                    <td style={styles.td}>
+                    <td>
                       <button
                         type="button"
                         disabled={isSelf}
@@ -832,7 +870,7 @@ const AdminDashboard = () => {
                       </button>
                     </td>
 
-                    <td style={styles.td}>
+                    <td>
                       {u.is_admin ? (
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                           <span style={styles.pill('accent')}>All {TOOL_CATALOG.length} Tools (Admin)</span>
@@ -891,27 +929,34 @@ const AdminDashboard = () => {
                       )}
                     </td>
 
-                    <td style={{ ...styles.td, textAlign: 'right' }}>
+                    <td style={{ textAlign: 'right' }}>
                       <div style={{ display: 'inline-flex', gap: '6px' }}>
                         <button
                           type="button"
                           onClick={() => openEditModal(u)}
-                          style={{ ...styles.btn, padding: '6px 10px', fontSize: '12px' }}
+                          className="ui-btn ui-btn--sm"
                           title="Edit user details and tool access"
                         >
                           <Edit2 size={13} /> Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setHistoryPreset({ actorEmail: emailLower });
+                            setActiveTab('history');
+                          }}
+                          className="ui-btn ui-btn--sm"
+                          title={`See everything ${u.email} has done`}
+                        >
+                          <History size={13} /> History
                         </button>
                         {!isSelf && (
                           <button
                             type="button"
                             onClick={() => handleDeleteUser(u)}
-                            style={{
-                              ...styles.btn,
-                              padding: '6px 10px',
-                              fontSize: '12px',
-                              color: '#dc2626'
-                            }}
+                            className="ui-btn ui-btn--sm ui-btn--danger-ghost"
                             title="Remove user access"
+                            aria-label={`Remove access for ${u.email}`}
                           >
                             <Trash2 size={13} />
                           </button>
@@ -924,57 +969,10 @@ const AdminDashboard = () => {
             )}
           </tbody>
         </table>
+        </div>
       </div>
-
-      {/* Security & Intrusion Audit Log */}
-      <div style={styles.card}>
-        <h2 style={{ margin: '0 0 12px 0', fontSize: '16px', fontWeight: 700 }}>
-          Security &amp; Intrusion Audit Log ({auditLogs.length})
-        </h2>
-        <table style={styles.table}>
-          <thead>
-            <tr>
-              <th style={styles.th}>Timestamp</th>
-              <th style={styles.th}>Event</th>
-              <th style={styles.th}>Severity</th>
-              <th style={styles.th}>Account</th>
-              <th style={styles.th}>Detail</th>
-            </tr>
-          </thead>
-          <tbody>
-            {auditLogs.length === 0 ? (
-              <tr>
-                <td colSpan={5} style={{ ...styles.td, color: 'var(--muted)', textAlign: 'center' }}>
-                  No security events recorded yet.
-                </td>
-              </tr>
-            ) : (
-              auditLogs.map((log, i) => (
-                <tr key={log.id || i}>
-                  <td style={{ ...styles.td, fontSize: '12px', color: 'var(--muted)' }}>
-                    {new Date(log.created_at).toLocaleString()}
-                  </td>
-                  <td style={{ ...styles.td, fontWeight: 700 }}>{log.event_type}</td>
-                  <td style={styles.td}>
-                    <span style={{
-                      padding: '2px 8px',
-                      borderRadius: '999px',
-                      fontSize: '11px',
-                      fontWeight: 700,
-                      background: log.severity === 'high' ? 'rgba(224,49,49,0.12)' : (log.severity === 'warning' ? 'rgba(245,158,11,0.12)' : 'rgba(16,185,129,0.12)'),
-                      color: log.severity === 'high' ? 'var(--danger-ink)' : (log.severity === 'warning' ? 'var(--warning-ink)' : 'var(--success-ink)')
-                    }}>
-                      {String(log.severity || 'info').toUpperCase()}
-                    </span>
-                  </td>
-                  <td style={styles.td}>{log.email || '-'}</td>
-                  <td style={{ ...styles.td, fontSize: '12.5px', color: 'var(--muted)' }}>{log.detail}</td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+      </>
+      )}
 
       {/* Add / Edit User & Tool Picker Modal */}
       {modalState && (

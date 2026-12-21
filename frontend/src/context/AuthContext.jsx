@@ -10,6 +10,7 @@ import {
   clearLoginFailures,
   logSecurityEvent
 } from '../utils/securityGuard';
+import { setActivityUser, endActivitySession } from '../utils/activityLog';
 
 const AuthContext = createContext(null);
 
@@ -81,6 +82,7 @@ export const AuthProvider = ({ children }) => {
       const { data: rpcData, error: rpcErr } = await supabase.rpc('get_my_access_profile');
       if (!rpcErr && rpcData && typeof rpcData === 'object') {
         if (!rpcData.authorized) {
+          setActivityUser(currentUser);
           logSecurityEvent(supabase, {
             eventType: 'UNAUTHORIZED_ACCOUNT_BLOCKED',
             userId: currentUser.id,
@@ -151,6 +153,7 @@ export const AuthProvider = ({ children }) => {
     const activeFlag = profData?.is_active !== false;
     const isAuthorizedFallback = Boolean((profData && activeFlag) || isBootstrapAdmin);
     if (!isAuthorizedFallback) {
+      setActivityUser(currentUser);
       logSecurityEvent(supabase, {
         eventType: 'UNAUTHORIZED_ACCOUNT_BLOCKED',
         userId: currentUser.id,
@@ -214,6 +217,7 @@ export const AuthProvider = ({ children }) => {
       });
     }
 
+    endActivitySession();
     lockAndPurgeSessionVault(SENSITIVE_LOCAL_STORAGE_KEYS);
     setVaultReady(false);
     setIdleWarningSeconds(null);
@@ -235,6 +239,7 @@ export const AuthProvider = ({ children }) => {
 
   useEffect(() => {
     activeUserRef.current = user;
+    if (user) setActivityUser(user);
   }, [user]);
 
   useEffect(() => {
@@ -362,6 +367,7 @@ export const AuthProvider = ({ children }) => {
     setSessionLockMessage('');
     lastActivityRef.current = Date.now();
     setUser(data.user);
+    setActivityUser(data.user);
     await logSecurityEvent(supabase, {
       eventType: 'LOGIN_SUCCESS',
       userId: data.user.id,

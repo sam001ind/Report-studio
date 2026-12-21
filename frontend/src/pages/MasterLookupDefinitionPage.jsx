@@ -89,6 +89,7 @@ import {
   normalizeSubjectCode,
   SUBJECT_IDENTIFICATION_TEMPLATE_SPEC
 } from '../data/subjectIdentificationData';
+import { confirmDialog } from '../components/ui/feedback';
 
 const TAB_ICONS = {
   program: BookOpen,
@@ -1026,10 +1027,10 @@ export default function MasterLookupDefinitionPage() {
     setShowEmailModal(false);
   };
 
-  const handleDeleteEmail = (idx) => {
+  const handleDeleteEmail = async (idx) => {
     const item = emailDirectory[idx];
     if (!item) return;
-    if (window.confirm(`Delete "${item.name}" (${item.code}) from the College Email Directory?`)) {
+    if ((await confirmDialog({ title: 'Delete college email?', message: `Delete "${item.name}" (${item.code}) from the College Email Directory?`, confirmLabel: 'Delete' }))) {
       const updated = emailDirectory.filter((_, i) => i !== idx);
       saveCollegeEmailDirectory(updated);
       setStatusAlert({
@@ -1236,10 +1237,10 @@ export default function MasterLookupDefinitionPage() {
     });
   };
 
-  const handleDeleteUser = (idx) => {
+  const handleDeleteUser = async (idx) => {
     const item = userDetails[idx];
     if (!item) return;
-    if (window.confirm(`Delete "${item.name || item.email}" from User Details?`)) {
+    if ((await confirmDialog({ title: 'Delete user details?', message: `Delete "${item.name || item.email}" from User Details?`, confirmLabel: 'Delete' }))) {
       saveUserDetailsDirectory(userDetails.filter((_, i) => i !== idx));
       setStatusAlert({ type: 'success', message: `Deleted "${item.name || item.email}" from User Details.` });
     }
@@ -1549,13 +1550,13 @@ export default function MasterLookupDefinitionPage() {
     });
   };
 
-  const handleDelete = (item, targetTab = activeTab) => {
+  const handleDelete = async (item, targetTab = activeTab) => {
     const list = lookups[targetTab] || [];
     const realIdx = list.indexOf(item);
     if (realIdx === -1) return;
 
     const label = targetTab === 'program' ? item.pgmName : (targetTab === 'college' ? item.name : item.name);
-    if (!window.confirm(`Delete "${label}" from master definitions?`)) return;
+    if (!(await confirmDialog({ title: 'Delete definition?', message: `Delete "${label}" from master definitions?`, confirmLabel: 'Delete' }))) return;
 
     const updatedTabList = list.filter((_, i) => i !== realIdx);
     updateLookups({ ...lookups, [targetTab]: updatedTabList });
@@ -1567,9 +1568,9 @@ export default function MasterLookupDefinitionPage() {
   };
 
   // Bulk Delete
-  const handleBulkDelete = () => {
+  const handleBulkDelete = async () => {
     if (selectedRowKeys.size === 0) return;
-    if (!window.confirm(`Delete ${selectedRowKeys.size} selected entries from ${currentTabConfig.label}?`)) return;
+    if (!(await confirmDialog({ title: 'Delete selected entries?', message: `Delete ${selectedRowKeys.size} selected entries from ${currentTabConfig.label}?`, confirmLabel: 'Delete all selected' }))) return;
 
     const updatedTabList = currentList.filter((item, idx) => {
       const key = `${activeTab}_${idx}_${item.id || item.code || item.name}`;

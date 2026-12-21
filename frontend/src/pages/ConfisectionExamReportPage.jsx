@@ -52,6 +52,7 @@ import {
   resolveCollegeEmail
 } from '../utils/confisectionHelpers';
 import { downloadGuidedExcelTemplate, EXCEL_IMPORT_TEMPLATES } from '../utils/excelTemplateBuilder';
+import { confirmDialog } from '../components/ui/feedback';
 
 export default function ConfisectionExamReportPage() {
   const { user, vaultReady } = useAuth() || {};
@@ -908,9 +909,9 @@ export default function ConfisectionExamReportPage() {
     setNewCollegeForm({ ...emailDirectory[idx] });
   };
 
-  const handleDeleteCollege = (idx) => {
+  const handleDeleteCollege = async (idx) => {
     const item = emailDirectory[idx];
-    if (window.confirm(`Remove ${item.name || item.code} from directory?`)) {
+    if ((await confirmDialog({ title: 'Remove college?', message: `Remove ${item.name || item.code} from directory?`, confirmLabel: 'Remove' }))) {
       const updated = emailDirectory.filter((_, i) => i !== idx);
       saveEmailDirectory(updated);
       setStatusAlert({ type: 'info', message: `Removed college from directory.` });

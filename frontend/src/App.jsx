@@ -3,6 +3,7 @@ import { HashRouter as Router, Routes, Route, Navigate, Link, useLocation } from
 import { ShieldAlert, ArrowLeft, LogOut } from 'lucide-react';
 import LandingPage from './pages/LandingPage';
 import ErrorBoundary from './components/ErrorBoundary';
+import { FeedbackHost } from './components/ui/feedback';
 import ThemeToggle from './components/ThemeToggle';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
@@ -10,6 +11,7 @@ import { ToolCatalogProvider } from './context/ToolCatalogContext';
 import { startSupabaseKeepAlive } from './utils/supabaseKeepAlive';
 import { enforceFrameProtection } from './utils/securityGuard';
 import { isToolAllowedForUser } from './data/toolCatalog';
+import { installActivityCapture, logActivity, setCurrentTool } from './utils/activityLog';
 
 // Code-split heavy tool pages on demand to keep initial load lightweight and buttery smooth
 const StudioLayout = lazy(() => import('./pages/StudioLayout'));
@@ -86,12 +88,50 @@ const LoadingFallback = () => (
   </div>
 );
 
-const ProtectedRoute = ({ children, requiredPermission, toolKey }) => {
+// Records one "opened tool" (or "access denied") entry per visit and tags later
+// uploads/exports with the tool they happened in.
+const lastToolEvent = { key: '', at: 0 };
+const ToolActivityTracker = ({ toolKey, denied }) => {
+  const location = useLocation();
+  const { profile, permissions } = useAuth();
+  const accessKnown = Boolean(profile && permissions);
+  useEffect(() => {
+    if (!toolKey) return undefined;
+    // Wait until access is known so a brief loading state is not logged as "denied"
+    if (denied && !accessKnown) return undefined;
+    // React StrictMode and quick re-renders can mount twice; record one event
+    const eventKey = `${denied ? 'denied' : 'open'}:${toolKey}`;
+    const now = Date.now();
+    const duplicate = lastToolEvent.key === eventKey && now - lastToolEvent.at < 2000;
+    lastToolEvent.key = eventKey;
+    lastToolEvent.at = now;
+    if (denied) {
+      if (duplicate) return undefined;
+      logActivity('access_denied', {
+        category: 'navigation',
+        severity: 'warning',
+        toolKey,
+        target: location.pathname
+      });
+      return undefined;
+    }
+    setCurrentTool(toolKey);
+    if (!duplicate) logActivity('tool_open', { category: 'navigation', toolKey, target: location.pathname });
+    return () => setCurrentTool(null);
+    // Only once per tool visit, not on every query-string change
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [toolKey, denied, accessKnown]);
+  return null;
+};
+
+const ProtectedRoute = ({ children, requiredPermission, toolKey, trackAs }) => {
   const { user, profile, permissions, loading, signOut } = useAuth();
   const location = useLocation();
 
   if (loading) return <LoadingFallback />;
   if (!user) return <Navigate to="/auth" replace state={{ from: location }} />;
+  // Access details arrive a moment after the session; avoid flashing "Access Denied"
+  if (toolKey && !permissions) return <LoadingFallback />;
 
   const toolPermitted = toolKey
     ? isToolAllowedForUser(toolKey, profile, permissions)
@@ -104,6 +144,8 @@ const ProtectedRoute = ({ children, requiredPermission, toolKey }) => {
 
   if ((toolKey && !toolPermitted) || (!toolKey && !legacyPermitted)) {
     return (
+      <>
+      <ToolActivityTracker toolKey={toolKey} denied />
       <div
         className="og-auth-mesh"
         style={{
@@ -166,10 +208,16 @@ const ProtectedRoute = ({ children, requiredPermission, toolKey }) => {
           </div>
         </div>
       </div>
+      </>
     );
   }
 
-  return children;
+  return (
+    <>
+      <ToolActivityTracker toolKey={toolKey || trackAs} />
+      {children}
+    </>
+  );
 };
 
 const IdleWarningBanner = () => {
@@ -238,6 +286,7 @@ const IdleWarningBanner = () => {
 function App() {
   useEffect(() => {
     enforceFrameProtection();
+    installActivityCapture();
     const isElectron = !!(window.electronAPI?.isDesktop || /Electron/i.test(navigator.userAgent));
     const isMac = (window.electronAPI?.platform === 'darwin') || /Mac/i.test(navigator.userAgent) || /Mac/i.test(navigator.platform);
     if (isElectron && isMac) {
@@ -254,6 +303,7 @@ function App() {
       <AuthProvider>
       <ToolCatalogProvider>
         <IdleWarningBanner />
+        <FeedbackHost />
         <Router>
           <Suspense fallback={<LoadingFallback />}>
             <Routes>
@@ -264,7 +314,7 @@ function App() {
               } />
               <Route path="/auth" element={<AuthPage />} />
               <Route path="/admin" element={
-                <ProtectedRoute>
+                <ProtectedRoute trackAs="admin">
                   <AdminDashboard />
                 </ProtectedRoute>
               } />

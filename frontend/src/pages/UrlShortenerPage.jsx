@@ -22,6 +22,7 @@ import { readSpreadsheetFile } from '../utils/excelParser';
 import { getEncryptedStorageItem, setEncryptedStorageItem } from '../utils/securityCrypto';
 import { useAuth } from '../context/AuthContext';
 import { downloadGuidedExcelTemplate, EXCEL_IMPORT_TEMPLATES } from '../utils/excelTemplateBuilder';
+import { confirmDialog } from '../components/ui/feedback';
 
 const STORAGE_KEY = 'rs_short_urls_history';
 
@@ -97,8 +98,8 @@ const UrlShortenerPage = () => {
     });
   };
 
-  const clearAllHistory = () => {
-    if (window.confirm('Are you sure you want to clear all URL shortening history?')) {
+  const clearAllHistory = async () => {
+    if ((await confirmDialog({ title: 'Clear history?', message: 'Are you sure you want to clear all URL shortening history?', confirmLabel: 'Clear history' }))) {
       setHistoryList([]);
       try {
         localStorage.removeItem(STORAGE_KEY);
