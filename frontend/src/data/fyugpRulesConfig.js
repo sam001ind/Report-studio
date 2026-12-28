@@ -389,6 +389,8 @@ export const DEFAULT_FYUGP_RULES_CONFIG = {
   courseClassification: cloneCourseClassification(DEFAULT_COURSE_CLASSIFICATION),
   mandatoryCourses: cloneMandatoryCourses(DEFAULT_MANDATORY_COURSES),
   courseRestrictionRules: cloneCourseRestrictionRules(DEFAULT_COURSE_RESTRICTION_RULES),
+  // Counts differ by university and semester, so none are assumed until entered in the editor
+  semesterPaperRules: { enabled: true, blocksExit: false, base: {}, streams: {}, exceptions: [] },
   pathwayConfig: clonePathwayConfig(DEFAULT_PATHWAY_CONFIG),
   customPathways: [],
   baseRules: cloneBaseRules(DEFAULT_BASE_RULES),
@@ -951,6 +953,142 @@ const sanitizeCourseRestrictionRules = (rawList, validCategorySet = new Set()) =
   return out;
 };
 
+/** Semesters 1-8 are the ones the course parser can recognise from term names and course codes. */
+export const SEMESTER_PAPER_RULE_SEMESTERS = [1, 2, 3, 4, 5, 6, 7, 8];
+
+/**
+ * Kannur University FYUGP regulation, Section 15 course distribution table (Semesters I-VI).
+ * The regulation lets foundation courses be taken in other semesters too (Cl. 14.8.1), so
+ * categories missing from a semester are left unchecked rather than set to 0.
+ */
+export const KANNUR_FYUGP_SEMESTER_PAPER_COUNTS = {
+  1: { DSC: '3', AEC: '2', MDC: '1' },
+  2: { DSC: '3', AEC: '2', MDC: '1' },
+  3: { DSC: '4', MDC: '1', VAC: '1' },
+  4: { DSC: '3', SEC: '1', VAC: '2' },
+  5: { DSC: '3', DSE: '2', SEC: '1' },
+  6: { DSC: '3', DSE: '2', SEC: '1' }
+};
+
+/**
+ * Parses one semester paper count: "2" (exactly 2), "1-2" (range), "2+" (at least 2), "0" (none allowed).
+ * Returns { min, max, text } (max is Infinity for "2+"), or null when blank / not understood.
+ */
+export const parsePaperCountRule = (raw = '') => {
+  const s = String(raw ?? '').trim().replace(/\s+/g, '').replace(/[\u2013\u2014]/g, '-');
+  let m = s.match(/^(\d{1,2})$/);
+  if (m) {
+    const n = Number(m[1]);
+    return { min: n, max: n, text: String(n) };
+  }
+  m = s.match(/^(\d{1,2})\+$/);
+  if (m) return { min: Number(m[1]), max: Infinity, text: `${Number(m[1])}+` };
+  m = s.match(/^(\d{1,2})-(\d{1,2})$/);
+  if (m) {
+    const min = Number(m[1]);
+    const max = Number(m[2]);
+    if (min > max) return null;
+    return { min, max, text: min === max ? String(min) : `${min}-${max}` };
+  }
+  return null;
+};
+
+const sanitizeSemesterPaperGrid = (rawGrid, validCategorySet) => {
+  const out = {};
+  if (!rawGrid || typeof rawGrid !== 'object' || Array.isArray(rawGrid)) return out;
+  for (const sem of SEMESTER_PAPER_RULE_SEMESTERS) {
+    const rawRow = rawGrid[sem];
+    if (!rawRow || typeof rawRow !== 'object') continue;
+    const row = {};
+    for (const [rawCat, rawVal] of Object.entries(rawRow)) {
+      const cat = sanitizeCategoryCode(rawCat);
+      const parsed = parsePaperCountRule(rawVal);
+      if (cat && validCategorySet.has(cat) && parsed) row[cat] = parsed.text;
+    }
+    if (Object.keys(row).length > 0) out[sem] = row;
+  }
+  return out;
+};
+
+/**
+ * Student situations that an exception can depend on. All are detected from the student's own records
+ * except prn_list: its PRNs are saved under the exception's id in the encrypted PRN permissions store,
+ * never in this profile, because this store is unencrypted and exportable.
+ */
+export const SEMESTER_PAPER_EXCEPTION_SITUATIONS = {
+  any: 'Any situation',
+  programme_change: 'Changed programme / major',
+  college_transfer: 'Transferred college',
+  double_major: 'Double major pathway',
+  prn_list: 'Listed students by PRN (e.g. differently abled)'
+};
+
+/** PRN permission rule id for semester paper counts; semester 0 covers every semester. */
+export const semesterPaperPermissionId = (semester = 0) =>
+  semester > 0 ? `semester_paper_count_s${semester}` : 'semester_paper_count';
+
+/** An exception must single out some students; otherwise it would silently replace the rule for everyone. */
+export const hasSemesterPaperExceptionCondition = (ex) =>
+  Boolean(ex) &&
+  ((ex.situation && ex.situation !== 'any') ||
+    [ex.applyToStreams, ex.programmeSubjectCodes, ex.admissionYears].some((l) => Array.isArray(l) && l.length > 0));
+
+const sanitizeSemesterPaperExceptions = (rawList, validCategorySet) => {
+  if (!Array.isArray(rawList)) return [];
+  const seenIds = new Set();
+  const out = [];
+  for (let i = 0; i < rawList.length; i++) {
+    const item = rawList[i];
+    if (!item || typeof item !== 'object') continue;
+    const baseId = sanitizeSlugId(item.id || item.name, `paper_exception_${i + 1}`);
+    let id = baseId;
+    for (let suffix = 2; seenIds.has(id); suffix++) id = `${baseId}_${suffix}`;
+    seenIds.add(id);
+    const list = (val) => (Array.isArray(val) ? val : []);
+    out.push({
+      id,
+      name: String(item.name || '').trim().slice(0, 100) || 'Exception',
+      enabled: item.enabled !== false,
+      situation: Object.hasOwn(SEMESTER_PAPER_EXCEPTION_SITUATIONS, item.situation) ? item.situation : 'any',
+      applyToStreams: list(item.applyToStreams).map((s) => sanitizeStreamId(s)).filter(Boolean),
+      applyToSemesters: SEMESTER_PAPER_RULE_SEMESTERS.filter((sem) => list(item.applyToSemesters).map(Number).includes(sem)),
+      programmeSubjectCodes: list(item.programmeSubjectCodes).map((c) => sanitizeCategoryCode(c)).filter(Boolean),
+      admissionYears: list(item.admissionYears).map((y) => String(y).trim()).filter((y) => /^20\d{2}$/.test(y)),
+      effect: item.effect === 'counts' ? 'counts' : 'exempt',
+      counts: sanitizeSemesterPaperGrid({ 1: item.counts }, validCategorySet)[1] || {},
+      // Waive the credits of foundation papers these students need not take (foundation target only,
+      // or the 3-/4-year degree totals as well)
+      waiveCredits: item.waiveCredits === true,
+      waiveDegreeTotal: item.waiveCredits === true && item.waiveDegreeTotal === true,
+      clauseLabel: String(item.clauseLabel || '').trim().slice(0, 100)
+    });
+  }
+  return out;
+};
+
+/**
+ * Semester-wise paper counts: base[semester][category] = "2" | "1-2" | "2+".
+ * streams[streamId] holds the same grid; a filled cell there replaces the base cell for that stream.
+ */
+const sanitizeSemesterPaperRules = (raw, validCategorySet) => {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const streams = {};
+  if (src.streams && typeof src.streams === 'object' && !Array.isArray(src.streams)) {
+    for (const [rawId, rawGrid] of Object.entries(src.streams)) {
+      const sId = sanitizeStreamId(rawId);
+      const grid = sId ? sanitizeSemesterPaperGrid(rawGrid, validCategorySet) : {};
+      if (Object.keys(grid).length > 0) streams[sId] = grid;
+    }
+  }
+  return {
+    enabled: src.enabled !== false,
+    blocksExit: src.blocksExit === true,
+    base: sanitizeSemesterPaperGrid(src.base, validCategorySet),
+    streams,
+    exceptions: sanitizeSemesterPaperExceptions(src.exceptions, validCategorySet)
+  };
+};
+
 export const sanitizeFyugpRulesConfig = (raw = null) => {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return {
@@ -962,6 +1100,7 @@ export const sanitizeFyugpRulesConfig = (raw = null) => {
       courseClassification: cloneCourseClassification(DEFAULT_COURSE_CLASSIFICATION),
       mandatoryCourses: cloneMandatoryCourses(DEFAULT_MANDATORY_COURSES),
       courseRestrictionRules: cloneCourseRestrictionRules(DEFAULT_COURSE_RESTRICTION_RULES),
+      semesterPaperRules: { enabled: true, blocksExit: false, base: {}, streams: {}, exceptions: [] },
       pathwayConfig: clonePathwayConfig(DEFAULT_PATHWAY_CONFIG),
       customPathways: [],
       baseRules: cloneBaseRules(DEFAULT_BASE_RULES),
@@ -1165,6 +1304,7 @@ export const sanitizeFyugpRulesConfig = (raw = null) => {
     courseClassification,
     mandatoryCourses,
     courseRestrictionRules,
+    semesterPaperRules: sanitizeSemesterPaperRules(raw.semesterPaperRules, validCategorySet),
     pathwayConfig,
     customPathways,
     baseRules,

@@ -19,19 +19,25 @@ import {
   ShieldAlert,
   ShieldCheck,
   Building2,
-  Copy
+  Copy,
+  CalendarDays
 } from 'lucide-react';
 import {
   DEFAULT_BASE_RULES,
   DEFAULT_COURSE_CLASSIFICATION,
   DEFAULT_PATHWAY_CONFIG,
+  KANNUR_FYUGP_SEMESTER_PAPER_COUNTS,
   PATHWAY_KEYS,
+  SEMESTER_PAPER_EXCEPTION_SITUATIONS,
+  SEMESTER_PAPER_RULE_SEMESTERS,
   STREAM_COLOR_PALETTES,
   cloneUniversityProfile,
   createUniversityProfile,
   deleteUniversityProfile,
   exportCleanUniversityProfileJson,
+  hasSemesterPaperExceptionCondition,
   loadUniversityProfilesStore,
+  parsePaperCountRule,
   resetFyugpRulesConfig,
   sanitizeFyugpRulesConfig,
   saveFyugpRulesConfig,
@@ -409,10 +415,27 @@ const TABS = [
   { key: 'streams', label: 'Streams', icon: Tag },
   { key: 'categories', label: 'Course Categories & Codes', icon: Layers },
   { key: 'mandatory', label: 'Mandatory Courses', icon: ShieldCheck },
+  { key: 'semesterPapers', label: 'Semester Paper Rules', icon: CalendarDays },
   { key: 'restrictions', label: 'Course Restrictions', icon: ShieldAlert },
   { key: 'credits', label: 'Credits, Exits & Gates', icon: GraduationCap },
   { key: 'pathways', label: 'Pathways', icon: GitBranch }
 ];
+
+// Kannur exempts eligible differently abled students from the second language. The order predates FYUGP;
+// 1 AEC in Semesters 1-2 with the credits waived follows the setting chosen for this app.
+// The name is neutral because it is printed in Excel reports.
+const KANNUR_LANGUAGE_EXEMPTION = {
+  id: 'second_language_exemption',
+  name: 'Second language exemption',
+  situation: 'prn_list',
+  applyToStreams: ['FYUGP'],
+  applyToSemesters: [1, 2],
+  effect: 'counts',
+  counts: { AEC: '1' },
+  waiveCredits: true,
+  waiveDegreeTotal: true,
+  clauseLabel: 'U.O. No. Acad/D3/5239/2007 dated 09/04/2010'
+};
 
 const splitCsvList = (text = '', { upper = false } = {}) =>
   String(text || '')
@@ -519,6 +542,16 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
   const pathwayConfig = draft.pathwayConfig || DEFAULT_PATHWAY_CONFIG;
   const customPathways = Array.isArray(draft.customPathways) ? draft.customPathways : [];
 
+  const semesterPaperRules = draft.semesterPaperRules || {};
+  const semesterPaperBase = semesterPaperRules.base || {};
+  const semesterPaperGrids = [
+    { scope: 'BASE', grid: semesterPaperBase },
+    ...Object.entries(semesterPaperRules.streams || {}).map(([scope, grid]) => ({ scope, grid }))
+  ];
+  const semesterPaperSetCount = SEMESTER_PAPER_RULE_SEMESTERS.filter((sem) =>
+    semesterPaperGrids.some(({ grid }) => Object.keys(grid[sem] || {}).length > 0)
+  ).length;
+
   const updateDraft = (updater) => {
     setDraft((prev) => (typeof updater === 'function' ? updater(prev) : updater));
     setIsDirty(true);
@@ -589,7 +622,10 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
   // Helper to read effective value for the active ruleScope ('BASE' or stream override)
   const isStreamScope = ruleScope !== 'BASE';
   const currentOverride = isStreamScope ? draft.streamOverrides?.[ruleScope] || {} : {};
-  const hasStreamOverride = isStreamScope && Object.keys(currentOverride).length > 0;
+  const hasStreamPaperCounts = (streamId) =>
+    Object.values(draft.semesterPaperRules?.streams?.[streamId] || {}).some((row) => Object.keys(row).length > 0);
+  const hasStreamOverride =
+    isStreamScope && (Object.keys(currentOverride).length > 0 || hasStreamPaperCounts(ruleScope));
 
   const getRuleValue = (key) => {
     if (isStreamScope && currentOverride[key] !== undefined) {
@@ -705,6 +741,74 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
     });
   };
 
+  const updateSemesterPaperOption = (key, value) => {
+    updateDraft((prev) => ({ ...prev, semesterPaperRules: { ...prev.semesterPaperRules, [key]: value } }));
+  };
+
+  const semesterPaperExceptions = semesterPaperRules.exceptions || [];
+
+  const updatePaperException = (id, patch) => {
+    updateSemesterPaperOption(
+      'exceptions',
+      semesterPaperExceptions.map((ex) => (ex.id === id ? { ...ex, ...patch } : ex))
+    );
+  };
+
+  const addPaperException = (preset = {}) => {
+    updateSemesterPaperOption('exceptions', [
+      ...semesterPaperExceptions,
+      {
+        id: `paper_exception_${Date.now().toString(36)}`,
+        name: `Exception ${semesterPaperExceptions.length + 1}`,
+        enabled: true,
+        situation: 'any',
+        applyToStreams: [],
+        applyToSemesters: [],
+        programmeSubjectCodes: [],
+        admissionYears: [],
+        effect: 'exempt',
+        counts: {},
+        waiveCredits: false,
+        waiveDegreeTotal: false,
+        clauseLabel: '',
+        ...preset
+      }
+    ]);
+  };
+
+  const canFillKannurPaperCounts =
+    /kannur/i.test(draft.universityName || '') && draft.streams.some((s) => s.id === 'FYUGP');
+
+  const fillKannurPaperCounts = () => {
+    updateDraft((prev) => {
+      const rules = prev.semesterPaperRules || {};
+      const grid = { ...(rules.streams?.FYUGP || {}) };
+      for (const [sem, row] of Object.entries(KANNUR_FYUGP_SEMESTER_PAPER_COUNTS)) {
+        grid[sem] = { ...(grid[sem] || {}), ...row };
+      }
+      return { ...prev, semesterPaperRules: { ...rules, streams: { ...(rules.streams || {}), FYUGP: grid } } };
+    });
+    setRuleScope('FYUGP');
+    setStatus({ type: 'success', text: 'Filled the published Kannur counts for FYUGP, Semesters 1-6. Review and click "Save & Apply Rules".' });
+  };
+
+  const setSemesterPaperCount = (sem, catCode, value) => {
+    updateDraft((prev) => {
+      const rules = prev.semesterPaperRules || {};
+      const grid = (isStreamScope ? rules.streams?.[ruleScope] : rules.base) || {};
+      const row = { ...(grid[sem] || {}) };
+      if (value.trim() === '') delete row[catCode];
+      else row[catCode] = value;
+      const nextGrid = { ...grid, [sem]: row };
+      return {
+        ...prev,
+        semesterPaperRules: isStreamScope
+          ? { ...rules, streams: { ...(rules.streams || {}), [ruleScope]: nextGrid } }
+          : { ...rules, base: nextGrid }
+      };
+    });
+  };
+
   const getDisabledMandatorySet = () => {
     const list =
       isStreamScope && Array.isArray(currentOverride.disabledMandatoryRuleIds)
@@ -805,7 +909,13 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
     updateDraft((prev) => {
       const nextOverrides = { ...(prev.streamOverrides || {}) };
       delete nextOverrides[ruleScope];
-      return { ...prev, streamOverrides: nextOverrides };
+      const nextPaperStreams = { ...(prev.semesterPaperRules?.streams || {}) };
+      delete nextPaperStreams[ruleScope];
+      return {
+        ...prev,
+        streamOverrides: nextOverrides,
+        semesterPaperRules: { ...prev.semesterPaperRules, streams: nextPaperStreams }
+      };
     });
   };
 
@@ -834,8 +944,26 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
     updateDraft((prev) => {
       const list = prev.streams.filter((_, i) => i !== idx);
       const nextOverrides = { ...(prev.streamOverrides || {}) };
-      if (removed?.id) delete nextOverrides[removed.id];
-      return { ...prev, streams: list, streamOverrides: nextOverrides };
+      const nextPaperStreams = { ...(prev.semesterPaperRules?.streams || {}) };
+      if (removed?.id) {
+        delete nextOverrides[removed.id];
+        delete nextPaperStreams[removed.id];
+      }
+      return {
+        ...prev,
+        streams: list,
+        streamOverrides: nextOverrides,
+        semesterPaperRules: {
+          ...prev.semesterPaperRules,
+          streams: nextPaperStreams,
+          // An exception written only for this stream is switched off, so it never widens to other students
+          exceptions: (prev.semesterPaperRules?.exceptions || []).map((ex) => {
+            if (!ex.applyToStreams.includes(removed?.id)) return ex;
+            const applyToStreams = ex.applyToStreams.filter((s) => s !== removed.id);
+            return { ...ex, applyToStreams, enabled: ex.enabled !== false && applyToStreams.length > 0 };
+          })
+        }
+      };
     });
     if (removed?.id === ruleScope) setRuleScope('BASE');
   };
@@ -1052,6 +1180,32 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
   };
 
   const handleSave = () => {
+    for (const ex of semesterPaperExceptions) {
+      const bad = Object.entries(ex.counts).find(([, value]) => !parsePaperCountRule(value));
+      const problem = !hasSemesterPaperExceptionCondition(ex)
+        ? 'choose which students it applies to'
+        : ex.effect === 'counts' && Object.keys(ex.counts).length === 0
+          ? 'enter at least one paper count'
+          : bad
+            ? `${bad[0]} has "${bad[1]}". Use a count such as 2, 1-2, 2+ or 0`
+            : '';
+      if (ex.enabled !== false && problem) {
+        setActiveTab('semesterPapers');
+        setStatus({ type: 'error', text: `Not saved: exception "${ex.name}" - ${problem}.` });
+        return;
+      }
+    }
+    for (const { scope, grid } of semesterPaperGrids) {
+      for (const [sem, row] of Object.entries(grid)) {
+        const bad = Object.entries(row).find(([, value]) => !parsePaperCountRule(value));
+        if (bad) {
+          setActiveTab('semesterPapers');
+          setRuleScope(scope);
+          setStatus({ type: 'error', text: `Not saved: Semester ${sem} ${bad[0]} has "${bad[1]}". Use a count such as 2, 1-2, 2+ or 0.` });
+          return;
+        }
+      }
+    }
     const saved = saveFyugpRulesConfig(draft);
     const reloadedStore = loadUniversityProfilesStore();
     setProfilesStore(reloadedStore);
@@ -1176,7 +1330,8 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
         </button>
         {draft.streams.map((s) => {
           const active = ruleScope === s.id;
-          const hasOv = draft.streamOverrides?.[s.id] && Object.keys(draft.streamOverrides[s.id]).length > 0;
+          const hasOv =
+            Object.keys(draft.streamOverrides?.[s.id] || {}).length > 0 || hasStreamPaperCounts(s.id);
           const p = STREAM_COLOR_PALETTES[s.color] || STREAM_COLOR_PALETTES.slate;
           return (
             <button
@@ -1506,6 +1661,9 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
               )}
               {tab.key === 'mandatory' && (
                 <span style={{ fontSize: '10.5px', opacity: 0.85 }}>({mandatoryCourses.length})</span>
+              )}
+              {tab.key === 'semesterPapers' && (
+                <span style={{ fontSize: '10.5px', opacity: 0.85 }}>({semesterPaperSetCount})</span>
               )}
               {tab.key === 'restrictions' && (
                 <span style={{ fontSize: '10.5px', opacity: 0.85 }}>({courseRestrictionRules.length})</span>
@@ -2474,6 +2632,300 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Semester-wise paper counts */}
+      {activeTab === 'semesterPapers' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          {renderScopeBar()}
+          <div style={editorStyles.card}>
+            <h4 style={editorStyles.sectionTitle}>
+              Papers Required per Semester — {isStreamScope ? `${ruleScope} only` : 'All Streams'}
+            </h4>
+            <p style={{ margin: '0 0 10px 0', fontSize: '11.5px', color: 'var(--muted)', lineHeight: 1.5 }}>
+              Enter how many papers of each category a student must take in each semester: <code>2</code> = exactly 2,{' '}
+              <code>1-2</code> = 1 or 2, <code>2+</code> = at least 2, <code>0</code> = none allowed. Blank = {isStreamScope
+                ? <>use the Base Rules count shown in grey (enter <code>0+</code> for no limit in {ruleScope})</>
+                : 'not checked'}.
+              Only semesters in which a student has papers are checked.
+            </p>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '16px', marginBottom: '12px', fontSize: '12px', fontWeight: 700 }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={semesterPaperRules.enabled !== false}
+                  onChange={(e) => updateSemesterPaperOption('enabled', e.target.checked)}
+                />
+                Check semester paper counts
+              </label>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={semesterPaperRules.blocksExit === true}
+                  onChange={(e) => updateSemesterPaperOption('blocksExit', e.target.checked)}
+                />
+                A mismatch blocks degree exit (all streams)
+              </label>
+              {canFillKannurPaperCounts && (
+                <button type="button" style={{ ...editorStyles.btn, padding: '5px 10px' }} onClick={fillKannurPaperCounts}>
+                  <CalendarDays size={13} /> Fill published Kannur FYUGP counts
+                </button>
+              )}
+            </div>
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ borderCollapse: 'collapse', fontSize: '12px', minWidth: '100%' }}>
+                <thead>
+                  <tr>
+                    <th style={{ padding: '5px 8px', textAlign: 'left', color: 'var(--muted)' }}>Semester</th>
+                    {allSelectableCategories.map((catCode) => (
+                      <th key={catCode} style={{ padding: '5px 4px', textAlign: 'center', color: 'var(--muted)' }}>{catCode}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {SEMESTER_PAPER_RULE_SEMESTERS.map((sem) => (
+                    <tr key={sem} style={{ borderTop: '1px solid var(--line)' }}>
+                      <td style={{ padding: '5px 8px', fontWeight: 700, whiteSpace: 'nowrap' }}>Sem {sem}</td>
+                      {allSelectableCategories.map((catCode) => {
+                        const grid = isStreamScope ? semesterPaperRules.streams?.[ruleScope] || {} : semesterPaperBase;
+                        const value = grid[sem]?.[catCode] ?? '';
+                        const invalid = value !== '' && !parsePaperCountRule(value);
+                        return (
+                          <td key={catCode} style={{ padding: '4px' }}>
+                            <input
+                              type="text"
+                              maxLength={5}
+                              value={value}
+                              placeholder={isStreamScope ? semesterPaperBase[sem]?.[catCode] || '' : ''}
+                              onChange={(e) => setSemesterPaperCount(sem, catCode, e.target.value)}
+                              aria-label={`Semester ${sem} ${catCode} papers`}
+                              aria-invalid={invalid}
+                              title={invalid ? 'Use 2, 1-2, 2+ or 0' : undefined}
+                              style={{
+                                ...editorStyles.input,
+                                minWidth: '52px',
+                                padding: '6px 4px',
+                                textAlign: 'center',
+                                borderColor: invalid ? '#dc2626' : value !== '' ? 'var(--accent)' : 'var(--line)'
+                              }}
+                            />
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Exceptions to semester-wise paper counts */}
+      {activeTab === 'semesterPapers' && (
+        <div style={{ ...editorStyles.card, display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+            <h4 style={{ ...editorStyles.sectionTitle, margin: 0, flex: 1 }}>Exceptions ({semesterPaperExceptions.length})</h4>
+            {canFillKannurPaperCounts && !semesterPaperExceptions.some((ex) => ex.id === KANNUR_LANGUAGE_EXEMPTION.id) && (
+              <button
+                type="button"
+                style={editorStyles.btn}
+                title="Differently abled students: 1 AEC in Semesters 1 and 2, with the credits waived"
+                onClick={() => addPaperException(KANNUR_LANGUAGE_EXEMPTION)}
+              >
+                <Plus size={13} /> Add Differently Abled Exemption
+              </button>
+            )}
+            <button type="button" style={editorStyles.btn} onClick={() => addPaperException()}>
+              <Plus size={13} /> Add Exception
+            </button>
+          </div>
+          <p style={{ margin: 0, fontSize: '11.5px', color: 'var(--muted)', lineHeight: 1.5 }}>
+            Let a group of students follow different counts, or skip the check. A student must match every condition you set.
+            To allow one student any count, use <strong>PRN Permissions</strong> in the Student Course Aggregator instead.
+          </p>
+          {semesterPaperExceptions.map((ex) => {
+            const toggle = (field, item) =>
+              updatePaperException(ex.id, {
+                [field]: ex[field].includes(item) ? ex[field].filter((x) => x !== item) : [...ex[field], item]
+              });
+            return (
+              <div
+                key={ex.id}
+                style={{
+                  border: '1px solid var(--line)',
+                  borderRadius: '10px',
+                  padding: '12px',
+                  backgroundColor: 'var(--bg)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '10px',
+                  opacity: ex.enabled !== false ? 1 : 0.65
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={ex.enabled !== false}
+                      onChange={(e) => updatePaperException(ex.id, { enabled: e.target.checked })}
+                    />
+                    Active
+                  </label>
+                  <input
+                    type="text"
+                    value={ex.name}
+                    onChange={(e) => updatePaperException(ex.id, { name: e.target.value })}
+                    aria-label="Exception name"
+                    style={{ ...editorStyles.input, flex: '1 1 200px', width: 'auto', fontWeight: 700, backgroundColor: 'var(--panel)' }}
+                  />
+                  <input
+                    type="text"
+                    value={ex.clauseLabel}
+                    onChange={(e) => updatePaperException(ex.id, { clauseLabel: e.target.value })}
+                    placeholder="Clause / order reference (optional)"
+                    aria-label="Exception clause or order reference"
+                    style={{ ...editorStyles.input, flex: '1 1 200px', width: 'auto', backgroundColor: 'var(--panel)' }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => updateSemesterPaperOption('exceptions', semesterPaperExceptions.filter((x) => x.id !== ex.id))}
+                    style={{ ...editorStyles.btn, padding: '5px', color: '#dc2626' }}
+                    title="Delete exception"
+                    aria-label={`Delete exception ${ex.name}`}
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))', gap: '12px' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    <label style={editorStyles.fieldLabel}>
+                      Student situation
+                      <select
+                        value={ex.situation}
+                        onChange={(e) => updatePaperException(ex.id, { situation: e.target.value })}
+                        style={{ ...editorStyles.input, marginTop: '4px', backgroundColor: 'var(--panel)' }}
+                      >
+                        {Object.entries(SEMESTER_PAPER_EXCEPTION_SITUATIONS).map(([key, label]) => (
+                          <option key={key} value={key}>{label}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <div>
+                      <div style={editorStyles.fieldLabel}>Streams (none = All)</div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
+                        {draft.streams.map((s) => (
+                          <TogglePill key={s.id} label={s.id} active={ex.applyToStreams.includes(s.id)} onClick={() => toggle('applyToStreams', s.id)} />
+                        ))}
+                      </div>
+                    </div>
+                    <div>
+                      <div style={editorStyles.fieldLabel}>Semesters (none = All)</div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
+                        {SEMESTER_PAPER_RULE_SEMESTERS.map((sem) => (
+                          <TogglePill key={sem} label={`S${sem}`} active={ex.applyToSemesters.includes(sem)} onClick={() => toggle('applyToSemesters', sem)} />
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                  <SubjectTagPicker
+                    label="Programme / major (none = All)"
+                    codes={ex.programmeSubjectCodes}
+                    onChange={(next) => updatePaperException(ex.id, { programmeSubjectCodes: next })}
+                    subjectDirectory={subjectDirectory}
+                    subjectCodeMap={subjectCodeMap}
+                    placeholder="e.g. BOT"
+                  />
+                  <SubjectTagPicker
+                    label="Admission year (none = All)"
+                    codes={ex.admissionYears}
+                    onChange={(next) => updatePaperException(ex.id, { admissionYears: next.filter((y) => /^20\d{2}$/.test(y)) })}
+                    placeholder="e.g. 2024"
+                  />
+                </div>
+
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
+                  <span style={{ ...editorStyles.fieldLabel, marginBottom: 0 }}>These students:</span>
+                  <TogglePill label="Are not checked" active={ex.effect !== 'counts'} onClick={() => updatePaperException(ex.id, { effect: 'exempt' })} />
+                  <TogglePill label="Follow different counts" active={ex.effect === 'counts'} onClick={() => updatePaperException(ex.id, { effect: 'counts' })} />
+                </div>
+                {ex.effect === 'counts' && (
+                  <div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                      {allSelectableCategories.map((catCode) => {
+                        const value = ex.counts[catCode] ?? '';
+                        const invalid = value !== '' && !parsePaperCountRule(value);
+                        return (
+                          <label key={catCode} style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textAlign: 'center' }}>
+                            {catCode}
+                            <input
+                              type="text"
+                              maxLength={5}
+                              value={value}
+                              onChange={(e) => {
+                                const counts = { ...ex.counts, [catCode]: e.target.value };
+                                if (e.target.value.trim() === '') delete counts[catCode];
+                                updatePaperException(ex.id, { counts });
+                              }}
+                              aria-label={`${ex.name} ${catCode} papers`}
+                              aria-invalid={invalid}
+                              style={{
+                                ...editorStyles.input,
+                                display: 'block',
+                                width: '56px',
+                                padding: '6px 4px',
+                                textAlign: 'center',
+                                borderColor: invalid ? '#dc2626' : value !== '' ? 'var(--accent)' : 'var(--line)'
+                              }}
+                            />
+                          </label>
+                        );
+                      })}
+                    </div>
+                    <div style={{ fontSize: '10.5px', color: 'var(--muted)', marginTop: '5px' }}>
+                      Blank categories keep the normal semester count.
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', marginTop: '8px', fontSize: '12px', fontWeight: 700 }}>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={ex.waiveCredits === true}
+                          onChange={(e) => updatePaperException(ex.id, {
+                            waiveCredits: e.target.checked,
+                            waiveDegreeTotal: e.target.checked && ex.waiveDegreeTotal === true
+                          })}
+                        />
+                        Waive the credits of foundation papers they need not take
+                      </label>
+                      {ex.waiveCredits && (
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', marginLeft: '20px', cursor: 'pointer' }}>
+                          <input
+                            type="checkbox"
+                            checked={ex.waiveDegreeTotal === true}
+                            onChange={(e) => updatePaperException(ex.id, { waiveDegreeTotal: e.target.checked })}
+                          />
+                          Also lower the total credits needed for the degree ({getRuleValue('EXIT_3YR_MIN_CREDITS')} / {getRuleValue('EXIT_4YR_MIN_CREDITS')})
+                        </label>
+                      )}
+                    </div>
+                  </div>
+                )}
+                {ex.situation === 'prn_list' && (
+                  <div style={{ fontSize: '11.5px', color: 'var(--muted)', lineHeight: 1.5 }}>
+                    After saving, open <strong>PRN Permissions</strong> in the Student Course Aggregator, choose
+                    {' '}<strong>Paper Count Exception: {ex.name}</strong> and add the PRNs (one or in bulk). They are stored encrypted, not in this rules profile.
+                  </div>
+                )}
+                {!hasSemesterPaperExceptionCondition(ex) && (
+                  <div style={{ fontSize: '11.5px', fontWeight: 700, color: 'var(--warning-ink)' }}>
+                    Choose a situation, stream, programme or admission year so this doesn&apos;t apply to every student.
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
 

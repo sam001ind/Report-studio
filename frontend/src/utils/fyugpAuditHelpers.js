@@ -18,8 +18,12 @@ import {
   DEFAULT_KKS_CONFIG,
   DEFAULT_PATHWAY_CONFIG,
   getActiveFyugpRulesConfig,
+  hasSemesterPaperExceptionCondition,
+  parsePaperCountRule,
   resolveStreamRules,
-  sanitizeFyugpRulesConfig
+  sanitizeFyugpRulesConfig,
+  SEMESTER_PAPER_RULE_SEMESTERS,
+  semesterPaperPermissionId
 } from '../data/fyugpRulesConfig.js';
 
 export const FYUGP_RULES = DEFAULT_BASE_RULES;
@@ -835,6 +839,9 @@ const lookupPrnPermissionForRule = (prn = '', ruleId = '', prnPermissionsMap = n
   return records.find((r) => r.ruleId === ruleId) || records.find((r) => r.ruleId === '*') || null;
 };
 
+export const formatSemesterPaperViolation = (v) =>
+  `S${v.semester} ${v.category} ${v.taken}/${v.required} (${v.shortBy > 0 ? `${v.shortBy} short` : `${v.excessBy} extra`})`;
+
 export const evaluateStudentCourseRestrictions = (
   student = {},
   classifiedCourses = [],
@@ -1230,6 +1237,156 @@ export const evaluateStudentCourseRestrictions = (
   };
 };
 
+const comparePaperCount = (semester, category, text, taken) => {
+  const rule = parsePaperCountRule(text);
+  if (!rule) return null;
+  const shortBy = Math.max(0, rule.min - taken);
+  const excessBy = Math.max(0, taken - rule.max);
+  return { semester, category, required: rule.text, taken, shortBy, excessBy, met: !shortBy && !excessBy, allowedBy: '' };
+};
+
+/** Unlike lookupPrnPermissionForRule, ignores "*" grants: those were given for restricted papers only. */
+const lookupExactPrnPermission = (prn, ruleId, prnPermissionsMap) => {
+  const perm = lookupPrnPermissionForRule(prn, ruleId, prnPermissionsMap);
+  return perm?.ruleId === ruleId ? perm : null;
+};
+
+/**
+ * Checks how many papers of each category the student has in every semester against the
+ * semester-wise paper counts. Only semesters in which the student has papers are checked,
+ * so later semesters that are not enrolled / uploaded yet are never reported as short.
+ *
+ * Two kinds of exception are respected, and reported separately from violations:
+ * - rule-based: semesterPaperRules.exceptions whose conditions all match studentFacts
+ * - individual: a PRN permission saved for semester paper counts (all semesters or one semester)
+ */
+export const evaluateSemesterPaperRules = (
+  classifiedCourses = [],
+  rulesConfig = null,
+  streamTag = '',
+  studentFacts = {},
+  prnPermissionsMap = null
+) => {
+  const cfg = rulesConfig || getActiveFyugpRulesConfig();
+  const paperRules = cfg?.semesterPaperRules;
+  const result = {
+    configured: false,
+    blocksExit: Boolean(paperRules?.blocksExit),
+    semesters: [],
+    violations: [],
+    hasViolation: false,
+    exceptions: [],
+    hasException: false,
+    exceptionText: '',
+    waivedPapers: {},
+    waivedDegreePapers: {},
+    unknownSemesterCount: 0,
+    summaryText: ''
+  };
+  if (!paperRules || paperRules.enabled === false) return result;
+  const base = paperRules.base || {};
+  const cleanStreamTag = String(streamTag || '').trim().toUpperCase();
+  const override = paperRules.streams?.[cleanStreamTag] || {};
+  if (Object.keys(base).length === 0 && Object.keys(override).length === 0) return result;
+  result.configured = true;
+
+  const matchedExceptions = (paperRules.exceptions || []).filter((ex) => {
+    if (ex.enabled === false || !hasSemesterPaperExceptionCondition(ex)) return false;
+    if (ex.situation === 'prn_list') {
+      if (!lookupExactPrnPermission(studentFacts.prn, ex.id, prnPermissionsMap)) return false;
+    } else if (ex.situation !== 'any' && !(studentFacts.situations || []).includes(ex.situation)) {
+      return false;
+    }
+    if (ex.applyToStreams.length > 0 && !ex.applyToStreams.includes(cleanStreamTag)) return false;
+    if (ex.programmeSubjectCodes.length > 0 && !ex.programmeSubjectCodes.includes(studentFacts.programmeCode)) return false;
+    return ex.admissionYears.length === 0 || ex.admissionYears.includes(String(studentFacts.admissionYear || ''));
+  });
+
+  // Papers these students need not take (lowest standard count minus lowest excepted count), over every
+  // semester the exception covers, whether or not the student has reached that semester yet
+  for (const semester of SEMESTER_PAPER_RULE_SEMESTERS) {
+    const standardRow = { ...(base[semester] || {}), ...(override[semester] || {}) };
+    for (const [category, text] of Object.entries(standardRow)) {
+      const ex = matchedExceptions.findLast(
+        (e) =>
+          e.effect === 'counts' &&
+          e.counts[category] !== undefined &&
+          (e.applyToSemesters.length === 0 || e.applyToSemesters.includes(semester))
+      );
+      if (!ex?.waiveCredits) continue;
+      const papers = (parsePaperCountRule(text)?.min || 0) - (parsePaperCountRule(ex.counts[category])?.min || 0);
+      if (papers <= 0) continue;
+      result.waivedPapers[category] = (result.waivedPapers[category] || 0) + papers;
+      if (ex.waiveDegreeTotal) result.waivedDegreePapers[category] = (result.waivedDegreePapers[category] || 0) + papers;
+    }
+  }
+
+  const countsBySem = new Map();
+  for (let i = 0; i < classifiedCourses.length; i++) {
+    const info = classifiedCourses[i]?.info;
+    if (!info) continue;
+    if (!(info.semester > 0)) {
+      result.unknownSemesterCount += 1;
+      continue;
+    }
+    let counts = countsBySem.get(info.semester);
+    if (!counts) {
+      counts = {};
+      countsBySem.set(info.semester, counts);
+    }
+    counts[info.category] = (counts[info.category] || 0) + 1;
+  }
+
+  const semesters = Array.from(countsBySem.keys()).sort((a, b) => a - b);
+  for (let s = 0; s < semesters.length; s++) {
+    const semester = semesters[s];
+    const standardRow = { ...(base[semester] || {}), ...(override[semester] || {}) };
+    const semExceptions = matchedExceptions.filter(
+      (ex) => ex.applyToSemesters.length === 0 || ex.applyToSemesters.includes(semester)
+    );
+    const exempting = semExceptions.find((ex) => ex.effect === 'exempt') || null;
+    const exceptionByCategory = {};
+    const row = { ...standardRow };
+    for (let e = 0; e < semExceptions.length; e++) {
+      if (semExceptions[e].effect !== 'counts') continue;
+      for (const [category, text] of Object.entries(semExceptions[e].counts)) {
+        row[category] = text;
+        exceptionByCategory[category] = semExceptions[e];
+      }
+    }
+    const permission =
+      lookupExactPrnPermission(studentFacts.prn, semesterPaperPermissionId(semester), prnPermissionsMap) ||
+      lookupExactPrnPermission(studentFacts.prn, semesterPaperPermissionId(), prnPermissionsMap);
+
+    const counts = countsBySem.get(semester);
+    const checks = [];
+    for (const [category, text] of Object.entries(row)) {
+      const check = comparePaperCount(semester, category, text, counts[category] || 0);
+      if (!check) continue;
+      const exception = exempting || exceptionByCategory[category];
+      if (exempting) check.met = true;
+      if (!check.met && permission) {
+        check.met = true;
+        check.allowedBy = `PRN permission${permission.orderRef ? ` ${permission.orderRef}` : ''}`;
+      } else if (check.met && exception) {
+        const standard = comparePaperCount(semester, category, standardRow[category], check.taken);
+        if (exempting ? check.shortBy || check.excessBy : standard && !standard.met) check.allowedBy = exception.name;
+      }
+      checks.push(check);
+      if (!check.met) result.violations.push(check);
+      else if (check.allowedBy) result.exceptions.push(check);
+    }
+    if (checks.length > 0) result.semesters.push({ semester, checks, met: checks.every((c) => c.met) });
+  }
+  result.hasViolation = result.violations.length > 0;
+  result.hasException = result.exceptions.length > 0;
+  result.exceptionText = result.exceptions
+    .map((c) => `S${c.semester} ${c.category} ${c.taken}/${c.required} (${c.allowedBy})`)
+    .join('; ');
+  result.summaryText = result.violations.map(formatSemesterPaperViolation).join('; ');
+  return result;
+};
+
 /**
  * Evaluates a single aggregated student object against the active University Profile rules.
  */
@@ -1238,7 +1395,8 @@ export const evaluateStudentFyugpEligibility = (
   customSubjectMap = null,
   customCollegeMap = null,
   rulesConfig = null,
-  prnPermissionsMap = null
+  prnPermissionsMap = null,
+  creditWaiver = null // set internally when an exception waives credits; see the end of the exception check
 ) => {
   const courses = Array.isArray(student.courses) ? student.courses : [];
   const ctx = compileRulesContext(rulesConfig);
@@ -1247,7 +1405,15 @@ export const evaluateStudentFyugpEligibility = (
     ? student.programTerms
     : courses.map((c) => c.programTermName).filter(Boolean);
   const streamInfo = detectStudentProgrammeStream(termNames, cfg);
-  const rules = resolveStreamRules(cfg, streamInfo.primaryTag);
+  const standardRules = resolveStreamRules(cfg, streamInfo.primaryTag);
+  const rules = creditWaiver
+    ? {
+        ...standardRules,
+        FOUNDATION_TOTAL_CREDITS: Math.max(0, standardRules.FOUNDATION_TOTAL_CREDITS - creditWaiver.foundationTotal),
+        EXIT_3YR_MIN_CREDITS: Math.max(0, standardRules.EXIT_3YR_MIN_CREDITS - creditWaiver.degreeTotal),
+        EXIT_4YR_MIN_CREDITS: Math.max(0, standardRules.EXIT_4YR_MIN_CREDITS - creditWaiver.degreeTotal)
+      }
+    : standardRules;
   const internshipDueSem = Number.isFinite(Number(rules.INTERNSHIP_DUE_BY_SEMESTER))
     ? Math.max(0, Math.round(Number(rules.INTERNSHIP_DUE_BY_SEMESTER)))
     : ctx.dueBySemester;
@@ -1264,10 +1430,12 @@ export const evaluateStudentFyugpEligibility = (
     foundationCredits[fc.code] = 0;
     foundationCounts[fc.code] = 0;
     foundationCoursesByCat[fc.code] = [];
-    const minCredits =
+    const standardMinCredits =
       rules.FOUNDATION_BREAKDOWN?.[fc.code] !== undefined
         ? rules.FOUNDATION_BREAKDOWN[fc.code]
         : fc.minCredits;
+    const waivedCredits = Math.min(standardMinCredits, creditWaiver?.byCategory[fc.code] || 0);
+    const minCredits = standardMinCredits - waivedCredits;
     const effectiveCourseCredits =
       !hasStreamFoundationCrOverride && fc.courseCredits && fc.courseCredits > 0
         ? fc.courseCredits
@@ -1276,6 +1444,7 @@ export const evaluateStudentFyugpEligibility = (
       code: fc.code,
       label: fc.label,
       minCredits,
+      waivedCredits,
       courseCredits: effectiveCourseCredits,
       aliases: fc.aliases || []
     };
@@ -1811,6 +1980,56 @@ export const evaluateStudentFyugpEligibility = (
     streamInfo.primaryTag
   );
 
+  const admissionYear =
+    inferAdmissionYearFromPrn(student.prn) ||
+    transferInfo.admissionYearFromSeat ||
+    streamInfo.admissionYearFromTerm;
+  const semesterPaperStatus = evaluateSemesterPaperRules(
+    classifiedCourses,
+    cfg,
+    streamInfo.primaryTag,
+    {
+      prn: student.prn,
+      admissionYear,
+      programmeCode: String(transferInfo.currentSeatProgrammeCode || majorA.subjectCode || '').trim().toUpperCase(),
+      situations: [
+        transferInfo.hasProgrammeChange && 'programme_change',
+        transferInfo.hasCollegeTransfer && 'college_transfer',
+        currentPathwayKey === 'doubleMajor' && 'double_major'
+      ].filter(Boolean)
+    },
+    prnPermissionsMap
+  );
+  if (!creditWaiver && Object.keys(semesterPaperStatus.waivedPapers).length > 0) {
+    const byCategory = {};
+    let foundationWaived = 0;
+    let degreeWaived = 0;
+    for (const fc of foundationCategories) {
+      const credits = Math.min(fc.minCredits, (semesterPaperStatus.waivedPapers[fc.code] || 0) * fc.courseCredits);
+      if (credits <= 0) continue;
+      byCategory[fc.code] = credits;
+      foundationWaived += credits;
+      degreeWaived += Math.min(credits, (semesterPaperStatus.waivedDegreePapers[fc.code] || 0) * fc.courseCredits);
+    }
+    // Every target below depends on the credit rules, so evaluate again with the lowered ones
+    if (foundationWaived > 0) {
+      return evaluateStudentFyugpEligibility(student, customSubjectMap, customCollegeMap, rulesConfig, prnPermissionsMap, {
+        byCategory,
+        foundationTotal: foundationWaived,
+        degreeTotal: degreeWaived
+      });
+    }
+  }
+  const creditWaiverText = creditWaiver
+    ? `${Object.entries(creditWaiver.byCategory).map(([code, cr]) => `${cr} ${code} cr`).join(', ')} waived${creditWaiver.degreeTotal > 0 ? ` (degree total also lowered by ${creditWaiver.degreeTotal} cr)` : ''}`
+    : '';
+  const blockingPaperViolations = semesterPaperStatus.blocksExit ? semesterPaperStatus.violations : [];
+  const paperViolations3Yr = blockingPaperViolations.filter((v) => v.semester <= 6);
+  const paperViolations4Yr = blockingPaperViolations.filter((v) => v.semester > 6);
+  if (paperViolations3Yr.length > 0) {
+    exit3YrDeficits.push(`Semester paper count: ${paperViolations3Yr.map(formatSemesterPaperViolation).join(', ')}`);
+  }
+
   const enable3YrExit = rules.ENABLE_3YR_EXIT !== false;
   if (courseRestrictions.blocksExitViolation) {
     const blockingCodes = Array.from(
@@ -1866,11 +2085,15 @@ export const evaluateStudentFyugpEligibility = (
       exit4YrDeficits.push(`Missing mandatory ${ms.name} (${scopeLabel}): ${ms.matchedCount}/${ms.minCourses}`);
     }
   }
+  if (enable4YrExit && paperViolations4Yr.length > 0) {
+    exit4YrDeficits.push(`Semester paper count: ${paperViolations4Yr.map(formatSemesterPaperViolation).join(', ')}`);
+  }
   const exit4YrExceedsMax = enable4YrExit && totalCredits > rules.EXIT_4YR_MAX_CREDITS;
   const exit4YrEligible =
     enable4YrExit &&
     exit3YrEligible &&
     allMandatory4YrMet &&
+    paperViolations4Yr.length === 0 &&
     major4YrMet &&
     (!rules.REQUIRE_HONOURS_PROJECT_FOR_4YR || projectRequirementMet) &&
     totalCredits >= rules.EXIT_4YR_MIN_CREDITS &&
@@ -1879,10 +2102,6 @@ export const evaluateStudentFyugpEligibility = (
     exit4YrDeficits.push('3-Year Exit criteria not yet satisfied');
   }
 
-  const admissionYear =
-    inferAdmissionYearFromPrn(student.prn) ||
-    transferInfo.admissionYearFromSeat ||
-    streamInfo.admissionYearFromTerm;
   const maxCompletionYear = admissionYear ? admissionYear + rules.MAX_YEARS_DURATION : null;
   const maxSemesterReached = semestersPresent.size > 0 ? Math.max(...Array.from(semestersPresent)) : 0;
 
@@ -2271,6 +2490,8 @@ export const evaluateStudentFyugpEligibility = (
     programmeTags: streamInfo.tags,
     transferInfo,
     courseRestrictions,
+    semesterPaperStatus,
+    creditWaiverText,
     totalCredits,
     sem1to6Credits,
     sem1to6EffectiveRequiredCredits,
@@ -2332,6 +2553,7 @@ export const evaluateStudentFyugpEligibility = (
     vocationalMinorCredits,
     honoursProjectCredits,
     appliedRules: rules,
+    standardRules,
     coursePrefixHint:
       Array.isArray(cfg.courseClassification?.universityPrefixes) &&
       cfg.courseClassification.universityPrefixes.length > 0

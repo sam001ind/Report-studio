@@ -97,7 +97,9 @@ import {
   getStreamBadgeStyle,
   FYUGP_RULES_STORAGE_KEY,
   FYUGP_PROFILES_STORAGE_KEY,
-  FYUGP_RULES_UPDATED_EVENT
+  FYUGP_RULES_UPDATED_EVENT,
+  SEMESTER_PAPER_RULE_SEMESTERS,
+  semesterPaperPermissionId
 } from '../data/fyugpRulesConfig';
 import FyugpRulesEditor from '../components/FyugpRulesEditor';
 import {
@@ -381,6 +383,14 @@ const EMPTY_MANUAL_FORM = {
   adecName: ''
 };
 
+const SEMESTER_PAPER_PERMISSION_OPTIONS = [
+  { id: semesterPaperPermissionId(), label: 'Semester Paper Count (All Semesters)' },
+  ...SEMESTER_PAPER_RULE_SEMESTERS.map((sem) => ({
+    id: semesterPaperPermissionId(sem),
+    label: `Semester Paper Count (Sem ${sem})`
+  }))
+];
+
 const StudentCourseAggregatorPage = () => {
   const navigate = useNavigate();
   const { user, vaultReady } = useAuth();
@@ -556,6 +566,16 @@ const StudentCourseAggregatorPage = () => {
   const [permDraftNote, setPermDraftNote] = useState('');
   const [permBulkText, setPermBulkText] = useState('');
   const permImportInputRef = useRef(null);
+
+  const paperPermissionOptions = useMemo(
+    () => [
+      ...SEMESTER_PAPER_PERMISSION_OPTIONS,
+      ...(rulesConfig?.semesterPaperRules?.exceptions || [])
+        .filter((ex) => ex.situation === 'prn_list')
+        .map((ex) => ({ id: ex.id, label: `Paper Count Exception: ${ex.name}` }))
+    ],
+    [rulesConfig]
+  );
 
   const prnPermissionsMap = useMemo(
     () => buildPrnPermissionsMap(prnPermissions),
@@ -1664,6 +1684,8 @@ const StudentCourseAggregatorPage = () => {
       absentOrFailed: 0,
       overCreditCap: 0,
       underloadedSem: 0,
+      paperCountMismatch: 0,
+      paperCountException: 0,
       multiMinorPlanner: 0,
       fastTrack: 0,
       slowPace: 0
@@ -1686,6 +1708,8 @@ const StudentCourseAggregatorPage = () => {
       if ((audit.absentOrFailedCount || 0) > 0) stats.absentOrFailed += 1;
       if (audit.exit3Yr?.exceedsMax || audit.exit4Yr?.exceedsMax) stats.overCreditCap += 1;
       if (Array.isArray(audit.underloadedSemesters) && audit.underloadedSemesters.length > 0) stats.underloadedSem += 1;
+      if (audit.semesterPaperStatus?.hasViolation) stats.paperCountMismatch += 1;
+      if (audit.semesterPaperStatus?.hasException || audit.creditWaiverText) stats.paperCountException += 1;
       if (Array.isArray(audit.detectedMinors) && audit.detectedMinors.length >= 2) stats.multiMinorPlanner += 1;
       if (audit.exit3Yr?.fastTrackEligible || audit.exit4Yr?.fastTrackEligible) stats.fastTrack += 1;
       if (audit.exit3Yr?.slowPaceMode || audit.exit4Yr?.slowPaceMode) stats.slowPace += 1;
@@ -1814,6 +1838,8 @@ const StudentCourseAggregatorPage = () => {
         if (filterEligibility === 'absent_or_failed' && !((audit.absentOrFailedCount || 0) > 0)) return false;
         if (filterEligibility === 'over_credit_cap' && !(audit.exit3Yr?.exceedsMax || audit.exit4Yr?.exceedsMax)) return false;
         if (filterEligibility === 'underloaded_sem' && !(Array.isArray(audit.underloadedSemesters) && audit.underloadedSemesters.length > 0)) return false;
+        if (filterEligibility === 'paper_count_exception' && !audit.semesterPaperStatus?.hasException && !audit.creditWaiverText) return false;
+        if (filterEligibility === 'paper_count_mismatch' && !audit.semesterPaperStatus?.hasViolation) return false;
         if (filterEligibility === 'multi_minor_planner' && !(Array.isArray(audit.detectedMinors) && audit.detectedMinors.length >= 2)) return false;
         if (filterEligibility === 'fast_track' && !(audit.exit3Yr?.fastTrackEligible || audit.exit4Yr?.fastTrackEligible)) return false;
         if (filterEligibility === 'slow_pace' && !(audit.exit3Yr?.slowPaceMode || audit.exit4Yr?.slowPaceMode)) return false;
@@ -2267,6 +2293,8 @@ const StudentCourseAggregatorPage = () => {
             if (reportKey === 'absent_or_failed') return (audit.absentOrFailedCount || 0) > 0;
             if (reportKey === 'over_credit_cap') return Boolean(audit.exit3Yr?.exceedsMax || audit.exit4Yr?.exceedsMax);
             if (reportKey === 'underloaded_sem') return Array.isArray(audit.underloadedSemesters) && audit.underloadedSemesters.length > 0;
+            if (reportKey === 'paper_count_exception') return Boolean(audit.semesterPaperStatus?.hasException || audit.creditWaiverText);
+            if (reportKey === 'paper_count_mismatch') return Boolean(audit.semesterPaperStatus?.hasViolation);
             if (reportKey === 'multi_minor_planner') return Array.isArray(audit.detectedMinors) && audit.detectedMinors.length >= 2;
             if (reportKey === 'fast_track') return Boolean(audit.exit3Yr?.fastTrackEligible || audit.exit4Yr?.fastTrackEligible);
             if (reportKey === 'slow_pace') return Boolean(audit.exit3Yr?.slowPaceMode || audit.exit4Yr?.slowPaceMode);
@@ -3672,6 +3700,8 @@ const StudentCourseAggregatorPage = () => {
                 <option value="absent_or_failed">Absent / Failed Courses ({fyugpSummaryStats.absentOrFailed.toLocaleString()})</option>
                 <option value="over_credit_cap">Exceeds Credit Cap ({fyugpSummaryStats.overCreditCap.toLocaleString()})</option>
                 <option value="underloaded_sem">Underloaded Semesters ({fyugpSummaryStats.underloadedSem.toLocaleString()})</option>
+                <option value="paper_count_mismatch">Semester Paper Count Mismatch ({fyugpSummaryStats.paperCountMismatch.toLocaleString()})</option>
+                <option value="paper_count_exception">Semester Paper Count Exceptions ({fyugpSummaryStats.paperCountException.toLocaleString()})</option>
                 <option value="multi_minor_planner">Multi-Minor Credit Planner ({fyugpSummaryStats.multiMinorPlanner.toLocaleString()})</option>
                 <option value="fast_track">Fast-Track N-1 ({fyugpSummaryStats.fastTrack.toLocaleString()})</option>
                 <option value="slow_pace">Slow-Pace N+2 ({fyugpSummaryStats.slowPace.toLocaleString()})</option>
@@ -4504,6 +4534,44 @@ const StudentCourseAggregatorPage = () => {
                         <ShieldCheck size={12} />
                         {audit.courseRestrictions.hasUnpermittedViolation ? 'Mark University Permitted' : 'Edit / Revoke'}
                       </button>
+                    </div>
+                  )}
+
+                  {audit?.semesterPaperStatus?.hasViolation && (
+                    <div style={{
+                      padding: '7px 18px',
+                      borderBottom: '1px solid rgba(217, 119, 6, 0.32)',
+                      backgroundColor: 'rgba(217, 119, 6, 0.08)',
+                      color: 'var(--warning-ink)',
+                      fontSize: '12px',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      flexWrap: 'wrap',
+                      gap: '10px'
+                    }}>
+                      <span><strong>Semester paper count:</strong> {audit.semesterPaperStatus.summaryText}</span>
+                      <button
+                        type="button"
+                        style={{ ...styles.btn, padding: '4px 10px', fontSize: '11.5px' }}
+                        onClick={() => {
+                          const sems = new Set(audit.semesterPaperStatus.violations.map((v) => v.semester));
+                          openPermissionModalForStudent(st.prn, semesterPaperPermissionId(sems.size === 1 ? [...sems][0] : 0));
+                        }}
+                      >
+                        <ShieldCheck size={12} /> Allow exception
+                      </button>
+                    </div>
+                  )}
+                  {(audit?.semesterPaperStatus?.hasException || audit?.creditWaiverText) && (
+                    <div style={{
+                      padding: '7px 18px',
+                      borderBottom: '1px solid rgba(5, 150, 105, 0.32)',
+                      backgroundColor: 'rgba(5, 150, 105, 0.08)',
+                      color: 'var(--success-ink)',
+                      fontSize: '12px'
+                    }}>
+                      <strong>Paper count exception:</strong> {[audit.semesterPaperStatus.exceptionText, audit.creditWaiverText].filter(Boolean).join('; ')}
                     </div>
                   )}
 
@@ -5695,6 +5763,52 @@ const StudentCourseAggregatorPage = () => {
                       )}
                     </div>
                   ))}
+                </div>
+              )}
+
+              {/* Semester-wise paper counts (Student Detail Modal) */}
+              {selectedStudentAudit?.semesterPaperStatus?.semesters.length > 0 && (
+                <div style={{
+                  border: `1px solid ${selectedStudentAudit.semesterPaperStatus.hasViolation ? 'rgba(217, 119, 6, 0.4)' : 'rgba(5, 150, 105, 0.35)'}`,
+                  borderRadius: '12px',
+                  padding: '12px 14px',
+                  marginBottom: '16px',
+                  backgroundColor: 'var(--bg)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '7px',
+                  fontSize: '12px'
+                }}>
+                  <div style={{ fontWeight: 800, color: 'var(--ink)' }}>Semester-Wise Paper Counts (taken / required)</div>
+                  {selectedStudentAudit.semesterPaperStatus.semesters.map((row) => (
+                    <div key={row.semester} style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
+                      <span style={{ fontWeight: 700, color: 'var(--muted)', minWidth: '48px' }}>Sem {row.semester}</span>
+                      {row.checks.map((c) => (
+                        <span
+                          key={c.category}
+                          style={{
+                            padding: '2px 8px',
+                            borderRadius: '999px',
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            backgroundColor: c.met ? 'rgba(5, 150, 105, 0.14)' : 'rgba(217, 119, 6, 0.14)',
+                            color: c.met ? 'var(--success-ink)' : 'var(--warning-ink)'
+                          }}
+                        >
+                          {c.category} {c.taken}/{c.required}
+                          {c.allowedBy ? ` · allowed: ${c.allowedBy}` : c.shortBy > 0 ? ` · ${c.shortBy} short` : c.excessBy > 0 ? ` · ${c.excessBy} extra` : ' ✓'}
+                        </span>
+                      ))}
+                    </div>
+                  ))}
+                  {selectedStudentAudit.creditWaiverText && (
+                    <div style={{ fontWeight: 700, color: 'var(--success-ink)' }}>{selectedStudentAudit.creditWaiverText}</div>
+                  )}
+                  {selectedStudentAudit.semesterPaperStatus.unknownSemesterCount > 0 && (
+                    <div style={{ fontSize: '11px', color: 'var(--muted)' }}>
+                      {selectedStudentAudit.semesterPaperStatus.unknownSemesterCount} paper(s) not counted because their semester could not be identified.
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -7217,6 +7331,8 @@ const StudentCourseAggregatorPage = () => {
                       { key: 'absent_or_failed', title: 'Students with Absent / Failed Courses', slug: 'Absent_Or_Failed_Students', count: fyugpSummaryStats.absentOrFailed, filterType: 'eligibility' },
                       { key: 'over_credit_cap', title: 'Students Exceeding Maximum Credit Cap', slug: 'Exceeds_Credit_Cap_Students', count: fyugpSummaryStats.overCreditCap, filterType: 'eligibility' },
                       { key: 'underloaded_sem', title: 'Students with Underloaded Semesters (Below Credit Floor)', slug: 'Underloaded_Semester_Students', count: fyugpSummaryStats.underloadedSem, filterType: 'eligibility' },
+                      { key: 'paper_count_mismatch', title: 'Students Not Matching Semester-Wise Paper Counts', slug: 'Semester_Paper_Count_Mismatch_Students', count: fyugpSummaryStats.paperCountMismatch, filterType: 'eligibility' },
+                      { key: 'paper_count_exception', title: 'Students Allowed Different Semester Paper Counts (Exceptions)', slug: 'Semester_Paper_Count_Exception_Students', count: fyugpSummaryStats.paperCountException, filterType: 'eligibility' },
                       { key: 'exit3_deficit', title: '3-Year UG Exit Pending / Deficit Students', slug: '3Yr_Exit_Deficit_Students', count: fyugpSummaryStats.exit3Deficit, filterType: 'eligibility' },
                       { key: 'restriction_flagged', title: 'Programme–Paper Restriction Flagged Students (No Permission)', slug: 'Restriction_Flagged_Students', count: fyugpSummaryStats.restrictionFlagged, filterType: 'eligibility' },
                       { key: 'blocks_exit_violation', title: 'Exit-Blocking Restriction Violations (No PRN Permission)', slug: 'Exit_Blocking_Violations', count: fyugpSummaryStats.blocksExitViolation, filterType: 'eligibility' },
@@ -7434,7 +7550,7 @@ const StudentCourseAggregatorPage = () => {
                   <ShieldCheck size={18} color="#059669" /> University Permissions (PRN Exemptions)
                 </h3>
                 <p style={{ margin: '3px 0 0 0', fontSize: '12px', color: 'var(--muted)' }}>
-                  Flag PRNs granted special University permission for restricted papers (e.g. English students studying Functional English). Stored encrypted locally in IndexedDB.
+                  Flag PRNs granted special University permission for restricted papers (e.g. English students studying Functional English) or for a different number of papers in a semester. Stored encrypted locally in IndexedDB.
                 </p>
               </div>
               <button
@@ -7513,17 +7629,20 @@ const StudentCourseAggregatorPage = () => {
                       />
                     </div>
                   )}
-                  <div>
-                    <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', marginBottom: '4px' }}>Restriction Rule</div>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', marginBottom: '4px' }}>Rule to Exempt From</div>
                     <select
                       value={permDraftRuleId}
                       onChange={(e) => setPermDraftRuleId(e.target.value)}
-                      style={styles.input}
+                      style={{ ...styles.input, width: '100%' }}
                     >
                       {(rulesConfig?.courseRestrictionRules || []).map((r) => (
                         <option key={r.id} value={r.id}>{r.name}</option>
                       ))}
                       <option value="*">All Restriction Rules (*)</option>
+                      {paperPermissionOptions.map((o) => (
+                        <option key={o.id} value={o.id}>{o.label}</option>
+                      ))}
                     </select>
                   </div>
                   <div>
@@ -7605,7 +7724,7 @@ const StudentCourseAggregatorPage = () => {
                     .map((p) => {
                       const ruleLabel = p.ruleId === '*'
                         ? 'All Restriction Rules'
-                        : (rulesConfig?.courseRestrictionRules || []).find((r) => r.id === p.ruleId)?.name || p.ruleId;
+                        : paperPermissionOptions.find((o) => o.id === p.ruleId)?.label || (rulesConfig?.courseRestrictionRules || []).find((r) => r.id === p.ruleId)?.name || p.ruleId;
                       const inVault = allStudents.some((st) => String(st.prn || '').toUpperCase() === p.prn);
                       return (
                         <div

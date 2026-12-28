@@ -1180,14 +1180,15 @@ const forceTextColumnsOnSheet = (ws, textColIndices = []) => {
 };
 
 const buildDynamicFoundationAndMandatoryCols = (audit, cfg, { reportStyle = false } = {}) => {
-  const bRules = audit?.appliedRules || cfg?.baseRules || {};
+  // Headers use the standard targets, so students with waived credits stay in the same columns
+  const bRules = audit?.standardRules || cfg?.baseRules || {};
   const fCats = audit?.foundationCategories || cfg?.courseClassification?.foundationCategories || [];
   const fCreds = audit?.foundationCredits || {};
   const cols = {};
   cols[reportStyle ? `Foundation (${bRules.FOUNDATION_TOTAL_CREDITS ?? 39})` : `Foundation Total (${bRules.FOUNDATION_TOTAL_CREDITS ?? 39})`] = audit ? audit.foundationTotal : '';
   for (let i = 0; i < fCats.length; i++) {
     const fc = fCats[i];
-    const target = fc.minCredits ?? bRules.FOUNDATION_BREAKDOWN?.[fc.code] ?? 0;
+    const target = fc.minCredits !== undefined ? fc.minCredits + (fc.waivedCredits || 0) : bRules.FOUNDATION_BREAKDOWN?.[fc.code] ?? 0;
     cols[`${fc.code} (${target})`] = audit ? (fCreds[fc.code] ?? 0) : '';
   }
 
@@ -1212,6 +1213,15 @@ const buildDynamicFoundationAndMandatoryCols = (audit, cfg, { reportStyle = fals
     }
   }
   return cols;
+};
+
+const formatSemesterPaperCheck = (audit) => {
+  const sp = audit?.semesterPaperStatus;
+  if (!sp?.configured) return 'No rules set';
+  const allowed = [sp.hasException ? `Exception: ${sp.exceptionText}` : '', audit.creditWaiverText].filter(Boolean).join('; ');
+  if (sp.hasViolation) return allowed ? `${sp.summaryText} | ${allowed}` : sp.summaryText;
+  if (allowed) return allowed;
+  return sp.semesters.length > 0 ? 'OK' : '-';
 };
 
 const buildRestrictionExportCols = (audit) => {
@@ -1646,7 +1656,7 @@ export const buildAggregatedStudentWorkbook = (
           (auditMap && auditMap.get(st.studentKey)) ||
           evaluateStudentFyugpEligibility(st, subjectMap, collegeMap, activeCfg, prnPermissionsMap);
         const tInfo = audit.transferInfo || {};
-        const aRules = audit.appliedRules || baseR;
+        const aRules = audit.standardRules || baseR;
         const dynCols = buildDynamicFoundationAndMandatoryCols(audit, activeCfg);
         const restrictionCols = buildRestrictionExportCols(audit);
         const honoursColLabel = `4-Yr Honours Entry (${aRules.HONOURS_RULE_LABEL === 'Clause 10.3.1' ? 'Cl. 10.3.1' : (aRules.HONOURS_RULE_LABEL || 'Cl. 10.3.1')})`;
@@ -1690,6 +1700,7 @@ export const buildAggregatedStudentWorkbook = (
             ? audit.underloadedSemesters.map((u) => (typeof u === 'object' ? `S${u.semester} (${u.credits}cr)` : `S${u}`)).join(', ')
             : '-',
           'Blocks Exit Violation': audit.courseRestrictions?.blocksExitViolation ? 'Yes' : 'No',
+        'Semester Paper Count Check': formatSemesterPaperCheck(audit),
           [`3-Yr UG Exit (${aRules.EXIT_3YR_MIN_CREDITS} cr)`]: audit.exit3Yr.eligible
             ? 'Eligible'
             : audit.exit3Yr.exceedsMax
@@ -1798,7 +1809,7 @@ export const buildFyugpAuditReportWorkbook = (
         (auditMap && auditMap.get(st.studentKey)) ||
         evaluateStudentFyugpEligibility(st, subjectMap, collegeMap, activeCfg, prnPermissionsMap);
       const tInfo = audit.transferInfo || {};
-      const aRules = audit.appliedRules || activeCfg?.baseRules || {};
+      const aRules = audit.standardRules || activeCfg?.baseRules || {};
       const dynCols = buildDynamicFoundationAndMandatoryCols(audit, activeCfg, { reportStyle: true });
       const restrictionCols = buildRestrictionExportCols(audit);
       if (audit.courseRestrictions?.hasUnpermittedViolation) restrictionFlaggedCount += 1;
@@ -1846,6 +1857,7 @@ export const buildFyugpAuditReportWorkbook = (
           ? audit.underloadedSemesters.map((u) => (typeof u === 'object' ? `S${u.semester} (${u.credits}cr)` : `S${u}`)).join(', ')
           : '-',
         'Blocks Exit Violation': audit.courseRestrictions?.blocksExitViolation ? 'Yes' : 'No',
+        'Semester Paper Count Check': formatSemesterPaperCheck(audit),
         [`3-Yr UG Exit (${aRules.EXIT_3YR_MIN_CREDITS} cr)`]: audit.exit3Yr.eligible
           ? 'Eligible'
           : audit.exit3Yr.exceedsMax
