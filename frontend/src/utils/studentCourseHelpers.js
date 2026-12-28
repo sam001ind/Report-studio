@@ -1681,20 +1681,24 @@ export const buildAggregatedStudentWorkbook = (
           [`Internship (${aRules.INTERNSHIP_CREDITS})`]: audit.internshipCredits,
           [`Discipline Credits (${aRules.DISCIPLINE_3YR_MIN_CREDITS})`]: audit.totalDisciplineCredits,
           'Major Subject (DSC/DSE)': audit.majorA.subjectLabel,
-          'Major Credits': audit.majorA.credits,
+          'Major Credits': audit.majorACredits,
           'Major L300+ Courses': audit.majorA.level300PlusCount,
           'Minor / Major B Subject': audit.isDoubleMajor
             ? `${audit.majorB.subjectLabel} (Major B)`
             : audit.primaryMinor.subjectLabel,
-          'Minor / Major B Credits': audit.isDoubleMajor ? audit.majorB.credits : audit.primaryMinor.credits,
+          'Minor / Major B Credits': audit.isDoubleMajor ? audit.majorBCredits : audit.primaryMinor.credits,
           'Minor 2 Subject': audit.secondaryMinor.subjectLabel,
           'Minor 2 Credits': audit.secondaryMinor.credits,
           'All DSC/DSE Disciplines': audit.disciplines
             .map((d) => `${d.role}: ${d.subjectLabel} (${d.credits} cr, ${d.coursesCount} papers)`)
             .join(' | ') || '-',
           'Sem 1-6 %': audit.cumulativePercent !== null ? audit.cumulativePercent : 'N/A',
-          'Est. CGPA': audit.estimatedCgpa !== null ? audit.estimatedCgpa : 'N/A',
+          'CGPA (Sem 1-6)': audit.estimatedCgpa !== null ? audit.estimatedCgpa : 'N/A',
+          'CGPA Status': audit.estimatedCgpa === null ? 'N/A' : audit.cgpaProvisional ? 'Provisional' : 'Complete',
+          'SGPA by Semester': Object.entries(audit.sgpaBySemester).map(([sem, v]) => `S${sem}: ${v}`).join(', ') || '-',
           'Absent/Fail Courses': audit.absentOrFailedCount || 0,
+          'Papers Not Passed (Reason)': audit.notPassedCourses.map((c) => `${c.courseCode || c.courseName}: ${c.result.reason}`).join('; ') || '-',
+          'Papers Without Complete Result': audit.pendingCourses.length,
           'Pace Status': formatPaceStatusLabel(audit),
           'Underloaded Semesters': Array.isArray(audit.underloadedSemesters) && audit.underloadedSemesters.length > 0
             ? audit.underloadedSemesters.map((u) => (typeof u === 'object' ? `S${u.semester} (${u.credits}cr)` : `S${u}`)).join(', ')
@@ -1703,23 +1707,23 @@ export const buildAggregatedStudentWorkbook = (
         'Semester Paper Count Check': formatSemesterPaperCheck(audit),
           [`3-Yr UG Exit (${aRules.EXIT_3YR_MIN_CREDITS} cr)`]: audit.exit3Yr.eligible
             ? 'Eligible'
-            : audit.exit3Yr.exceedsMax
+            : audit.exit3Yr.provisional ? 'Provisional (results awaited)' : audit.exit3Yr.exceedsMax
               ? `Exceeds ${aRules.EXIT_3YR_MAX_CREDITS} Max`
               : `Not Yet (${audit.exit3Yr.creditsRemaining} cr short)`,
           [honoursColLabel]: audit.honoursEntry.enabled === false
             ? 'Disabled'
-            : audit.honoursEntry.eligible ? 'Eligible' : 'Not Eligible',
+            : audit.honoursEntry.eligible ? 'Eligible' : audit.honoursEntry.provisional ? 'Provisional (results awaited)' : 'Not Eligible',
           'Double Major Note': audit.honoursEntry.clause14_4Note || '-',
           '4-Yr Honours w/ Research': audit.honoursResearchEntry.enabled === false
             ? 'Disabled'
             : audit.honoursResearchEntry.eligible
               ? 'Academic Eligible'
-              : 'Not Eligible',
+              : audit.honoursResearchEntry.provisional ? 'Provisional (results awaited)' : 'Not Eligible',
           [`4-Yr UG Exit (${aRules.EXIT_4YR_MIN_CREDITS} cr)`]: audit.exit4Yr.enabled === false
             ? 'Disabled'
             : audit.exit4Yr.eligible
               ? 'Eligible'
-              : audit.exit4Yr.exceedsMax
+              : audit.exit4Yr.provisional ? 'Provisional (results awaited)' : audit.exit4Yr.exceedsMax
                 ? `Exceeds ${aRules.EXIT_4YR_MAX_CREDITS} Max`
                 : `Not Yet (${audit.exit4Yr.creditsRemaining} cr short)`,
           [`Fast-Track (${aRules.FAST_TRACK_SEMESTERS} Sem)`]: audit.exit4Yr.fastTrackEligible ? 'Yes' : 'No',
@@ -1836,12 +1840,12 @@ export const buildFyugpAuditReportWorkbook = (
         'Programme Change Path': tInfo.programmeChangePath || '-',
         'Detected Pathway': audit.detectedPathway,
         'Major Subject (DSC/DSE)': audit.majorA.subjectLabel,
-        'Major Credits': audit.majorA.credits,
+        'Major Credits': audit.majorACredits,
         'Major L300+ Courses': audit.majorA.level300PlusCount,
         'Minor / Major B Subject': audit.isDoubleMajor
           ? `${audit.majorB.subjectLabel} (Major B)`
           : audit.primaryMinor.subjectLabel,
-        'Minor / Major B Credits': audit.isDoubleMajor ? audit.majorB.credits : audit.primaryMinor.credits,
+        'Minor / Major B Credits': audit.isDoubleMajor ? audit.majorBCredits : audit.primaryMinor.credits,
         'Minor 2 Subject': audit.secondaryMinor.subjectLabel,
         'Total Credits': audit.totalCredits,
         'Sem 1-6 Credits': audit.sem1to6Credits,
@@ -1850,8 +1854,12 @@ export const buildFyugpAuditReportWorkbook = (
         [`Internship (${aRules.INTERNSHIP_CREDITS})`]: audit.internshipCredits,
         [`Discipline (${aRules.DISCIPLINE_3YR_MIN_CREDITS})`]: audit.totalDisciplineCredits,
         'Sem 1-6 %': audit.cumulativePercent !== null ? audit.cumulativePercent : 'N/A',
-        'Est. CGPA': audit.estimatedCgpa !== null ? audit.estimatedCgpa : 'N/A',
+        'CGPA (Sem 1-6)': audit.estimatedCgpa !== null ? audit.estimatedCgpa : 'N/A',
+        'CGPA Status': audit.estimatedCgpa === null ? 'N/A' : audit.cgpaProvisional ? 'Provisional' : 'Complete',
+        'SGPA by Semester': Object.entries(audit.sgpaBySemester).map(([sem, v]) => `S${sem}: ${v}`).join(', ') || '-',
         'Absent/Fail Courses': audit.absentOrFailedCount || 0,
+        'Papers Not Passed (Reason)': audit.notPassedCourses.map((c) => `${c.courseCode || c.courseName}: ${c.result.reason}`).join('; ') || '-',
+        'Papers Without Complete Result': audit.pendingCourses.length,
         'Pace Status': formatPaceStatusLabel(audit),
         'Underloaded Semesters': Array.isArray(audit.underloadedSemesters) && audit.underloadedSemesters.length > 0
           ? audit.underloadedSemesters.map((u) => (typeof u === 'object' ? `S${u.semester} (${u.credits}cr)` : `S${u}`)).join(', ')
@@ -1860,23 +1868,23 @@ export const buildFyugpAuditReportWorkbook = (
         'Semester Paper Count Check': formatSemesterPaperCheck(audit),
         [`3-Yr UG Exit (${aRules.EXIT_3YR_MIN_CREDITS} cr)`]: audit.exit3Yr.eligible
           ? 'Eligible'
-          : audit.exit3Yr.exceedsMax
+          : audit.exit3Yr.provisional ? 'Provisional (results awaited)' : audit.exit3Yr.exceedsMax
             ? `Exceeds ${aRules.EXIT_3YR_MAX_CREDITS} Max`
             : `Not Yet (${audit.exit3Yr.creditsRemaining} cr short)`,
         '4-Yr Honours Entry': audit.honoursEntry.enabled === false
           ? 'Disabled'
-          : audit.honoursEntry.eligible ? 'Eligible' : 'Not Eligible',
+          : audit.honoursEntry.eligible ? 'Eligible' : audit.honoursEntry.provisional ? 'Provisional (results awaited)' : 'Not Eligible',
         'Double Major Note': audit.honoursEntry.clause14_4Note || '-',
         'Honours w/ Research': audit.honoursResearchEntry.enabled === false
           ? 'Disabled'
           : audit.honoursResearchEntry.eligible
             ? 'Academic Eligible'
-            : 'Not Eligible',
+            : audit.honoursResearchEntry.provisional ? 'Provisional (results awaited)' : 'Not Eligible',
         [`4-Yr UG Exit (${aRules.EXIT_4YR_MIN_CREDITS} cr)`]: audit.exit4Yr.enabled === false
           ? 'Disabled'
           : audit.exit4Yr.eligible
             ? 'Eligible'
-            : audit.exit4Yr.exceedsMax
+            : audit.exit4Yr.provisional ? 'Provisional (results awaited)' : audit.exit4Yr.exceedsMax
               ? `Exceeds ${aRules.EXIT_4YR_MAX_CREDITS} Max`
               : `Not Yet (${audit.exit4Yr.creditsRemaining} cr short)`,
         'Closest Exit Pathway': audit.exitPlanner?.closestPathway?.label || audit.detectedPathway,

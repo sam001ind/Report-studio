@@ -105,6 +105,34 @@ export const DEFAULT_KANNUR_STREAM_OVERRIDES = {
   }
 };
 
+// Programmes whose major papers change subject code part-way in the published syllabus. BA Social Science -
+// History uses HIS in Semesters 1-2 and SSH from Semester 3; AI & Machine Learning follows Computer Science.
+// BBA Hospital Administration papers are coded BHA, which is also the code of Bharatanatyam.
+// `always`: having papers under both codes is enough. Otherwise the student must be in the `to` programme.
+export const SUBJECT_CODE_CHANGES = [
+  { from: 'HIS', to: 'SSH', always: true },
+  { from: 'CSC', to: 'AIM', always: false },
+  { from: 'BHA', to: 'BBH', always: false }
+];
+
+// Programmes admitted as a Double Major: [Major A, Major B]
+export const DOUBLE_MAJOR_PROGRAMMES = [
+  ['ARS', 'ISH'],
+  ['URD', 'ISH']
+];
+
+// Clause 22.2. The lowest passing grade starts at the active pass percentage.
+export const GRADE_BANDS = [
+  { min: 95, grade: 'O', point: 10 },
+  { min: 85, grade: 'A+', point: 9 },
+  { min: 75, grade: 'A', point: 8 },
+  { min: 65, grade: 'B+', point: 7 },
+  { min: 55, grade: 'B', point: 6 },
+  { min: 45, grade: 'C', point: 5 },
+  { min: 35, grade: 'P', point: 4, isPassGrade: true },
+  { min: 0, grade: 'F', point: 0 }
+];
+
 export const DEFAULT_BASE_RULES = {
   EXIT_3YR_MIN_CREDITS: 133,
   EXIT_3YR_MAX_CREDITS: 180,
@@ -119,6 +147,9 @@ export const DEFAULT_BASE_RULES = {
   STANDARD_3YR_SEMESTERS: 6,
   STANDARD_4YR_SEMESTERS: 8,
   CGPA_SCALE: 10,
+  CGPA_DECIMALS: 3,
+  PASS_MIN_ESE_PERCENT: 30,
+  PASS_MIN_TOTAL_PERCENT: 35,
   FAST_TRACK_3YR_SEMESTERS: 5,
   FAST_TRACK_4YR_SEMESTERS: 7,
   FAST_TRACK_SEMESTERS: 7,
@@ -162,13 +193,15 @@ export const DEFAULT_BASE_RULES = {
   REQUIRE_HONOURS_PROJECT_FOR_4YR: false,
   MULTI_DISC_EACH_MINOR_CREDITS: 12,
   DOUBLE_MAJOR_B_MIN_CREDITS: 54,
+  // Clause 14.4 says 54, but the University's own course table (section 15) adds up to 53
+  DOUBLE_MAJOR_B_TABLE_CREDITS: 53,
   DOUBLE_MAJOR_B_HONOURS_BRIDGE_CREDITS: 14,
   IN_PROGRESS_DOUBLE_MAJOR_MIN_B: 36,
   IN_PROGRESS_DOUBLE_MAJOR_RATIO_MIN_B: 28,
   IN_PROGRESS_DOUBLE_MAJOR_RATIO: 0.7,
   IN_PROGRESS_MULTI_DISC_MIN_EACH_MINOR: 12,
   IN_PROGRESS_MINOR_MIN_B: 12,
-  IN_PROGRESS_BALANCED_MULTIDISC_MAX_GAP: 8,
+  MULTIDISC_TOP_SUBJECT_MAX_PERCENT: 60,
   RESEARCH_MIN_PERCENT: 75,
   RESEARCH_MIN_CGPA: 7.5,
   HONOURS_RULE_LABEL: 'Clause 10.3.1',
@@ -416,6 +449,9 @@ const NUMERIC_RULE_LIMITS = {
   STANDARD_3YR_SEMESTERS: [2, 12],
   STANDARD_4YR_SEMESTERS: [4, 16],
   CGPA_SCALE: [4, 10],
+  CGPA_DECIMALS: [0, 4],
+  PASS_MIN_ESE_PERCENT: [0, 100],
+  PASS_MIN_TOTAL_PERCENT: [0, 100],
   FAST_TRACK_3YR_SEMESTERS: [1, 12],
   FAST_TRACK_4YR_SEMESTERS: [1, 16],
   FAST_TRACK_SEMESTERS: [1, 16],
@@ -445,13 +481,14 @@ const NUMERIC_RULE_LIMITS = {
   HONOURS_PROJECT_MIN_CREDITS: [0, 60],
   MULTI_DISC_EACH_MINOR_CREDITS: [0, 200],
   DOUBLE_MAJOR_B_MIN_CREDITS: [0, 300],
+  DOUBLE_MAJOR_B_TABLE_CREDITS: [0, 300],
   DOUBLE_MAJOR_B_HONOURS_BRIDGE_CREDITS: [0, 100],
   IN_PROGRESS_DOUBLE_MAJOR_MIN_B: [0, 200],
   IN_PROGRESS_DOUBLE_MAJOR_RATIO_MIN_B: [0, 200],
   IN_PROGRESS_DOUBLE_MAJOR_RATIO: [0, 1],
   IN_PROGRESS_MULTI_DISC_MIN_EACH_MINOR: [0, 200],
   IN_PROGRESS_MINOR_MIN_B: [0, 200],
-  IN_PROGRESS_BALANCED_MULTIDISC_MAX_GAP: [0, 100],
+  MULTIDISC_TOP_SUBJECT_MAX_PERCENT: [0, 100],
   RESEARCH_MIN_PERCENT: [0, 100],
   RESEARCH_MIN_CGPA: [0, 10]
 };

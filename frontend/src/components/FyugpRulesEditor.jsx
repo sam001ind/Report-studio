@@ -2963,6 +2963,9 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
               {renderNumberField('MAX_YEARS_DURATION', 'Max Duration (Years)')}
               {renderNumberField('STANDARD_3YR_SEMESTERS', 'Standard 3-Yr Semesters (N)', { hint: 'Default 6 semesters' })}
               {renderNumberField('STANDARD_4YR_SEMESTERS', 'Standard 4-Yr Semesters (N)', { hint: 'Default 8 semesters' })}
+              {renderNumberField('PASS_MIN_ESE_PERCENT', 'Pass Minimum: ESE %', { hint: 'Cl. 18.9.15: 30%, rounded up to a whole mark' })}
+              {renderNumberField('PASS_MIN_TOTAL_PERCENT', 'Pass Minimum: CCA + ESE %', { hint: 'Cl. 18.9.15: 35%, rounded up to a whole mark' })}
+              {renderNumberField('CGPA_DECIMALS', 'SGPA / CGPA Decimals', { hint: 'Cl. 22.4.2: 3' })}
               {renderNumberField('CGPA_SCALE', 'CGPA Scale', { step: 0.5, hint: 'e.g. 10 (India) or 4' })}
               {renderNumberField('FAST_TRACK_3YR_SEMESTERS', '3-Yr Fast-Track (N−1 Sem)', { hint: '5 for 6-sem track' })}
               {renderNumberField('FAST_TRACK_4YR_SEMESTERS', '4-Yr Fast-Track (N−1 Sem)', { hint: 'Cl. 7.3: 7 for 8-sem track' })}
@@ -3071,7 +3074,7 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
             <h4 style={editorStyles.sectionTitle}>Honours &amp; Research Score Gate + Policy Notes</h4>
             <div style={editorStyles.fieldGrid}>
               {renderNumberField('RESEARCH_MIN_PERCENT', 'Min Cumulative % (Sem 1–6)', { step: 0.5 })}
-              {renderNumberField('RESEARCH_MIN_CGPA', 'Min Estimated CGPA', { step: 0.1 })}
+              {renderNumberField('RESEARCH_MIN_CGPA', 'Min CGPA (Sem 1–6)', { step: 0.1 })}
               <div>
                 <label style={editorStyles.fieldLabel}>Honours Gate Label</label>
                 <input
@@ -3381,11 +3384,12 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
               {renderNumberField('DISCIPLINE_3YR_MIN_CREDITS', 'Total Discipline Min Credits')}
               {renderNumberField('MULTIDISC_MIN_CREDITS_WITH_INTERNSHIP', 'Multidisciplinary (+ Internship) Min')}
               {renderNumberField('MAJOR_MIN_CREDITS', 'Major Min Credits')}
-              {renderNumberField('MAJOR_LEVEL_300_PLUS_MIN_COURSES', 'Single Major L300+ Min Courses')}
+              {renderNumberField('MAJOR_LEVEL_300_PLUS_MIN_COURSES', 'Major L300+ Min Courses')}
               {renderNumberField('SINGLE_MAJOR_OTHER_DISCIPLINES_CREDITS', 'Single Major Other Disciplines Cr')}
               {renderNumberField('MINOR_MIN_CREDITS', 'Minor Min Credits')}
               {renderNumberField('MULTI_DISC_EACH_MINOR_CREDITS', 'Multi-Discipline Each Minor Cr')}
-              {renderNumberField('DOUBLE_MAJOR_B_MIN_CREDITS', 'Double Major B Min Credits')}
+              {renderNumberField('DOUBLE_MAJOR_B_MIN_CREDITS', 'Double Major B Min Credits', { hint: 'Cl. 14.4: 54. Counts DSC/DSE + MDC/SEC/VAC' })}
+              {renderNumberField('DOUBLE_MAJOR_B_TABLE_CREDITS', 'Double Major B: Also Accept From', { hint: 'University course table: 53. Set to 54 to apply Cl. 14.4 strictly' })}
               {renderNumberField('DOUBLE_MAJOR_B_HONOURS_BRIDGE_CREDITS', 'Major B Honours Bridge Cr')}
             </div>
           </div>
@@ -3401,7 +3405,7 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
               {renderNumberField('IN_PROGRESS_DOUBLE_MAJOR_RATIO', 'Double Major Ratio (B / A)', { step: 0.05, hint: 'e.g. 0.7 = 70% of Major A' })}
               {renderNumberField('IN_PROGRESS_MULTI_DISC_MIN_EACH_MINOR', 'Major + Multi-Disc: Min Each Minor Cr')}
               {renderNumberField('IN_PROGRESS_MINOR_MIN_B', 'Major + Minor: Min Minor Credits')}
-              {renderNumberField('IN_PROGRESS_BALANCED_MULTIDISC_MAX_GAP', 'Balanced Multidisc Max Cr Gap', { hint: 'Max gap between Top 3 subjects' })}
+              {renderNumberField('MULTIDISC_TOP_SUBJECT_MAX_PERCENT', 'Multidisciplinary: Largest Subject Below %', { hint: 'Share of DSC/DSE credits, from Sem 5' })}
             </div>
           </div>
         </div>

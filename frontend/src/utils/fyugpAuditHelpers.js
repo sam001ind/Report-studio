@@ -17,14 +17,17 @@ import {
   DEFAULT_BASE_RULES,
   DEFAULT_KKS_CONFIG,
   DEFAULT_PATHWAY_CONFIG,
+  DOUBLE_MAJOR_PROGRAMMES,
   getActiveFyugpRulesConfig,
   hasSemesterPaperExceptionCondition,
   parsePaperCountRule,
   resolveStreamRules,
   sanitizeFyugpRulesConfig,
   SEMESTER_PAPER_RULE_SEMESTERS,
-  semesterPaperPermissionId
+  semesterPaperPermissionId,
+  SUBJECT_CODE_CHANGES
 } from '../data/fyugpRulesConfig.js';
+import { courseResultKey, creditWeightedAverage, evaluateCourseResult } from './courseResultHelpers.js';
 
 export const FYUGP_RULES = DEFAULT_BASE_RULES;
 
@@ -654,7 +657,10 @@ export const classifyFyugpCourse = (course = {}, customSubjectMap = null, rulesC
   const isProject = ctx.projectCatSet.has(category);
   const isVocational =
     ctx.vocationalSubjectSet.has(subjectCode) ||
-    ctx.vocationalKeywords.some((kw) => compactCode.includes(kw) || nameUpper.includes(kw));
+    ctx.vocationalKeywords.some(
+      // Whole word only in titles, so "Vocabulary" or "Advocacy" is not vocational
+      (kw) => compactCode.includes(kw) || new RegExp(`(?:^|[^A-Z])${escapeRegexLiteral(kw)}(?:$|[^A-Z])`).test(nameUpper)
+    );
 
   return {
     category,
@@ -679,44 +685,6 @@ export const classifyFyugpCourse = (course = {}, customSubjectMap = null, rulesC
     isLevel300Plus: level >= ctx.level300Min,
     isLevel300To399: level >= ctx.level300Min && level < ctx.level300Min + 100
   };
-};
-
-const parseNumericVal = (v) => {
-  if (v === null || v === undefined || v === '') return NaN;
-  const n = Number(String(v).trim());
-  return Number.isFinite(n) && n >= 0 ? n : NaN;
-};
-
-const computeCourseMarksSummary = (course, classified, rules = DEFAULT_BASE_RULES) => {
-  const entries = Array.isArray(course.entries) ? course.entries : [];
-  if (entries.length === 0) return { obtained: 0, max: 0, hasMarks: false };
-
-  const compMap = new Map();
-  for (let i = 0; i < entries.length; i++) {
-    const en = entries[i];
-    const compKey = `${(en.teachingLearningMethod || '').toUpperCase()}|${(en.assessmentType || '').toUpperCase()}|${(en.assessmentMethod || '').toUpperCase()}`;
-    const markVal = parseNumericVal(en.marks);
-    const amMax = parseNumericVal(en.amMaxMarks);
-    const atMax = parseNumericVal(en.atMaxMarks);
-    const maxVal = Number.isFinite(atMax) && atMax > 0
-      ? atMax
-      : (Number.isFinite(amMax) && amMax > 0 ? amMax : (classified.isInternship ? rules.INTERNSHIP_MAX_MARKS : NaN));
-
-    if (!Number.isFinite(markVal)) continue;
-    compMap.set(compKey, {
-      obtained: markVal,
-      max: Number.isFinite(maxVal) ? maxVal : 0
-    });
-  }
-
-  let obtained = 0;
-  let max = 0;
-  for (const c of compMap.values()) {
-    obtained += c.obtained;
-    max += c.max;
-  }
-
-  return { obtained, max, hasMarks: max > 0 };
 };
 
 const inferAdmissionYearFromPrn = (prn = '') => {
@@ -1387,6 +1355,86 @@ export const evaluateSemesterPaperRules = (
   return result;
 };
 
+// "Bachelor of Arts in Social Science - History(with Credits)-..." -> "SOCIAL SCIENCE HISTORY CREDIT ..."
+const normalizeProgrammeText = (text = '') =>
+  String(text || '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, ' ')
+    .trim()
+    .split(' ')
+    .filter((w) => !['AND', 'OF', 'WITH', 'BBA', 'BCA'].includes(w))
+    .map((w) => (w.length > 4 ? w.replace(/S$/, '') : w))
+    .join(' ')
+    .replace(/^BACHELOR (?:(?:SCIENCE|ARTS) )?(?:IN )?/, '');
+
+// Shared by every BBA or BCA programme, so a more specific subject in the name wins over these
+const FAMILY_SUBJECT_CODES = ['BBA', 'CAP'];
+
+/** The subject that comes first in the programme name; "Functional English" beats "English". */
+const findSubjectInProgrammeName = (programmeName, subjects) => {
+  const text = ` ${normalizeProgrammeText(programmeName)} `;
+  return subjects
+    .map(({ code, name }) => {
+      const phrase = normalizeProgrammeText(name);
+      return { code, length: phrase.length, at: phrase && phrase !== code ? text.indexOf(` ${phrase} `) : -1 };
+    })
+    .filter((m) => m.at >= 0)
+    .sort((a, b) =>
+      Number(FAMILY_SUBJECT_CODES.includes(a.code)) - Number(FAMILY_SUBJECT_CODES.includes(b.code)) ||
+      a.at - b.at || b.length - a.length)[0]?.code || '';
+};
+
+/** Maps every subject code to one code per subject, so credits are not split when the code changes. */
+const buildSubjectAliases = (disciplineInfos, seatSubjectCode, programmeName) => {
+  const aliases = new Map();
+  const latest = new Map();
+  for (const info of disciplineInfos) {
+    latest.set(info.subjectCode, { name: info.subjectName, semester: Math.max(info.semester, latest.get(info.subjectCode)?.semester || 0) });
+  }
+  // Same name in the Subject Identification list, e.g. BIT and BTC (Biotechnology)
+  const byName = new Map();
+  for (const [code, { name, semester }] of latest) {
+    const key = name && name !== code ? name.toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim() : '';
+    // The two halves of a double major programme share the programme's name but are separate subjects
+    if (!key || DOUBLE_MAJOR_PROGRAMMES.some((pair) => pair.includes(code))) continue;
+    const prev = byName.get(key);
+    if (!prev) byName.set(key, { code, semester });
+    else if (code === seatSubjectCode || (prev.code !== seatSubjectCode && semester > prev.semester)) {
+      aliases.set(prev.code, code);
+      byName.set(key, { code, semester });
+    } else aliases.set(code, prev.code);
+  }
+  for (const { from, to, always } of SUBJECT_CODE_CHANGES) {
+    if (!latest.has(from)) continue;
+    const inProgramme =
+      seatSubjectCode === to ||
+      findSubjectInProgrammeName(programmeName, [{ code: to, name: resolveKannurSubjectName(to) }]) === to;
+    if (inProgramme || (always && latest.has(to))) aliases.set(from, to);
+  }
+  return aliases;
+};
+
+// Papers per semester in the University's course tables (section 15): the major when everything else is a
+// minor or other subject, and Major A / Major B of a Double Major
+const MAJOR_PAPERS_BY_SEMESTER = { 1: 1, 2: 1, 3: 2, 4: 3, 5: 5, 6: 5 };
+const OTHER_PAPERS_BY_SEMESTER = { 1: 2, 2: 2, 3: 2, 4: 0, 5: 0, 6: 0 };
+const DOUBLE_A_PAPERS_BY_SEMESTER = { 1: 2, 2: 1, 3: 2, 4: 2, 5: 3, 6: 2 };
+const DOUBLE_B_PAPERS_BY_SEMESTER = { 1: 1, 2: 2, 3: 2, 4: 1, 5: 2, 6: 3 };
+
+/** True when the student's papers fit the Double Major table better than the major + minor table. */
+const fitsDoubleMajorTable = (a, b) => {
+  let asDouble = 0;
+  let asMinor = 0;
+  for (const sem of [1, 2, 3, 4, 5, 6]) {
+    const countA = a.papersBySemester[sem] || 0;
+    const countB = b.papersBySemester[sem] || 0;
+    if (countA + countB === 0) continue;
+    asDouble += Math.abs(countA - DOUBLE_A_PAPERS_BY_SEMESTER[sem]) + Math.abs(countB - DOUBLE_B_PAPERS_BY_SEMESTER[sem]);
+    asMinor += Math.abs(countA - MAJOR_PAPERS_BY_SEMESTER[sem]) + Math.abs(countB - OTHER_PAPERS_BY_SEMESTER[sem]);
+  }
+  return asDouble < asMinor;
+};
+
 /**
  * Evaluates a single aggregated student object against the active University Profile rules.
  */
@@ -1396,7 +1444,8 @@ export const evaluateStudentFyugpEligibility = (
   customCollegeMap = null,
   rulesConfig = null,
   prnPermissionsMap = null,
-  creditWaiver = null // set internally when an exception waives credits; see the end of the exception check
+  creditWaiver = null, // set internally when an exception waives credits; see the end of the exception check
+  passedOnly = false // set internally to check that nothing still depends on papers awaiting results
 ) => {
   const courses = Array.isArray(student.courses) ? student.courses : [];
   const ctx = compileRulesContext(rulesConfig);
@@ -1420,7 +1469,15 @@ export const evaluateStudentFyugpEligibility = (
   const streamOverride = streamInfo.primaryTag && cfg?.streamOverrides ? cfg.streamOverrides[streamInfo.primaryTag] : null;
   const hasStreamFoundationCrOverride =
     streamOverride && streamOverride.FOUNDATION_COURSE_CREDITS !== undefined;
-  const seenCourseCodes = new Set();
+  const attemptsByCourse = new Map();
+  for (let i = 0; i < courses.length; i++) {
+    const cleanCode = normalizeFyugpCourseCode(courses[i].courseCode);
+    const key = cleanCode
+      ? `CODE:${cleanCode}`
+      : `NAME:${String(courses[i].courseName || '').trim().toUpperCase()}||${String(courses[i].programTermName || '').trim().toUpperCase()}`;
+    if (!attemptsByCourse.has(key)) attemptsByCourse.set(key, []);
+    attemptsByCourse.get(key).push(courses[i]);
+  }
 
   // Initialize dynamic foundation credit, count & course-list maps for all configured categories
   const foundationCredits = {};
@@ -1474,42 +1531,84 @@ export const evaluateStudentFyugpEligibility = (
 
   let sem1to6Obtained = 0;
   let sem1to6Max = 0;
-  let absentOrFailedCount = 0;
   let markedCoursesCount = 0;
   let noMarksCount = 0;
-  const AB_FAIL_RE = /\b(AB|ABSENT|FAIL|FAILED|MP|MALPRACTICE)\b/i;
+  const courseResults = {};
+  const gradedCourses = [];
+  const notPassedCourses = [];
+  const pendingCourses = [];
+  const vacSecBySubject = {};
   const semestersPresent = new Set();
 
   const discMap = new Map();
   const classifiedCourses = [];
 
-  for (let i = 0; i < courses.length; i++) {
-    const course = courses[i];
-    const cleanCode = normalizeFyugpCourseCode(course.courseCode);
-    const dedupeKey = cleanCode
-      ? `CODE:${cleanCode}`
-      : `NAME:${String(course.courseName || '').trim().toUpperCase()}||${String(course.programTermName || '').trim().toUpperCase()}`;
-    if (seenCourseCodes.has(dedupeKey)) continue;
-    seenCourseCodes.add(dedupeKey);
+  const getDiscipline = (info) => {
+    let rec = discMap.get(info.subjectCode);
+    if (!rec) {
+      rec = {
+        subjectCode: info.subjectCode,
+        subjectName: info.subjectName,
+        subjectLabel: info.subjectLabel,
+        credits: 0,
+        registeredCredits: 0,
+        papersBySemester: {},
+        coursesCount: 0,
+        dscCount: 0,
+        dseCount: 0,
+        level300PlusCount: 0,
+        level300To399Credits: 0,
+        year4Level300To399Credits: 0,
+        vocationalCredits: 0,
+        semesters: new Set()
+      };
+      discMap.set(info.subjectCode, rec);
+    }
+    return rec;
+  };
 
-    const info = classifyFyugpCourse(course, customSubjectMap, cfg, streamInfo.primaryTag);
-    classifiedCourses.push({ course, info });
+  const transferInfo = analyzeStudentTransfers(student, customCollegeMap, customSubjectMap);
+  const rawSeatSubjectCode = String(transferInfo.currentSeatProgrammeCode || '').trim().toUpperCase();
+  for (const attempts of attemptsByCourse.values()) {
+    const info = classifyFyugpCourse(attempts[0], customSubjectMap, cfg, streamInfo.primaryTag);
+    classifiedCourses.push({ course: attempts[0], info, attempts });
+  }
+  const latestTermName = classifiedCourses
+    .reduce((latest, c) => (c.info.semester >= latest.semester
+      ? { semester: c.info.semester, name: String(c.course.programTermName || '') }
+      : latest), { semester: -1, name: '' }).name;
+  const subjectAliases = buildSubjectAliases(
+    classifiedCourses.filter((c) => c.info.isDiscipline).map((c) => c.info),
+    rawSeatSubjectCode,
+    latestTermName
+  );
+
+  for (const { course, info: rawInfo, attempts } of classifiedCourses) {
+    const aliasCode = subjectAliases.get(rawInfo.subjectCode);
+    const info = aliasCode
+      ? {
+          ...rawInfo,
+          subjectCode: aliasCode,
+          subjectName: resolveKannurSubjectName(aliasCode, customSubjectMap),
+          subjectLabel: formatKannurSubjectLabel(aliasCode, customSubjectMap)
+        }
+      : rawInfo;
     if (info.semester > 0) {
       semestersPresent.add(info.semester);
       creditsBySemester[info.semester] = (creditsBySemester[info.semester] || 0) + info.credits;
     }
 
-    totalCredits += info.credits;
-    if (info.isProject) {
-      honoursProjectCredits += info.credits;
+    const markInfo = evaluateCourseResult(attempts, info, rules);
+    const courseSummary = {
+      courseCode: course.courseCode || '',
+      courseName: course.courseName || '',
+      semester: info.semester,
+      credits: info.credits,
+      result: markInfo
+    };
+    for (const attempt of attempts) {
+      courseResults[courseResultKey(attempt)] = markInfo;
     }
-    if (info.semester >= 7) {
-      sem7to8Credits += info.credits;
-    } else {
-      sem1to6Credits += info.credits;
-    }
-
-    const markInfo = computeCourseMarksSummary(course, info, rules);
     if (markInfo.hasMarks) {
       markedCoursesCount += 1;
       if (info.semester <= 6) {
@@ -1519,13 +1618,29 @@ export const evaluateStudentFyugpEligibility = (
     } else {
       noMarksCount += 1;
     }
+    if (markInfo.isFinal) gradedCourses.push(courseSummary);
+    if (info.isDiscipline) {
+      const rec = getDiscipline(info);
+      rec.registeredCredits += info.credits;
+      rec.papersBySemester[info.semester] = (rec.papersBySemester[info.semester] || 0) + 1;
+    } else if ((info.category === 'VAC' || info.category === 'SEC') && info.semester > 0) {
+      vacSecBySubject[info.subjectCode] = (vacSecBySubject[info.subjectCode] || 0) + 1;
+    }
 
-    const rawEntries = Array.isArray(course.entries) ? course.entries : [];
-    const hasAbOrFailRemark = rawEntries.some(
-      (en) => AB_FAIL_RE.test(String(en?.remark || '')) || AB_FAIL_RE.test(String(en?.marks || ''))
-    );
-    if (hasAbOrFailRemark || (markInfo.hasMarks && markInfo.obtained === 0)) {
-      absentOrFailedCount += 1;
+    // Clause 22.3: credits are earned only with a pass
+    const notPassed = markInfo.status === 'failed' || markInfo.status === 'absent';
+    if (notPassed) notPassedCourses.push(courseSummary);
+    if (markInfo.status === 'pending') pendingCourses.push(courseSummary);
+    if (notPassed || (passedOnly && markInfo.status === 'pending')) continue;
+
+    totalCredits += info.credits;
+    if (info.isProject) {
+      honoursProjectCredits += info.credits;
+    }
+    if (info.semester >= 7) {
+      sem7to8Credits += info.credits;
+    } else {
+      sem1to6Credits += info.credits;
     }
 
     // Record mandatory rule matches regardless of course category!
@@ -1575,6 +1690,8 @@ export const evaluateStudentFyugpEligibility = (
       foundationCoursesByCat[info.category].push({
         courseCode: course.courseCode || '',
         courseName: course.courseName || '',
+        subjectCode: info.subjectCode,
+        isKks: info.isKks,
         semester: info.semester,
         credits: info.credits
       });
@@ -1586,30 +1703,17 @@ export const evaluateStudentFyugpEligibility = (
     if (info.semester < 7) {
       sem1to6DisciplineCredits += info.credits;
     }
-    let dRec = discMap.get(info.subjectCode);
-    if (!dRec) {
-      dRec = {
-        subjectCode: info.subjectCode,
-        subjectName: info.subjectName,
-        subjectLabel: info.subjectLabel,
-        credits: 0,
-        coursesCount: 0,
-        dscCount: 0,
-        dseCount: 0,
-        level300PlusCount: 0,
-        level300To399Credits: 0,
-        vocationalCredits: 0,
-        semesters: new Set()
-      };
-      discMap.set(info.subjectCode, dRec);
-    }
+    const dRec = getDiscipline(info);
     dRec.credits += info.credits;
     dRec.coursesCount += 1;
     if (info.isVocational) dRec.vocationalCredits += info.credits;
     if (info.category === 'DSC') dRec.dscCount += 1;
     if (info.category === 'DSE') dRec.dseCount += 1;
     if (info.isLevel300Plus) dRec.level300PlusCount += 1;
-    if (info.isLevel300To399) dRec.level300To399Credits += info.credits;
+    if (info.isLevel300To399) {
+      dRec.level300To399Credits += info.credits;
+      if (info.semester >= 7) dRec.year4Level300To399Credits += info.credits;
+    }
     if (info.semester > 0) dRec.semesters.add(info.semester);
   }
 
@@ -1710,6 +1814,29 @@ export const evaluateStudentFyugpEligibility = (
     ? kksRuleStatus.matchedCourses
     : mand3YrRules.flatMap((ms) => ms.matchedCourses);
 
+  const maxSemesterReached = semestersPresent.size > 0 ? Math.max(...Array.from(semestersPresent)) : 0;
+
+  // The subject the student was admitted to: seat number first, then the programme name
+  const seatSubjectCode = subjectAliases.get(rawSeatSubjectCode) || rawSeatSubjectCode;
+  const programmeSubjectCode = discMap.has(seatSubjectCode)
+    ? seatSubjectCode
+    : findSubjectInProgrammeName(
+        latestTermName,
+        Array.from(discMap.values()).map((d) => ({ code: d.subjectCode, name: d.subjectName }))
+      );
+  const programmeFirst = (a, b) =>
+    Number(b.subjectCode === programmeSubjectCode) - Number(a.subjectCode === programmeSubjectCode);
+  // When neither names the subject: in the University's tables only the major has papers in Semester 4,
+  // and the VAC and SEC papers normally come from the major's department
+  const papersFromSem4 = (d) =>
+    Object.entries(d.papersBySemester).reduce((sum, [sem, n]) => sum + (Number(sem) >= 4 ? n : 0), 0);
+  const majorSignsFirst = (a, b) =>
+    programmeSubjectCode
+      ? programmeFirst(a, b)
+      : papersFromSem4(b) - papersFromSem4(a) || (vacSecBySubject[b.subjectCode] || 0) - (vacSecBySubject[a.subjectCode] || 0);
+
+  // Until Semester 5 a minor can have as many credits as the major, so the admitted subject leads.
+  // Registered (not only passed) papers decide which subject is the major.
   const disciplines = Array.from(discMap.values())
     .map((d) => ({
       ...d,
@@ -1718,22 +1845,74 @@ export const evaluateStudentFyugpEligibility = (
     }))
     .sort(
       (a, b) =>
+        (maxSemesterReached < 5 ? majorSignsFirst(a, b) : 0) ||
+        b.registeredCredits - a.registeredCredits ||
+        programmeFirst(a, b) ||
         b.credits - a.credits ||
         b.dscCount - a.dscCount ||
         b.level300PlusCount - a.level300PlusCount ||
         a.subjectCode.localeCompare(b.subjectCode)
     );
 
+  // Admitted to a Double Major programme, e.g. BA Arabic and Islamic History
+  const doubleMajorProgramme = DOUBLE_MAJOR_PROGRAMMES.find((pair) => pair.every((code) => discMap.has(code)));
+  if (doubleMajorProgramme) {
+    disciplines.sort((a, b) => {
+      const rank = (d) => (doubleMajorProgramme.includes(d.subjectCode) ? doubleMajorProgramme.indexOf(d.subjectCode) : 2);
+      return rank(a) - rank(b);
+    });
+  }
+
+  // Clause 14.4: Double Major credits = DSC/DSE + MDC/SEC/VAC papers of that subject. The internship is
+  // in Major A. The compulsory KKS paper is not in either subject, so it goes where it is needed.
+  const DOUBLE_MAJOR_FOUNDATION = ['MDC', 'SEC', 'VAC'];
+  const doubleMajorBMin = Math.min(
+    rules.DOUBLE_MAJOR_B_MIN_CREDITS,
+    rules.DOUBLE_MAJOR_B_TABLE_CREDITS || rules.DOUBLE_MAJOR_B_MIN_CREDITS
+  );
+  const buildDoubleMajor = (first, second) => {
+    const pool = DOUBLE_MAJOR_FOUNDATION.flatMap((cat) => foundationCoursesByCat[cat] || []);
+    const side = (d) => {
+      const foundation = pool.filter((c) => c.subjectCode === d.subjectCode).reduce((sum, c) => sum + c.credits, 0);
+      return { subjectCode: d.subjectCode, discipline: d.credits, foundation, other: 0, total: d.credits + foundation };
+    };
+    const a = side(first);
+    const b = side(second);
+    a.other += internshipCredits;
+    a.total += internshipCredits;
+    const kks = pool
+      .filter((c) => c.isKks && c.subjectCode !== a.subjectCode && c.subjectCode !== b.subjectCode)
+      .slice(0, 1)
+      .reduce((sum, c) => sum + c.credits, 0);
+    const kksSide = b.total < doubleMajorBMin && a.total >= rules.MAJOR_MIN_CREDITS ? b : a.total < rules.MAJOR_MIN_CREDITS ? a : b;
+    kksSide.other += kks;
+    kksSide.total += kks;
+    const shortBy = Math.max(0, rules.MAJOR_MIN_CREDITS - a.total) + Math.max(0, doubleMajorBMin - b.total);
+    return { a, b, shortBy, met: shortBy === 0 };
+  };
+  let doubleMajor = null;
+  if (disciplines.length >= 2) {
+    doubleMajor = buildDoubleMajor(disciplines[0], disciplines[1]);
+    const swapped = buildDoubleMajor(disciplines[1], disciplines[0]);
+    if (!doubleMajorProgramme && maxSemesterReached >= 5 && swapped.met && !doubleMajor.met) {
+      doubleMajor = swapped;
+      [disciplines[0], disciplines[1]] = [disciplines[1], disciplines[0]];
+    }
+  }
+
   const emptyDisc = {
     subjectCode: '-',
     subjectName: '',
     subjectLabel: '-',
     credits: 0,
+    registeredCredits: 0,
+    papersBySemester: {},
     coursesCount: 0,
     dscCount: 0,
     dseCount: 0,
     level300PlusCount: 0,
     level300To399Credits: 0,
+    year4Level300To399Credits: 0,
     semesters: [],
     role: ''
   };
@@ -1759,6 +1938,36 @@ export const evaluateStudentFyugpEligibility = (
   const isPwEnabled = (key) => cfg.pathwayConfig?.[key]?.enabled !== false && !disabledPwSet.has(key);
   const getPwLabel = (key) => cfg.pathwayConfig?.[key]?.label || DEFAULT_PATHWAY_CONFIG[key].label;
   const hasMinDisciplineTotal = totalDisciplineCredits >= rules.DISCIPLINE_3YR_MIN_CREDITS;
+  const passedDisciplinesCount = disciplines.filter((d) => d.credits > 0).length;
+  const doubleA = doubleMajor?.a || { total: majorA.credits };
+  const doubleB = doubleMajor?.b || { total: 0 };
+  // Clauses 12.5 & 14.1: the level requirement holds for every pathway that has a major
+  const level300Min = rules.MAJOR_LEVEL_300_PLUS_MIN_COURSES;
+  const majorLevelMet = majorA.level300PlusCount >= level300Min;
+  const levelDetail = `, L${ctx.level300Min}+: ${majorA.level300PlusCount}/${level300Min}`;
+
+  // Which structure do the registered papers follow?
+  const registeredTotal = disciplines.reduce((sum, d) => sum + d.registeredCredits, 0);
+  const isMultidisciplinaryProgramme = /MULTI\s*-?\s*DISCIPLINARY|INTER\s*-?\s*DISCIPLINARY/i.test(termNames.join(' '));
+  const looksLikeDoubleMajor =
+    Boolean(doubleMajorProgramme) ||
+    (majorA.registeredCredits + majorB.registeredCredits >= registeredTotal * 0.85 &&
+    ((maxSemesterReached >= 3 &&
+      majorA.subjectCode === programmeSubjectCode &&
+      fitsDoubleMajorTable(majorA, majorB)) ||
+      majorB.registeredCredits >= rules.IN_PROGRESS_DOUBLE_MAJOR_MIN_B ||
+      (majorB.registeredCredits >= rules.IN_PROGRESS_DOUBLE_MAJOR_RATIO_MIN_B &&
+        majorB.registeredCredits >= majorA.registeredCredits * rules.IN_PROGRESS_DOUBLE_MAJOR_RATIO)));
+  // Minor papers are taken in Semesters 1 to 3, so the pathway cannot be read when one of these is not uploaded
+  const missingEarlySemesters = [1, 2, 3].filter((sem) => sem < maxSemesterReached && !semestersPresent.has(sem));
+  // Any 133-credit student has the 94 credits of Clauses 14.6 / 14.7, so the numbers alone do not make a
+  // student multidisciplinary: the programme name says so, or no subject is large enough to be a major.
+  const looksMultidisciplinary =
+    isMultidisciplinaryProgramme ||
+    (maxSemesterReached >= 5 &&
+      disciplines.length >= 3 &&
+      !looksLikeDoubleMajor &&
+      majorA.registeredCredits * 100 < registeredTotal * rules.MULTIDISC_TOP_SUBJECT_MAX_PERCENT);
 
   const makePathway = (key, rawMet, detail) => {
     const enabled = isPwEnabled(key);
@@ -1775,7 +1984,7 @@ export const evaluateStudentFyugpEligibility = (
       'singleMajor',
       hasMinDisciplineTotal &&
         majorA.credits >= rules.MAJOR_MIN_CREDITS &&
-        majorA.level300PlusCount >= rules.MAJOR_LEVEL_300_PLUS_MIN_COURSES &&
+        majorLevelMet &&
         otherDisciplinesCredits >= rules.SINGLE_MAJOR_OTHER_DISCIPLINES_CREDITS,
       `Major (${majorA.subjectCode}): ${majorA.credits}/${rules.MAJOR_MIN_CREDITS} cr, L${ctx.level300Min}+: ${majorA.level300PlusCount}/${rules.MAJOR_LEVEL_300_PLUS_MIN_COURSES}, Other: ${otherDisciplinesCredits}/${rules.SINGLE_MAJOR_OTHER_DISCIPLINES_CREDITS} cr`
     ),
@@ -1783,36 +1992,44 @@ export const evaluateStudentFyugpEligibility = (
       'majorWithMinor',
       hasMinDisciplineTotal &&
         majorA.credits >= rules.MAJOR_MIN_CREDITS &&
+        majorLevelMet &&
         majorB.credits >= rules.MINOR_MIN_CREDITS,
-      `Major (${majorA.subjectCode}): ${majorA.credits}/${rules.MAJOR_MIN_CREDITS} cr + Minor (${majorB.subjectCode}): ${majorB.credits}/${rules.MINOR_MIN_CREDITS} cr`
+      `Major (${majorA.subjectCode}): ${majorA.credits}/${rules.MAJOR_MIN_CREDITS} cr${levelDetail} + Minor (${majorB.subjectCode}): ${majorB.credits}/${rules.MINOR_MIN_CREDITS} cr`
     ),
     majorWithVocationalMinor: makePathway(
       'majorWithVocationalMinor',
       hasMinDisciplineTotal &&
         majorA.credits >= rules.MAJOR_MIN_CREDITS &&
+        majorLevelMet &&
         vocationalMinorCredits >= (rules.VOCATIONAL_MINOR_MIN_CREDITS ?? rules.MINOR_MIN_CREDITS),
-      `Major (${majorA.subjectCode}): ${majorA.credits}/${rules.MAJOR_MIN_CREDITS} cr + Vocational Minor: ${vocationalMinorCredits}/${rules.VOCATIONAL_MINOR_MIN_CREDITS ?? rules.MINOR_MIN_CREDITS} cr`
+      `Major (${majorA.subjectCode}): ${majorA.credits}/${rules.MAJOR_MIN_CREDITS} cr${levelDetail} + Vocational Minor: ${vocationalMinorCredits}/${rules.VOCATIONAL_MINOR_MIN_CREDITS ?? rules.MINOR_MIN_CREDITS} cr`
     ),
     majorWithMultipleDisciplines: makePathway(
       'majorWithMultipleDisciplines',
       hasMinDisciplineTotal &&
         majorA.credits >= rules.MAJOR_MIN_CREDITS &&
+        majorLevelMet &&
         majorB.credits >= rules.MULTI_DISC_EACH_MINOR_CREDITS &&
         thirdDisc.credits >= rules.MULTI_DISC_EACH_MINOR_CREDITS,
-      `Major (${majorA.subjectCode}): ${majorA.credits}/${rules.MAJOR_MIN_CREDITS} cr + 2 Disciplines (${majorB.subjectCode}: ${majorB.credits}/${rules.MULTI_DISC_EACH_MINOR_CREDITS}, ${thirdDisc.subjectCode}: ${thirdDisc.credits}/${rules.MULTI_DISC_EACH_MINOR_CREDITS})`
+      `Major (${majorA.subjectCode}): ${majorA.credits}/${rules.MAJOR_MIN_CREDITS} cr${levelDetail} + 2 Disciplines (${majorB.subjectCode}: ${majorB.credits}/${rules.MULTI_DISC_EACH_MINOR_CREDITS}, ${thirdDisc.subjectCode}: ${thirdDisc.credits}/${rules.MULTI_DISC_EACH_MINOR_CREDITS})`
     ),
     doubleMajor: makePathway(
       'doubleMajor',
       hasMinDisciplineTotal &&
-        majorA.credits >= rules.MAJOR_MIN_CREDITS &&
-        majorB.credits >= rules.DOUBLE_MAJOR_B_MIN_CREDITS,
-      `Major A (${majorA.subjectCode}): ${majorA.credits}/${rules.MAJOR_MIN_CREDITS} cr + Major B (${majorB.subjectCode}): ${majorB.credits}/${rules.DOUBLE_MAJOR_B_MIN_CREDITS} cr`
+        Boolean(doubleMajor?.met) &&
+        majorA.level300PlusCount + majorB.level300PlusCount >= level300Min,
+      `Major A (${majorA.subjectCode}): ${doubleA.total}/${rules.MAJOR_MIN_CREDITS} cr + Major B (${majorB.subjectCode}): ${doubleB.total}/${rules.DOUBLE_MAJOR_B_MIN_CREDITS} cr, L${ctx.level300Min}+: ${majorA.level300PlusCount + majorB.level300PlusCount}/${level300Min}. Counts DSC/DSE and MDC/SEC/VAC papers of each subject; internship in Major A.${
+        doubleMajor?.met && doubleB.total < rules.DOUBLE_MAJOR_B_MIN_CREDITS
+          ? ` Accepted at ${doubleB.total} because the University's course table adds up to ${rules.DOUBLE_MAJOR_B_TABLE_CREDITS}, though ${rules.DOUBLE_MAJOR_RULE_LABEL || 'Clause 14.4'} says ${rules.DOUBLE_MAJOR_B_MIN_CREDITS}.`
+          : ''
+      }`
     ),
     multidisciplinary: makePathway(
       'multidisciplinary',
       totalDisciplineCredits + internshipCredits >= rules.MULTIDISC_MIN_CREDITS_WITH_INTERNSHIP &&
-        disciplines.length >= 2,
-      `Combined Discipline + Internship: ${totalDisciplineCredits + internshipCredits}/${rules.MULTIDISC_MIN_CREDITS_WITH_INTERNSHIP} cr across ${disciplines.length} discipline(s)`
+        passedDisciplinesCount >= 2 &&
+        looksMultidisciplinary,
+      `Combined Discipline + Internship: ${totalDisciplineCredits + internshipCredits}/${rules.MULTIDISC_MIN_CREDITS_WITH_INTERNSHIP} cr across ${passedDisciplinesCount} discipline(s)${looksMultidisciplinary ? '' : '. Not a multidisciplinary programme: one or two subjects lead'}`
     )
   };
 
@@ -1830,7 +2047,7 @@ export const evaluateStudentFyugpEligibility = (
       majorB.credits >= cp.minMajorBCredits &&
       thirdDisc.credits >= cp.minThirdDiscCredits &&
       otherDisciplinesCredits >= cp.minOtherDiscCredits &&
-      disciplines.length >= cp.minDistinctDisciplines;
+      passedDisciplinesCount >= cp.minDistinctDisciplines;
     const parts = [];
     if (cp.minDisciplineTotal > 0) parts.push(`Total${cp.includeInternship ? '+Int' : ''}: ${pool}/${cp.minDisciplineTotal} cr`);
     if (cp.minMajorACredits > 0) parts.push(`1st (${majorA.subjectCode}): ${majorA.credits}/${cp.minMajorACredits} cr`);
@@ -1838,7 +2055,7 @@ export const evaluateStudentFyugpEligibility = (
     if (cp.minMajorBCredits > 0) parts.push(`2nd (${majorB.subjectCode}): ${majorB.credits}/${cp.minMajorBCredits} cr`);
     if (cp.minThirdDiscCredits > 0) parts.push(`3rd (${thirdDisc.subjectCode}): ${thirdDisc.credits}/${cp.minThirdDiscCredits} cr`);
     if (cp.minOtherDiscCredits > 0) parts.push(`Other: ${otherDisciplinesCredits}/${cp.minOtherDiscCredits} cr`);
-    if (cp.minDistinctDisciplines > 1) parts.push(`Subjects: ${disciplines.length}/${cp.minDistinctDisciplines}`);
+    if (cp.minDistinctDisciplines > 1) parts.push(`Subjects: ${passedDisciplinesCount}/${cp.minDistinctDisciplines}`);
     pathways[cp.id] = {
       label: cp.label,
       enabled,
@@ -1857,55 +2074,46 @@ export const evaluateStudentFyugpEligibility = (
   let detectedPathway = 'In Progress';
   const isPathwayCompleted = matchedPathways.length > 0;
 
-  if (pathways.doubleMajor.met) {
-    currentPathwayKey = 'doubleMajor';
-    detectedPathway = pathways.doubleMajor.label;
-  } else if (pathways.majorWithMultipleDisciplines.met) {
-    currentPathwayKey = 'majorWithMultipleDisciplines';
-    detectedPathway = pathways.majorWithMultipleDisciplines.label;
-  } else if (pathways.majorWithVocationalMinor.met) {
-    currentPathwayKey = 'majorWithVocationalMinor';
-    detectedPathway = pathways.majorWithVocationalMinor.label;
-  } else if (pathways.majorWithMinor.met) {
-    currentPathwayKey = 'majorWithMinor';
-    detectedPathway = pathways.majorWithMinor.label;
-  } else if (pathways.singleMajor.met) {
-    currentPathwayKey = 'singleMajor';
-    detectedPathway = pathways.singleMajor.label;
-  } else if (pathways.multidisciplinary.met) {
-    currentPathwayKey = 'multidisciplinary';
-    detectedPathway = pathways.multidisciplinary.label;
+  // A full minor is an award of its own, so it is named before "multiple disciplines"
+  const firstMetKey = [
+    'doubleMajor',
+    'majorWithVocationalMinor',
+    'majorWithMinor',
+    'majorWithMultipleDisciplines',
+    'singleMajor',
+    'multidisciplinary'
+  ].find((key) => pathways[key].met);
+  if (firstMetKey) {
+    currentPathwayKey = firstMetKey;
+    detectedPathway = pathways[firstMetKey].label;
   } else if (firstMatchedCustomKey) {
     currentPathwayKey = firstMatchedCustomKey;
     detectedPathway = pathways[firstMatchedCustomKey].label;
-  } else if (majorA.credits > 0) {
-    const termCombined = (Array.isArray(student.programTerms) ? student.programTerms.join(' ') : '').toUpperCase();
-    const isExplicitMultidiscTerm = /MULTIDISCIPLINARY|INTERDISCIPLINARY/.test(termCombined);
-    const isBalancedMultiDisc =
-      disciplines.length >= 3 &&
-      majorA.credits - majorB.credits <= rules.IN_PROGRESS_BALANCED_MULTIDISC_MAX_GAP &&
-      majorB.credits - thirdDisc.credits <= rules.IN_PROGRESS_BALANCED_MULTIDISC_MAX_GAP;
-
-    if (pathways.multidisciplinary.enabled && (isExplicitMultidiscTerm || isBalancedMultiDisc)) {
+  } else if (registeredTotal > 0) {
+    if (pathways.multidisciplinary.enabled && looksMultidisciplinary) {
       currentPathwayKey = 'multidisciplinary';
       detectedPathway = `${pathways.multidisciplinary.label} (In Progress)`;
-    } else if (
-      pathways.doubleMajor.enabled &&
-      (majorB.credits >= rules.IN_PROGRESS_DOUBLE_MAJOR_MIN_B ||
-        (majorB.credits >= rules.IN_PROGRESS_DOUBLE_MAJOR_RATIO_MIN_B &&
-          majorB.credits >= majorA.credits * rules.IN_PROGRESS_DOUBLE_MAJOR_RATIO))
-    ) {
+    } else if (pathways.doubleMajor.enabled && doubleMajorProgramme) {
+      currentPathwayKey = 'doubleMajor';
+      detectedPathway = `${pathways.doubleMajor.label} (In Progress)`;
+    } else if (missingEarlySemesters.length > 0) {
+      detectedPathway = `Cannot tell: Sem ${missingEarlySemesters.join(', ')} papers not uploaded`;
+    } else if (maxSemesterReached > 0 && maxSemesterReached <= 2) {
+      // Single majors all start with the same papers, and the major can still change after Semester 2
+      detectedPathway = 'Not settled yet (Sem 1–2)';
+    } else if (pathways.doubleMajor.enabled && looksLikeDoubleMajor) {
       currentPathwayKey = 'doubleMajor';
       detectedPathway = `${pathways.doubleMajor.label} (In Progress)`;
     } else if (
       pathways.majorWithMultipleDisciplines.enabled &&
       disciplines.length >= 3 &&
-      majorB.credits >= rules.IN_PROGRESS_MULTI_DISC_MIN_EACH_MINOR &&
-      thirdDisc.credits >= rules.IN_PROGRESS_MULTI_DISC_MIN_EACH_MINOR
+      majorB.registeredCredits < rules.MINOR_MIN_CREDITS &&
+      majorB.registeredCredits >= rules.IN_PROGRESS_MULTI_DISC_MIN_EACH_MINOR &&
+      thirdDisc.registeredCredits >= rules.IN_PROGRESS_MULTI_DISC_MIN_EACH_MINOR
     ) {
       currentPathwayKey = 'majorWithMultipleDisciplines';
       detectedPathway = `${pathways.majorWithMultipleDisciplines.label} (In Progress)`;
-    } else if (pathways.majorWithMinor.enabled && majorB.credits >= rules.IN_PROGRESS_MINOR_MIN_B) {
+    } else if (pathways.majorWithMinor.enabled && majorB.registeredCredits >= rules.IN_PROGRESS_MINOR_MIN_B) {
       currentPathwayKey = 'majorWithMinor';
       detectedPathway = `${pathways.majorWithMinor.label} (In Progress)`;
     } else if (pathways.singleMajor.enabled) {
@@ -1965,10 +2173,13 @@ export const evaluateStudentFyugpEligibility = (
   if (totalDisciplineCredits < rules.DISCIPLINE_3YR_MIN_CREDITS) {
     exit3YrDeficits.push(`Discipline Pathway: ${totalDisciplineCredits}/${rules.DISCIPLINE_3YR_MIN_CREDITS} cr`);
   } else if (matchedPathways.length === 0) {
-    exit3YrDeficits.push('No complete 3-Year Discipline Pathway satisfied yet');
+    exit3YrDeficits.push(
+      pathways[currentPathwayKey]
+        ? `${pathways[currentPathwayKey].label} not complete: ${pathways[currentPathwayKey].detail}`
+        : 'No complete 3-Year Discipline Pathway satisfied yet'
+    );
   }
 
-  const transferInfo = analyzeStudentTransfers(student, customCollegeMap, customSubjectMap);
   const courseRestrictions = evaluateStudentCourseRestrictions(
     student,
     classifiedCourses,
@@ -2017,7 +2228,7 @@ export const evaluateStudentFyugpEligibility = (
         byCategory,
         foundationTotal: foundationWaived,
         degreeTotal: degreeWaived
-      });
+      }, passedOnly);
     }
   }
   const creditWaiverText = creditWaiver
@@ -2043,6 +2254,11 @@ export const evaluateStudentFyugpEligibility = (
       `Restricted paper violation (no University permission): ${blockingCodes.join(', ') || 'See Restriction Flags'}`
     );
   }
+  if (exit3YrDeficits.length > 0 && notPassedCourses.length > 0) {
+    const shown = notPassedCourses.slice(0, 5).map((c) => `${c.courseCode || c.courseName} (${c.result.reason})`);
+    const more = notPassedCourses.length - shown.length;
+    exit3YrDeficits.push(`Not passed, so no credits: ${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}`);
+  }
   const exit3YrExceedsMax = sem1to6Credits > rules.EXIT_3YR_MAX_CREDITS;
   const exit3YrEligible = enable3YrExit && exit3YrDeficits.length === 0 && !exit3YrExceedsMax;
 
@@ -2054,14 +2270,17 @@ export const evaluateStudentFyugpEligibility = (
   const exit4YrDeficits = [];
   const major4YrMin = Number(rules.MAJOR_4YR_MIN_CREDITS) || 0;
   const projectMin = Number(rules.HONOURS_PROJECT_MIN_CREDITS) || 0;
-  const major4YrMet = major4YrMin === 0 || majorA.credits >= major4YrMin;
   const minor4YrMet = (Number(rules.MINOR_4YR_MIN_CREDITS) || 0) === 0 || majorB.credits >= rules.MINOR_4YR_MIN_CREDITS;
   const vocationalMinor4YrMet =
     (Number(rules.VOCATIONAL_MINOR_4YR_MIN_CREDITS) || 0) === 0 ||
     vocationalMinorCredits >= rules.VOCATIONAL_MINOR_4YR_MIN_CREDITS;
   const projectRequirementMet = projectMin === 0 || honoursProjectCredits >= projectMin;
-  const doubleMajorBBridgeCredits = majorB.level300To399Credits || 0;
+  const doubleMajorBBridgeCredits = majorB.year4Level300To399Credits || 0;
   const doubleMajorBBridgeMet = doubleMajorBBridgeCredits >= (rules.DOUBLE_MAJOR_B_HONOURS_BRIDGE_CREDITS ?? 14);
+  const major4YrCredits = pathways.doubleMajor.met
+    ? Math.max(doubleA.total, doubleMajorBBridgeMet ? doubleB.total : 0)
+    : majorA.credits;
+  const major4YrMet = major4YrMin === 0 || major4YrCredits >= major4YrMin;
 
   if (enable4YrExit) {
     if (totalCredits < rules.EXIT_4YR_MIN_CREDITS) {
@@ -2074,7 +2293,7 @@ export const evaluateStudentFyugpEligibility = (
       exit4YrDeficits.push(`Sem 7–8 credits: ${sem7to8Credits}/${rules.EXIT_4YR_SEM78_CREDITS} cr`);
     }
     if (major4YrMin > 0 && (totalCredits >= rules.EXIT_4YR_MIN_CREDITS || sem7to8Credits > 0) && !major4YrMet) {
-      exit4YrDeficits.push(`4-Yr Major (${majorA.subjectCode}): ${majorA.credits}/${major4YrMin} cr`);
+      exit4YrDeficits.push(`4-Yr Major (${majorA.subjectCode}): ${major4YrCredits}/${major4YrMin} cr`);
     }
     if (rules.REQUIRE_HONOURS_PROJECT_FOR_4YR === true && !projectRequirementMet) {
       exit4YrDeficits.push(`Honours/Research Project: ${honoursProjectCredits}/${projectMin} cr`);
@@ -2103,7 +2322,6 @@ export const evaluateStudentFyugpEligibility = (
   }
 
   const maxCompletionYear = admissionYear ? admissionYear + rules.MAX_YEARS_DURATION : null;
-  const maxSemesterReached = semestersPresent.size > 0 ? Math.max(...Array.from(semestersPresent)) : 0;
 
   // Clause 7.3 Fast-Track (N - 1) & Clause 7.5 Slow-Pace / Slow Learners (N + 2)
   const fastTrack3YrSem = rules.FAST_TRACK_3YR_SEMESTERS ?? 5;
@@ -2184,6 +2402,10 @@ export const evaluateStudentFyugpEligibility = (
     }
   }
 
+  for (const [from, to] of subjectAliases) {
+    if (disciplineRoleByCode[to]) disciplineRoleByCode[from] = disciplineRoleByCode[to];
+  }
+
   const detectedMajor = disciplines[0] || emptyDisc;
   const detectedMinors = isDoubleMajor || currentPathwayKey === 'doubleMajor'
     ? []
@@ -2193,8 +2415,14 @@ export const evaluateStudentFyugpEligibility = (
 
   // 4. 4th-Year Entry B: 4-Year UG Honours with Research
   const cumulativePercent = sem1to6Max > 0 ? Number(((sem1to6Obtained / sem1to6Max) * 100).toFixed(2)) : null;
-  const cgpaScale = Number(rules.CGPA_SCALE) > 0 ? Number(rules.CGPA_SCALE) : 10;
-  const estimatedCgpa = cumulativePercent !== null ? Number(((cumulativePercent / 100) * cgpaScale).toFixed(2)) : null;
+  const estimatedCgpa = creditWeightedAverage(gradedCourses.filter((c) => c.semester <= 6), rules);
+  const overallCgpa = creditWeightedAverage(gradedCourses, rules);
+  const sgpaBySemester = {};
+  for (const semester of semestersPresent) {
+    const sgpa = creditWeightedAverage(gradedCourses.filter((c) => c.semester === semester), rules);
+    if (sgpa !== null) sgpaBySemester[semester] = sgpa;
+  }
+  const cgpaProvisional = estimatedCgpa !== null && pendingCourses.some((c) => c.semester <= 6);
   const clause3_10Met =
     cumulativePercent !== null &&
     cumulativePercent >= rules.RESEARCH_MIN_PERCENT &&
@@ -2333,8 +2561,8 @@ export const evaluateStudentFyugpEligibility = (
   ];
 
   const doubleMajorNeeds = [
-    makeSubjectNeed('Major A', majorA.subjectCode, majorLabel, majorA.credits, rules.MAJOR_MIN_CREDITS),
-    makeSubjectNeed('Major B', majorB.subjectCode, minor1Label, majorB.credits, rules.DOUBLE_MAJOR_B_MIN_CREDITS)
+    makeSubjectNeed('Major A', majorA.subjectCode, majorLabel, doubleA.total, rules.MAJOR_MIN_CREDITS),
+    makeSubjectNeed('Major B', majorB.subjectCode, minor1Label, doubleB.total, doubleMajorBMin)
   ];
 
   const multidiscNeeds = [
@@ -2447,6 +2675,11 @@ export const evaluateStudentFyugpEligibility = (
     .filter(Boolean)
     .sort((a, b) => {
       if (a.met !== b.met) return a.met ? -1 : 1;
+      // Plan for the pathway the student is on, not the one that happens to need the fewest credits
+      if ((a.key === currentPathwayKey) !== (b.key === currentPathwayKey)) return a.key === currentPathwayKey ? -1 : 1;
+      if (!looksMultidisciplinary && (a.key === 'multidisciplinary') !== (b.key === 'multidisciplinary')) {
+        return a.key === 'multidisciplinary' ? 1 : -1;
+      }
       return a.totalAdditionalCredits - b.totalAdditionalCredits;
     });
 
@@ -2482,7 +2715,7 @@ export const evaluateStudentFyugpEligibility = (
     recommendedActionLine
   };
 
-  return {
+  const audit = {
     profileId: cfg.id,
     universityName: cfg.universityName,
     schemeName: cfg.schemeName,
@@ -2520,7 +2753,12 @@ export const evaluateStudentFyugpEligibility = (
     internshipCompletedBySem5,
     internshipCourses,
     internshipMarksSummary,
-    absentOrFailedCount,
+    absentOrFailedCount: notPassedCourses.length,
+    courseResults,
+    notPassedCourses,
+    notPassedCredits: notPassedCourses.reduce((sum, c) => sum + c.credits, 0),
+    pendingCourses,
+    pendingCredits: pendingCourses.reduce((sum, c) => sum + c.credits, 0),
     markedCoursesCount,
     noMarksCount,
     totalDisciplineCredits,
@@ -2541,8 +2779,14 @@ export const evaluateStudentFyugpEligibility = (
     isPathwayCompleted,
     detectedPathway,
     isDoubleMajor,
+    // What counts towards each major: includes MDC/SEC/VAC and internship for a Double Major
+    majorACredits: isDoubleMajor ? doubleA.total : majorA.credits,
+    majorBCredits: isDoubleMajor ? doubleB.total : majorB.credits,
     cumulativePercent,
     estimatedCgpa,
+    overallCgpa,
+    sgpaBySemester,
+    cgpaProvisional,
     sem1to6Obtained,
     sem1to6Max,
     admissionYear,
@@ -2616,4 +2860,26 @@ export const evaluateStudentFyugpEligibility = (
     },
     exitPlanner
   };
+
+  // Papers without a complete result are counted above. If an award needs them, it is only provisional.
+  const awards = ['exit3Yr', 'exit4Yr', 'honoursEntry', 'honoursResearchEntry'];
+  for (const key of awards) audit[key].provisional = false;
+  if (!passedOnly && pendingCourses.length > 0 && awards.some((key) => audit[key].eligible)) {
+    const confirmed = evaluateStudentFyugpEligibility(
+      student, customSubjectMap, customCollegeMap, rulesConfig, prnPermissionsMap, creditWaiver, true
+    );
+    for (const key of awards) {
+      if (!audit[key].eligible || confirmed[key].eligible) continue;
+      audit[key].eligible = false;
+      audit[key].provisional = true;
+      if (audit[key].fastTrackEligible) audit[key].fastTrackEligible = false;
+    }
+    const waiting = `Waiting for complete results: ${pendingCourses.length} paper(s), ${audit.pendingCredits} cr`;
+    if (audit.exit3Yr.provisional) {
+      audit.exit3Yr.deficits.push(waiting);
+      exitPlanner.recommendedActionLine = `${detectedPathway}: all papers taken. ${waiting}`;
+    }
+    if (audit.exit4Yr.provisional) audit.exit4Yr.deficits.push(waiting);
+  }
+  return audit;
 };

@@ -93,6 +93,13 @@ import {
   normalizeFyugpCourseCode
 } from '../utils/fyugpAuditHelpers';
 import {
+  courseResultKey,
+  formatCourseResult,
+  formatScore,
+  isNotPassed,
+  lookupCourseResult
+} from '../utils/courseResultHelpers';
+import {
   loadFyugpRulesConfig,
   getStreamBadgeStyle,
   FYUGP_RULES_STORAGE_KEY,
@@ -110,6 +117,8 @@ import {
 } from '../data/subjectIdentificationData';
 
 const SHEET_UPLOAD_META_STORAGE_KEY = 'opsgrid_student_course_sheet_meta_v1';
+
+const RESULT_COLORS = { passed: '#059669', failed: '#be123c', absent: '#be123c', pending: 'var(--info-ink)' };
 
 const STREAM_ORDER = { FYUGP: 1, FYIMP: 2, SLL: 3, Other: 4 };
 
@@ -1664,6 +1673,8 @@ const StudentCourseAggregatorPage = () => {
     const stats = {
       exit3Eligible: 0,
       exit3Deficit: 0,
+      exit3Provisional: 0,
+      resultsPending: 0,
       honoursEligible: 0,
       researchEligible: 0,
       exit4Eligible: 0,
@@ -1717,6 +1728,8 @@ const StudentCourseAggregatorPage = () => {
       else tagCounts.Other += 1;
       if (audit.exit3Yr.eligible) stats.exit3Eligible += 1;
       else stats.exit3Deficit += 1;
+      if (audit.exit3Yr.provisional) stats.exit3Provisional += 1;
+      if (audit.pendingCourses?.length > 0) stats.resultsPending += 1;
       if (audit.honoursEntry.eligible) stats.honoursEligible += 1;
       if (audit.honoursResearchEntry.eligible) stats.researchEligible += 1;
       if (audit.exit4Yr.eligible) stats.exit4Eligible += 1;
@@ -1814,6 +1827,8 @@ const StudentCourseAggregatorPage = () => {
         }
         if (filterEligibility === 'exit3_eligible' && !audit.exit3Yr.eligible) return false;
         if (filterEligibility === 'exit3_deficit' && audit.exit3Yr.eligible) return false;
+        if (filterEligibility === 'exit3_provisional' && !audit.exit3Yr.provisional) return false;
+        if (filterEligibility === 'results_pending' && !(audit.pendingCourses?.length > 0)) return false;
         if (filterEligibility === 'honours_eligible' && !audit.honoursEntry.eligible) return false;
         if (filterEligibility === 'research_eligible' && !audit.honoursResearchEntry.eligible) return false;
         if (filterEligibility === 'exit4_eligible' && !audit.exit4Yr.eligible) return false;
@@ -1928,7 +1943,7 @@ const StudentCourseAggregatorPage = () => {
           rulesConfig,
           streamTag
         );
-        const countedCredits = isRepeat ? 0 : cInfo.credits;
+        const countedCredits = isRepeat || isNotPassed(selectedStudentAudit, course) ? 0 : cInfo.credits;
         termCountedCredits += countedCredits;
         return { course, cInfo, isRepeat, countedCredits };
       });
@@ -2044,7 +2059,7 @@ const StudentCourseAggregatorPage = () => {
         required: `≥ ${ar.EXIT_4YR_MIN_CREDITS} cr (Sem 7–8 ≥ ${ar.EXIT_4YR_SEM78_CREDITS} cr · Max ${ar.EXIT_4YR_MAX_CREDITS})`,
         earned: `${a.totalCredits} cr (Sem 7–8: ${a.sem7to8Credits} cr)`,
         status: a.exit4Yr.exceedsMax ? 'exceeds' : a.exit4Yr.eligible ? 'met' : 'need',
-        statusText: a.exit4Yr.exceedsMax ? `Exceeds Max ${ar.EXIT_4YR_MAX_CREDITS}` : a.exit4Yr.eligible ? 'Eligible ✓' : sem18Diff > 0 ? `Need +${sem18Diff} cr` : '3-Yr Exit Pending'
+        statusText: a.exit4Yr.exceedsMax ? `Exceeds Max ${ar.EXIT_4YR_MAX_CREDITS}` : a.exit4Yr.eligible ? 'Eligible ✓' : a.exit4Yr.provisional ? 'Provisional' : sem18Diff > 0 ? `Need +${sem18Diff} cr` : '3-Yr Exit Pending'
       });
     }
 
@@ -2053,9 +2068,9 @@ const StudentCourseAggregatorPage = () => {
         key: 'research',
         label: `4th-Year Honours w/ Research (${a.honoursResearchEntry?.ruleLabel || 'Clause 3.10'})`,
         required: `≥ ${ar.RESEARCH_MIN_PERCENT}% & CGPA ≥ ${ar.RESEARCH_MIN_CGPA} + 3-Yr Exit`,
-        earned: a.cumulativePercent !== null ? `${a.cumulativePercent}% / CGPA ${a.estimatedCgpa}` : 'Marks not available',
-        status: a.cumulativePercent === null ? 'pending' : a.honoursResearchEntry.clause3_10Met ? 'met' : 'need',
-        statusText: a.cumulativePercent === null ? 'Pending Marks' : a.honoursResearchEntry.clause3_10Met ? 'Score Met ✓' : 'Below Threshold'
+        earned: a.cumulativePercent !== null ? formatScore(a) : 'Marks not available',
+        status: a.estimatedCgpa === null || (a.cgpaProvisional && a.honoursResearchEntry.clause3_10Met) ? 'pending' : a.honoursResearchEntry.clause3_10Met ? 'met' : 'need',
+        statusText: a.estimatedCgpa === null ? 'Pending Marks' : a.cgpaProvisional && a.honoursResearchEntry.clause3_10Met ? 'Provisional' : a.honoursResearchEntry.clause3_10Met ? 'Score Met ✓' : 'Below Threshold'
       });
     }
 
@@ -2302,6 +2317,8 @@ const StudentCourseAggregatorPage = () => {
             if (reportKey === 'foundation_deficit') return audit.foundationTotal < aRules.FOUNDATION_TOTAL_CREDITS;
             if (reportKey === 'exit3_eligible') return audit.exit3Yr.eligible;
             if (reportKey === 'exit3_deficit') return !audit.exit3Yr.eligible;
+            if (reportKey === 'exit3_provisional') return audit.exit3Yr.provisional;
+            if (reportKey === 'results_pending') return audit.pendingCourses?.length > 0;
             if (reportKey === 'honours_eligible') return audit.honoursEntry.eligible;
             if (reportKey === 'research_eligible') return audit.honoursResearchEntry.eligible;
             if (reportKey === 'exit4_eligible') return audit.exit4Yr.eligible;
@@ -3687,6 +3704,7 @@ const StudentCourseAggregatorPage = () => {
                 ))}
                 <option value="exit3_eligible">3-Yr Exit Eligible ({fyugpSummaryStats.exit3Eligible.toLocaleString()})</option>
                 <option value="exit3_deficit">3-Yr Exit Deficit ({fyugpSummaryStats.exit3Deficit.toLocaleString()})</option>
+                <option value="exit3_provisional">3-Yr Exit Provisional, Results Awaited ({fyugpSummaryStats.exit3Provisional.toLocaleString()})</option>
                 <option value="honours_eligible">4-Yr Honours ({rulesConfig?.baseRules?.HONOURS_RULE_LABEL || 'Cl. 10.3.1'}) ({fyugpSummaryStats.honoursEligible.toLocaleString()})</option>
                 <option value="research_eligible">Honours w/ Research ≥{rulesConfig?.baseRules?.RESEARCH_MIN_PERCENT ?? 75}% ({fyugpSummaryStats.researchEligible.toLocaleString()})</option>
                 <option value="exit4_eligible">4-Yr Exit {rulesConfig?.baseRules?.EXIT_4YR_MIN_CREDITS ?? 177} cr ({fyugpSummaryStats.exit4Eligible.toLocaleString()})</option>
@@ -3698,6 +3716,7 @@ const StudentCourseAggregatorPage = () => {
                 <option value="restriction_permitted">✓ Univ. Permitted — PRN ({fyugpSummaryStats.restrictionPermitted.toLocaleString()})</option>
                 <option value="restriction_any">All Paper Restrictions ({fyugpSummaryStats.restrictionAny.toLocaleString()})</option>
                 <option value="absent_or_failed">Absent / Failed Courses ({fyugpSummaryStats.absentOrFailed.toLocaleString()})</option>
+                <option value="results_pending">Papers Without a Complete Result ({fyugpSummaryStats.resultsPending.toLocaleString()})</option>
                 <option value="over_credit_cap">Exceeds Credit Cap ({fyugpSummaryStats.overCreditCap.toLocaleString()})</option>
                 <option value="underloaded_sem">Underloaded Semesters ({fyugpSummaryStats.underloadedSem.toLocaleString()})</option>
                 <option value="paper_count_mismatch">Semester Paper Count Mismatch ({fyugpSummaryStats.paperCountMismatch.toLocaleString()})</option>
@@ -4602,7 +4621,7 @@ const StudentCourseAggregatorPage = () => {
                                 fontSize: '12px'
                               }}
                             >
-                              {audit.isDoubleMajor ? 'Major A' : 'Major'}: {audit.detectedMajor.subjectLabel} ({audit.detectedMajor.credits} cr · {audit.detectedMajor.coursesCount} DSC/DSE)
+                              {audit.isDoubleMajor ? 'Major A' : 'Major'}: {audit.detectedMajor.subjectLabel} ({audit.majorACredits} cr · {audit.detectedMajor.coursesCount} DSC/DSE)
                             </span>
                           ) : (
                             <span style={{ color: 'var(--muted)', fontWeight: 600 }}>Major: Not Detected</span>
@@ -4621,7 +4640,7 @@ const StudentCourseAggregatorPage = () => {
                                 fontSize: '12px'
                               }}
                             >
-                              Major B: {audit.majorB.subjectLabel} ({audit.majorB.credits} cr · {audit.majorB.coursesCount} DSC/DSE)
+                              Major B: {audit.majorB.subjectLabel} ({audit.majorBCredits} cr · {audit.majorB.coursesCount} DSC/DSE)
                             </span>
                           ) : audit.detectedMinors && audit.detectedMinors.length > 0 ? (
                             audit.detectedMinors.map((min) => (
@@ -4663,7 +4682,7 @@ const StudentCourseAggregatorPage = () => {
                             backgroundColor: audit.exit3Yr.eligible ? 'rgba(16, 185, 129, 0.14)' : 'rgba(100, 116, 139, 0.12)',
                             color: audit.exit3Yr.eligible ? '#059669' : 'var(--muted)'
                           }}>
-                            3-Yr Exit: {audit.exit3Yr.eligible ? 'Eligible' : `${audit.exit3Yr.creditsRemaining} cr left`}
+                            3-Yr Exit: {audit.exit3Yr.eligible ? 'Eligible' : audit.exit3Yr.provisional ? 'Provisional, results awaited' : `${audit.exit3Yr.creditsRemaining} cr left`}
                           </span>
                           {audit.honoursEntry.eligible && (
                             <span style={{
@@ -4761,7 +4780,7 @@ const StudentCourseAggregatorPage = () => {
                             color: audit.honoursResearchEntry.clause3_10Met ? '#059669' : 'var(--ink)',
                             fontWeight: 700
                           }}>
-                            Sem 1–6: {audit.cumulativePercent}% (CGPA ~{audit.estimatedCgpa})
+                            Sem 1–6: {formatScore(audit)}
                           </span>
                         )}
                       </div>
@@ -4862,6 +4881,14 @@ const StudentCourseAggregatorPage = () => {
                                   </span>
                                 )}
                               </div>
+                              {isNotPassed(audit, course) && (
+                                <span
+                                  title={lookupCourseResult(audit, course).reason}
+                                  style={{ padding: '1px 7px', borderRadius: '6px', backgroundColor: 'rgba(225, 29, 72, 0.12)', color: RESULT_COLORS.failed, fontSize: '10px', fontWeight: 800 }}
+                                >
+                                  {lookupCourseResult(audit, course).status === 'absent' ? 'Absent' : 'Not passed'}
+                                </span>
+                              )}
                               {course.latestMarks !== '' && (
                                 <span style={{
                                   padding: '1px 7px',
@@ -4906,6 +4933,7 @@ const StudentCourseAggregatorPage = () => {
                       };
 
                       if (courseLayout === 'category') {
+                        const countedKeys = new Set();
                         const buckets = {
                           major: { title: 'Major Discipline Courses (DSC / DSE)', accent: '#4338ca', bg: 'rgba(79, 70, 229, 0.05)', border: 'rgba(79, 70, 229, 0.24)', items: [], credits: 0 },
                           minor: { title: 'Minor Discipline Courses (DSC / DSE)', accent: '#0f766e', bg: 'rgba(13, 148, 136, 0.05)', border: 'rgba(13, 148, 136, 0.24)', items: [], credits: 0 },
@@ -4924,7 +4952,8 @@ const StudentCourseAggregatorPage = () => {
                             const catStyle = getCourseCategoryStyle(cInfo, discRole);
                             const bucket = buckets[catStyle.groupKey] || buckets.other;
                             bucket.items.push({ course, semesterBadge: tb.semesterBadge });
-                            bucket.credits += cInfo.credits;
+                            if (!isNotPassed(audit, course) && !countedKeys.has(courseResultKey(course))) bucket.credits += cInfo.credits;
+                            countedKeys.add(courseResultKey(course));
                           }
                         }
 
@@ -5162,12 +5191,12 @@ const StudentCourseAggregatorPage = () => {
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11px' }}>
                             {audit.detectedMajor && audit.detectedMajor.subjectCode !== '-' && (
                               <div style={{ fontWeight: 800, color: 'var(--indigo-ink)' }}>
-                                {audit.isDoubleMajor ? 'Major A' : 'Major'}: {audit.detectedMajor.subjectLabel} ({audit.detectedMajor.credits} cr)
+                                {audit.isDoubleMajor ? 'Major A' : 'Major'}: {audit.detectedMajor.subjectLabel} ({audit.majorACredits} cr)
                               </div>
                             )}
                             {audit.isDoubleMajor && audit.majorB?.subjectCode !== '-' ? (
                               <div style={{ fontWeight: 700, color: 'var(--warning-ink)' }}>
-                                Major B: {audit.majorB.subjectLabel} ({audit.majorB.credits} cr)
+                                Major B: {audit.majorB.subjectLabel} ({audit.majorBCredits} cr)
                               </div>
                             ) : audit.detectedMinors?.length > 0 ? (
                               <div style={{ fontWeight: 700, color: 'var(--teal-ink)' }}>
@@ -5175,7 +5204,7 @@ const StudentCourseAggregatorPage = () => {
                               </div>
                             ) : null}
                             <div style={{ fontWeight: 700, color: audit.exit3Yr.eligible ? '#059669' : 'var(--muted)' }}>
-                              {audit.totalCredits} cr &bull; {audit.exit3Yr.eligible ? '3-Yr Exit ✓' : `${audit.exit3Yr.creditsRemaining} cr to ${(audit.appliedRules || rulesConfig.baseRules).EXIT_3YR_MIN_CREDITS}`}
+                              {audit.totalCredits} cr &bull; {audit.exit3Yr.eligible ? '3-Yr Exit ✓' : audit.exit3Yr.provisional ? '3-Yr Exit provisional' : `${audit.exit3Yr.creditsRemaining} cr to ${(audit.appliedRules || rulesConfig.baseRules).EXIT_3YR_MIN_CREDITS}`}
                             </div>
                             <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
                               {audit.honoursEntry.eligible && (
@@ -5870,7 +5899,7 @@ const StudentCourseAggregatorPage = () => {
                         <div style={{ fontSize: '11.5px', color: 'var(--muted)', marginTop: '3px' }}>
                           Pathway: <strong>{selectedStudentAudit.detectedPathway}</strong>
                           {selectedStudentAudit.admissionYear ? ` · Admission: ${selectedStudentAudit.admissionYear} (Max ${selectedStudentRules.MAX_YEARS_DURATION}-Yr Limit: ${selectedStudentAudit.maxCompletionYear})` : ''}
-                          {selectedStudentAudit.cumulativePercent !== null ? ` · Sem 1–6 Score: ${selectedStudentAudit.cumulativePercent}% (Est. CGPA ${selectedStudentAudit.estimatedCgpa})` : ''}
+                          {selectedStudentAudit.cumulativePercent !== null ? ` · Sem 1–6 Score: ${formatScore(selectedStudentAudit)}` : ''}
                         </div>
                       </div>
                       <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
@@ -5886,7 +5915,7 @@ const StudentCourseAggregatorPage = () => {
                             ? (selectedStudentAudit.exit3Yr.fastTrackEligible
                                 ? `ELIGIBLE (Fast-Track ≤${selectedStudentRules.FAST_TRACK_3YR_SEMESTERS ?? 5} Sem)`
                                 : 'ELIGIBLE')
-                            : `${selectedStudentAudit.sem1to6Credits}/${selectedStudentRules.EXIT_3YR_MIN_CREDITS} cr`}
+                            : selectedStudentAudit.exit3Yr.provisional ? 'PROVISIONAL (results awaited)' : `${selectedStudentAudit.sem1to6Credits}/${selectedStudentRules.EXIT_3YR_MIN_CREDITS} cr`}
                         </span>
                         {selectedStudentRules.ENABLE_4YR_EXIT !== false && (
                           <span style={{
@@ -5901,7 +5930,7 @@ const StudentCourseAggregatorPage = () => {
                               ? (selectedStudentAudit.exit4Yr.fastTrackEligible
                                   ? `ELIGIBLE (Fast-Track ≤${selectedStudentRules.FAST_TRACK_4YR_SEMESTERS ?? selectedStudentRules.FAST_TRACK_SEMESTERS ?? 7} Sem)`
                                   : 'ELIGIBLE')
-                              : `${selectedStudentAudit.totalCredits}/${selectedStudentRules.EXIT_4YR_MIN_CREDITS} cr`}
+                              : selectedStudentAudit.exit4Yr.provisional ? 'PROVISIONAL (results awaited)' : `${selectedStudentAudit.totalCredits}/${selectedStudentRules.EXIT_4YR_MIN_CREDITS} cr`}
                           </span>
                         )}
                       </div>
@@ -6266,11 +6295,22 @@ const StudentCourseAggregatorPage = () => {
                         </div>
                       )}
                       <div style={{ marginTop: '4px', fontSize: '10px', color: 'var(--muted)' }}>
-                        Credits based on enrolled unique courses.
+                        Failed and absent papers earn no credits. The best result counts when a paper is repeated.
                         {(selectedStudentAudit.absentOrFailedCount ?? 0) > 0 && (
-                          <span style={{ display: 'inline-block', marginLeft: '5px', color: 'var(--warning-ink)', fontWeight: 700 }}>
-                            ⚠ {selectedStudentAudit.absentOrFailedCount} course(s) with AB/Fail/0 marks
-                          </span>
+                          <div style={{ color: 'var(--warning-ink)', fontWeight: 700 }}>
+                            ⚠ {selectedStudentAudit.absentOrFailedCount} paper(s) not passed ({selectedStudentAudit.notPassedCredits} cr not counted)
+                          </div>
+                        )}
+                        {selectedStudentAudit.pendingCourses.length > 0 && (
+                          <div style={{ color: 'var(--info-ink)', fontWeight: 700 }}>
+                            {selectedStudentAudit.pendingCourses.length} paper(s) without a complete result ({selectedStudentAudit.pendingCredits} cr counted provisionally)
+                          </div>
+                        )}
+                        {Object.keys(selectedStudentAudit.sgpaBySemester).length > 0 && (
+                          <div>
+                            SGPA: {Object.entries(selectedStudentAudit.sgpaBySemester).map(([sem, v]) => (sem === '0' ? `Semester unknown ${v}` : `S${sem} ${v}`)).join(' · ')}
+                            {selectedStudentAudit.overallCgpa !== null ? ` · CGPA so far ${selectedStudentAudit.overallCgpa}` : ''}
+                          </div>
                         )}
                       </div>
                     </div>
@@ -6357,7 +6397,7 @@ const StudentCourseAggregatorPage = () => {
                           padding: '10px 12px'
                         }}>
                           <div style={{ fontWeight: 800, color: selectedStudentAudit.honoursEntry.eligible ? '#0284c7' : 'var(--ink)', marginBottom: '4px' }}>
-                            4th-Year Entry A: UG Honours — {selectedStudentAudit.honoursEntry.eligible ? 'ELIGIBLE' : 'NOT YET ELIGIBLE'}
+                            4th-Year Entry A: UG Honours — {selectedStudentAudit.honoursEntry.eligible ? 'ELIGIBLE' : selectedStudentAudit.honoursEntry.provisional ? 'PROVISIONAL' : 'NOT YET ELIGIBLE'}
                           </div>
                           <div style={{ color: 'var(--muted)', lineHeight: 1.45 }}>
                             <strong>{selectedStudentAudit.honoursEntry.ruleLabel || 'Clause 10.3.1'}:</strong>{' '}
@@ -6389,16 +6429,16 @@ const StudentCourseAggregatorPage = () => {
                           padding: '10px 12px'
                         }}>
                           <div style={{ fontWeight: 800, color: selectedStudentAudit.honoursResearchEntry.eligible ? '#7c3aed' : 'var(--ink)', marginBottom: '4px' }}>
-                            4th-Year Entry B: UG Honours with Research — {selectedStudentAudit.honoursResearchEntry.eligible ? 'ACADEMICALLY ELIGIBLE' : 'NOT YET ELIGIBLE'}
+                            4th-Year Entry B: UG Honours with Research — {selectedStudentAudit.honoursResearchEntry.eligible ? 'ACADEMICALLY ELIGIBLE' : selectedStudentAudit.honoursResearchEntry.provisional ? 'PROVISIONAL' : 'NOT YET ELIGIBLE'}
                           </div>
                           <div style={{ color: 'var(--muted)', lineHeight: 1.45 }}>
                             <div>
                               <strong>{selectedStudentAudit.honoursResearchEntry.ruleLabel || 'Clause 3.10'} (≥ {selectedStudentRules.RESEARCH_MIN_PERCENT}% &amp; CGPA ≥ {selectedStudentRules.RESEARCH_MIN_CGPA}):</strong>{' '}
-                              {selectedStudentAudit.cumulativePercent === null
+                              {selectedStudentAudit.estimatedCgpa === null
                                 ? 'Marks not available yet'
                                 : selectedStudentAudit.honoursResearchEntry.clause3_10Met
-                                  ? `Met (${selectedStudentAudit.cumulativePercent}% / CGPA ${selectedStudentAudit.estimatedCgpa}) ✓`
-                                  : `Below threshold (${selectedStudentAudit.cumulativePercent}% / CGPA ${selectedStudentAudit.estimatedCgpa})`}
+                                  ? `${selectedStudentAudit.cgpaProvisional ? 'Met so far' : 'Met'} (${formatScore(selectedStudentAudit)}) ✓`
+                                  : `Below threshold (${formatScore(selectedStudentAudit)})`}
                             </div>
                             {selectedStudentAudit.honoursResearchEntry.clause3_9Note && (
                               <div style={{ marginTop: '3px' }}>{selectedStudentAudit.honoursResearchEntry.clause3_9Note}</div>
@@ -6609,6 +6649,7 @@ const StudentCourseAggregatorPage = () => {
                           <th style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)' }}>Method / Type</th>
                           <th style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)' }}>Marks</th>
                           <th style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)' }}>Max</th>
+                          <th style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)' }}>Result</th>
                           <th style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)' }}>Remark</th>
                           <th style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)' }}>User &amp; Import Info</th>
                           <th style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)' }}>ADEC Name</th>
@@ -6619,6 +6660,7 @@ const StudentCourseAggregatorPage = () => {
                         {term.coursesAudited.flatMap(({ course, cInfo, isRepeat, countedCredits }) => {
                           const discRole = cInfo.isDiscipline ? (selectedStudentAudit?.disciplineRoleByCode?.[cInfo.subjectCode] || '') : '';
                           const catSty = getCourseCategoryStyle(cInfo, discRole);
+                          const result = lookupCourseResult(selectedStudentAudit, course);
                           return course.entries.map((en, idx) => (
                             <tr key={`${course.courseKey}_${idx}`}>
                               <td style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)', fontFamily: 'monospace', fontWeight: 700 }}>
@@ -6667,6 +6709,9 @@ const StudentCourseAggregatorPage = () => {
                               </td>
                               <td style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)' }}>
                                 {[en.amMaxMarks, en.atMaxMarks].filter(Boolean).join(' / ') || '-'}
+                              </td>
+                              <td style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)', fontWeight: 700, color: RESULT_COLORS[result?.status] }}>
+                                {idx === 0 && result ? formatCourseResult(result) : <span style={{ color: 'var(--muted)' }}>—</span>}
                               </td>
                               <td style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)' }}>{en.remark || '-'}</td>
                               <td style={{ padding: '8px 10px', borderBottom: '1px solid var(--line)', fontSize: '11px', color: 'var(--muted)' }}>
@@ -7329,6 +7374,7 @@ const StudentCourseAggregatorPage = () => {
                       { key: 'missing_intern', title: `Students Missing Mandatory Internship (${rulesConfig?.baseRules?.INTERNSHIP_CREDITS ?? 2} cr by Sem ${rulesConfig?.courseClassification?.internship?.dueBySemester ?? 5})`, slug: 'Missing_Internship_Students', count: fyugpSummaryStats.missingIntern, filterType: 'eligibility' },
                       { key: 'foundation_deficit', title: `Students with General Foundation Deficit (< ${rulesConfig?.baseRules?.FOUNDATION_TOTAL_CREDITS ?? 39} cr)`, slug: 'Foundation_Deficit_Students', count: fyugpSummaryStats.foundationDeficit, filterType: 'eligibility' },
                       { key: 'absent_or_failed', title: 'Students with Absent / Failed Courses', slug: 'Absent_Or_Failed_Students', count: fyugpSummaryStats.absentOrFailed, filterType: 'eligibility' },
+                      { key: 'results_pending', title: 'Students with Papers Without a Complete Result', slug: 'Results_Pending_Students', count: fyugpSummaryStats.resultsPending, filterType: 'eligibility' },
                       { key: 'over_credit_cap', title: 'Students Exceeding Maximum Credit Cap', slug: 'Exceeds_Credit_Cap_Students', count: fyugpSummaryStats.overCreditCap, filterType: 'eligibility' },
                       { key: 'underloaded_sem', title: 'Students with Underloaded Semesters (Below Credit Floor)', slug: 'Underloaded_Semester_Students', count: fyugpSummaryStats.underloadedSem, filterType: 'eligibility' },
                       { key: 'paper_count_mismatch', title: 'Students Not Matching Semester-Wise Paper Counts', slug: 'Semester_Paper_Count_Mismatch_Students', count: fyugpSummaryStats.paperCountMismatch, filterType: 'eligibility' },
@@ -7365,6 +7411,7 @@ const StudentCourseAggregatorPage = () => {
                     accent: 'var(--success-ink)',
                     items: [
                       { key: 'exit3_eligible', title: `3-Year UG Degree Exit Eligible (${rulesConfig?.baseRules?.EXIT_3YR_MIN_CREDITS ?? 133} cr)`, slug: '3Yr_Exit_Eligible_Students', count: fyugpSummaryStats.exit3Eligible, filterType: 'eligibility' },
+                      { key: 'exit3_provisional', title: '3-Year UG Exit Provisional (Results Awaited)', slug: '3Yr_Exit_Provisional_Students', count: fyugpSummaryStats.exit3Provisional, filterType: 'eligibility' },
                       { key: 'honours_eligible', title: `4-Year UG Honours Entry Eligible (${rulesConfig?.baseRules?.HONOURS_RULE_LABEL || 'Clause 10.3.1'})`, slug: '4Yr_Honours_Eligible_Students', count: fyugpSummaryStats.honoursEligible, filterType: 'eligibility' },
                       { key: 'research_eligible', title: `4-Year UG Honours with Research Eligible (${rulesConfig?.baseRules?.RESEARCH_SCORE_RULE_LABEL || 'Cl. 3.10'} ≥ ${rulesConfig?.baseRules?.RESEARCH_MIN_PERCENT ?? 75}%)`, slug: '4Yr_Honours_Research_Students', count: fyugpSummaryStats.researchEligible, filterType: 'eligibility' },
                       { key: 'exit4_eligible', title: `4-Year UG Degree Exit Eligible (${rulesConfig?.baseRules?.EXIT_4YR_MIN_CREDITS ?? 177} cr)`, slug: '4Yr_Exit_Eligible_Students', count: fyugpSummaryStats.exit4Eligible, filterType: 'eligibility' },
