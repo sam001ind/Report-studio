@@ -2623,6 +2623,15 @@ const StudentCourseAggregatorPage = () => {
           <button
             type="button"
             style={styles.btn}
+            onClick={() => downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.courseSelectionOnly)}
+            title="Small template to upload the courses students selected (e.g. Semester 6), before marks are available"
+          >
+            <FileSpreadsheet size={14} /> Course Selection Template
+          </button>
+
+          <button
+            type="button"
+            style={styles.btn}
             onClick={() => setBulkAddOpen(true)}
             title="Paste multiple rows directly from Excel or add an individual student course entry"
           >
@@ -5915,6 +5924,7 @@ const StudentCourseAggregatorPage = () => {
                         </div>
                         <div style={{ fontSize: '11.5px', color: 'var(--muted)', marginTop: '3px' }}>
                           Pathway: <strong>{selectedStudentAudit.detectedPathway}</strong>
+                          {' '}(from the papers selected, passed or not)
                           {selectedStudentAudit.admissionYear ? ` · Admission: ${selectedStudentAudit.admissionYear} (Max ${selectedStudentRules.MAX_YEARS_DURATION}-Yr Limit: ${selectedStudentAudit.maxCompletionYear})` : ''}
                           {selectedStudentAudit.cumulativePercent !== null ? ` · Sem 1–6 Score: ${formatScore(selectedStudentAudit)}` : ''}
                         </div>

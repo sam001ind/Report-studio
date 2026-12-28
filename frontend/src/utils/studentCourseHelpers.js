@@ -101,9 +101,17 @@ export const getProgramTermSortWeight = (programTermName = '') => {
   return ROMAN_MAP[tok] || Number(tok) || 9999;
 };
 
+// Course selection sheets may have a Semester column with just "6" or "VI"
+const toTermName = (val) => {
+  const text = cleanStudentField(val);
+  const token = text.toUpperCase().match(/^(?:SEM(?:ESTER)?\s*[-:]?\s*)?(VIII|VII|VI|IV|V|III|II|I|[1-8])$/)?.[1];
+  if (!token) return text;
+  return `SEMESTER ${Object.keys(ROMAN_MAP).find((r) => r === token || ROMAN_MAP[r] === Number(token))}`;
+};
+
 export const normalizeStudentCourseEntry = (raw = {}, sourceFileOverride = '') => ({
   faculty: cleanStudentField(raw.faculty ?? raw.Faculty),
-  programTermName: cleanStudentField(raw.programTermName ?? raw.program_term_name ?? raw['Program Term Name']),
+  programTermName: toTermName(raw.programTermName ?? raw.program_term_name ?? raw['Program Term Name']),
   bundleNumber: cleanStudentField(raw.bundleNumber ?? raw.bundle_number ?? raw['Bundle Number']),
   courseCode: cleanStudentField(raw.courseCode ?? raw.course_code ?? raw['Course Code']),
   courseName: cleanStudentField(raw.courseName ?? raw.course_name ?? raw['Course Name']),
@@ -204,7 +212,7 @@ export const buildEntrySignature = (entry = {}) => {
 
 const FIELD_HEADER_ALIASES = {
   faculty: ['faculty'],
-  programTermName: ['programtermname', 'programmetermname', 'termname', 'programterm'],
+  programTermName: ['programtermname', 'programmetermname', 'termname', 'programterm', 'semester', 'sem'],
   bundleNumber: ['bundlenumber', 'bundleno'],
   courseCode: ['coursecode', 'papercode', 'subjectcode'],
   courseName: ['coursename', 'papername', 'subjectname'],
@@ -270,7 +278,7 @@ export const parseStudentCourseAoA = (aoa = [], sourceFileName = '') => {
     }
   }
 
-  if (bestHeaderIdx === -1 || !bestColMap || bestScore < 3) {
+  if (bestHeaderIdx === -1 || !bestColMap || bestScore < 2) {
     return { entries: [], headerRowIndex: -1, columnMap: null };
   }
 
@@ -688,7 +696,7 @@ export const streamExtractStudentCoursesFromXlsxBuffer = async (
 
       const courseCode = colMap.courseCode !== -1 ? intern(cells[colMap.courseCode]) : '';
       const courseName = colMap.courseName !== -1 ? intern(cells[colMap.courseName]) : '';
-      const programTermName = colMap.programTermName !== -1 ? intern(cells[colMap.programTermName]) : '';
+      const programTermName = colMap.programTermName !== -1 ? intern(toTermName(cells[colMap.programTermName])) : '';
       if (!courseCode && !courseName && !programTermName) return;
 
       const entry = {
@@ -736,7 +744,7 @@ export const streamExtractStudentCoursesFromXlsxBuffer = async (
           bestMap = candidateMap;
         }
       }
-      if (bestIdx !== -1 && bestMap && bestScore >= 3) {
+      if (bestIdx !== -1 && bestMap && bestScore >= 2) {
         colMap = bestMap;
         headerFound = true;
         for (let r = bestIdx + 1; r < headerProbeRows.length; r++) {

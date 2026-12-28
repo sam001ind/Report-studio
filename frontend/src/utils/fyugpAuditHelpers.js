@@ -1414,6 +1414,15 @@ const buildSubjectAliases = (disciplineInfos, seatSubjectCode, programmeName) =>
   return aliases;
 };
 
+// Audit fields that describe the pathway; these come from the selected papers
+const PATHWAY_AUDIT_FIELDS = [
+  'totalDisciplineCredits', 'totalDisciplineCourses', 'disciplines', 'majorA', 'majorB', 'thirdDisc',
+  'detectedMajor', 'detectedMinors', 'primaryMinor', 'secondaryMinor', 'disciplineRoleByCode',
+  'otherDisciplinesCredits', 'vocationalMinorCredits', 'pathways', 'matchedPathways', 'currentPathwayKey',
+  'isPathwayCompleted', 'detectedPathway', 'isDoubleMajor', 'majorACredits', 'majorBCredits',
+  'overloadedSemesters', 'exitPlanner'
+];
+
 // Papers per semester in the University's course tables (section 15): the major when everything else is a
 // minor or other subject, and Major A / Major B of a Double Major
 const MAJOR_PAPERS_BY_SEMESTER = { 1: 1, 2: 1, 3: 2, 4: 3, 5: 5, 6: 5 };
@@ -1445,7 +1454,9 @@ export const evaluateStudentFyugpEligibility = (
   rulesConfig = null,
   prnPermissionsMap = null,
   creditWaiver = null, // set internally when an exception waives credits; see the end of the exception check
-  passedOnly = false // set internally to check that nothing still depends on papers awaiting results
+  // Set internally. 'earned': failed papers give no credits, papers awaiting results count provisionally.
+  // 'passed': only passed papers count. 'selected': every paper the student selected counts.
+  creditBasis = 'earned'
 ) => {
   const courses = Array.isArray(student.courses) ? student.courses : [];
   const ctx = compileRulesContext(rulesConfig);
@@ -1573,7 +1584,9 @@ export const evaluateStudentFyugpEligibility = (
     const info = classifyFyugpCourse(attempts[0], customSubjectMap, cfg, streamInfo.primaryTag);
     classifiedCourses.push({ course: attempts[0], info, attempts });
   }
+  // A course selection sheet may give only the semester, so take the name from the latest term that has one
   const latestTermName = classifiedCourses
+    .filter((c) => /[A-Z]/i.test(String(c.course.programTermName || '').replace(/UNSPECIFIED PROGRAMME TERM|\bSEM(?:ESTER)?\s*[-:]?\s*(?:[IVX]+|\d+)\b/gi, '')))
     .reduce((latest, c) => (c.info.semester >= latest.semester
       ? { semester: c.info.semester, name: String(c.course.programTermName || '') }
       : latest), { semester: -1, name: '' }).name;
@@ -1631,7 +1644,7 @@ export const evaluateStudentFyugpEligibility = (
     const notPassed = markInfo.status === 'failed' || markInfo.status === 'absent';
     if (notPassed) notPassedCourses.push(courseSummary);
     if (markInfo.status === 'pending') pendingCourses.push(courseSummary);
-    if (notPassed || (passedOnly && markInfo.status === 'pending')) continue;
+    if (creditBasis !== 'selected' && (notPassed || (creditBasis === 'passed' && markInfo.status === 'pending'))) continue;
 
     totalCredits += info.credits;
     if (info.isProject) {
@@ -2128,6 +2141,10 @@ export const evaluateStudentFyugpEligibility = (
     }
   }
 
+  if (maxSemesterReached >= (Number(rules.STANDARD_3YR_SEMESTERS) || 6)) {
+    detectedPathway = detectedPathway.replace('(In Progress)', '(Not complete)');
+  }
+
   // 1. 3-Year UG Degree Exit Check (After Semester 6)
   const exit3YrDeficits = [];
   if (sem1to6Credits < rules.EXIT_3YR_MIN_CREDITS) {
@@ -2238,7 +2255,7 @@ export const evaluateStudentFyugpEligibility = (
         byCategory,
         foundationTotal: foundationWaived,
         degreeTotal: degreeWaived
-      }, passedOnly);
+      }, creditBasis);
     }
   }
   const creditWaiverText = creditWaiver
@@ -2674,17 +2691,14 @@ export const evaluateStudentFyugpEligibility = (
   ];
 
   // Clauses 9.14 / 11.4: can what is still needed be taken in the semesters left before the 3-year exit?
-  // Not worked out when an earlier semester is missing from the data. Failed papers are cleared through a
-  // supplementary exam, so they do not need new credits.
+  // Not worked out when an earlier semester is missing from the data. The plan counts every selected paper, so
+  // failed papers (cleared through a supplementary exam) do not need new credits.
   const lastExitSemester = Number(rules.STANDARD_3YR_SEMESTERS) || 6;
   const semestersLeft = Math.max(0, lastExitSemester - maxSemesterReached);
   const hasSemesterGap = Array.from({ length: Math.min(maxSemesterReached, lastExitSemester) }, (_, i) => i + 1)
     .some((sem) => !semestersPresent.has(sem));
-  const supplementaryCredits = notPassedCourses
-    .filter((c) => c.semester <= lastExitSemester)
-    .reduce((sum, c) => sum + c.credits, 0);
   const checkSemesterLimit = (plan) => {
-    const creditsToTake = Math.max(0, plan.totalAdditionalCredits - supplementaryCredits);
+    const creditsToTake = plan.totalAdditionalCredits;
     if (maxSemCr === 0 || maxSemesterReached === 0 || hasSemesterGap || creditsToTake === 0) {
       return { ...plan, fitsSemesterLimit: true, semesterLimitNote: '' };
     }
@@ -2692,15 +2706,13 @@ export const evaluateStudentFyugpEligibility = (
       return {
         ...plan,
         fitsSemesterLimit: false,
-        semesterLimitNote: `Needs an extra semester: ${creditsToTake} cr left after Sem ${maxSemesterReached}`
+        semesterLimitNote: `Not complete after Sem ${maxSemesterReached}: ${creditsToTake} cr still needed`
       };
     }
     const when = semestersLeft === 1 ? `in Sem ${lastExitSemester}` : `in Sem ${maxSemesterReached + 1}–${lastExitSemester}`;
     const capacity = semestersLeft * maxSemCr;
-    const cleared = Math.min(supplementaryCredits, plan.totalAdditionalCredits);
-    const supplementaryNote = cleared > 0 ? `, plus ${cleared} cr of failed papers by supplementary exam` : '';
     if (creditsToTake <= capacity) {
-      return { ...plan, fitsSemesterLimit: true, semesterLimitNote: `Fits: ${creditsToTake} of ${capacity} cr allowed ${when}${supplementaryNote}` };
+      return { ...plan, fitsSemesterLimit: true, semesterLimitNote: `Fits: ${creditsToTake} of ${capacity} cr allowed ${when}` };
     }
     // Only for a student already on it: nobody else could switch to a Double Major just to pass the limit
     if (plan.key === 'doubleMajor' && currentPathwayKey === 'doubleMajor') {
@@ -2713,7 +2725,7 @@ export const evaluateStudentFyugpEligibility = (
     return {
       ...plan,
       fitsSemesterLimit: false,
-      semesterLimitNote: `Does not fit: ${creditsToTake} cr needed, only ${capacity} cr allowed ${when}${supplementaryNote}`
+      semesterLimitNote: `Does not fit: ${creditsToTake} cr needed, only ${capacity} cr allowed ${when}`
     };
   };
 
@@ -2918,12 +2930,25 @@ export const evaluateStudentFyugpEligibility = (
     exitPlanner
   };
 
+  // The pathway follows the papers the student selected, whether they are passed or not. Credits, CGPA and
+  // exit eligibility above still need a pass.
+  if (creditBasis === 'earned' && notPassedCourses.length > 0) {
+    const selected = evaluateStudentFyugpEligibility(
+      student, customSubjectMap, customCollegeMap, rulesConfig, prnPermissionsMap, creditWaiver, 'selected'
+    );
+    for (const key of PATHWAY_AUDIT_FIELDS) audit[key] = selected[key];
+    if (selected.exit3Yr.eligible && !audit.exit3Yr.eligible) {
+      audit.exitPlanner.recommendedActionLine =
+        `${audit.detectedPathway}: all papers selected. Still to pass: ${notPassedCourses.length} paper(s), ${audit.notPassedCredits} cr`;
+    }
+  }
+
   // Papers without a complete result are counted above. If an award needs them, it is only provisional.
   const awards = ['exit3Yr', 'exit4Yr', 'honoursEntry', 'honoursResearchEntry'];
   for (const key of awards) audit[key].provisional = false;
-  if (!passedOnly && pendingCourses.length > 0 && awards.some((key) => audit[key].eligible)) {
+  if (creditBasis === 'earned' && pendingCourses.length > 0 && awards.some((key) => audit[key].eligible)) {
     const confirmed = evaluateStudentFyugpEligibility(
-      student, customSubjectMap, customCollegeMap, rulesConfig, prnPermissionsMap, creditWaiver, true
+      student, customSubjectMap, customCollegeMap, rulesConfig, prnPermissionsMap, creditWaiver, 'passed'
     );
     for (const key of awards) {
       if (!audit[key].eligible || confirmed[key].eligible) continue;
@@ -2934,7 +2959,7 @@ export const evaluateStudentFyugpEligibility = (
     const waiting = `Waiting for complete results: ${pendingCourses.length} paper(s), ${audit.pendingCredits} cr`;
     if (audit.exit3Yr.provisional) {
       audit.exit3Yr.deficits.push(waiting);
-      exitPlanner.recommendedActionLine = `${detectedPathway}: all papers taken. ${waiting}`;
+      audit.exitPlanner.recommendedActionLine = `${audit.detectedPathway}: all papers selected. ${waiting}`;
     }
     if (audit.exit4Yr.provisional) audit.exit4Yr.deficits.push(waiting);
   }

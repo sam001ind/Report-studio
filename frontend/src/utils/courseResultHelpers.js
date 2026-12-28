@@ -158,7 +158,10 @@ const STATUS_RANK = { passed: 3, failed: 2, absent: 1, pending: 0 };
 
 /** `attempts` are all records of the same course code for one student. The best result counts. */
 export const evaluateCourseResult = (attempts = [], info = {}, rules = DEFAULT_BASE_RULES) => {
-  const parsed = attempts.map(readAttempt).filter((parts) => parts.size > 0);
+  const readable = attempts.map(readAttempt).filter((parts) => parts.size > 0);
+  // A course selection row has no marks; it is not an attempt once the mark sheet is uploaded
+  const withMarks = readable.filter((parts) => [...parts.values()].some((part) => part.known));
+  const parsed = withMarks.length > 0 ? withMarks : readable;
   if (parsed.length === 0) return { ...evaluateAttempt(new Map(), new Map(), info, rules), attempts: attempts.length };
 
   let best = null;

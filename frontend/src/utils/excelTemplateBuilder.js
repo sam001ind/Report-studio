@@ -956,6 +956,28 @@ export const EXCEL_IMPORT_TEMPLATES = {
     ]
   },
 
+  courseSelectionOnly: {
+    filename: 'Course_Selection_Template.xlsx',
+    title: 'Course Selection Without Marks',
+    overview:
+      'One row for each course a student selected, for example in Semester 6. Upload it with the earlier semesters to see the pathway after the selection.',
+    sheets: [
+      {
+        name: 'Course_Selection',
+        columns: [
+          { header: 'PRN', required: 'Yes', format: 'Text (@)', description: 'Permanent Registration Number, the same as in the mark sheets (keep as text).', width: 20, asText: true },
+          { header: 'Semester', required: 'Yes', format: '1 to 8', description: 'Semester in which the course is taken, not the one in the course code.', width: 12 },
+          { header: 'Course Code', required: 'Yes', format: 'Text Code (@)', description: 'Code of the selected course.', width: 18, asText: true },
+          { header: 'Course Name', required: 'Recommended', format: 'Text', description: 'Title of the selected course.', width: 40 }
+        ],
+        rows: [
+          ['2025012600001001', 6, 'KU6DSCCOM311', 'Sample Course 1'],
+          ['2025012600001001', 6, 'KU6DSECOM312', 'Sample Course 2'],
+          ['2025012600001001', 6, 'KU6SECCOM313', 'Sample Course 3']
+        ]
+      }
+    ]
+  },
   studentCourseSelections: {
     filename: 'Student_Course_Marks_Upload_Template.xlsx',
     title: 'Student Course Selection & Mark Aggregator — Source Template',
