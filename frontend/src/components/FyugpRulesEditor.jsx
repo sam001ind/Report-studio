@@ -2994,6 +2994,7 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
               {renderNumberField('VOCATIONAL_MINOR_4YR_MIN_CREDITS', '4-Yr Vocational Minor Min Cr')}
               {renderNumberField('HONOURS_PROJECT_MIN_CREDITS', 'Honours/Research Project Min Cr')}
               {renderNumberField('MIN_SEMESTER_CREDITS', 'Min Semester Credit Floor', { hint: 'Cl. 11.4 / 24.2: 16 cr' })}
+              {renderNumberField('MAX_SEMESTER_CREDITS', 'Max Semester Credits', { hint: 'Cl. 9.14 / 11.4: 30 cr, not for Double Major. 0 turns it off' })}
               {renderNumberField('CCA_THEORY_PERCENT', 'Theory CCA %', { hint: 'Default 30%' })}
               {renderNumberField('ESE_THEORY_PERCENT', 'Theory ESE %', { hint: 'Default 70%' })}
               {renderNumberField('CCA_PRACTICAL_PERCENT', 'Practical CCA %', { hint: 'Default 40%' })}

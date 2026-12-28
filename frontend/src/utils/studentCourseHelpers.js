@@ -1703,6 +1703,7 @@ export const buildAggregatedStudentWorkbook = (
           'Underloaded Semesters': Array.isArray(audit.underloadedSemesters) && audit.underloadedSemesters.length > 0
             ? audit.underloadedSemesters.map((u) => (typeof u === 'object' ? `S${u.semester} (${u.credits}cr)` : `S${u}`)).join(', ')
             : '-',
+          [`Semesters Over ${aRules.MAX_SEMESTER_CREDITS} Credits`]: audit.overloadedSemesters.map((u) => `S${u.semester} (${u.credits}cr)`).join(', ') || '-',
           'Blocks Exit Violation': audit.courseRestrictions?.blocksExitViolation ? 'Yes' : 'No',
         'Semester Paper Count Check': formatSemesterPaperCheck(audit),
           [`3-Yr UG Exit (${aRules.EXIT_3YR_MIN_CREDITS} cr)`]: audit.exit3Yr.eligible
@@ -1864,6 +1865,7 @@ export const buildFyugpAuditReportWorkbook = (
         'Underloaded Semesters': Array.isArray(audit.underloadedSemesters) && audit.underloadedSemesters.length > 0
           ? audit.underloadedSemesters.map((u) => (typeof u === 'object' ? `S${u.semester} (${u.credits}cr)` : `S${u}`)).join(', ')
           : '-',
+        [`Semesters Over ${aRules.MAX_SEMESTER_CREDITS} Credits`]: audit.overloadedSemesters.map((u) => `S${u.semester} (${u.credits}cr)`).join(', ') || '-',
         'Blocks Exit Violation': audit.courseRestrictions?.blocksExitViolation ? 'Yes' : 'No',
         'Semester Paper Count Check': formatSemesterPaperCheck(audit),
         [`3-Yr UG Exit (${aRules.EXIT_3YR_MIN_CREDITS} cr)`]: audit.exit3Yr.eligible

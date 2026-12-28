@@ -1695,6 +1695,7 @@ const StudentCourseAggregatorPage = () => {
       absentOrFailed: 0,
       overCreditCap: 0,
       underloadedSem: 0,
+      overloadedSem: 0,
       paperCountMismatch: 0,
       paperCountException: 0,
       multiMinorPlanner: 0,
@@ -1719,6 +1720,7 @@ const StudentCourseAggregatorPage = () => {
       if ((audit.absentOrFailedCount || 0) > 0) stats.absentOrFailed += 1;
       if (audit.exit3Yr?.exceedsMax || audit.exit4Yr?.exceedsMax) stats.overCreditCap += 1;
       if (Array.isArray(audit.underloadedSemesters) && audit.underloadedSemesters.length > 0) stats.underloadedSem += 1;
+      if (audit.overloadedSemesters.length > 0) stats.overloadedSem += 1;
       if (audit.semesterPaperStatus?.hasViolation) stats.paperCountMismatch += 1;
       if (audit.semesterPaperStatus?.hasException || audit.creditWaiverText) stats.paperCountException += 1;
       if (Array.isArray(audit.detectedMinors) && audit.detectedMinors.length >= 2) stats.multiMinorPlanner += 1;
@@ -1853,6 +1855,7 @@ const StudentCourseAggregatorPage = () => {
         if (filterEligibility === 'absent_or_failed' && !((audit.absentOrFailedCount || 0) > 0)) return false;
         if (filterEligibility === 'over_credit_cap' && !(audit.exit3Yr?.exceedsMax || audit.exit4Yr?.exceedsMax)) return false;
         if (filterEligibility === 'underloaded_sem' && !(Array.isArray(audit.underloadedSemesters) && audit.underloadedSemesters.length > 0)) return false;
+        if (filterEligibility === 'overloaded_sem' && !(audit.overloadedSemesters?.length > 0)) return false;
         if (filterEligibility === 'paper_count_exception' && !audit.semesterPaperStatus?.hasException && !audit.creditWaiverText) return false;
         if (filterEligibility === 'paper_count_mismatch' && !audit.semesterPaperStatus?.hasViolation) return false;
         if (filterEligibility === 'multi_minor_planner' && !(Array.isArray(audit.detectedMinors) && audit.detectedMinors.length >= 2)) return false;
@@ -2308,6 +2311,7 @@ const StudentCourseAggregatorPage = () => {
             if (reportKey === 'absent_or_failed') return (audit.absentOrFailedCount || 0) > 0;
             if (reportKey === 'over_credit_cap') return Boolean(audit.exit3Yr?.exceedsMax || audit.exit4Yr?.exceedsMax);
             if (reportKey === 'underloaded_sem') return Array.isArray(audit.underloadedSemesters) && audit.underloadedSemesters.length > 0;
+            if (reportKey === 'overloaded_sem') return audit.overloadedSemesters?.length > 0;
             if (reportKey === 'paper_count_exception') return Boolean(audit.semesterPaperStatus?.hasException || audit.creditWaiverText);
             if (reportKey === 'paper_count_mismatch') return Boolean(audit.semesterPaperStatus?.hasViolation);
             if (reportKey === 'multi_minor_planner') return Array.isArray(audit.detectedMinors) && audit.detectedMinors.length >= 2;
@@ -3719,6 +3723,7 @@ const StudentCourseAggregatorPage = () => {
                 <option value="results_pending">Papers Without a Complete Result ({fyugpSummaryStats.resultsPending.toLocaleString()})</option>
                 <option value="over_credit_cap">Exceeds Credit Cap ({fyugpSummaryStats.overCreditCap.toLocaleString()})</option>
                 <option value="underloaded_sem">Underloaded Semesters ({fyugpSummaryStats.underloadedSem.toLocaleString()})</option>
+                <option value="overloaded_sem">Over Semester Credit Limit ({fyugpSummaryStats.overloadedSem.toLocaleString()})</option>
                 <option value="paper_count_mismatch">Semester Paper Count Mismatch ({fyugpSummaryStats.paperCountMismatch.toLocaleString()})</option>
                 <option value="paper_count_exception">Semester Paper Count Exceptions ({fyugpSummaryStats.paperCountException.toLocaleString()})</option>
                 <option value="multi_minor_planner">Multi-Minor Credit Planner ({fyugpSummaryStats.multiMinorPlanner.toLocaleString()})</option>
@@ -4580,6 +4585,18 @@ const StudentCourseAggregatorPage = () => {
                       >
                         <ShieldCheck size={12} /> Allow exception
                       </button>
+                    </div>
+                  )}
+                  {audit?.overloadedSemesters.length > 0 && (
+                    <div style={{
+                      padding: '7px 18px',
+                      borderBottom: '1px solid rgba(217, 119, 6, 0.32)',
+                      backgroundColor: 'rgba(217, 119, 6, 0.08)',
+                      color: 'var(--warning-ink)',
+                      fontSize: '12px'
+                    }}>
+                      <strong>Over {audit.overloadedSemesters[0].maxAllowed} credits in a semester:</strong>{' '}
+                      {audit.overloadedSemesters.map((u) => `Sem ${u.semester} (${u.credits} cr)`).join(', ')}
                     </div>
                   )}
                   {(audit?.semesterPaperStatus?.hasException || audit?.creditWaiverText) && (
@@ -6294,6 +6311,12 @@ const StudentCourseAggregatorPage = () => {
                           {selectedStudentAudit.underloadedSemesters.map((u) => `S${u.semester} (${u.credits} cr)`).join(', ')}
                         </div>
                       )}
+                      {selectedStudentAudit.overloadedSemesters.length > 0 && (
+                        <div style={{ marginTop: '4px', fontSize: '10px', color: 'var(--warning-ink)', fontWeight: 600 }}>
+                          Over the {selectedStudentAudit.overloadedSemesters[0].maxAllowed} cr semester limit:{' '}
+                          {selectedStudentAudit.overloadedSemesters.map((u) => `S${u.semester} (${u.credits} cr)`).join(', ')}. Credits are still counted.
+                        </div>
+                      )}
                       <div style={{ marginTop: '4px', fontSize: '10px', color: 'var(--muted)' }}>
                         Failed and absent papers earn no credits. The best result counts when a paper is repeated.
                         {(selectedStudentAudit.absentOrFailedCount ?? 0) > 0 && (
@@ -6483,7 +6506,7 @@ const StudentCourseAggregatorPage = () => {
                             Next-Semester / Sem 6 Course Selection Planner (Exact Credits Needed per Subject)
                           </div>
                           <div style={{ fontSize: '11px', color: 'var(--muted)', marginTop: '2px' }}>
-                            Ranked from closest pathway (fewest additional credits needed) so the student can choose exact Sem 6 subjects.
+                            Current pathway first, then the pathways that still fit in the semesters left under the semester credit limit.
                           </div>
                         </div>
                         {selectedStudentAudit.exitPlanner.closestPathway && (
@@ -6571,6 +6594,11 @@ const StudentCourseAggregatorPage = () => {
                             </div>
 
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', color: 'var(--muted)', fontSize: '11px' }}>
+                              {plan.semesterLimitNote && (
+                                <div style={{ color: plan.fitsSemesterLimit ? 'var(--success-ink)' : 'var(--danger-ink, #b91c1c)', fontWeight: 700 }}>
+                                  {plan.semesterLimitNote}
+                                </div>
+                              )}
                               {plan.subjectNeeds.map((sn, idx) => (
                                 <div key={`${plan.key}_${sn.role}_${idx}`}>
                                   <strong>{sn.role}</strong> ({sn.subjectLabel}):{' '}
@@ -7377,6 +7405,7 @@ const StudentCourseAggregatorPage = () => {
                       { key: 'results_pending', title: 'Students with Papers Without a Complete Result', slug: 'Results_Pending_Students', count: fyugpSummaryStats.resultsPending, filterType: 'eligibility' },
                       { key: 'over_credit_cap', title: 'Students Exceeding Maximum Credit Cap', slug: 'Exceeds_Credit_Cap_Students', count: fyugpSummaryStats.overCreditCap, filterType: 'eligibility' },
                       { key: 'underloaded_sem', title: 'Students with Underloaded Semesters (Below Credit Floor)', slug: 'Underloaded_Semester_Students', count: fyugpSummaryStats.underloadedSem, filterType: 'eligibility' },
+                      { key: 'overloaded_sem', title: 'Students Over the Semester Credit Limit', slug: 'Over_Semester_Credit_Limit_Students', count: fyugpSummaryStats.overloadedSem, filterType: 'eligibility' },
                       { key: 'paper_count_mismatch', title: 'Students Not Matching Semester-Wise Paper Counts', slug: 'Semester_Paper_Count_Mismatch_Students', count: fyugpSummaryStats.paperCountMismatch, filterType: 'eligibility' },
                       { key: 'paper_count_exception', title: 'Students Allowed Different Semester Paper Counts (Exceptions)', slug: 'Semester_Paper_Count_Exception_Students', count: fyugpSummaryStats.paperCountException, filterType: 'eligibility' },
                       { key: 'exit3_deficit', title: '3-Year UG Exit Pending / Deficit Students', slug: '3Yr_Exit_Deficit_Students', count: fyugpSummaryStats.exit3Deficit, filterType: 'eligibility' },

@@ -2195,6 +2195,16 @@ export const evaluateStudentFyugpEligibility = (
     inferAdmissionYearFromPrn(student.prn) ||
     transferInfo.admissionYearFromSeat ||
     streamInfo.admissionYearFromTerm;
+  // Clauses 9.14 / 11.4: at most 30 credits taken per semester, "not insisted" for the Double Major pathway.
+  // Failed papers count as taken; a repeated paper counts once, in its own semester.
+  const maxSemCr = Number(rules.MAX_SEMESTER_CREDITS) || 0;
+  const overloadedSemesters = maxSemCr > 0 && currentPathwayKey !== 'doubleMajor' && !pathways.doubleMajor.met
+    ? Object.entries(creditsBySemester)
+        .map(([sem, cr]) => ({ semester: Number(sem), credits: Number(cr), maxAllowed: maxSemCr }))
+        .filter((s) => s.credits > maxSemCr)
+        .sort((a, b) => a.semester - b.semester)
+    : [];
+
   const semesterPaperStatus = evaluateSemesterPaperRules(
     classifiedCourses,
     cfg,
@@ -2663,6 +2673,50 @@ export const evaluateStudentFyugpEligibility = (
     makeSubjectNeed('Vocational Minor', 'VOC', 'Vocational Minor Courses', vocationalMinorCredits, rules.VOCATIONAL_MINOR_MIN_CREDITS ?? rules.MINOR_MIN_CREDITS)
   ];
 
+  // Clauses 9.14 / 11.4: can what is still needed be taken in the semesters left before the 3-year exit?
+  // Not worked out when an earlier semester is missing from the data. Failed papers are cleared through a
+  // supplementary exam, so they do not need new credits.
+  const lastExitSemester = Number(rules.STANDARD_3YR_SEMESTERS) || 6;
+  const semestersLeft = Math.max(0, lastExitSemester - maxSemesterReached);
+  const hasSemesterGap = Array.from({ length: Math.min(maxSemesterReached, lastExitSemester) }, (_, i) => i + 1)
+    .some((sem) => !semestersPresent.has(sem));
+  const supplementaryCredits = notPassedCourses
+    .filter((c) => c.semester <= lastExitSemester)
+    .reduce((sum, c) => sum + c.credits, 0);
+  const checkSemesterLimit = (plan) => {
+    const creditsToTake = Math.max(0, plan.totalAdditionalCredits - supplementaryCredits);
+    if (maxSemCr === 0 || maxSemesterReached === 0 || hasSemesterGap || creditsToTake === 0) {
+      return { ...plan, fitsSemesterLimit: true, semesterLimitNote: '' };
+    }
+    if (semestersLeft === 0) {
+      return {
+        ...plan,
+        fitsSemesterLimit: false,
+        semesterLimitNote: `Needs an extra semester: ${creditsToTake} cr left after Sem ${maxSemesterReached}`
+      };
+    }
+    const when = semestersLeft === 1 ? `in Sem ${lastExitSemester}` : `in Sem ${maxSemesterReached + 1}–${lastExitSemester}`;
+    const capacity = semestersLeft * maxSemCr;
+    const cleared = Math.min(supplementaryCredits, plan.totalAdditionalCredits);
+    const supplementaryNote = cleared > 0 ? `, plus ${cleared} cr of failed papers by supplementary exam` : '';
+    if (creditsToTake <= capacity) {
+      return { ...plan, fitsSemesterLimit: true, semesterLimitNote: `Fits: ${creditsToTake} of ${capacity} cr allowed ${when}${supplementaryNote}` };
+    }
+    // Only for a student already on it: nobody else could switch to a Double Major just to pass the limit
+    if (plan.key === 'doubleMajor' && currentPathwayKey === 'doubleMajor') {
+      return {
+        ...plan,
+        fitsSemesterLimit: true,
+        semesterLimitNote: `${creditsToTake} cr ${when}, above ${capacity} cr; the limit is not insisted on for Double Major`
+      };
+    }
+    return {
+      ...plan,
+      fitsSemesterLimit: false,
+      semesterLimitNote: `Does not fit: ${creditsToTake} cr needed, only ${capacity} cr allowed ${when}${supplementaryNote}`
+    };
+  };
+
   const pathwayPlans = [
     pathways.singleMajor.enabled ? buildPathwayPlan('singleMajor', singleMajorNeeds) : null,
     pathways.majorWithMinor.enabled ? buildPathwayPlan('majorWithMinor', majorWithMinorNeeds) : null,
@@ -2673,10 +2727,12 @@ export const evaluateStudentFyugpEligibility = (
     ...customPathwayPlans
   ]
     .filter(Boolean)
+    .map(checkSemesterLimit)
     .sort((a, b) => {
       if (a.met !== b.met) return a.met ? -1 : 1;
       // Plan for the pathway the student is on, not the one that happens to need the fewest credits
       if ((a.key === currentPathwayKey) !== (b.key === currentPathwayKey)) return a.key === currentPathwayKey ? -1 : 1;
+      if (a.fitsSemesterLimit !== b.fitsSemesterLimit) return a.fitsSemesterLimit ? -1 : 1;
       if (!looksMultidisciplinary && (a.key === 'multidisciplinary') !== (b.key === 'multidisciplinary')) {
         return a.key === 'multidisciplinary' ? 1 : -1;
       }
@@ -2701,7 +2757,7 @@ export const evaluateStudentFyugpEligibility = (
   const recommendedActionLine = exit3YrEligible
     ? `Ready for 3-Yr UG Exit (${closestPathway?.label || detectedPathway})`
     : closestPathway
-      ? `${closestPathway.label}: ${closestPathway.summaryText}`
+      ? `${closestPathway.label}: ${closestPathway.summaryText}${closestPathway.semesterLimitNote ? `. ${closestPathway.semesterLimitNote}` : ''}`
       : 'Upload DSC/Foundation courses to compute exit plan';
 
   const exitPlanner = {
@@ -2794,6 +2850,7 @@ export const evaluateStudentFyugpEligibility = (
     maxSemesterReached,
     creditsBySemester,
     underloadedSemesters,
+    overloadedSemesters,
     vocationalMinorCredits,
     honoursProjectCredits,
     appliedRules: rules,

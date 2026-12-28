@@ -60,7 +60,8 @@ const readComponent = (entry) => {
   return {
     key: `${kind}|${part}|${upper(entry.teachingLearningMethod)}`,
     kind,
-    max: partMax || kindMax,
+    // A part cannot be worth more than its whole component; some sheets have a wrong part maximum
+    max: partMax && kindMax ? Math.min(partMax, kindMax) : partMax || kindMax,
     kindMax: kindMax || partMax,
     mark: Number.isFinite(mark) ? mark : null,
     absent,
@@ -136,6 +137,10 @@ const evaluateAttempt = (ownParts, borrowable, info, rules) => {
   if (own.some((p) => p.failRemark)) return result('failed', 'Marked as failed', true);
   if (!hasMarks) return result('pending', 'No marks in the data');
   if (aboveMax) return result('pending', 'Marks are above the maximum; check the sheet');
+  // Mark sheets exported before valuation is finished have 0 for every ESE, so 0 is not read as a fail
+  if (sum.ESE.count > 0 && sum.ESE.complete && sum.ESE.max > 0 && sum.ESE.mark === 0) {
+    return result('pending', 'ESE mark is 0 in the sheet; check that the marks were entered');
+  }
   if (sum.ESE.count > 0 && sum.ESE.complete && sum.ESE.mark < eseMin) return result('failed', marksText, true);
 
   const complete = (sum.CCA.count === 0 || sum.CCA.complete) && (sum.ESE.count === 0 || sum.ESE.complete);
