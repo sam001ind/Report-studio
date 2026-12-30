@@ -29,6 +29,7 @@ import {
   REQUIRED_HEADERS,
   buildSeatSheets,
   buildSeatWorkbook,
+  buildTermReportSheet,
   generateSeatNumbers,
   openSeatWorkbooks,
   readSeatStudents
@@ -37,6 +38,7 @@ import {
 const PAGE_SIZE = 50;
 const GUIDE = TOOL_GUIDES['seat-number-generator'];
 const cleanCode = (v) => v.toUpperCase().replace(/[^A-Z0-9]/g, '');
+const cleanTermId = (v) => v.replace(/\D/g, '');
 const num = (n) => Number(n || 0).toLocaleString('en-IN');
 const plural = (n, one, many = `${one}s`) => `${num(n)} ${n === 1 ? one : many}`;
 const examples = (list, get) =>
@@ -58,6 +60,13 @@ const TOTAL_COLUMNS = [
   ['Male', (g) => num(g.male), 'ui-num'],
   ['Missing AEC-2', (g) => num(g.missing), 'ui-num']
 ];
+const TERM_COLUMNS = [
+  ['Programme Name', (s) => s.programmeName],
+  ['Term Id', (s) => s.termId || 'Missing'],
+  ['PRN', (s) => s.prn, 'ui-mono'],
+  ['Seat Number', (s) => s.oldSeat, 'ui-mono'],
+  ['Manual Seat Number', (s) => s.newSeat, 'ui-mono ui-strong']
+];
 const PROGRAMME_COLUMNS = [
   ['Code', (g) => g.programmeCode, 'ui-strong'],
   ['Programme', (g) => g.programmeName],
@@ -77,7 +86,8 @@ const TABS = [
   { id: 'students', label: 'Seat list', field: 'students', columns: STUDENT_COLUMNS },
   { id: 'programmes', label: 'By programme', field: 'programmes', columns: PROGRAMME_COLUMNS },
   { id: 'colleges', label: 'By college and programme', field: 'collegeProgrammes', columns: COLLEGE_COLUMNS },
-  { id: 'missing', label: 'Missing AEC-2', field: 'missing', columns: STUDENT_COLUMNS }
+  { id: 'missing', label: 'Missing AEC-2', field: 'missing', columns: STUDENT_COLUMNS },
+  { id: 'term', label: 'Term ID report', field: 'students', columns: TERM_COLUMNS }
 ];
 
 const Banner = ({ tone, icon: Icon, children }) => (
@@ -104,6 +114,7 @@ const collectWarnings = (source, result) => {
   }
   if (checks.over999.length > 0) add('over', `More than 999 students in one college and programme, so the serial becomes four digits: ${examples(checks.over999, (g) => `${g.label} (${num(g.count)})`)}.`);
   if (checks.sharedCodes.length > 0) add('shared', `More than one programme name uses the code ${checks.sharedCodes.join(', ')}. They share one running serial in each college, so their first and last seat ranges overlap in the summary.`);
+  if (checks.noOldSeat.length > 0) add('oldseat', `${plural(checks.noOldSeat.length, 'student')} have no old seat number in the file, so Seat Number will be blank for them in the Term ID report.`);
   if (source.missingOptional.length > 0) add('cols', `These columns are not in the file and will be blank in the output: ${source.missingOptional.join(', ')}.`);
   return list;
 };
@@ -143,35 +154,35 @@ const ResultTable = ({ columns, rows, emptyText }) => {
   );
 };
 
-const UnmappedProgrammes = ({ list, onSave }) => {
+const FillInCard = ({ list, field, label, hint, clean, onSave }) => {
   const [typed, setTyped] = useState({});
-  const codeFor = (p) => typed[p.name] ?? p.suggestion;
-  const filled = list.filter((p) => codeFor(p) && normalizeProgrammeName(p.name));
+  const valueFor = (p) => typed[p.name] ?? p.suggestion;
+  const filled = list.filter((p) => valueFor(p) && normalizeProgrammeName(p.name));
   return (
     <div className="ui-card">
       <div className="ui-card__header">
         <div>
-          <h3 className="ui-card__title">{plural(list.length, 'programme')} without a code</h3>
+          <h3 className="ui-card__title">{plural(list.length, 'programme')} without a {label}</h3>
           <p className="ui-card__subtitle">
-            Give each one a code to continue. A filled-in code is a suggestion from the same programme under another syllabus year, so check it first.
+            {hint}
           </p>
         </div>
         <button type="button" className="ui-btn ui-btn--primary" disabled={filled.length === 0}
-          onClick={() => onSave(filled.map((p) => ({ name: p.name, code: codeFor(p) })))}>
-          Save {plural(filled.length, 'code')}
+          onClick={() => onSave(filled.map((p) => ({ name: p.name, [field]: valueFor(p) })))}>
+          Save {plural(filled.length, label)}
         </button>
       </div>
       <div className="ui-table-wrap ui-table-wrap--tall">
         <table className="ui-table">
-          <thead><tr><th>Programme name in the file</th><th className="ui-num">Students</th><th>Code</th></tr></thead>
+          <thead><tr><th>Programme name in the file</th><th className="ui-num">Students</th><th>{label}</th></tr></thead>
           <tbody>
             {list.map((p) => (
               <tr key={p.name}>
                 <td>{p.name}</td>
                 <td className="ui-num">{num(p.count)}</td>
                 <td>
-                  <input className="ui-input" style={{ width: '110px' }} maxLength={6} aria-label={`Code for ${p.name}`}
-                    value={codeFor(p)} onChange={(e) => setTyped((t) => ({ ...t, [p.name]: cleanCode(e.target.value) }))} />
+                  <input className="ui-input" style={{ width: '110px' }} aria-label={`${label} for ${p.name}`}
+                    value={valueFor(p)} onChange={(e) => setTyped((t) => ({ ...t, [p.name]: clean(e.target.value) }))} />
                 </td>
               </tr>
             ))}
@@ -186,28 +197,33 @@ const ProgrammeCodes = ({ codes, onChange }) => {
   const [query, setQuery] = useState('');
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
+  const [termId, setTermId] = useState('');
   const [pasted, setPasted] = useState('');
   const q = query.trim().toLowerCase();
-  const shown = codes.filter((e) => !q || `${e.name} ${e.code}`.toLowerCase().includes(q));
+  const shown = codes.filter((e) => !q || `${e.name} ${e.code} ${e.termId}`.toLowerCase().includes(q));
 
   const addOne = (e) => {
     e.preventDefault();
     if (!name.trim() || !code) return;
-    onChange(mergeProgrammeCodes(codes, [{ name: name.trim(), code }]));
+    onChange(mergeProgrammeCodes(codes, [{ name: name.trim(), code, ...(termId && { termId }) }]));
     setName('');
     setCode('');
+    setTermId('');
+  };
+  const edit = (entry, field, value) => {
+    if (value !== entry[field]) onChange(codes.map((x) => (x === entry ? { ...x, [field]: value } : x)));
   };
   const addPasted = () => {
     const { entries, rejected } = parseProgrammeCodeText(pasted);
     if (entries.length > 0) onChange(mergeProgrammeCodes(codes, entries));
-    if (rejected.length > 0) toast.warning(`${plural(rejected.length, 'line')} could not be read. Each line needs the programme name, a tab, then the code.`);
-    else if (entries.length > 0) toast.success(`${plural(entries.length, 'code')} saved.`);
+    if (rejected.length > 0) toast.warning(`${plural(rejected.length, 'line')} could not be read. Each line needs the programme name, a tab, then the code or Term ID.`);
+    else if (entries.length > 0) toast.success(`${plural(entries.length, 'programme')} saved.`);
     setPasted(rejected.join('\n'));
   };
   const reset = async () => {
     const ok = await confirmDialog({
       title: 'Go back to the original list?',
-      message: `Your changes will be lost and the original ${DEFAULT_PROGRAMME_CODES.length} programme codes will be used.`,
+      message: `Your changes will be lost and the original ${DEFAULT_PROGRAMME_CODES.length} programmes, with their codes and Term IDs, will be used.`,
       confirmLabel: 'Reset list'
     });
     if (ok) onChange(DEFAULT_PROGRAMME_CODES);
@@ -216,17 +232,18 @@ const ProgrammeCodes = ({ codes, onChange }) => {
   return (
     <>
       <p className="ui-muted ui-small" style={{ marginTop: 0 }}>
-        The name must match the workbook, including the syllabus year. Extra spaces and capital letters do not matter. Changes are kept in this browser only.
+        The name must match the workbook, including the syllabus year. Extra spaces and capital letters do not matter. Term IDs are used only in the Term ID report. Changes are kept in this browser only.
       </p>
       <form className="ui-row" style={{ marginBottom: '12px' }} onSubmit={addOne}>
         <input className="ui-input" style={{ flex: '1 1 320px', width: 'auto' }} placeholder="Programme name" aria-label="Programme name" value={name} onChange={(e) => setName(e.target.value)} />
         <input className="ui-input" style={{ width: '110px' }} placeholder="Code" aria-label="Programme code" maxLength={6} value={code} onChange={(e) => setCode(cleanCode(e.target.value))} />
+        <input className="ui-input" style={{ width: '110px' }} inputMode="numeric" placeholder="Term ID" aria-label="Term ID" value={termId} onChange={(e) => setTermId(cleanTermId(e.target.value))} />
         <button type="submit" className="ui-btn" disabled={!name.trim() || !code}><Plus size={14} /> Add</button>
       </form>
       <details style={{ marginBottom: '14px' }}>
         <summary className="ui-small" style={{ cursor: 'pointer', fontWeight: 600 }}>Paste many from Excel</summary>
-        <textarea className="ui-input" rows={5} style={{ margin: '8px 0' }} aria-label="Programme names and codes" placeholder="Copy two columns from Excel: programme name and code" value={pasted} onChange={(e) => setPasted(e.target.value)} />
-        <button type="button" className="ui-btn ui-btn--sm" disabled={!pasted.trim()} onClick={addPasted}>Save pasted codes</button>
+        <textarea className="ui-input" rows={5} style={{ margin: '8px 0' }} aria-label="Programme names, codes and Term IDs" placeholder="Copy columns from Excel: programme name, then the code, the Term ID, or both" value={pasted} onChange={(e) => setPasted(e.target.value)} />
+        <button type="button" className="ui-btn ui-btn--sm" disabled={!pasted.trim()} onClick={addPasted}>Save pasted list</button>
       </details>
       <div className="ui-card__header">
         <div className="ui-search">
@@ -237,13 +254,20 @@ const ProgrammeCodes = ({ codes, onChange }) => {
       </div>
       <div className="ui-table-wrap ui-table-wrap--tall">
         <table className="ui-table">
-          <thead><tr><th>Programme name</th><th>Code</th><th><span className="ui-sr-only">Remove</span></th></tr></thead>
+          <thead><tr><th>Programme name</th><th>Code</th><th>Term ID</th><th><span className="ui-sr-only">Remove</span></th></tr></thead>
           <tbody>
-            {shown.length === 0 && <tr><td className="ui-table__empty" colSpan={3}>No programme matches.</td></tr>}
+            {shown.length === 0 && <tr><td className="ui-table__empty" colSpan={4}>No programme matches.</td></tr>}
             {shown.map((e) => (
               <tr key={e.name}>
                 <td>{e.name}</td>
-                <td className="ui-strong">{e.code}</td>
+                {[['code', 'Code', (v) => cleanCode(v).slice(0, 6)], ['termId', 'Term ID', cleanTermId]].map(([field, label, clean]) => (
+                  <td key={field}>
+                    <input key={e[field]} className="ui-input" style={{ width: '100px' }} aria-label={`${label} of ${e.name}`} defaultValue={e[field]}
+                      onInput={(ev) => { ev.target.value = clean(ev.target.value); }}
+                      onBlur={(ev) => edit(e, field, ev.target.value)}
+                      onKeyDown={(ev) => { if (ev.key === 'Enter') ev.target.blur(); }} />
+                  </td>
+                ))}
                 <td className="ui-num">
                   <button type="button" className="ui-icon-btn" aria-label={`Remove ${e.name}`} onClick={() => onChange(codes.filter((x) => x !== e))}><Trash2 size={14} /></button>
                 </td>
@@ -352,14 +376,14 @@ const SeatNumberGeneratorPage = () => {
     if (!saveProgrammeCodes(next)) toast.warning('This browser would not save the list. It will be lost when you close the page.');
   };
 
-  const download = async () => {
+  const download = async (sheets, suffix) => {
     setExporting(true);
     try {
-      const blob = await buildSeatWorkbook(buildSeatSheets(result));
+      const blob = await buildSeatWorkbook(sheets);
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `${file.name.replace(/\.[^.]+$/, '')}_SeatNumbers_Generated.xlsx`;
+      link.download = `${file.name.replace(/\.[^.]+$/, '')}_${suffix}.xlsx`;
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -470,7 +494,14 @@ const SeatNumberGeneratorPage = () => {
             </div>
 
             {result.unmappedProgrammes.length > 0 && (
-              <UnmappedProgrammes list={result.unmappedProgrammes} onSave={(added) => changeCodes(mergeProgrammeCodes(codes, added))} />
+              <FillInCard list={result.unmappedProgrammes} field="code" label="code" clean={(v) => cleanCode(v).slice(0, 6)}
+                hint="Give each one a code to continue. A filled-in code is a suggestion from the same programme under another syllabus year, so check it first."
+                onSave={(added) => changeCodes(mergeProgrammeCodes(codes, added))} />
+            )}
+            {result.programmesWithoutTermId.length > 0 && (
+              <FillInCard list={result.programmesWithoutTermId} field="termId" label="Term ID" clean={cleanTermId}
+                hint="Only the Term ID report needs these. The seat number Excel can be downloaded without them."
+                onSave={(added) => changeCodes(mergeProgrammeCodes(codes, added))} />
             )}
             {result.withoutCollege > 0 && (
               <Banner tone="error" icon={AlertTriangle}>
@@ -495,9 +526,16 @@ const SeatNumberGeneratorPage = () => {
         <div className="ui-card" style={{ marginTop: '18px' }}>
           <div className="ui-card__header">
             <h3 className="ui-card__title">2. Check and download</h3>
-            <button type="button" className="ui-btn ui-btn--primary" disabled={!result?.ready || exporting} onClick={download}>
-              <Download size={15} /> {exporting ? 'Making the Excel file...' : 'Download Excel'}
-            </button>
+            <div className="ui-row">
+              <button type="button" className="ui-btn" disabled={!result?.ready || result.programmesWithoutTermId.length > 0 || exporting}
+                onClick={() => download([buildTermReportSheet(result)], 'Term_Seat_Report')}>
+                <Download size={15} /> Download Term ID report
+              </button>
+              <button type="button" className="ui-btn ui-btn--primary" disabled={!result?.ready || exporting}
+                onClick={() => download(buildSeatSheets(result), 'SeatNumbers_Generated')}>
+                <Download size={15} /> {exporting ? 'Making the Excel file...' : 'Download Excel'}
+              </button>
+            </div>
           </div>
           <div className="ui-tabs" role="tablist">
             {TABS.map((t) => (
@@ -506,7 +544,7 @@ const SeatNumberGeneratorPage = () => {
               </button>
             ))}
             <button type="button" role="tab" aria-selected={tab === 'codes'} className="ui-tab" onClick={() => setTab('codes')}>
-              Programme codes <span className="ui-tab__count">{num(codes.length)}</span>
+              Programme codes and Term IDs <span className="ui-tab__count">{num(codes.length)}</span>
             </button>
           </div>
           {tab === 'codes' && <ProgrammeCodes codes={codes} onChange={changeCodes} />}

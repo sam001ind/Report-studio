@@ -292,7 +292,7 @@ const withoutSyllabusYear = (name) => normalizeProgrammeName(name).replace(/-20\
 /** A code from the same programme under another syllabus year; only offered, never applied by itself. */
 const suggestCode = (name, programmeCodes) => {
   const target = withoutSyllabusYear(name);
-  const codes = new Set(programmeCodes.filter((e) => withoutSyllabusYear(e.name) === target).map((e) => e.code));
+  const codes = new Set(programmeCodes.filter((e) => e.code && withoutSyllabusYear(e.name) === target).map((e) => e.code));
   return codes.size === 1 ? [...codes][0] : '';
 };
 
@@ -315,7 +315,9 @@ const groupBy = (list, keyOf) => {
  */
 export const generateSeatNumbers = (source, { year, mode, programmeCodes }) => {
   const codeByName = new Map(programmeCodes.map((e) => [normalizeProgrammeName(e.name), e.code]));
+  const termIdByName = new Map(programmeCodes.map((e) => [normalizeProgrammeName(e.name), e.termId]));
   const unmapped = new Map();
+  const noTermId = new Map();
   let withoutCollege = 0;
   const numbered = [];
 
@@ -327,9 +329,17 @@ export const generateSeatNumbers = (source, { year, mode, programmeCodes }) => {
     }
     if (s.collegeCode === null) withoutCollege += 1;
     if (programmeCode && s.collegeCode !== null) {
+      const termId = termIdByName.get(normalizeProgrammeName(s.programmeName)) || '';
+      if (!termId) {
+        const key = normalizeProgrammeName(s.programmeName);
+        const entry = noTermId.get(key) || { name: s.programmeName, count: 0, suggestion: '' };
+        entry.count += 1;
+        noTermId.set(key, entry);
+      }
       numbered.push({
         ...s,
         programmeCode,
+        termId,
         aecStatus: s.aecPaperCode !== null ? 'Found' : 'Missing AEC-2',
         aecSort: s.aecPaperCode ?? MISSING_AEC_SORT,
         genderRank: GENDER_RANK[s.gender] ?? 2
@@ -421,6 +431,7 @@ export const generateSeatNumbers = (source, { year, mode, programmeCodes }) => {
     collegeProgrammes,
     collegeCount: new Set(numbered.map((s) => String(s.collegeCode))).size,
     unmappedProgrammes,
+    programmesWithoutTermId: [...noTermId.values()],
     withoutCollege,
     duplicateSeats: [...duplicateSeats],
     ready: unmappedProgrammes.length === 0 && withoutCollege === 0 && duplicateSeats.size === 0,
@@ -429,6 +440,7 @@ export const generateSeatNumbers = (source, { year, mode, programmeCodes }) => {
       sharedCodes: [...namesByCode].filter(([, names]) => names.size > 1).map(([code]) => code),
       manyAec: numbered.filter((s) => s.manyAec),
       mixedRows: numbered.filter((s) => s.mixedRows),
+      noOldSeat: numbered.filter((s) => s.oldSeat === null),
       otherGender: numbered.filter((s) => s.genderRank === 2)
     }
   };
@@ -485,6 +497,15 @@ export const buildSeatSheets = (result) => {
     sheet('Missing_AEC2_Flagged', { ...student, AEC2_Status: (s) => s.aecStatus }, result.missing)
   ];
 };
+
+/** One row per student for updating seat numbers by Programme Term: old seat number, then the new one. */
+export const buildTermReportSheet = (result) => ({
+  name: 'Term_Seat_Report',
+  headers: ['Programme Name', 'Term Id', 'PRN', 'Seat Number', 'Manual Seat Number'],
+  rows: result.students.map((s) => [
+    s.programmeName, /^[1-9]\d{0,14}$/.test(s.termId) ? Number(s.termId) : s.termId, s.prn, s.oldSeat, s.newSeat
+  ])
+});
 
 const XML_HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 const MAIN_NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';

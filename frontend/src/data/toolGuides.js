@@ -600,6 +600,10 @@ export const TOOL_GUIDES = {
       {
         heading: '5. Excel download',
         content: 'Four sheets: Summary_By_Programme, Summary_College_Programme, All_Students_Seat_List and Missing_AEC2_Flagged. PRN is kept as text.'
+      },
+      {
+        heading: '6. Term ID report',
+        content: 'A separate Excel file with Programme Name, Term Id, PRN, Seat Number (the old one) and Manual Seat Number (the new one). Set the Term ID of each programme in the Programme codes and Term IDs tab. You can paste a whole list from Excel there.'
       }
     ]
   }
