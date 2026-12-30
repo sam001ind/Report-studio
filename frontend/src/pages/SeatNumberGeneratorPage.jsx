@@ -230,7 +230,7 @@ const ProgrammeCodes = ({ codes, onChange }) => {
   const addPasted = () => {
     const { entries, rejected } = parseProgrammeCodeText(pasted);
     if (entries.length > 0) onChange(mergeProgrammeCodes(codes, entries));
-    if (rejected.length > 0) toast.warning(`${plural(rejected.length, 'line')} could not be read. Each line needs the programme name, a tab, then the code or Term ID.`);
+    if (rejected.length > 0) toast.warning(`${plural(rejected.length, 'line')} could not be used. Each line needs a programme name and its code or Term ID in separate columns, and a programme cannot have two Term IDs.`);
     else if (entries.length > 0) toast.success(`${plural(entries.length, 'programme')} saved.`);
     setPasted(rejected.join('\n'));
   };
@@ -256,7 +256,7 @@ const ProgrammeCodes = ({ codes, onChange }) => {
       </form>
       <details style={{ marginBottom: '14px' }}>
         <summary className="ui-small" style={{ cursor: 'pointer', fontWeight: 600 }}>Paste many from Excel</summary>
-        <textarea className="ui-input" rows={5} style={{ margin: '8px 0' }} aria-label="Programme names, codes and Term IDs" placeholder="Copy columns from Excel: programme name, then the code, the Term ID, or both" value={pasted} onChange={(e) => setPasted(e.target.value)} />
+        <textarea className="ui-input" rows={5} style={{ margin: '8px 0' }} aria-label="Programme names, codes and Term IDs" placeholder="Copy columns from Excel: programme name with its code, its Term ID, or both, in any order" value={pasted} onChange={(e) => setPasted(e.target.value)} />
         <button type="button" className="ui-btn ui-btn--sm" disabled={!pasted.trim()} onClick={addPasted}>Save pasted list</button>
       </details>
       <div className="ui-card__header">
