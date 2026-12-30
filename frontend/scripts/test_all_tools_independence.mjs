@@ -7260,6 +7260,63 @@ await test('Excel Sheet Merger streaming engine: strict sci-notation, XLSX+CSV m
   assert.equal(outCsv.charCodeAt(0), 0xfeff);
   assert.ok(outCsv.includes('202600000000001112'));
   assert.ok(outCsv.includes('"Row, with ""quotes"""'));
+
+  // 5. Duplicate normalized headers within the same sheet stay distinct (e.g. Specialized Grp Name vs SpecializedGrpName)
+  const dupWb = XLSX.utils.book_new();
+  const dupWs = XLSX.utils.aoa_to_sheet([
+    ['PRN', 'Specialized Grp Name', 'Other', 'SpecializedGrpName'],
+    [{ t: 's', v: '2024012600000001' }, 'Group Spaced', 'X', 'GroupCompact'],
+    [{ t: 's', v: '2024012600000002' }, 'Group A', 'Y', 'Group B']
+  ]);
+  XLSX.utils.book_append_sheet(dupWb, dupWs, 'DupCols');
+  const dupBytes = XLSX.write(dupWb, { bookType: 'xlsx', type: 'array' });
+  const dupMerged = await mergeSpreadsheetFiles(
+    [{ name: 'dup.xlsx', buffer: dupBytes }],
+    { headerRow: 1, includeSourceFile: true }
+  );
+  assert.deepEqual(dupMerged.masterHeaders, ['Source File', 'PRN', 'Specialized Grp Name', 'Other', 'SpecializedGrpName']);
+  assert.equal(dupMerged.rows[0][2], 'Group Spaced');
+  assert.equal(dupMerged.rows[0][4], 'GroupCompact');
+  assert.equal(dupMerged.rows[1][2], 'Group A');
+  assert.equal(dupMerged.rows[1][4], 'Group B');
+
+  // 6. Large sharedStrings (6,000+ unique strings) + 3,000 rows multi-chunk streaming stress round-trip
+  const { streamReadXlsxRows } = await import('../src/utils/excelMergerHelpers.js');
+  const stressRows = [['ID', 'Name', 'Remark']];
+  for (let i = 0; i < 3000; i++) {
+    stressRows.push([
+      `20260126${String(10000000 + i)}`,
+      `STUDENT_${i}_NAME_${'X'.repeat(20)}`,
+      `REMARK_${i}_VALUE_${'Y'.repeat(20)}`
+    ]);
+  }
+  const stressWb = XLSX.utils.book_new();
+  const stressWs = XLSX.utils.aoa_to_sheet(stressRows);
+  XLSX.utils.book_append_sheet(stressWb, stressWs, 'Stress');
+  const stressBytes = XLSX.write(stressWb, { bookType: 'xlsx', type: 'array' });
+  const stressMerged = await mergeSpreadsheetFiles(
+    [{ name: 'stress.xlsx', buffer: stressBytes }],
+    { headerRow: 1, includeSourceFile: true }
+  );
+  assert.equal(stressMerged.totalRows, 3000);
+  const stressOut = await buildMergedXlsx(stressMerged.masterHeaders, stressMerged.rows, {
+    outputType: 'uint8array'
+  });
+  const readBackRows = [];
+  let readBackHeaders = null;
+  await streamReadXlsxRows(stressOut.data, {
+    headerRow: 1,
+    onSheetHeader: (h) => { readBackHeaders = h; },
+    onRow: (r) => { readBackRows.push(r); }
+  });
+  assert.deepEqual(readBackHeaders, ['Source File', 'ID', 'Name', 'Remark']);
+  assert.equal(readBackRows.length, 3000);
+  for (const idx of [0, 1499, 2999]) {
+    assert.equal(readBackRows[idx][0], 'stress.xlsx');
+    assert.equal(readBackRows[idx][1], `20260126${String(10000000 + idx)}`);
+    assert.equal(readBackRows[idx][2], `STUDENT_${idx}_NAME_${'X'.repeat(20)}`);
+    assert.equal(readBackRows[idx][3], `REMARK_${idx}_VALUE_${'Y'.repeat(20)}`);
+  }
 });
 
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);

@@ -181,10 +181,13 @@ export const formatMergerCellValue = (rawVal, { isNumericCell = false } = {}) =>
 
 const extractXmlTextTags = (xmlFrag) => {
   if (!xmlFrag) return '';
+  const cleaned = xmlFrag.indexOf('<rPh') !== -1
+    ? xmlFrag.replace(/<rPh\b[\s\S]*?<\/rPh>/g, '')
+    : xmlFrag;
   let out = '';
   const re = /<t(?:\s[^>]*)?(?:\/>|>([\s\S]*?)<\/t>)/g;
   let m;
-  while ((m = re.exec(xmlFrag)) !== null) {
+  while ((m = re.exec(cleaned)) !== null) {
     if (m[1] !== undefined) {
       out += decodeXmlEntities(m[1]);
     }
@@ -203,6 +206,7 @@ const streamReadSharedStrings = async (zipEntry) => {
     while (true) {
       const start = carry.indexOf('<si', searchFrom);
       if (start === -1) break;
+      if (start + 3 >= carry.length) break;
       const nextChar = carry[start + 3];
       if (nextChar !== '>' && nextChar !== ' ' && nextChar !== '/' && nextChar !== '\t' && nextChar !== '\n' && nextChar !== '\r') {
         searchFrom = start + 3;
@@ -393,6 +397,7 @@ export const streamReadXlsxRows = async (
       while (true) {
         const rowStart = carry.indexOf('<row', pos);
         if (rowStart === -1) break;
+        if (rowStart + 4 >= carry.length) break;
         const nextChar = carry[rowStart + 4];
         if (nextChar !== '>' && nextChar !== ' ' && nextChar !== '/' && nextChar !== '\t' && nextChar !== '\n' && nextChar !== '\r') {
           pos = rowStart + 4;
@@ -663,19 +668,23 @@ export const mergeSpreadsheetFiles = async (
 
     const handleSheetHeader = (headerCells) => {
       currentSheetHeaderMap = [];
+      const sheetNormCounts = Object.create(null);
       for (let c = 0; c < headerCells.length; c++) {
         const rawH = headerCells[c];
         const hName = safeExcelCell(rawH !== undefined && rawH !== null ? String(rawH).trim() : '');
         if (!hName) continue;
         const norm = normalizeMergerKey(hName);
         if (!norm) continue;
-        if (masterHeaderNormMap[norm] === undefined) {
+        const occ = (sheetNormCounts[norm] || 0) + 1;
+        sheetNormCounts[norm] = occ;
+        const mapKey = occ === 1 ? norm : `${norm}__dup${occ}`;
+        if (masterHeaderNormMap[mapKey] === undefined) {
           const newIdx = masterHeaders.length;
           masterHeaders.push(hName);
-          masterHeaderNormMap[norm] = newIdx;
+          masterHeaderNormMap[mapKey] = newIdx;
           currentSheetHeaderMap[c] = newIdx;
         } else {
-          currentSheetHeaderMap[c] = masterHeaderNormMap[norm];
+          currentSheetHeaderMap[c] = masterHeaderNormMap[mapKey];
         }
       }
     };
