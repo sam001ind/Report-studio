@@ -68,7 +68,7 @@ const decodeXmlEntities = (str) => {
   });
 };
 
-const escapeXml = (str) => {
+export const escapeXml = (str) => {
   if (!str) return '';
   // eslint-disable-next-line no-control-regex
   return String(str).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '').replace(/[&<>"']/g, (ch) => {
@@ -97,7 +97,7 @@ const colLettersToIndex = (cellRef) => {
 };
 
 const COL_CACHE = [];
-const indexToColLetters = (colIdx) => {
+export const indexToColLetters = (colIdx) => {
   if (colIdx < COL_CACHE.length && COL_CACHE[colIdx] !== undefined) {
     return COL_CACHE[colIdx];
   }
@@ -353,12 +353,21 @@ const parseXmlRowCells = (rowInnerXml, sharedStrings) => {
   return { cells, numericFlags, hasData };
 };
 
+/** Sheet names of an .xlsx/.xlsm file, in workbook order, without reading the rows. */
+export const listXlsxSheetNames = async (buffer) => {
+  const zip = await JSZip.loadAsync(buffer);
+  return (await resolveXlsxSheetTargets(zip)).map((s) => s.name);
+};
+
+// sheetNames: optional list; when given, only those sheets are read
 export const streamReadXlsxRows = async (
   buffer,
-  { headerRow = 1, onSheetHeader, onRow, onProgress = null } = {}
+  { headerRow = 1, sheetNames = null, onSheetHeader, onRow, onProgress = null } = {}
 ) => {
   const zip = await JSZip.loadAsync(buffer);
-  const sheets = await resolveXlsxSheetTargets(zip);
+  const sheets = (await resolveXlsxSheetTargets(zip)).filter(
+    (s) => !sheetNames || sheetNames.includes(s.name)
+  );
   if (sheets.length === 0) return { sheetsProcessed: 0 };
 
   const sharedStrings = await streamReadSharedStrings(zip.file('xl/sharedStrings.xml'));
@@ -549,7 +558,7 @@ export const streamReadCsvRows = async (
 
 export const readLegacyXlsRows = (
   buffer,
-  { headerRow = 1, onSheetHeader, onRow } = {}
+  { headerRow = 1, sheetNames = null, onSheetHeader, onRow } = {}
 ) => {
   const workbook = XLSX.read(buffer, {
     type: 'array',
@@ -562,6 +571,7 @@ export const readLegacyXlsRows = (
 
   let sheetsProcessed = 0;
   for (const sheetName of workbook.SheetNames) {
+    if (sheetNames && !sheetNames.includes(sheetName)) continue;
     const sheet = workbook.Sheets[sheetName];
     if (!sheet) continue;
 

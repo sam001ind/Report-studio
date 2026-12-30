@@ -39,6 +39,7 @@ const VenueDateCourseEmailPage = lazy(() => import('./pages/VenueDateCourseEmail
 const MasterLookupDefinitionPage = lazy(() => import('./pages/MasterLookupDefinitionPage'));
 const ConfisectionExamReportPage = lazy(() => import('./pages/ConfisectionExamReportPage'));
 const StudentCourseAggregatorPage = lazy(() => import('./pages/StudentCourseAggregatorPage'));
+const SeatNumberGeneratorPage = lazy(() => import('./pages/SeatNumberGeneratorPage'));
 const DatabaseDumpExtractorPage = lazy(() => import('./pages/DatabaseDumpExtractorPage'));
 const UrlRedirectHandler = lazy(() => import('./pages/UrlRedirectHandler'));
 const AuthPage = lazy(() => import('./pages/AuthPage'));
@@ -568,6 +569,11 @@ function App() {
               <Route path="/student-course-aggregator" element={
                 <ProtectedRoute requiredPermission="can_access_studio" toolKey="student-course-aggregator">
                   <StudentCourseAggregatorPage />
+                </ProtectedRoute>
+              } />
+              <Route path="/seat-number-generator" element={
+                <ProtectedRoute requiredPermission="can_access_studio" toolKey="seat-number-generator">
+                  <SeatNumberGeneratorPage />
                 </ProtectedRoute>
               } />
               <Route path="/s/:code" element={

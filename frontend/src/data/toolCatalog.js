@@ -18,7 +18,8 @@ import {
   SlidersHorizontal,
   ShieldCheck,
   TrendingUp,
-  GraduationCap
+  GraduationCap,
+  Ticket
 } from 'lucide-react';
 import { DEFAULT_CATEGORY_LIST, hexToTintRgba } from '../utils/categoryConfig.js';
 
@@ -316,6 +317,18 @@ export const TOOL_CATALOG = [
     guideKey: 'student-course-aggregator',
     accentOverride: '#0d9488',
     keywords: 'student course selection prn seat number programme term adec bundle marks aggregator'
+  },
+  {
+    key: 'seat-number-generator',
+    route: '/seat-number-generator',
+    requiredPermission: 'can_access_studio',
+    category: 'exams',
+    title: 'Seat Number Generator',
+    description: 'Create new seat numbers from the merged student course workbook, in order of college, programme, AEC-2 paper, gender and name.',
+    icon: Ticket,
+    guideKey: 'seat-number-generator',
+    accentOverride: '#7c3aed',
+    keywords: 'seat number register hall ticket generate prn aec college programme code'
   }
 ];
 

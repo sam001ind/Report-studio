@@ -575,5 +575,32 @@ export const TOOL_GUIDES = {
         content: 'Inspect every student’s term-by-term selected courses and evaluation history in Cards or Summary Table views, open full per-student transcripts, and export Student_Courses_Summary, Term_Wise_Breakdown, and Full_Consolidated_Records workbooks.'
       }
     ]
+  },
+  'seat-number-generator': {
+    title: 'Seat Number Generator - Logic & Guide',
+    icon: 'Ticket',
+    description: 'Create new seat numbers for every student from the merged student course workbook.',
+    sections: [
+      {
+        heading: '1. Workbook',
+        content: 'Add the merged workbook with one row per student and paper. A sheet called "Merged" is chosen by itself when there is one. Each PRN is counted once, using its first row.'
+      },
+      {
+        heading: '2. Seat number format',
+        content: 'College code + two-digit year + programme code + mode code + three-digit serial. For example, college ABC, year 26, programme BSW and mode R give ABC26BSWR001.'
+      },
+      {
+        heading: '3. Order',
+        content: 'The serial starts at 001 for each programme in each college. Students are ordered by AEC-2 paper code, then female, male and others, then name, then PRN. Students without an AEC-2 paper come last and are flagged.'
+      },
+      {
+        heading: '4. Programme codes',
+        content: 'The programme name in the workbook must be in the Programme codes list, including the syllabus year. The download stays locked until every programme has a code.'
+      },
+      {
+        heading: '5. Excel download',
+        content: 'Four sheets: Summary_By_Programme, Summary_College_Programme, All_Students_Seat_List and Missing_AEC2_Flagged. PRN is kept as text.'
+      }
+    ]
   }
 };
