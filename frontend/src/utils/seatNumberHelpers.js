@@ -181,6 +181,7 @@ const createCollector = () => {
         programmeName,
         eventName: get('eventName'),
         oldSeat: get('oldSeat'),
+        otherOldSeats: [],
         aecPaperCode: null,
         aecPaperName: null,
         hasAec: false,
@@ -194,6 +195,12 @@ const createCollector = () => {
         normalizeProgrammeName(student.programmeName) !== normalizeProgrammeName(programmeName))
     ) {
       student.mixedRows = true;
+    }
+
+    // Seat numbers on this PRN's later rows also count as taken in the import check
+    const rowSeat = get('oldSeat');
+    if (rowSeat !== null && rowSeat !== student.oldSeat && !student.otherOldSeats.includes(rowSeat)) {
+      student.otherOldSeats.push(rowSeat);
     }
 
     const group = String(get('parentGroup') ?? '').trim();
@@ -294,6 +301,59 @@ const suggestCode = (name, programmeCodes) => {
   const target = withoutSyllabusYear(name);
   const codes = new Set(programmeCodes.filter((e) => e.code && withoutSyllabusYear(e.name) === target).map((e) => e.code));
   return codes.size === 1 ? [...codes][0] : '';
+};
+
+const seatKey = (seat) => String(seat).trim().toUpperCase();
+
+/**
+ * Finds students whose new seat number is the old seat number of another PRN,
+ * because an import would clash while that PRN still holds it.
+ *
+ * importStep is the order that avoids a clash: 1 = import now, 2 = after every
+ * step 1 row is in, and so on. null = the students wait on each other in a
+ * circle, so no order works.
+ */
+const findImportClashes = (students) => {
+  const holders = new Map();
+  for (const s of students) {
+    for (const seat of [s.oldSeat, ...s.otherOldSeats]) {
+      if (seat === null) continue;
+      const key = seatKey(seat);
+      const list = holders.get(key);
+      if (!list) holders.set(key, [s]);
+      else if (!list.includes(s)) list.push(s);
+    }
+  }
+
+  const waitingFor = new Map(); // holder -> the students who need its old number
+  const open = new Map(); // student -> holders that have not moved yet
+  let ready = [];
+  for (const s of students) {
+    s.heldBy = (holders.get(seatKey(s.newSeat)) || []).filter((h) => h !== s);
+    s.importStep = null;
+    open.set(s, s.heldBy.length);
+    if (s.heldBy.length === 0) ready.push(s);
+    s.heldBy.forEach((h) => waitingFor.set(h, [...(waitingFor.get(h) || []), s]));
+  }
+  for (let step = 1; ready.length > 0; step += 1) {
+    const next = [];
+    for (const s of ready) {
+      s.importStep = step;
+      for (const w of waitingFor.get(s) || []) {
+        open.set(w, open.get(w) - 1);
+        if (open.get(w) === 0) next.push(w);
+      }
+    }
+    ready = next;
+  }
+
+  return {
+    safeToImport: students.filter((s) => s.heldBy.length === 0),
+    importClashes: students
+      .filter((s) => s.heldBy.length > 0)
+      .sort((a, b) => (a.importStep ?? Infinity) - (b.importStep ?? Infinity) || 0),
+    sameSeatCount: countWhere(students, (s) => s.oldSeat !== null && seatKey(s.oldSeat) === seatKey(s.newSeat))
+  };
 };
 
 const countWhere = (list, test) => list.reduce((n, item) => n + (test(item) ? 1 : 0), 0);
@@ -425,6 +485,7 @@ export const generateSeatNumbers = (source, { year, mode, programmeCodes }) => {
   }));
 
   return {
+    ...findImportClashes(numbered),
     students: numbered,
     missing: numbered.filter(isMissing),
     programmes,
@@ -446,6 +507,12 @@ export const generateSeatNumbers = (source, { year, mode, programmeCodes }) => {
   };
 };
 
+const toSheet = (name, columns, list) => ({
+  name,
+  headers: Object.keys(columns),
+  rows: list.map((item) => Object.values(columns).map((get) => get(item)))
+});
+
 /** The four sheets of the original script, with the same names, columns and order. */
 export const buildSeatSheets = (result) => {
   const student = {
@@ -464,20 +531,15 @@ export const buildSeatSheets = (result) => {
     Male_Count: (g) => g.male,
     Missing_AEC2: (g) => g.missing
   };
-  const sheet = (name, columns, list) => ({
-    name,
-    headers: Object.keys(columns),
-    rows: list.map((item) => Object.values(columns).map((get) => get(item)))
-  });
   return [
-    sheet('Summary_By_Programme', {
+    toSheet('Summary_By_Programme', {
       Programme_Code: (g) => g.programmeCode,
       'Programme Name': (g) => g.programmeName,
       Total_Students: (g) => g.total,
       Colleges: (g) => g.colleges,
       ...totals
     }, result.programmes),
-    sheet('Summary_College_Programme', {
+    toSheet('Summary_College_Programme', {
       CollegeOrStudyCenterCode: (g) => g.collegeCode,
       CollegeOrStudyCenterName: (g) => g.collegeName,
       Programme_Code: (g) => g.programmeCode,
@@ -487,25 +549,40 @@ export const buildSeatSheets = (result) => {
       First_Seat: (g) => g.firstSeat,
       Last_Seat: (g) => g.lastSeat
     }, result.collegeProgrammes),
-    sheet('All_Students_Seat_List', {
+    toSheet('All_Students_Seat_List', {
       ...student,
       AEC2_PaperCode: (s) => s.aecPaperCode,
       AEC2_PaperName: (s) => s.aecPaperName,
       AEC2_Status: (s) => s.aecStatus,
       EventName: (s) => s.eventName
     }, result.students),
-    sheet('Missing_AEC2_Flagged', { ...student, AEC2_Status: (s) => s.aecStatus }, result.missing)
+    toSheet('Missing_AEC2_Flagged', { ...student, AEC2_Status: (s) => s.aecStatus }, result.missing)
   ];
 };
 
-/** One row per student for updating seat numbers by Programme Term: old seat number, then the new one. */
-export const buildTermReportSheet = (result) => ({
-  name: 'Term_Seat_Report',
-  headers: ['Programme Name', 'Term Id', 'PRN', 'Seat Number', 'Manual Seat Number'],
-  rows: result.students.map((s) => [
-    s.programmeName, /^[1-9]\d{0,14}$/.test(s.termId) ? Number(s.termId) : s.termId, s.prn, s.oldSeat, s.newSeat
-  ])
-});
+export const importStepLabel = (s) => (s.importStep === null ? 'No order works (circle)' : `Step ${s.importStep}`);
+
+const TERM_REPORT_COLUMNS = {
+  'Programme Name': (s) => s.programmeName,
+  'Term Id': (s) => (/^[1-9]\d{0,14}$/.test(s.termId) ? Number(s.termId) : s.termId),
+  PRN: (s) => s.prn,
+  'Seat Number': (s) => s.oldSeat,
+  'Manual Seat Number': (s) => s.newSeat
+};
+
+/** For the import: one row per student whose new seat number no other PRN holds. */
+export const buildTermReportSheet = (result) =>
+  toSheet('Term_Seat_Report', TERM_REPORT_COLUMNS, result.safeToImport);
+
+/** The rows left out of the import, with the PRN that has the number now. */
+export const buildClashSheet = (result) =>
+  toSheet('Seat_Number_Clashes', {
+    ...TERM_REPORT_COLUMNS,
+    'Held By PRN': (s) => s.heldBy.map((h) => h.prn).join(', '),
+    'Held By Name': (s) => s.heldBy.map((h) => h.fullName ?? '').join(', '),
+    'New Seat Number Of Holder': (s) => s.heldBy.map((h) => h.newSeat).join(', '),
+    'Import Order': importStepLabel
+  }, result.importClashes);
 
 const XML_HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 const MAIN_NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';

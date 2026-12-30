@@ -27,10 +27,12 @@ import {
 } from '../data/seatProgrammeCodes';
 import {
   REQUIRED_HEADERS,
+  buildClashSheet,
   buildSeatSheets,
   buildSeatWorkbook,
   buildTermReportSheet,
   generateSeatNumbers,
+  importStepLabel,
   openSeatWorkbooks,
   readSeatStudents
 } from '../utils/seatNumberHelpers';
@@ -67,6 +69,12 @@ const TERM_COLUMNS = [
   ['Seat Number', (s) => s.oldSeat, 'ui-mono'],
   ['Manual Seat Number', (s) => s.newSeat, 'ui-mono ui-strong']
 ];
+const CLASH_COLUMNS = [
+  ...TERM_COLUMNS,
+  ['Held by PRN', (s) => s.heldBy.map((h) => h.prn).join(', '), 'ui-mono'],
+  ['Held by name', (s) => s.heldBy.map((h) => h.fullName ?? '').join(', ')],
+  ['Import order', importStepLabel]
+];
 const PROGRAMME_COLUMNS = [
   ['Code', (g) => g.programmeCode, 'ui-strong'],
   ['Programme', (g) => g.programmeName],
@@ -87,7 +95,8 @@ const TABS = [
   { id: 'programmes', label: 'By programme', field: 'programmes', columns: PROGRAMME_COLUMNS },
   { id: 'colleges', label: 'By college and programme', field: 'collegeProgrammes', columns: COLLEGE_COLUMNS },
   { id: 'missing', label: 'Missing AEC-2', field: 'missing', columns: STUDENT_COLUMNS },
-  { id: 'term', label: 'Term ID report', field: 'students', columns: TERM_COLUMNS }
+  { id: 'term', label: 'Term ID report', field: 'safeToImport', columns: TERM_COLUMNS },
+  { id: 'clashes', label: 'Import clashes', field: 'importClashes', columns: CLASH_COLUMNS }
 ];
 
 const Banner = ({ tone, icon: Icon, children }) => (
@@ -102,6 +111,11 @@ const collectWarnings = (source, result) => {
   const { checks } = result;
   const list = [];
   const add = (key, text) => list.push({ key, text });
+  if (result.importClashes.length > 0) {
+    const circle = result.importClashes.filter((s) => s.importStep === null).length;
+    add('clash', `${plural(result.importClashes.length, 'student')} would get a seat number that another PRN in this file has as its old seat number. They are left out of the Term ID report and listed under Import clashes.${circle > 0 ? ` For ${num(circle)} of them no import order works, because the students need each other's numbers.` : ''}`);
+  }
+  if (result.sameSeatCount > 0) add('same', `${plural(result.sameSeatCount, 'student')} keep the same seat number as before. They stay in the Term ID report.`);
   if (source.emptyFiles.length > 0) add('empty', `No student rows were found in: ${examples(source.emptyFiles, (f) => f)}. Check the chosen sheet.`);
   if (source.blankPrnRows > 0) add('prn', `${plural(source.blankPrnRows, 'row')} with no PRN were left out.`);
   if (source.longNumericPrns > 0) add('longprn', `${plural(source.longNumericPrns, 'PRN')} longer than 15 digits are stored as numbers in the workbook, so Excel may already have changed the last digits. Store PRN as text.`);
@@ -114,7 +128,7 @@ const collectWarnings = (source, result) => {
   }
   if (checks.over999.length > 0) add('over', `More than 999 students in one college and programme, so the serial becomes four digits: ${examples(checks.over999, (g) => `${g.label} (${num(g.count)})`)}.`);
   if (checks.sharedCodes.length > 0) add('shared', `More than one programme name uses the code ${checks.sharedCodes.join(', ')}. They share one running serial in each college, so their first and last seat ranges overlap in the summary.`);
-  if (checks.noOldSeat.length > 0) add('oldseat', `${plural(checks.noOldSeat.length, 'student')} have no old seat number in the file, so Seat Number will be blank for them in the Term ID report.`);
+  if (checks.noOldSeat.length > 0) add('oldseat', `${plural(checks.noOldSeat.length, 'student')} have no old seat number in the file, so Seat Number will be blank for them in the Term ID report and their old number cannot be checked for clashes.`);
   if (source.missingOptional.length > 0) add('cols', `These columns are not in the file and will be blank in the output: ${source.missingOptional.join(', ')}.`);
   return list;
 };
@@ -376,7 +390,7 @@ const SeatNumberGeneratorPage = () => {
     if (!saveProgrammeCodes(next)) toast.warning('This browser would not save the list. It will be lost when you close the page.');
   };
 
-  const download = async (sheets, suffix) => {
+  const download = async (sheets, suffix, count) => {
     setExporting(true);
     try {
       const blob = await buildSeatWorkbook(sheets);
@@ -388,7 +402,7 @@ const SeatNumberGeneratorPage = () => {
       link.click();
       link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1500);
-      toast.success(`Seat numbers for ${plural(result.students.length, 'student')} downloaded.`);
+      toast.success(`Excel file with ${plural(count, 'student')} downloaded.`);
     } catch (err) {
       toast.error(`The Excel file could not be made: ${err.message}`);
     } finally {
@@ -527,12 +541,18 @@ const SeatNumberGeneratorPage = () => {
           <div className="ui-card__header">
             <h3 className="ui-card__title">2. Check and download</h3>
             <div className="ui-row">
+              {result?.importClashes.length > 0 && (
+                <button type="button" className="ui-btn" disabled={!result.ready || result.programmesWithoutTermId.length > 0 || exporting}
+                  onClick={() => download([buildClashSheet(result)], 'Seat_Number_Clashes', result.importClashes.length)}>
+                  <Download size={15} /> Download clashes ({num(result.importClashes.length)})
+                </button>
+              )}
               <button type="button" className="ui-btn" disabled={!result?.ready || result.programmesWithoutTermId.length > 0 || exporting}
-                onClick={() => download([buildTermReportSheet(result)], 'Term_Seat_Report')}>
-                <Download size={15} /> Download Term ID report
+                onClick={() => download([buildTermReportSheet(result)], 'Term_Seat_Report', result.safeToImport.length)}>
+                <Download size={15} /> Download Term ID report{result?.importClashes.length > 0 ? ` (${num(result.safeToImport.length)} safe)` : ''}
               </button>
               <button type="button" className="ui-btn ui-btn--primary" disabled={!result?.ready || exporting}
-                onClick={() => download(buildSeatSheets(result), 'SeatNumbers_Generated')}>
+                onClick={() => download(buildSeatSheets(result), 'SeatNumbers_Generated', result.students.length)}>
                 <Download size={15} /> {exporting ? 'Making the Excel file...' : 'Download Excel'}
               </button>
             </div>

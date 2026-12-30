@@ -604,6 +604,10 @@ export const TOOL_GUIDES = {
       {
         heading: '6. Term ID report',
         content: 'A separate Excel file with Programme Name, Term Id, PRN, Seat Number (the old one) and Manual Seat Number (the new one). Set the Term ID of each programme in the Programme codes and Term IDs tab. You can paste a whole list from Excel there.'
+      },
+      {
+        heading: '7. Import clashes',
+        content: 'If a new seat number is the old seat number of another PRN in the same file, that student is left out of the Term ID report and goes to a separate Seat_Number_Clashes file. It shows the PRN that has the number now and the import order: Step 2 rows are free once the Term ID report has been imported, Step 3 rows after Step 2, and so on. Only the old numbers in the uploaded file can be checked.'
       }
     ]
   }
