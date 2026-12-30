@@ -68,7 +68,7 @@ const columnComparator = (values) => {
   };
 };
 
-export const listSeatSheets = async (buffer, fileName) => {
+const listSeatSheets = async (buffer, fileName) => {
   const ext = extensionOf(fileName);
   if (ext === 'csv') return ['CSV'];
   if (ext === 'xlsx' || ext === 'xlsm') {
@@ -80,9 +80,40 @@ export const listSeatSheets = async (buffer, fileName) => {
 };
 
 /** The Excel Sheet Merger writes "Merged", then "Merged_2" and so on for very large files. */
-export const pickDefaultSheets = (sheetNames) => {
+const pickDefaultSheets = (sheetNames) => {
   const merged = sheetNames.filter((n) => /^merged(_\d+)?$/i.test(n.trim()));
   return merged.length > 0 ? merged : sheetNames.slice(0, 1);
+};
+
+const openBook = async (name, buffer) => {
+  const sheets = await listSeatSheets(buffer, name);
+  return { name, buffer, sheets, chosen: pickDefaultSheets(sheets) };
+};
+
+/**
+ * Opens an Excel/CSV file, or every Excel/CSV file inside a ZIP (in name order).
+ * Returns [{ name, buffer, sheets, chosen }], where `chosen` are the sheets to read.
+ */
+export const openSeatWorkbooks = async (buffer, fileName) => {
+  if (extensionOf(fileName) !== 'zip') return [await openBook(fileName, buffer)];
+  const zip = await JSZip.loadAsync(buffer);
+  const entries = Object.values(zip.files)
+    .filter((e) => {
+      const base = e.name.split('/').pop();
+      // Skip folders, macOS extras and Excel's "~$" lock files
+      return !e.dir && !e.name.startsWith('__MACOSX/') && !/^(\.|~\$)/.test(base) && /\.(xlsx|xlsm|xls|csv)$/i.test(base);
+    })
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  if (entries.length === 0) throw new Error('there is no Excel or CSV file inside the ZIP.');
+  const books = [];
+  for (const entry of entries) {
+    try {
+      books.push(await openBook(entry.name, await entry.async('arraybuffer')));
+    } catch (err) {
+      throw new Error(`"${entry.name}" inside the ZIP: ${err.message}`, { cause: err });
+    }
+  }
+  return books;
 };
 
 const createCollector = () => {
@@ -95,10 +126,9 @@ const createCollector = () => {
   let rowCount = 0;
   let blankPrnRows = 0;
   let longNumericPrns = 0;
-  let sheetsWithHeader = 0;
+  let fileLabel = '';
 
   const onSheetHeader = (cells, sheetName) => {
-    sheetsWithHeader += 1;
     const exact = new Map();
     const loose = new Map();
     cells.forEach((cell, i) => {
@@ -116,7 +146,7 @@ const createCollector = () => {
       else missingOptional.add(header);
     }
     if (missing.length > 0) {
-      missingRequired.set(sheetName, missing);
+      missingRequired.set(`${fileLabel}Sheet "${sheetName}"`, missing);
       columnIndex = null;
     }
   };
@@ -183,12 +213,22 @@ const createCollector = () => {
     }
   };
 
+  const startFile = (label) => {
+    fileLabel = label;
+    columnIndex = null;
+  };
+  // Lets a file be read again after a failed attempt without counting its rows twice
+  const getCounts = () => ({ rowCount, blankPrnRows });
+  const setCounts = (counts) => {
+    ({ rowCount, blankPrnRows } = counts);
+  };
+
   const finish = () => {
     if (missingRequired.size > 0) {
       const [sheet, headers] = [...missingRequired][0];
-      throw new Error(`Sheet "${sheet}" does not have these columns: ${headers.join(', ')}. Check the sheet and the header row number.`);
+      throw new Error(`${sheet} does not have these columns: ${headers.join(', ')}. Check the sheet and the header row number.`);
     }
-    if (sheetsWithHeader === 0 || students.size === 0) {
+    if (students.size === 0) {
       throw new Error('No student rows were found. Check the sheet and the header row number.');
     }
     return {
@@ -202,32 +242,49 @@ const createCollector = () => {
     };
   };
 
-  return { onSheetHeader, onRow, finish };
+  return { onSheetHeader, onRow, startFile, getCounts, setCounts, finish };
 };
 
-/** Reads the workbook once and keeps one record per PRN (the first row seen, as in the script). */
-export const readSeatStudents = async (buffer, fileName, { sheetNames = null, headerRow = 1, onProgress = null } = {}) => {
-  const ext = extensionOf(fileName);
-  let collector = createCollector();
+const readBook = async (book, collector, { headerRow, onProgress }) => {
+  const ext = extensionOf(book.name);
+  const options = { headerRow, onSheetHeader: collector.onSheetHeader, onRow: collector.onRow };
   if (ext === 'csv') {
-    await streamReadCsvRows(buffer, { headerRow, onSheetHeader: collector.onSheetHeader, onRow: collector.onRow });
-    return collector.finish();
+    await streamReadCsvRows(book.buffer, options);
+    return;
   }
+  options.sheetNames = book.chosen;
   if (ext === 'xlsx' || ext === 'xlsm') {
-    let streamed = true;
+    const before = collector.getCounts();
     try {
-      await streamReadXlsxRows(buffer, {
-        headerRow, sheetNames, onProgress, onSheetHeader: collector.onSheetHeader, onRow: collector.onRow
-      });
+      await streamReadXlsxRows(book.buffer, { ...options, onProgress });
+      return;
     } catch (err) {
-      console.warn('Streaming read failed, using SheetJS instead:', err);
-      streamed = false;
+      console.warn(`Streaming read failed for ${book.name}, using SheetJS instead:`, err);
+      collector.setCounts(before);
     }
-    if (streamed) return collector.finish();
-    collector = createCollector();
   }
-  readLegacyXlsRows(buffer, { headerRow, sheetNames, onSheetHeader: collector.onSheetHeader, onRow: collector.onRow });
-  return collector.finish();
+  readLegacyXlsRows(book.buffer, options);
+};
+
+/**
+ * Reads the chosen sheets of all workbooks as one exam and keeps one record per
+ * PRN (the first row seen, as in the script).
+ */
+export const readSeatStudents = async (books, { headerRow = 1, onProgress = null } = {}) => {
+  const used = books.filter((b) => b.chosen.length > 0);
+  const collector = createCollector();
+  const emptyFiles = [];
+  for (const [i, book] of used.entries()) {
+    const label = used.length > 1 ? `"${book.name}": ` : '';
+    collector.startFile(label);
+    const before = collector.getCounts().rowCount;
+    await readBook(book, collector, {
+      headerRow,
+      onProgress: onProgress && ((msg) => onProgress(used.length > 1 ? `File ${i + 1} of ${used.length}, ${book.name}: ${msg}` : msg))
+    });
+    if (collector.getCounts().rowCount === before) emptyFiles.push(book.name);
+  }
+  return { ...collector.finish(), fileCount: used.length, emptyFiles };
 };
 
 const withoutSyllabusYear = (name) => normalizeProgrammeName(name).replace(/-20\d\d-/, '-');

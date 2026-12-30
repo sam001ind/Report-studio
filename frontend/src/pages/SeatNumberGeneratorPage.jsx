@@ -30,8 +30,7 @@ import {
   buildSeatSheets,
   buildSeatWorkbook,
   generateSeatNumbers,
-  listSeatSheets,
-  pickDefaultSheets,
+  openSeatWorkbooks,
   readSeatStudents
 } from '../utils/seatNumberHelpers';
 
@@ -93,6 +92,7 @@ const collectWarnings = (source, result) => {
   const { checks } = result;
   const list = [];
   const add = (key, text) => list.push({ key, text });
+  if (source.emptyFiles.length > 0) add('empty', `No student rows were found in: ${examples(source.emptyFiles, (f) => f)}. Check the chosen sheet.`);
   if (source.blankPrnRows > 0) add('prn', `${plural(source.blankPrnRows, 'row')} with no PRN were left out.`);
   if (source.longNumericPrns > 0) add('longprn', `${plural(source.longNumericPrns, 'PRN')} longer than 15 digits are stored as numbers in the workbook, so Excel may already have changed the last digits. Store PRN as text.`);
   if (checks.mixedRows.length > 0) add('mixed', `${plural(checks.mixedRows.length, 'student')} appear under more than one college or programme. The first row in the file is used: ${examples(checks.mixedRows, (s) => s.prn)}.`);
@@ -257,8 +257,7 @@ const ProgrammeCodes = ({ codes, onChange }) => {
 };
 
 const SeatNumberGeneratorPage = () => {
-  const [file, setFile] = useState(null); // { name, buffer, sheets }
-  const [chosenSheets, setChosenSheets] = useState([]);
+  const [file, setFile] = useState(null); // { name, books: [{ name, buffer, sheets, chosen }] }
   const [headerRow, setHeaderRow] = useState(1);
   const [year, setYear] = useState('26');
   const [mode, setMode] = useState('R');
@@ -288,19 +287,18 @@ const SeatNumberGeneratorPage = () => {
     return q ? list.filter((row) => activeTab.columns.some(([, get]) => String(get(row) ?? '').toLowerCase().includes(q))) : list;
   }, [result, activeTab, query]);
 
-  const read = async (target, sheetNames, header) => {
+  const read = async (target, header) => {
     const id = ++readId.current;
     setSource(null);
     setError('');
-    if (sheetNames.length === 0) {
+    if (target.books.every((b) => b.chosen.length === 0)) {
       setStatus('');
       setError('Choose at least one sheet.');
       return;
     }
     setStatus(`Reading ${target.name}...`);
     try {
-      const next = await readSeatStudents(target.buffer, target.name, {
-        sheetNames,
+      const next = await readSeatStudents(target.books, {
         headerRow: header,
         onProgress: (msg) => { if (id === readId.current) setStatus(msg); }
       });
@@ -314,8 +312,8 @@ const SeatNumberGeneratorPage = () => {
 
   const openFile = async (picked) => {
     if (!picked) return;
-    if (!/\.(xlsx|xlsm|xls|csv)$/i.test(picked.name)) {
-      toast.error('Choose an Excel or CSV file.');
+    if (!/\.(xlsx|xlsm|xls|csv|zip)$/i.test(picked.name)) {
+      toast.error('Choose an Excel, CSV or ZIP file.');
       return;
     }
     const id = ++readId.current;
@@ -324,14 +322,11 @@ const SeatNumberGeneratorPage = () => {
     setError('');
     setStatus(`Opening ${picked.name}...`);
     try {
-      const buffer = await picked.arrayBuffer();
-      const sheets = await listSeatSheets(buffer, picked.name);
+      const books = await openSeatWorkbooks(await picked.arrayBuffer(), picked.name);
       if (id !== readId.current) return;
-      const target = { name: picked.name, buffer, sheets };
-      const defaults = pickDefaultSheets(sheets);
+      const target = { name: picked.name, books };
       setFile(target);
-      setChosenSheets(defaults);
-      await read(target, defaults, headerRow);
+      await read(target, headerRow);
     } catch (err) {
       if (id !== readId.current) return;
       setStatus('');
@@ -339,16 +334,17 @@ const SeatNumberGeneratorPage = () => {
     }
   };
 
-  const toggleSheet = (name) => {
-    const next = file.sheets.filter((s) => (s === name ? !chosenSheets.includes(s) : chosenSheets.includes(s)));
-    setChosenSheets(next);
-    read(file, next, headerRow);
+  const toggleSheet = (book, name) => {
+    const chosen = book.sheets.filter((s) => (s === name) !== book.chosen.includes(s));
+    const next = { ...file, books: file.books.map((b) => (b === book ? { ...b, chosen } : b)) };
+    setFile(next);
+    read(next, headerRow);
   };
 
   const changeHeaderRow = (value) => {
     const next = Math.max(1, Number.parseInt(value, 10) || 1);
     setHeaderRow(next);
-    if (file) read(file, chosenSheets, next);
+    if (file) read(file, next);
   };
 
   const changeCodes = (next) => {
@@ -401,10 +397,10 @@ const SeatNumberGeneratorPage = () => {
           >
             <FileSpreadsheet size={30} color="var(--accent)" aria-hidden="true" />
             <strong style={{ display: 'block', margin: '6px 0 2px', fontSize: '14px' }}>{file ? file.name : 'Add the student course workbook'}</strong>
-            <span className="ui-muted ui-small">{file ? 'Drop or click to use another file' : 'Drop an Excel or CSV file here, or click to browse'}</span>
+            <span className="ui-muted ui-small">{file ? 'Drop or click to use another file' : 'Drop an Excel, CSV or ZIP file here, or click to browse. All workbooks in a ZIP are numbered together.'}</span>
             <input
               type="file"
-              accept=".xlsx,.xlsm,.xls,.csv"
+              accept=".xlsx,.xlsm,.xls,.csv,.zip"
               aria-label="Student course workbook"
               onChange={(e) => { openFile(e.target.files[0]); e.target.value = ''; }}
               style={{ position: 'absolute', inset: 0, width: '100%', opacity: 0, cursor: 'pointer' }}
@@ -430,14 +426,19 @@ const SeatNumberGeneratorPage = () => {
               </div>
             </div>
           </div>
-          {file && file.sheets.length > 1 && (
+          {file && (file.books.length > 1 || file.books[0].sheets.length > 1) && (
             <div className="ui-field" style={{ marginTop: '12px' }}>
               <span>Sheets to read</span>
-              <div className="ui-row">
-                {file.sheets.map((s) => (
-                  <label key={s} className="ui-row ui-small" style={{ gap: '5px', cursor: 'pointer' }}>
-                    <input type="checkbox" checked={chosenSheets.includes(s)} onChange={() => toggleSheet(s)} /> {s}
-                  </label>
+              <div style={{ maxHeight: '220px', overflowY: 'auto', display: 'grid', gap: '6px' }}>
+                {file.books.map((book) => (
+                  <div key={book.name} className="ui-row">
+                    {file.books.length > 1 && <span className="ui-small ui-strong" style={{ overflowWrap: 'anywhere' }}>{book.name}</span>}
+                    {book.sheets.map((s) => (
+                      <label key={s} className="ui-row ui-small" style={{ gap: '5px', cursor: 'pointer' }}>
+                        <input type="checkbox" checked={book.chosen.includes(s)} onChange={() => toggleSheet(book, s)} /> {s}
+                      </label>
+                    ))}
+                  </div>
                 ))}
               </div>
             </div>
@@ -455,7 +456,7 @@ const SeatNumberGeneratorPage = () => {
           <>
             <div className="ui-stat-grid">
               {[
-                ['Students', result.students.length, `from ${plural(source.rowCount, 'row')}`],
+                ['Students', result.students.length, `from ${plural(source.rowCount, 'row')}${source.fileCount > 1 ? ` in ${source.fileCount} workbooks` : ''}`],
                 ['Colleges', result.collegeCount],
                 ['Programme codes', new Set(result.programmes.map((p) => p.programmeCode)).size],
                 ['Missing AEC-2', result.missing.length, 'numbered last in their programme']

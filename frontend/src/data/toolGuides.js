@@ -583,7 +583,7 @@ export const TOOL_GUIDES = {
     sections: [
       {
         heading: '1. Workbook',
-        content: 'Add the merged workbook with one row per student and paper. A sheet called "Merged" is chosen by itself when there is one. Each PRN is counted once, using its first row.'
+        content: 'Add the merged workbook with one row per student and paper. A sheet called "Merged" is chosen by itself when there is one. Each PRN is counted once, using its first row. You can also add a ZIP: all the workbooks inside are read together as one exam, so the serials run across them.'
       },
       {
         heading: '2. Seat number format',
