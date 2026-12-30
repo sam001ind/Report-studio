@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import * as XLSX from 'xlsx';
 import JSZip from 'jszip';
 import { 
   HelpCircle, 
@@ -12,22 +11,20 @@ import {
   Layers 
 } from 'lucide-react';
 import { downloadGuidedExcelTemplate, EXCEL_IMPORT_TEMPLATES } from '../utils/excelTemplateBuilder';
+import {
+  DEFAULT_TEXT_HEADERS,
+  normalizeMergerKey,
+  mergeSpreadsheetFiles,
+  buildMergedXlsx,
+  buildMergedCsv
+} from '../utils/excelMergerHelpers';
 import ToolTopBar from '../components/ToolTopBar';
 import useEscapeKey from '../utils/useEscapeKey';
-
-const DEFAULT_TEXT_HEADERS = [
-  'CLIENTAPPTRANSCATIONREFERENCENUMBER',
-  'TRANSCATIONREFERENCENUMBER',
-  'DESCRIPTION',
-  'OTHERPARAMETERS',
-  'REF1'
-];
-
-const normalizeKey = (key) => String(key || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
 const MergerPage = () => {
   const [selectedFiles, setSelectedFiles] = useState([]);
   const [headerRow, setHeaderRow] = useState(1);
+  const [outputFormat, setOutputFormat] = useState('xlsx'); // 'xlsx' | 'csv'
   const [isProcessing, setIsProcessing] = useState(false);
   const [statusMsg, setStatusMsg] = useState('Ready');
   const [statusType, setStatusType] = useState('normal'); // 'normal' | 'error' | 'success'
@@ -47,7 +44,7 @@ const MergerPage = () => {
     e?.preventDefault();
     const val = newHeaderInput.trim();
     if (!val) return;
-    if (!textHeaders.some(h => normalizeKey(h) === normalizeKey(val))) {
+    if (!textHeaders.some(h => normalizeMergerKey(h) === normalizeMergerKey(val))) {
       setTextHeaders(prev => [...prev, val]);
     }
     setNewHeaderInput('');
@@ -80,14 +77,17 @@ const MergerPage = () => {
           for (const key of zipFileKeys) {
             const zipEntry = zip.files[key];
             if (zipEntry.dir) continue;
+            if (key.startsWith('__MACOSX/')) continue;
+            const entryName = key.split('/').pop();
+            if (!entryName || entryName.startsWith('._')) continue;
             
-            const entryExt = key.split('.').pop().toLowerCase();
+            const entryExt = entryName.split('.').pop().toLowerCase();
             if (['xlsx', 'xls', 'xlsm', 'csv'].includes(entryExt)) {
               const buffer = await zipEntry.async('arraybuffer');
               newFiles.push({
-                name: key.split('/').pop(),
-                buffer: buffer,
-                size: zipEntry._data.uncompressedSize
+                name: entryName,
+                buffer,
+                size: zipEntry._data?.uncompressedSize ?? buffer.byteLength
               });
             }
           }
@@ -95,21 +95,11 @@ const MergerPage = () => {
           setStatus(`Error reading ZIP: ${err.message}`, 'error');
         }
       } else if (['xlsx', 'xls', 'xlsm', 'csv'].includes(ext)) {
-        try {
-          const buffer = await new Promise((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = (e) => resolve(e.target.result);
-            reader.onerror = (err) => reject(err);
-            reader.readAsArrayBuffer(file);
-          });
-          newFiles.push({
-            name: file.name,
-            buffer: buffer,
-            size: file.size
-          });
-        } catch (err) {
-          setStatus(`Error reading ${file.name}: ${err.message}`, 'error');
-        }
+        newFiles.push({
+          name: file.name,
+          file,
+          size: file.size
+        });
       }
     }
 
@@ -118,6 +108,10 @@ const MergerPage = () => {
       setStatus(`Added ${newFiles.length} file(s)`, 'success');
     } else {
       setStatus('No valid Excel or CSV files found.', 'error');
+    }
+
+    if (e.target) {
+      e.target.value = '';
     }
   };
 
@@ -129,134 +123,6 @@ const MergerPage = () => {
   const clearFiles = () => {
     setSelectedFiles([]);
     setStatus('Files cleared');
-  };
-
-  const getActualRange = (sheet) => {
-    if (!sheet) return null;
-    let maxRow = -1, minCol = Infinity, maxCol = -1;
-    
-    const keys = Object.keys(sheet);
-    for (const key of keys) {
-      if (key[0] === '!') continue;
-
-      if (!isNaN(key)) {
-        const rIdx = parseInt(key, 10);
-        const row = sheet[rIdx];
-        if (Array.isArray(row) && row.length > 0) {
-          for (let cIdx = 0; cIdx < row.length; cIdx++) {
-            if (row[cIdx] !== undefined && row[cIdx] !== null) {
-              if (rIdx > maxRow) maxRow = rIdx;
-              if (cIdx < minCol) minCol = cIdx;
-              if (cIdx > maxCol) maxCol = cIdx;
-            }
-          }
-        }
-        continue;
-      }
-
-      try {
-        const cell = XLSX.utils.decode_cell(key);
-        if (cell.r > maxRow) maxRow = cell.r;
-        if (cell.c < minCol) minCol = cell.c;
-        if (cell.c > maxCol) maxCol = cell.c;
-      } catch {
-        // Ignore non-cell property keys
-      }
-    }
-
-    if (maxRow === -1) {
-      if (sheet['!ref']) {
-        try {
-          const decoded = XLSX.utils.decode_range(sheet['!ref']);
-          return {
-            s: { r: 0, c: Math.max(0, decoded.s.c) },
-            e: { r: Math.min(decoded.e.r, 200000), c: Math.min(decoded.e.c, 1000) }
-          };
-        } catch {
-          // Ignore invalid !ref decoding
-        }
-      }
-      return null;
-    }
-
-    return {
-      s: { r: 0, c: Math.max(0, isFinite(minCol) ? minCol : 0) },
-      e: { r: maxRow, c: maxCol }
-    };
-  };
-
-  // Helper to extract raw cell object from sheet (handles dense and sparse modes)
-  const getRawCellFromSheet = (sheet, rIdx, cIdx) => {
-    if (!sheet) return null;
-    if (Array.isArray(sheet[rIdx])) {
-      return sheet[rIdx][cIdx];
-    }
-    const cellAddress = XLSX.utils.encode_cell({ r: rIdx, c: cIdx });
-    return sheet[cellAddress];
-  };
-
-  // Helper to format cell value into clean, exact text (expanding scientific notation and BigInt integers)
-  const formatCellValue = (cell) => {
-    if (cell === null || cell === undefined) return '';
-
-    let rawVal = cell;
-    if (typeof cell === 'object' && cell !== null) {
-      if (cell.v !== undefined && cell.v !== null) {
-        rawVal = cell.v;
-      } else if (cell.w !== undefined && cell.w !== null) {
-        rawVal = cell.w;
-      }
-    }
-
-    let str = String(rawVal).trim();
-    if (str === '' || str.toLowerCase() === 'null' || str.toLowerCase() === 'undefined') return '';
-
-    // Handle integers without scientific notation
-    if (typeof rawVal === 'number') {
-      if (Number.isInteger(rawVal)) {
-        try {
-          str = BigInt(Math.trunc(rawVal)).toString();
-        } catch {
-          str = String(rawVal);
-        }
-      } else {
-        str = String(rawVal);
-      }
-    }
-
-    // Expand scientific notation strings (e.g. 2.02601E+16, 1.10003E+13, 2.02501E+15)
-    if (/^[+-]?\d+(?:\.\d+)?[eE][+-]?\d+$/i.test(str)) {
-      try {
-        const parts = str.toLowerCase().split('e');
-        const base = parts[0];
-        const exp = parseInt(parts[1], 10);
-        
-        if (exp > 0) {
-          const baseParts = base.split('.');
-          const intPart = baseParts[0];
-          const fracPart = baseParts[1] || '';
-          
-          if (exp >= fracPart.length) {
-            str = intPart + fracPart + '0'.repeat(exp - fracPart.length);
-          } else {
-            str = intPart + fracPart.slice(0, exp) + '.' + fracPart.slice(exp);
-          }
-        }
-      } catch {
-        // Fallback to original string
-      }
-    }
-
-    return str;
-  };
-
-  const isDesignatedTextHeader = (headerName) => {
-    const norm = normalizeKey(headerName);
-    if (!norm) return false;
-    return textHeaders.some(th => {
-      const thNorm = normalizeKey(th);
-      return norm === thNorm || norm.includes(thNorm) || thNorm.includes(norm);
-    });
   };
 
   const executeMerge = async () => {
@@ -272,199 +138,62 @@ const MergerPage = () => {
     }
 
     setIsProcessing(true);
-    setStatus('Merging sheets with strict text preservation for transaction references...');
+    setStatus('Merging sheets with streaming memory-safe engine...');
 
     try {
-      // 1. First Pass: Collect union of headers across all sheets
-      const masterHeaders = [];
-      const masterHeaderNormMap = {}; // normKey -> index in masterHeaders
+      const { masterHeaders, rows, totalRows } = await mergeSpreadsheetFiles(selectedFiles, {
+        headerRow: headerIdx + 1,
+        includeSourceFile,
+        textHeaders,
+        onProgress: (msg) => setStatus(msg)
+      });
 
-      if (includeSourceFile) {
-        masterHeaders.push('Source File');
-        masterHeaderNormMap['sourcefile'] = 0;
-      }
+      const baseName = selectedFiles[0].name.replace(/\.[^/.]+$/, '');
+      let blob;
+      let downloadName;
+      let detailSuffix = '';
 
-      // Structure to hold extracted rows with header associations
-      const allExtractedData = [];
-
-      for (const file of selectedFiles) {
-        const workbook = XLSX.read(file.buffer, { 
-          type: 'array', 
-          cellDates: false, 
-          cellText: true, 
-          cellNF: true, 
-          dense: true, 
-          raw: true 
+      if (outputFormat === 'csv') {
+        const result = await buildMergedCsv(masterHeaders, rows, {
+          outputType: 'blob',
+          onProgress: (msg) => setStatus(msg)
         });
-        
-        for (const sheetName of workbook.SheetNames) {
-          const sheet = workbook.Sheets[sheetName];
-          if (!sheet) continue;
-
-          const range = getActualRange(sheet);
-          if (!range) continue;
-
-          let sheetHeaderFound = false;
-          let currentSheetHeaderMap = []; // colIdx -> masterHeaderIdx
-
-          for (let r = range.s.r; r <= range.e.r; r++) {
-            if (r < headerIdx) continue;
-
-            // Check if row has any content
-            let rowHasData = false;
-            const rowCells = [];
-            for (let c = range.s.c; c <= range.e.c; c++) {
-              const cell = getRawCellFromSheet(sheet, r, c);
-              rowCells.push(cell);
-              if (cell && cell.v !== undefined && cell.v !== null && String(cell.v).trim() !== '') {
-                rowHasData = true;
-              }
-            }
-
-            if (!rowHasData) continue;
-
-            // Sheet Header Row
-            if (!sheetHeaderFound) {
-              sheetHeaderFound = true;
-              currentSheetHeaderMap = [];
-
-              rowCells.forEach((cell, cIdx) => {
-                const headerVal = cell ? (cell.v !== undefined ? cell.v : cell.w) : '';
-                const hName = String(headerVal || '').trim();
-                if (!hName) return;
-
-                const norm = normalizeKey(hName);
-                if (masterHeaderNormMap[norm] === undefined) {
-                  const newIdx = masterHeaders.length;
-                  masterHeaders.push(hName);
-                  masterHeaderNormMap[norm] = newIdx;
-                  currentSheetHeaderMap[cIdx] = newIdx;
-                } else {
-                  currentSheetHeaderMap[cIdx] = masterHeaderNormMap[norm];
-                }
-              });
-              continue;
-            }
-
-            // Data Row
-            const rowDataObj = {
-              _fileName: file.name,
-              _cells: []
-            };
-
-            rowCells.forEach((cell, cIdx) => {
-              const masterColIdx = currentSheetHeaderMap[cIdx];
-              if (masterColIdx !== undefined) {
-                const headerName = masterHeaders[masterColIdx];
-                const isTextCol = isDesignatedTextHeader(headerName);
-                const finalVal = formatCellValue(cell, isTextCol);
-                rowDataObj._cells[masterColIdx] = finalVal;
-              }
+        blob = result.data instanceof Blob
+          ? result.data
+          : new Blob([result.data], { type: 'text/csv;charset=utf-8' });
+        downloadName = `${baseName}_merged.csv`;
+      } else {
+        const result = await buildMergedXlsx(masterHeaders, rows, {
+          textHeaders,
+          autoDetectLongNumbers,
+          outputType: 'blob',
+          onProgress: (msg) => setStatus(msg)
+        });
+        blob = result.data instanceof Blob
+          ? result.data
+          : new Blob([result.data], {
+              type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
             });
-
-            allExtractedData.push(rowDataObj);
-          }
+        downloadName = `${baseName}_merged.xlsx`;
+        if (result.sheetCount > 1) {
+          detailSuffix = ` across ${result.sheetCount} sheets`;
         }
       }
 
-      if (masterHeaders.length === 0 || allExtractedData.length === 0) {
-        throw new Error('No sheets contained data at the selected header row.');
-      }
-
-      // 2. Assemble Master AOA Grid
-      const mergedGrid = [masterHeaders];
-
-      allExtractedData.forEach(rowObj => {
-        const rowArr = new Array(masterHeaders.length).fill('');
-        if (includeSourceFile) {
-          rowArr[0] = rowObj._fileName;
-        }
-        for (let c = (includeSourceFile ? 1 : 0); c < masterHeaders.length; c++) {
-          rowArr[c] = rowObj._cells[c] !== undefined ? rowObj._cells[c] : '';
-        }
-        mergedGrid.push(rowArr);
-      });
-
-      setStatus('Formatting cells with explicit text types (@) & auto-filters...');
-
-      // 3. Create Output Sheet and Explicitly Tag Text Columns
-      const outputWorkbook = XLSX.utils.book_new();
-      const outputSheet = XLSX.utils.aoa_to_sheet(mergedGrid, { dense: true });
-
-      // Determine text columns
-      const textColIndices = new Set();
-      masterHeaders.forEach((hName, cIdx) => {
-        if (isDesignatedTextHeader(hName)) {
-          textColIndices.add(cIdx);
-        }
-      });
-
-      // Format cells in dense mode with explicit string type and text format
-      for (let r = 1; r < mergedGrid.length; r++) {
-        const row = outputSheet[r];
-        if (!row) continue;
-
-        for (let c = 0; c < masterHeaders.length; c++) {
-          const cell = row[c];
-          if (!cell) continue;
-
-          let rawVal = cell.v !== undefined ? String(cell.v).trim() : '';
-          if (rawVal.toLowerCase() === 'null' || rawVal.toLowerCase() === 'undefined') {
-            rawVal = '';
-          }
-
-          const isTextCol = textColIndices.has(c);
-          const isLongNumber = autoDetectLongNumbers && /^\d{12,}$/.test(rawVal);
-          const hasLeadingZero = rawVal.length > 1 && /^0\d+$/.test(rawVal);
-
-          if (isTextCol || isLongNumber || hasLeadingZero) {
-            cell.t = 's'; // String type
-            cell.z = '@'; // Explicit Text format in Excel
-            cell.v = rawVal;
-            cell.w = rawVal;
-          }
-        }
-      }
-
-      // Auto-filter
-      outputSheet['!autofilter'] = {
-        ref: XLSX.utils.encode_range({
-          s: { r: 0, c: 0 },
-          e: { r: Math.max(mergedGrid.length - 1, 0), c: Math.max(masterHeaders.length - 1, 0) }
-        })
-      };
-
-      // Auto column widths
-      outputSheet['!cols'] = masterHeaders.map((h, cIdx) => {
-        let maxLen = h.length;
-        for (let r = 1; r < Math.min(mergedGrid.length, 50); r++) {
-          const cell = outputSheet[r]?.[cIdx];
-          if (cell && cell.v) {
-            maxLen = Math.max(maxLen, String(cell.v).length);
-          }
-        }
-        return { wch: Math.min(Math.max(maxLen + 3, 14), 50) };
-      });
-
-      XLSX.utils.book_append_sheet(outputWorkbook, outputSheet, 'Merged');
-
-      setStatus('Downloading merged workbook...');
-      const outputBuffer = XLSX.write(outputWorkbook, { bookType: 'xlsx', type: 'array', compression: true });
-      const blob = new Blob([outputBuffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-      
+      setStatus('Downloading merged file...');
       const downloadUrl = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = downloadUrl;
-      
-      const baseName = selectedFiles[0].name.replace(/\.[^/.]+$/, '');
-      link.download = `${baseName}_merged.xlsx`;
-      
+      link.download = downloadName;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
-      setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+      setTimeout(() => URL.revokeObjectURL(downloadUrl), 1500);
 
-      setStatus(`Successfully merged ${selectedFiles.length} file(s) (${allExtractedData.length} total rows) with intact 15+ digit text headers!`, 'success');
+      setStatus(
+        `Successfully merged ${selectedFiles.length} file(s) (${totalRows.toLocaleString()} total rows${detailSuffix}) with intact 15+ digit text headers!`,
+        'success'
+      );
     } catch (err) {
       console.error('Merge error details:', err);
       setStatus(`Merge failed: ${err.message}`, 'error');
@@ -566,24 +295,37 @@ const MergerPage = () => {
               />
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: '6px' }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', cursor: 'pointer', userSelect: 'none' }}>
-                <input 
-                  type="checkbox" 
-                  checked={includeSourceFile} 
-                  onChange={(e) => setIncludeSourceFile(e.target.checked)} 
-                />
-                <span>Include "Source File" Column</span>
-              </label>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', cursor: 'pointer', userSelect: 'none' }}>
-                <input 
-                  type="checkbox" 
-                  checked={autoDetectLongNumbers} 
-                  onChange={(e) => setAutoDetectLongNumbers(e.target.checked)} 
-                />
-                <span>Auto-protect 12+ digit numbers</span>
-              </label>
+            <div className="form-group">
+              <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--muted)', marginBottom: '4px' }}>Output Format</label>
+              <select
+                value={outputFormat}
+                onChange={(e) => setOutputFormat(e.target.value)}
+                aria-label="Output Format"
+                style={{ width: '100%', padding: '7px 10px', borderRadius: '6px', border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--ink)', fontSize: '13px' }}
+              >
+                <option value="xlsx">Excel (.xlsx)</option>
+                <option value="csv">CSV (.csv)</option>
+              </select>
             </div>
+          </div>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '18px' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', cursor: 'pointer', userSelect: 'none' }}>
+              <input 
+                type="checkbox" 
+                checked={includeSourceFile} 
+                onChange={(e) => setIncludeSourceFile(e.target.checked)} 
+              />
+              <span>Include "Source File" Column</span>
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', cursor: 'pointer', userSelect: 'none' }}>
+              <input 
+                type="checkbox" 
+                checked={autoDetectLongNumbers} 
+                onChange={(e) => setAutoDetectLongNumbers(e.target.checked)} 
+              />
+              <span>Auto-protect 12+ digit numbers</span>
+            </label>
           </div>
 
           {/* Text-Preserved Headers Manager */}

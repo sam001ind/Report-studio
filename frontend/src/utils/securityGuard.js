@@ -7,7 +7,7 @@
  * - Frame-busting clickjacking defense
  * - Structured security audit event logging
  */
-import { logActivity, logAuthFailure } from './activityLog';
+import { logActivity, logAuthFailure } from './activityLog.js';
 
 const THROTTLE_STORAGE_KEY = '__rs_auth_throttle_v1';
 const AUDIT_BUFFER_KEY = '__rs_security_audit_buffer_v1';

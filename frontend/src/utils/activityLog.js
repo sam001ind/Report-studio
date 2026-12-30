@@ -11,7 +11,7 @@
  * and are retried later. File CONTENTS are never logged — only names, sizes
  * and types.
  */
-import { supabase } from '../supabaseClient';
+import { supabase } from '../supabaseClient.js';
 
 const QUEUE_KEY = '__rs_activity_queue_v1';
 const SESSION_KEY = '__rs_activity_session_v1';

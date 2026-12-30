@@ -7155,6 +7155,113 @@ await test('Excel export hardening: control char stripping, 32k truncation, >50k
   assert.ok(masterBytes.byteLength > 0);
 });
 
+await test('Excel Sheet Merger streaming engine: strict sci-notation, XLSX+CSV merge round-trip, multi-sheet split, and chunked CSV', async () => {
+  const {
+    DEFAULT_TEXT_HEADERS,
+    formatMergerCellValue,
+    mergeSpreadsheetFiles,
+    buildMergedXlsx,
+    buildMergedCsv
+  } = await import('../src/utils/excelMergerHelpers.js');
+
+  // 1. Strict scientific notation expansion & cell sanitization
+  assert.equal(formatMergerCellValue('2.02601E+16'), '20260100000000000');
+  assert.equal(formatMergerCellValue(2024000000000011, { isNumericCell: true }), '2024000000000011');
+  assert.equal(formatMergerCellValue('24E10002'), '24E10002');
+  assert.equal(formatMergerCellValue('2024E500000'), '2024E500000');
+  assert.equal(formatMergerCellValue('1E999999999'), '1E999999999');
+  assert.equal(formatMergerCellValue('A\x00\x08\x1FB'), 'AB');
+  const hugeMerged = formatMergerCellValue('Z'.repeat(40000));
+  assert.ok(hugeMerged.length <= 32000 && hugeMerged.endsWith('... [truncated]'));
+
+  // 2. Build sample .xlsx and .csv inputs with reordered headers, extra columns, XML chars & Unicode
+  const wb1 = XLSX.utils.book_new();
+  const ws1 = XLSX.utils.aoa_to_sheet([
+    ['REF1', 'Code', 'Amount', 'Note'],
+    [{ t: 's', v: '202600000000001112' }, '24E10002', 45.5, 'Fee & Tax <OK> "Paid" ₹100'],
+    [{ t: 's', v: '001234' }, '2024E500000', 120, '  leading space  ']
+  ]);
+  XLSX.utils.book_append_sheet(wb1, ws1, 'SheetA');
+  const xlsxBytes = XLSX.write(wb1, { bookType: 'xlsx', type: 'array' });
+
+  const csvText = '\uFEFFNote,ExtraCol,REF1,Code,Amount\r\n"Row, with ""quotes""",EX-1,202600000000001199,ABC123,75.25\r\n';
+  const csvBytes = new TextEncoder().encode(csvText).buffer;
+
+  const merged = await mergeSpreadsheetFiles(
+    [
+      { name: 'batch1.xlsx', buffer: xlsxBytes },
+      { name: 'batch2.csv', buffer: csvBytes }
+    ],
+    { headerRow: 1, includeSourceFile: true }
+  );
+
+  assert.equal(merged.totalRows, 3);
+  assert.deepEqual(merged.masterHeaders, ['Source File', 'REF1', 'Code', 'Amount', 'Note', 'ExtraCol']);
+
+  // Build streaming XLSX and round-trip through SheetJS
+  const xlsxResult = await buildMergedXlsx(merged.masterHeaders, merged.rows, {
+    textHeaders: DEFAULT_TEXT_HEADERS,
+    autoDetectLongNumbers: true,
+    outputType: 'uint8array'
+  });
+  assert.equal(xlsxResult.sheetCount, 1);
+  assert.equal(xlsxResult.totalRows, 3);
+
+  const rtWb = XLSX.read(xlsxResult.data, { type: 'array', cellNF: true, cellStyles: true });
+  assert.deepEqual(rtWb.SheetNames, ['Merged']);
+  const rtSheet = rtWb.Sheets.Merged;
+  assert.ok(rtSheet['!autofilter'] && rtSheet['!autofilter'].ref);
+  assert.ok(Array.isArray(rtSheet['!cols']) && rtSheet['!cols'].length === 6);
+
+  // Verify explicit text preservation (t='s', z='@') on REF1, leading-zero IDs, and 18-digit values
+  assert.equal(rtSheet.B2.t, 's');
+  assert.equal(rtSheet.B2.z, '@');
+  assert.equal(rtSheet.B2.v, '202600000000001112');
+  assert.equal(rtSheet.B3.t, 's');
+  assert.equal(rtSheet.B3.z, '@');
+  assert.equal(rtSheet.B3.v, '001234');
+  assert.equal(rtSheet.B4.v, '202600000000001199');
+
+  // Verify alphanumeric code untouched & normal numeric cell stays numeric
+  assert.equal(rtSheet.C2.v, '24E10002');
+  assert.equal(rtSheet.C3.v, '2024E500000');
+  assert.equal(rtSheet.D2.t, 'n');
+  assert.equal(rtSheet.D2.v, 45.5);
+
+  // Verify XML special chars, Unicode, and CSV quotes round-tripped cleanly
+  assert.equal(rtSheet.E2.v, 'Fee & Tax <OK> "Paid" ₹100');
+  assert.equal(rtSheet.E4.v, 'Row, with "quotes"');
+  assert.equal(rtSheet.F4.v, 'EX-1');
+
+  // 3. Multi-sheet automatic split (7 rows, cap 3 => 3 sheets: 3 + 3 + 1)
+  const sevenRows = Array.from({ length: 7 }, (_, i) => [
+    'split.xlsx',
+    `20260000000000110${i}`,
+    `C${i}`,
+    String(i + 1),
+    `Row ${i + 1}`,
+    ''
+  ]);
+  const splitRes = await buildMergedXlsx(merged.masterHeaders, sevenRows, {
+    maxRowsPerSheet: 3,
+    outputType: 'uint8array'
+  });
+  assert.equal(splitRes.sheetCount, 3);
+  const splitWb = XLSX.read(splitRes.data, { type: 'array' });
+  assert.deepEqual(splitWb.SheetNames, ['Merged', 'Merged_2', 'Merged_3']);
+  assert.equal(XLSX.utils.sheet_to_json(splitWb.Sheets.Merged).length, 3);
+  assert.equal(XLSX.utils.sheet_to_json(splitWb.Sheets.Merged_2).length, 3);
+  assert.equal(XLSX.utils.sheet_to_json(splitWb.Sheets.Merged_3).length, 1);
+
+  // 4. Chunked CSV export with UTF-8 BOM, RFC-4180 quoting & intact 18-digit IDs
+  const csvRes = await buildMergedCsv(merged.masterHeaders, merged.rows, { outputType: 'uint8array' });
+  assert.equal(csvRes.totalRows, 3);
+  const outCsv = new TextDecoder('utf-8', { ignoreBOM: true }).decode(csvRes.data);
+  assert.equal(outCsv.charCodeAt(0), 0xfeff);
+  assert.ok(outCsv.includes('202600000000001112'));
+  assert.ok(outCsv.includes('"Row, with ""quotes"""'));
+});
+
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);
 
 
