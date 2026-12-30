@@ -4514,10 +4514,10 @@ await test('Upload Pipeline enforces extension allowlist & 100 MB ceiling inside
 console.log('\n[Test Suite 30: Admin Per-Tool Access Control & Catalog Integrity]');
 
 test('Per-tool visibility & route permission evaluator enforces admin, disabled, and explicit allowlists', () => {
-  assert.equal(TOOL_CATALOG.length, 25);
-  assert.equal(new Set(ALL_TOOL_KEYS).size, 25, 'Every tool key must be unique');
+  assert.equal(TOOL_CATALOG.length, 26);
+  assert.equal(new Set(ALL_TOOL_KEYS).size, 26, 'Every tool key must be unique');
 
-  // 1. Admin sees and accesses all 25 tools
+  // 1. Admin sees and accesses all 26 tools
   assert.equal(
     ALL_TOOL_KEYS.every((k) => isToolAllowedForUser(k, { is_admin: true, is_active: true }, { allowed_tools: [] })),
     true
