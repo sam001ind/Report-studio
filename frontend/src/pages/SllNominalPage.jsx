@@ -2,7 +2,7 @@ import { useState, useMemo, useEffect, useDeferredValue } from 'react';
 import ToolTopBar from '../components/ToolTopBar';
 import ActionMenu from '../components/ActionMenu';
 import * as XLSX from 'xlsx';
-import { jsPDF } from 'jspdf';
+import { addToZip, createReportPdf } from '../utils/pdf/reportPdf';
 import autoTable from 'jspdf-autotable';
 import JSZip from 'jszip';
 import { 
@@ -402,7 +402,7 @@ const SllNominalPage = () => {
     if (!targetKey || !processedGroups[targetKey]) return null;
 
     const gData = processedGroups[targetKey];
-    const doc = new jsPDF('p', 'mm', 'a4');
+    const doc = createReportPdf('p', 'mm', 'a4');
 
     // Header
     doc.setFontSize(14);
@@ -548,7 +548,7 @@ const SllNominalPage = () => {
     setIsProcessing(true);
 
     try {
-      const doc = new jsPDF('p', 'mm', 'a4');
+      const doc = createReportPdf('p', 'mm', 'a4');
 
       groupKeys.forEach((gKey, gIdx) => {
         if (gIdx > 0) doc.addPage();
@@ -694,9 +694,9 @@ const SllNominalPage = () => {
         const pdfBlob = doc.output('blob');
 
         if (groupByOption === 'programme_venue') {
-          zip.file(`Individual_PDFs/${safeProg}/${safeVenue}_Nominal_Roll.pdf`, pdfBlob);
+          addToZip(zip, `Individual_PDFs/${safeProg}/${safeVenue}_Nominal_Roll.pdf`, pdfBlob);
         } else {
-          zip.file(`Individual_PDFs/${safeVenue}_Nominal_Roll.pdf`, pdfBlob);
+          addToZip(zip, `Individual_PDFs/${safeVenue}_Nominal_Roll.pdf`, pdfBlob);
         }
       });
 
@@ -725,7 +725,7 @@ const SllNominalPage = () => {
     try {
       const zip = new JSZip();
       const sanitize = (str) => String(str || '').replace(/[/\\?%*:|"<>•]/g, '_').replace(/\s+/g, ' ').trim();
-      const consolidatedDoc = new jsPDF('p', 'mm', 'a4');
+      const consolidatedDoc = createReportPdf('p', 'mm', 'a4');
 
       groupKeys.forEach((gKey, gIdx) => {
         const gData = processedGroups[gKey];
@@ -850,9 +850,9 @@ const SllNominalPage = () => {
           const pdfBlob = doc.output('blob');
 
           if (groupByOption === 'programme_venue') {
-            zip.file(`Individual_PDFs/${safeProg}/${safeVenue}_Nominal_Roll.pdf`, pdfBlob);
+            addToZip(zip, `Individual_PDFs/${safeProg}/${safeVenue}_Nominal_Roll.pdf`, pdfBlob);
           } else {
-            zip.file(`Individual_PDFs/${safeVenue}_Nominal_Roll.pdf`, pdfBlob);
+            addToZip(zip, `Individual_PDFs/${safeVenue}_Nominal_Roll.pdf`, pdfBlob);
           }
         }
       });

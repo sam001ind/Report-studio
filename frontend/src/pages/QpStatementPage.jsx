@@ -3,7 +3,7 @@ import * as XLSX from 'xlsx';
 import { CalendarRange } from 'lucide-react';
 import ToolTopBar from '../components/ToolTopBar';
 import { examDateParts } from '../utils/examDate';
-import { jsPDF } from 'jspdf';
+import { addToZip, createReportPdf, safeFileName } from '../utils/pdf/reportPdf';
 import autoTable from 'jspdf-autotable';
 import JSZip from 'jszip';
 import { 
@@ -444,7 +444,7 @@ const QpStatementPage = () => {
     const group = processedGroups[groupKey];
     if (!group) return null;
 
-    const doc = new jsPDF({
+    const doc = createReportPdf({
       orientation: 'portrait',
       unit: 'pt',
       format: 'a4'
@@ -498,7 +498,7 @@ const QpStatementPage = () => {
       }
     });
 
-    const cleanFilename = `QP_Statement_Venue_${group.fullLabel.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`;
+    const cleanFilename = `QP_Statement_Venue_${safeFileName(group.fullLabel)}.pdf`;
     if (shouldSave) {
       doc.save(cleanFilename);
     }
@@ -520,7 +520,7 @@ const QpStatementPage = () => {
         const result = generateVenuePdf(groupKey, false);
         if (result) {
           const pdfBlob = result.doc.output('blob');
-          zip.file(result.filename, pdfBlob);
+          addToZip(zip, result.filename, pdfBlob);
         }
       });
 
@@ -550,7 +550,7 @@ const QpStatementPage = () => {
     setIsProcessing(true);
 
     try {
-      const masterDoc = new jsPDF({
+      const masterDoc = createReportPdf({
         orientation: 'portrait',
         unit: 'pt',
         format: 'a4'

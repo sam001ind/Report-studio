@@ -3,7 +3,7 @@ import * as XLSX from 'xlsx';
 import { TableProperties } from 'lucide-react';
 import ToolTopBar from '../components/ToolTopBar';
 import { examDateParts } from '../utils/examDate';
-import { jsPDF } from 'jspdf';
+import { createReportPdf, safeFileName } from '../utils/pdf/reportPdf';
 import JSZip from 'jszip';
 import { 
   Settings, 
@@ -511,12 +511,12 @@ const QpLabelPage = () => {
     setIsProcessing(true);
 
     try {
-      const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
+      const doc = createReportPdf({ orientation: 'landscape', unit: 'pt', format: 'a4' });
       currentVenueLabels.forEach((data, index) => {
         drawLabelPage(doc, data, index === 0);
       });
 
-      const safeVenue = effectiveVenueKey.replace(/[^a-zA-Z0-9_-]/g, "_");
+      const safeVenue = safeFileName(effectiveVenueKey);
       doc.save(`QP_Labels_${safeVenue}_(${currentVenueLabels.length}_Labels).pdf`);
       setStatus(`Downloaded ${currentVenueLabels.length} labels for ${effectiveVenueKey}!`, 'success');
     } catch (err) {
@@ -530,11 +530,11 @@ const QpLabelPage = () => {
   // Download Single Current Active Label
   const downloadCurrentSingleLabelPDF = () => {
     if (!activeLabelData) return;
-    const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
+    const doc = createReportPdf({ orientation: 'landscape', unit: 'pt', format: 'a4' });
     drawLabelPage(doc, activeLabelData, true);
 
-    const safeProg = activeLabelData.courseCode.replace(/[^a-zA-Z0-9_-]/g, "_");
-    const safeVenue = activeLabelData.venueCode.replace(/[^a-zA-Z0-9_-]/g, "_");
+    const safeProg = safeFileName(activeLabelData.courseCode);
+    const safeVenue = safeFileName(activeLabelData.venueCode);
     doc.save(`QP_Label_${safeVenue}_${safeProg}.pdf`);
   };
 
@@ -546,7 +546,7 @@ const QpLabelPage = () => {
     setIsProcessing(true);
 
     try {
-      const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
+      const doc = createReportPdf({ orientation: 'landscape', unit: 'pt', format: 'a4' });
       let pageCount = 0;
 
       venueKeys.forEach(vKey => {
@@ -577,14 +577,14 @@ const QpLabelPage = () => {
     try {
       venueKeys.forEach((vKey, idx) => {
         const vData = venueGroups[vKey];
-        const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
+        const doc = createReportPdf({ orientation: 'landscape', unit: 'pt', format: 'a4' });
         
         vData.labels.forEach((labelData, lIdx) => {
           drawLabelPage(doc, labelData, lIdx === 0);
         });
 
         const pdfBlob = doc.output('blob');
-        const safeVenue = vKey.replace(/[^a-zA-Z0-9_-]/g, "_");
+        const safeVenue = safeFileName(vKey);
         zip.file(`${String(idx + 1).padStart(3, '0')}_QP_Labels_${safeVenue}.pdf`, pdfBlob);
       });
 
@@ -649,7 +649,7 @@ const QpLabelPage = () => {
   // Open Direct Print / Preview for the active label
   const handlePrintPreview = () => {
     if (!activeLabelData) return;
-    const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
+    const doc = createReportPdf({ orientation: 'landscape', unit: 'pt', format: 'a4' });
     drawLabelPage(doc, activeLabelData, true);
     const blobUrl = doc.output('bloburl');
     window.open(blobUrl, '_blank', 'noopener,noreferrer');

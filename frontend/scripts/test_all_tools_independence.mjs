@@ -17,6 +17,7 @@ import JSZip from 'jszip';
 import { combineFileRows, parseWorkbookFromBuffer } from '../src/utils/excelParser.js';
 import { compareExamDates, formatExamDate as formatDayFirst } from '../src/utils/examDate.js';
 import { readDatabaseDump } from '../src/utils/sqlDump.js';
+import { addToZip, safeFileName, splitScripts, wrapText } from '../src/utils/pdf/reportPdf.js';
 import {
   normalizeKeyText, 
   cleanDisplayField,
@@ -7739,6 +7740,21 @@ const dumpSql = "CREATE TABLE public.st (\n  id int,\n  note text DEFAULT 'a,b(c
 const dump = await readDatabaseDump(new Blob([dumpSql]));
 test('Dump Extractor reads INSERT over several lines and COPY blocks', () => {
   assert.deepEqual(dump, { st: { cols: ['id', 'note'], rows: [['1', "O'Brien; (A)"], ['2', ''], ['003', 'line\nnext']] } });
+});
+
+test('Report PDFs keep Malayalam words whole and never drop a file from a ZIP', () => {
+  assert.deepEqual(splitScripts('Venue: ഗവ കോളേജ് (Main)'), [
+    { text: 'Venue: ', plain: true },
+    { text: 'ഗവ കോളേജ്', plain: false },
+    { text: ' (Main)', plain: true }
+  ]);
+  const width = (s) => s.length;
+  assert.deepEqual(wrapText('അനു കൃഷ്ണൻ', 8, width), ['അനു', 'കൃഷ്ണൻ']);
+  assert.ok(wrapText('കോകോകോകോ', 3, width).every((line) => line.startsWith('ക')));
+  assert.equal(safeFileName('കണ്ണൂർ/Hall 1'), 'കണ്ണൂർ_Hall_1');
+  const zip = new JSZip();
+  ['a', 'b'].forEach((content) => addToZip(zip, 'PDF/Hall.pdf', content));
+  assert.deepEqual(Object.keys(zip.files).filter((n) => n.endsWith('.pdf')), ['PDF/Hall.pdf', 'PDF/Hall (2).pdf']);
 });
 
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);

@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { jsPDF } from 'jspdf';
+import { addToZip, createReportPdf, safeFileName } from '../utils/pdf/reportPdf';
 import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
 import JSZip from 'jszip';
@@ -323,7 +323,7 @@ const TemplatePage = ({ dataset = { columns: [], rows: [] }, initialTemplate }) 
   // Generate Vector PDF for any dataset group
   const generatePdfForGroup = (groupRows, groupTitle, targetDoc = null) => {
     const isLandscape = templateConfig.orientation === 'landscape';
-    const doc = targetDoc || new jsPDF(isLandscape ? 'l' : 'p', 'mm', (templateConfig.pageSize || 'a4').toLowerCase());
+    const doc = targetDoc || createReportPdf(isLandscape ? 'l' : 'p', 'mm', (templateConfig.pageSize || 'a4').toLowerCase());
     const pageWidth = doc.internal.pageSize.getWidth();
 
     let startY = drawDynamicHeaders(doc, pageWidth);
@@ -398,7 +398,7 @@ const TemplatePage = ({ dataset = { columns: [], rows: [] }, initialTemplate }) 
   const handleDownloadSinglePdf = () => {
     if (!currentPreviewRows.length) return alert('No data available to export.');
     const doc = generatePdfForGroup(currentPreviewRows, effectiveGroupKey);
-    const safeName = templateName.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const safeName = safeFileName(templateName);
     doc.save(`${safeName}_Page_${activePreviewIndex + 1}.pdf`);
   };
 
@@ -409,14 +409,14 @@ const TemplatePage = ({ dataset = { columns: [], rows: [] }, initialTemplate }) 
 
     try {
       const isLandscape = templateConfig.orientation === 'landscape';
-      const doc = new jsPDF(isLandscape ? 'l' : 'p', 'mm', (templateConfig.pageSize || 'a4').toLowerCase());
+      const doc = createReportPdf(isLandscape ? 'l' : 'p', 'mm', (templateConfig.pageSize || 'a4').toLowerCase());
 
       processedData.groupKeys.forEach((gKey, idx) => {
         if (idx > 0) doc.addPage();
         generatePdfForGroup(processedData.groups[gKey], gKey, doc);
       });
 
-      const safeName = templateName.replace(/[^a-zA-Z0-9_-]/g, '_');
+      const safeName = safeFileName(templateName);
       doc.save(`Master_Consolidated_${safeName}.pdf`);
     } catch (err) {
       console.error(err);
@@ -478,7 +478,7 @@ const TemplatePage = ({ dataset = { columns: [], rows: [] }, initialTemplate }) 
         appendSheetForGroup(rawRows, 'Report Data');
       }
 
-      const safeName = templateName.replace(/[^a-zA-Z0-9_-]/g, '_');
+      const safeName = safeFileName(templateName);
       XLSX.writeFile(wb, `${safeName}_Report.xlsx`);
     } catch (err) {
       console.error(err);
@@ -510,7 +510,7 @@ const TemplatePage = ({ dataset = { columns: [], rows: [] }, initialTemplate }) 
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${templateName.replace(/[^a-zA-Z0-9_-]/g, '_')}.csv`;
+    a.download = `${safeFileName(templateName)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -529,14 +529,14 @@ const TemplatePage = ({ dataset = { columns: [], rows: [] }, initialTemplate }) 
         const doc = generatePdfForGroup(groupRows, gKey);
         const pdfBlob = doc.output('blob');
         const safeGroup = sanitize(gKey).slice(0, 50);
-        zip.file(`PDF_Reports/${safeGroup}_Report.pdf`, pdfBlob);
+        addToZip(zip, `PDF_Reports/${safeGroup}_Report.pdf`, pdfBlob);
       });
 
       const zipBlob = await zip.generateAsync({ type: 'blob' });
       const url = URL.createObjectURL(zipBlob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${templateName.replace(/[^a-zA-Z0-9_-]/g, '_')}_Individual_PDFs.zip`;
+      a.download = `${safeFileName(templateName)}_Individual_PDFs.zip`;
       a.click();
       URL.revokeObjectURL(url);
     } catch (err) {

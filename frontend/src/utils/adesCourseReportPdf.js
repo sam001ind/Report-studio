@@ -1,4 +1,4 @@
-import { jsPDF } from 'jspdf';
+import { createReportPdf } from './pdf/reportPdf';
 import autoTable from 'jspdf-autotable';
 import { emblemBase64 } from '../assets/emblemBase64';
 import {
@@ -116,7 +116,7 @@ const getSharedTableOptions = (bannerTitle) => ({
 
 const slugifyFileName = (text, fallback = 'Course_Statistics') =>
   String(text || '')
-    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .replace(/[^\p{L}\p{M}\p{N}\p{Cf}_-]+/gu, '_')
     .replace(/^_+|_+$/g, '')
     .slice(0, 65) || fallback;
 
@@ -200,7 +200,7 @@ export const generateOfficialCourseStatisticsPdf = (
   const customTitle = (examTitle || '').trim();
   const resolvedTitle = customTitle || inferOfficialExamTitle(courseSimulationData, programFilter);
 
-  const doc = new jsPDF({
+  const doc = createReportPdf({
     orientation: 'landscape',
     unit: 'pt',
     format: 'a4'
@@ -251,7 +251,7 @@ export const generateSubjectCourseStatisticsPdf = (
     ? allGroups.filter((g) => g.subjectCode === subjectCode)
     : allGroups;
 
-  const doc = new jsPDF({
+  const doc = createReportPdf({
     orientation: 'landscape',
     unit: 'pt',
     format: 'a4'
