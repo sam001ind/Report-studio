@@ -33,7 +33,10 @@ import {
   computePdfColumnWidths,
   migrateLegacyTemplate,
   migrateLegacyPipelineConfig,
-  makeDefaultColumn
+  makeDefaultColumn,
+  applyFindAndReplace,
+  applyBulkColumnTransform,
+  parseRichTextBlocks
 } from '../src/utils/reportStudioEngine.js';
 import { buildStudioXlsxBytes } from '../src/utils/reportStudioExport.js';
 import {
@@ -7931,6 +7934,96 @@ await test('Report Template Studio: pipeline, formulas, conditional styles, PDF 
   const migratedPipe = migrateLegacyPipelineConfig({ name: 'OldPipe', config_data: { pipeline: [{ type: 'filter', col: 'Qty', op: 'greater', val: '5' }, { type: 'combine', cols: ['Name', 'Status'], newName: 'Combined' }] } });
   assert.equal(migratedPipe.filters[0].op, 'gt');
   assert.ok(migratedPipe.tableColumns.some((c) => c.kind === 'combine' && c.label === 'Combined'));
+});
+
+await test('Report Template Studio: rich data editing, narratives, dual-logo OOXML embedding & branding migration', async () => {
+  const rows = [
+    { Name: '  aarav nair  ', Dept: 'Ops', Status: 'pending', Note: '' },
+    { Name: 'MEERA MENON', Dept: 'ops', Status: 'Pending', Note: 'verified' },
+    { Name: 'Rohan Pillai', Dept: 'Finance', Status: 'Approved', Note: '' }
+  ];
+  const cols = ['Name', 'Dept', 'Status', 'Note'];
+
+  // 1. Find & Replace
+  const fr1 = applyFindAndReplace(rows, cols, { find: 'pending', replace: 'APPROVED', targetCol: 'Status', matchCase: false, wholeCell: true });
+  assert.equal(fr1.replacedCount, 2);
+  assert.equal(fr1.rows[0].Status, 'APPROVED');
+  assert.equal(rows[0].Status, 'pending'); // non-mutating
+
+  // 2. Bulk column transforms
+  const trimmed = applyBulkColumnTransform(rows, cols, 'Name', 'trim');
+  assert.equal(trimmed.rows[0].Name, 'aarav nair');
+  const titled = applyBulkColumnTransform(trimmed.rows, cols, 'Name', 'title');
+  assert.equal(titled.rows[0].Name, 'Aarav Nair');
+  assert.equal(titled.rows[1].Name, 'Meera Menon');
+  const filled = applyBulkColumnTransform(titled.rows, cols, 'Note', 'fill_blank', 'N/A');
+  assert.equal(filled.changedCount, 2);
+  assert.equal(filled.rows[0].Note, 'N/A');
+
+  // 3. Rich text block parser
+  const blocks = parseRichTextBlocks('# Summary\n- First **bold** point\nRegular *italic* line');
+  assert.equal(blocks.length, 3);
+  assert.equal(blocks[0].type, 'heading');
+  assert.equal(blocks[1].type, 'bullet');
+  assert.ok(blocks[1].runs.some((r) => r.bold && r.text === 'bold'));
+  assert.ok(blocks[2].runs.some((r) => r.italic && r.text === 'italic'));
+
+  // 4. Dual PNG logo + metadata + narrative embedded cleanly in OOXML XLSX
+  const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  const cfg = {
+    ...DEFAULT_STUDIO_TEMPLATE,
+    logo: { show: true, src: tinyPng, position: 'left', width: 16 },
+    secondaryLogo: { show: true, src: tinyPng, width: 16 },
+    headerStyle: 'double_rule',
+    metaFields: { show: true, items: [{ id: 'm1', label: 'Ref No', value: 'REF-2027-01' }, { id: 'm2', label: 'Date', value: '{{date}}' }] },
+    narrative: {
+      showIntro: true,
+      introTitle: 'Overview Note',
+      introText: '- Includes **{{count}}** rows',
+      introBoxed: true,
+      showOutro: true,
+      outroTitle: 'Remarks',
+      outroText: 'Final verified output.',
+      outroBoxed: false
+    },
+    watermark: { show: true, text: 'CONFIDENTIAL', opacity: 0.14, color: '#64748b' },
+    tableColumns: [
+      makeDefaultColumn({ id: 'c1', label: 'Name', kind: 'field', field: 'Name', width: 32 }),
+      makeDefaultColumn({ id: 'c2', label: 'Dept', kind: 'field', field: 'Dept', width: 22 }),
+      makeDefaultColumn({ id: 'c3', label: 'Status', kind: 'field', field: 'Status', width: 22 })
+    ]
+  };
+  const pipe = applyStudioPipeline(filled.rows, cols, cfg);
+  const bytes = await buildStudioXlsxBytes(pipe, cfg, { templateName: 'Branded_Report', outputType: 'uint8array' });
+  const zip = await JSZip.loadAsync(bytes);
+  assert.ok(zip.file('xl/media/image1.png'));
+  assert.ok(zip.file('xl/media/image2.png'));
+  assert.ok(zip.file('xl/drawings/drawing1.xml'));
+  assert.ok(zip.file('xl/drawings/_rels/drawing1.xml.rels'));
+  assert.ok(zip.file('xl/worksheets/_rels/sheet1.xml.rels'));
+
+  const ctXml = await zip.file('[Content_Types].xml').async('string');
+  assert.ok(ctXml.includes('Extension="png"'));
+  assert.ok(ctXml.includes('/xl/drawings/drawing1.xml'));
+
+  const sheetXml = await zip.file('xl/worksheets/sheet1.xml').async('string');
+  const pageSetupIdx = sheetXml.indexOf('<pageSetup');
+  const drawingIdx = sheetXml.indexOf('<drawing r:id="rId1"/>');
+  assert.ok(pageSetupIdx !== -1 && drawingIdx > pageSetupIdx);
+
+  const wb = XLSX.read(bytes, { type: 'array' });
+  const flatVals = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1 }).flat().map(String);
+  assert.ok(flatVals.some((v) => v.includes('REF-2027-01')));
+  assert.ok(flatVals.some((v) => v.includes('Overview Note')));
+  assert.ok(flatVals.some((v) => v.includes('Final verified output.')));
+
+  // 5. Legacy template migration defaults new branding fields safely
+  const mig = migrateLegacyTemplate({ name: 'Legacy', config: { headersList: [{ id: 'h', text: 'Title', size: 12 }] } });
+  assert.equal(mig.secondaryLogo.show, false);
+  assert.equal(mig.headerStyle, 'accent_line');
+  assert.equal(mig.watermark.text, 'CONFIDENTIAL');
+  assert.equal(mig.narrative.showIntro, false);
+  assert.equal(mig.metaFields.show, false);
 });
 
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);

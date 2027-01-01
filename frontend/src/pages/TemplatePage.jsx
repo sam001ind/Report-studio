@@ -39,11 +39,15 @@ import {
   ClipboardPaste,
   Table2,
   RefreshCw,
-  Filter
+  Filter,
+  Cloud,
+  HardDrive,
+  RotateCcw,
+  Eraser,
+  Wand2
 } from 'lucide-react';
-import { supabase } from '../supabaseClient';
 import { logoBase64 } from '../assets/logoBase64';
-import { getEncryptedStorageItem, setEncryptedStorageItem } from '../utils/securityCrypto';
+import { emblemBase64 } from '../assets/emblemBase64';
 import { toast, confirmDialog } from '../components/ui/feedback';
 import useEscapeKey from '../utils/useEscapeKey';
 import { downloadGuidedExcelTemplate, EXCEL_IMPORT_TEMPLATES } from '../utils/excelTemplateBuilder';
@@ -65,8 +69,18 @@ import {
   computeSummaryRow,
   computeKpiItems,
   resolveTokens,
-  migrateLegacyTemplate
+  migrateLegacyTemplate,
+  applyFindAndReplace,
+  applyBulkColumnTransform,
+  parseRichTextBlocks
 } from '../utils/reportStudioEngine';
+import {
+  TEMPLATE_CATEGORIES,
+  optimizeLogoDataUrl,
+  listSavedStudioTemplates,
+  saveStudioTemplateToCloud,
+  deleteStudioTemplateFromCloud
+} from '../utils/reportStudioSupabase';
 import {
   exportStudioPdf,
   exportStudioXlsx,
@@ -177,13 +191,17 @@ const TemplatePage = ({
   dataset = { columns: [], rows: [], fileName: '' },
   workbookMeta = null,
   initialTemplate = null,
+  hasDataEdits = false,
   onUploadWorkbookFile,
   onSelectSheet,
   onChangeHeaderRow,
   onSetManualDataset,
+  onMutateDatasetRows,
+  onRevertDataset,
   onClearDataset
 }) => {
   const logoInputRef = useRef(null);
+  const secondaryLogoInputRef = useRef(null);
   const jsonImportRef = useRef(null);
   const dataFileInputRef = useRef(null);
   const lastDatasetSigRef = useRef('');
@@ -192,10 +210,40 @@ const TemplatePage = ({
   const prevPivotEnabledRef = useRef(false);
 
   const [templateName, setTemplateName] = useState(initialTemplate?.name || 'Custom Data Report');
+  const [templateId, setTemplateId] = useState(initialTemplate?.id || null);
+  const [templateDescription, setTemplateDescription] = useState(initialTemplate?.description || '');
+  const [templateCategory, setTemplateCategory] = useState(initialTemplate?.category || 'General');
+  const [templateStorage, setTemplateStorage] = useState(initialTemplate?.storage || null);
+  const [isDirty, setIsDirty] = useState(false);
+
   const [config, setConfig] = useState(() => {
     if (initialTemplate?.config) return migrateLegacyTemplate(initialTemplate.config);
     return cloneTemplate(DEFAULT_STUDIO_TEMPLATE);
   });
+
+  // Supabase Cloud Templates Picker State
+  const [cloudTemplates, setCloudTemplates] = useState([]);
+  const [cloudConnected, setCloudConnected] = useState(false);
+  const [showCloudPicker, setShowCloudPicker] = useState(false);
+  const [cloudSearch, setCloudSearch] = useState('');
+  const [showSaveModal, setShowSaveModal] = useState(false);
+  const [saveFormName, setSaveFormName] = useState('');
+  const [saveFormCategory, setSaveFormCategory] = useState('General');
+  const [saveFormDesc, setSaveFormDesc] = useState('');
+  const [isSavingCloud, setIsSavingCloud] = useState(false);
+
+  // Rich Data Editor State (Grid View)
+  const [editingCell, setEditingCell] = useState(null); // { rowObj, field, value }
+  const [dataHistory, setDataHistory] = useState([]);
+  const [showFindReplace, setShowFindReplace] = useState(false);
+  const [findText, setFindText] = useState('');
+  const [replaceText, setReplaceText] = useState('');
+  const [findCol, setFindCol] = useState('__ALL__');
+  const [findMatchCase, setFindMatchCase] = useState(false);
+  const [findWholeCell, setFindWholeCell] = useState(false);
+  const [showBulkClean, setShowBulkClean] = useState(false);
+  const [bulkCol, setBulkCol] = useState('__ALL__');
+  const [bulkFillValue, setBulkFillValue] = useState('');
 
   // Undo / Redo History
   const [historyPast, setHistoryPast] = useState([]);
@@ -219,6 +267,19 @@ const TemplatePage = ({
   useEscapeKey(showPasteModal, () => setShowPasteModal(false));
   useEscapeKey(showAddColMenu, () => setShowAddColMenu(false));
   useEscapeKey(showZipMenu, () => setShowZipMenu(false));
+  useEscapeKey(showCloudPicker, () => setShowCloudPicker(false));
+  useEscapeKey(showSaveModal, () => setShowSaveModal(false));
+  useEscapeKey(showBulkClean, () => setShowBulkClean(false));
+
+  const refreshCloudTemplates = useCallback(async () => {
+    const res = await listSavedStudioTemplates();
+    setCloudTemplates(res.templates);
+    setCloudConnected(res.cloudConnected);
+  }, []);
+
+  useEffect(() => {
+    refreshCloudTemplates();
+  }, [refreshCloudTemplates]);
 
   const usingSampleData = !(dataset?.rows?.length > 0);
   const activeDataset = useMemo(
@@ -236,6 +297,7 @@ const TemplatePage = ({
       }
       return next;
     });
+    setIsDirty(true);
   }, []);
 
   const handleUndo = useCallback(() => {
@@ -283,6 +345,11 @@ const TemplatePage = ({
     const migrated = migrateLegacyTemplate(initialTemplate);
     setConfig(migrated);
     setTemplateName(initialTemplate.name || 'Custom Data Report');
+    setTemplateId(initialTemplate.id || null);
+    setTemplateDescription(initialTemplate.description || '');
+    setTemplateCategory(initialTemplate.category || 'General');
+    setTemplateStorage(initialTemplate.storage || null);
+    setIsDirty(false);
     setHistoryPast([]);
     setHistoryFuture([]);
     setActiveGroupIndex(0);
@@ -508,42 +575,208 @@ const TemplatePage = ({
     toast.success(`Synced ${tableColumns.length} columns from ${usingSampleData ? 'sample data' : 'Excel sheet'}.`);
   };
 
-  // --- Handlers: Save / JSON Export / Import ---
-  const handleSaveTemplate = async () => {
-    const cleanName = templateName.trim();
+  // --- Handlers: Supabase Save / Save As / Cloud Quick Load ---
+  const openSaveModal = (prefillName = '') => {
+    setSaveFormName(prefillName || templateName || 'Custom Data Report');
+    setSaveFormCategory(templateCategory || 'General');
+    setSaveFormDesc(templateDescription || '');
+    setShowSaveModal(true);
+  };
+
+  const performCloudSave = async ({ name, category, description, existingId = null, overwriteByName = true }) => {
+    const cleanName = String(name || '').trim();
     if (!cleanName) {
-      toast.warning('Please enter a template name before saving.');
+      toast.warning('Please enter a template name.');
+      return false;
+    }
+    setIsSavingCloud(true);
+    try {
+      const res = await saveStudioTemplateToCloud({
+        name: cleanName,
+        category: category || 'General',
+        description: description || '',
+        config,
+        existingId,
+        overwriteByName
+      });
+      if (!res.ok) {
+        toast.error(res.cloudError || 'Could not save template.');
+        return false;
+      }
+      setTemplateName(cleanName);
+      setTemplateCategory(category || 'General');
+      setTemplateDescription(description || '');
+      setTemplateId(res.record?.id || null);
+      setTemplateStorage(res.savedToCloud ? 'cloud' : 'local');
+      setIsDirty(false);
+      await refreshCloudTemplates();
+      if (res.savedToCloud) {
+        toast.success(
+          res.action === 'updated'
+            ? `Updated "${cleanName}" in Supabase Cloud.`
+            : `Saved "${cleanName}" to Supabase Cloud.`
+        );
+      } else {
+        toast.warning(`Saved "${cleanName}" locally only. ${res.cloudError || ''}`);
+      }
+      return true;
+    } finally {
+      setIsSavingCloud(false);
+    }
+  };
+
+  const handleQuickSave = async () => {
+    if (templateId && templateStorage === 'cloud') {
+      await performCloudSave({
+        name: templateName,
+        category: templateCategory,
+        description: templateDescription,
+        existingId: templateId,
+        overwriteByName: true
+      });
+    } else {
+      openSaveModal(templateName);
+    }
+  };
+
+  const handleSaveModalSubmit = async (e) => {
+    e.preventDefault();
+    const isSameExisting = templateId && saveFormName.trim().toLowerCase() === templateName.trim().toLowerCase();
+    const ok = await performCloudSave({
+      name: saveFormName,
+      category: saveFormCategory,
+      description: saveFormDesc,
+      existingId: isSameExisting ? templateId : null,
+      overwriteByName: true
+    });
+    if (ok) setShowSaveModal(false);
+  };
+
+  const handleApplyCloudTemplate = (tpl) => {
+    const migrated = migrateLegacyTemplate(tpl);
+    setConfig(migrated);
+    setTemplateName(tpl.name || 'Custom Data Report');
+    setTemplateId(tpl.id || null);
+    setTemplateDescription(tpl.description || '');
+    setTemplateCategory(tpl.category || 'General');
+    setTemplateStorage(tpl.storage || 'local');
+    setIsDirty(false);
+    setHistoryPast([]);
+    setHistoryFuture([]);
+    setShowCloudPicker(false);
+    toast.success(`Applied template "${tpl.name}".`);
+  };
+
+  const handleDeleteCloudTemplateQuick = async (e, tpl) => {
+    e.stopPropagation();
+    const ok = await confirmDialog({
+      title: `Delete "${tpl.name}"?`,
+      message: tpl.storage === 'cloud'
+        ? 'Removes this template from Supabase Cloud and local cache.'
+        : 'Removes this template from local cache.',
+      confirmLabel: 'Delete',
+      tone: 'danger'
+    });
+    if (!ok) return;
+    await deleteStudioTemplateFromCloud(tpl.id, tpl.name);
+    if (String(templateId) === String(tpl.id)) {
+      setTemplateId(null);
+      setTemplateStorage(null);
+    }
+    await refreshCloudTemplates();
+    toast.success(`Deleted "${tpl.name}".`);
+  };
+
+  // --- Handlers: Rich Data Editing (Grid View) ---
+  const ensureEditableRows = useCallback(() => {
+    return activeDataset.rows.map((r) => ({ ...r }));
+  }, [activeDataset.rows]);
+
+  const commitDatasetEdit = useCallback((nextRows, opts = {}) => {
+    setDataHistory((h) => [...h.slice(-19), activeDataset.rows.map((r) => ({ ...r }))]);
+    if (onMutateDatasetRows) {
+      onMutateDatasetRows(nextRows, { columns: activeDataset.columns, deltaEdits: opts.deltaEdits ?? 1 });
+    }
+  }, [activeDataset.rows, activeDataset.columns, onMutateDatasetRows]);
+
+  const handleUndoDataEdit = () => {
+    if (dataHistory.length === 0) return;
+    const prevRows = dataHistory[dataHistory.length - 1];
+    setDataHistory((h) => h.slice(0, -1));
+    onMutateDatasetRows?.(prevRows, { columns: activeDataset.columns, deltaEdits: -1 });
+    toast.info('Undid last data edit.');
+  };
+
+  const handleCommitInlineCell = () => {
+    if (!editingCell) return;
+    const { rowObj, field, value } = editingCell;
+    const targetIdx = activeDataset.rows.indexOf(rowObj);
+    if (targetIdx === -1) {
+      setEditingCell(null);
       return;
     }
-    const payload = {
-      name: cleanName,
-      archetype: 'CUSTOM_TABULAR',
-      config,
-      createdAt: new Date().toISOString()
-    };
-
-    let savedCloud = false;
-    try {
-      const { data: authData } = await supabase.auth.getUser();
-      if (authData?.user?.id) {
-        const { error } = await supabase
-          .from('templates')
-          .insert([{ name: cleanName, layout_data: payload, user_id: authData.user.id }]);
-        if (!error) savedCloud = true;
-      }
-    } catch {
-      // Offline / unauthenticated
+    if (String(rowObj[field] ?? '') === String(value)) {
+      setEditingCell(null);
+      return;
     }
+    const nextRows = ensureEditableRows();
+    nextRows[targetIdx] = { ...nextRows[targetIdx], [field]: value };
+    commitDatasetEdit(nextRows);
+    setEditingCell(null);
+  };
 
-    try {
-      const existing = await getEncryptedStorageItem('saved_templates');
-      const list = Array.isArray(existing) ? existing : [];
-      const entry = { id: `tpl_${Date.now()}`, name: cleanName, layout_data: payload, created_at: new Date().toISOString() };
-      await setEncryptedStorageItem('saved_templates', [entry, ...list.filter((t) => t.name !== cleanName)]);
-      toast.success(savedCloud ? `Saved "${cleanName}" to Cloud & Local Library.` : `Saved "${cleanName}" to Local Library.`);
-    } catch (err) {
-      toast.error(`Failed to save template: ${err.message}`);
-    }
+  const handleAddRow = () => {
+    const blank = {};
+    activeDataset.columns.forEach((c) => { blank[c] = ''; });
+    const nextRows = [...ensureEditableRows(), blank];
+    commitDatasetEdit(nextRows);
+    toast.success('Added a blank row at the bottom.');
+  };
+
+  const handleDuplicateRow = (rowObj) => {
+    const idx = activeDataset.rows.indexOf(rowObj);
+    if (idx === -1) return;
+    const nextRows = ensureEditableRows();
+    nextRows.splice(idx + 1, 0, { ...nextRows[idx] });
+    commitDatasetEdit(nextRows);
+    toast.success('Row duplicated.');
+  };
+
+  const handleDeleteRow = (rowObj) => {
+    const idx = activeDataset.rows.indexOf(rowObj);
+    if (idx === -1) return;
+    const nextRows = ensureEditableRows();
+    nextRows.splice(idx, 1);
+    commitDatasetEdit(nextRows);
+    toast.info('Row removed.');
+  };
+
+  const handleRunFindReplace = () => {
+    if (!findText) return toast.warning('Enter text to find.');
+    const { rows: nextRows, replacedCount } = applyFindAndReplace(activeDataset.rows, activeDataset.columns, {
+      find: findText,
+      replace: replaceText,
+      targetCol: findCol,
+      matchCase: findMatchCase,
+      wholeCell: findWholeCell
+    });
+    if (replacedCount === 0) return toast.info('No matching cells found.');
+    commitDatasetEdit(nextRows);
+    toast.success(`Replaced ${replacedCount} match${replacedCount === 1 ? '' : 'es'}.`);
+  };
+
+  const handleRunBulkTransform = (action) => {
+    const { rows: nextRows, changedCount } = applyBulkColumnTransform(
+      activeDataset.rows,
+      activeDataset.columns,
+      bulkCol,
+      action,
+      bulkFillValue
+    );
+    setShowBulkClean(false);
+    if (changedCount === 0) return toast.info('No cells needed updating.');
+    commitDatasetEdit(nextRows);
+    toast.success(`Updated ${changedCount} cell${changedCount === 1 ? '' : 's'}.`);
   };
 
   const handleExportJson = () => {
@@ -652,17 +885,20 @@ const TemplatePage = ({
     }
   };
 
-  // --- Header & Logo Helpers ---
-  const handleLogoUpload = (e) => {
+  // --- Header & Dual Logo Helpers ---
+  const handleLogoUpload = (e, target = 'primary') => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = (evt) => {
-      applyConfigChange((prev) => ({
-        ...prev,
-        logo: { ...prev.logo, show: true, src: evt.target.result }
-      }));
+    reader.onload = async (evt) => {
+      const optimized = await optimizeLogoDataUrl(evt.target.result, 480);
+      applyConfigChange((prev) => (
+        target === 'secondary'
+          ? { ...prev, secondaryLogo: { ...prev.secondaryLogo, show: true, src: optimized } }
+          : { ...prev, logo: { ...prev.logo, show: true, src: optimized } }
+      ));
+      toast.success(`${target === 'secondary' ? 'Secondary' : 'Primary'} logo uploaded & optimized.`);
     };
     reader.readAsDataURL(file);
   };
@@ -740,6 +976,34 @@ const TemplatePage = ({
             }}
           />
 
+          <span
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '4px',
+              padding: '3px 8px',
+              borderRadius: '999px',
+              fontSize: '10.5px',
+              fontWeight: 700,
+              whiteSpace: 'nowrap',
+              background: isDirty
+                ? 'rgba(245,158,11,0.14)'
+                : templateStorage === 'cloud'
+                  ? 'rgba(16,185,129,0.14)'
+                  : 'var(--bg)',
+              color: isDirty
+                ? '#f59e0b'
+                : templateStorage === 'cloud'
+                  ? '#10b981'
+                  : 'var(--muted)',
+              border: '1px solid var(--line)'
+            }}
+            title={cloudConnected ? 'Connected to Supabase Cloud templates' : 'Using local encrypted cache'}
+          >
+            {templateStorage === 'cloud' && !isDirty ? <Cloud size={11} /> : <HardDrive size={11} />}
+            {isDirty ? 'Unsaved' : templateStorage === 'cloud' ? 'Supabase ✓' : 'Draft'}
+          </span>
+
           <div style={{ display: 'inline-flex', gap: '3px' }}>
             <button
               type="button"
@@ -764,19 +1028,118 @@ const TemplatePage = ({
           </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', position: 'relative' }}>
+          {/* Cloud Templates Quick Picker */}
+          <div style={{ position: 'relative' }}>
+            <button
+              type="button"
+              className="button secondary"
+              onClick={() => { setShowCloudPicker((o) => !o); refreshCloudTemplates(); }}
+              style={{ padding: '5px 10px', fontSize: '11.5px', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+              title="Load a saved template from Supabase Cloud"
+            >
+              <Cloud size={13} color={cloudConnected ? '#10b981' : 'var(--muted)'} />
+              Templates ({cloudTemplates.length})
+              <ChevronDown size={11} />
+            </button>
+
+            {showCloudPicker && (
+              <div
+                style={{
+                  position: 'absolute',
+                  right: 0,
+                  top: '100%',
+                  marginTop: '6px',
+                  width: '320px',
+                  maxHeight: '380px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  background: 'var(--panel)',
+                  border: '1px solid var(--line)',
+                  borderRadius: '10px',
+                  boxShadow: '0 14px 36px rgba(0,0,0,0.28)',
+                  zIndex: 60,
+                  overflow: 'hidden'
+                }}
+              >
+                <div style={{ padding: '8px', borderBottom: '1px solid var(--line)', display: 'flex', gap: '6px', alignItems: 'center' }}>
+                  <input
+                    type="text"
+                    value={cloudSearch}
+                    onChange={(e) => setCloudSearch(e.target.value)}
+                    placeholder="Filter saved templates..."
+                    style={{ ...inputBaseStyle, flex: 1, padding: '4px 8px', fontSize: '11.5px' }}
+                  />
+                  <button type="button" className="button secondary" onClick={refreshCloudTemplates} title="Refresh" style={{ padding: '4px 6px' }}>
+                    <RefreshCw size={12} />
+                  </button>
+                </div>
+                <div style={{ overflowY: 'auto', padding: '6px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                  {cloudTemplates
+                    .filter((t) => !cloudSearch.trim() || String(t.name || '').toLowerCase().includes(cloudSearch.trim().toLowerCase()))
+                    .map((tpl) => (
+                      <div
+                        key={tpl.id || tpl.name}
+                        onClick={() => handleApplyCloudTemplate(tpl)}
+                        style={{
+                          padding: '7px 9px',
+                          borderRadius: '7px',
+                          border: String(tpl.id) === String(templateId) ? '1.5px solid var(--accent)' : '1px solid var(--line)',
+                          background: 'var(--bg)',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: '6px'
+                        }}
+                      >
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {tpl.name}
+                          </div>
+                          <div style={{ fontSize: '10px', color: 'var(--muted)', display: 'flex', alignItems: 'center', gap: '5px' }}>
+                            <span>{tpl.category || 'General'}</span>
+                            <span>·</span>
+                            <span style={{ color: tpl.storage === 'cloud' ? '#10b981' : '#f59e0b', fontWeight: 700 }}>
+                              {tpl.storage === 'cloud' ? 'Supabase' : 'Local'}
+                            </span>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => handleDeleteCloudTemplateQuick(e, tpl)}
+                          title="Delete template"
+                          style={{ background: 'none', border: 'none', color: 'var(--danger)', cursor: 'pointer', padding: '3px', boxShadow: 'none' }}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                    ))}
+                  {cloudTemplates.length === 0 && (
+                    <div style={{ padding: '18px 10px', textAlign: 'center', fontSize: '11.5px', color: 'var(--muted)' }}>
+                      No saved templates yet. Click <strong>Save</strong> to store this design in Supabase.
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
           <input ref={jsonImportRef} type="file" accept=".json" style={{ display: 'none' }} onChange={handleImportJson} />
-          <button type="button" className="button secondary" onClick={() => jsonImportRef.current?.click()} title="Import template JSON" style={{ padding: '5px 9px', fontSize: '11.5px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-            <Upload size={13} /> Load JSON
+          <button type="button" className="button secondary" onClick={() => jsonImportRef.current?.click()} title="Import template JSON" style={{ padding: '5px 8px', fontSize: '11.5px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+            <Upload size={13} />
           </button>
-          <button type="button" className="button secondary" onClick={handleExportJson} title="Export template JSON" style={{ padding: '5px 9px', fontSize: '11.5px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+          <button type="button" className="button secondary" onClick={handleExportJson} title="Export template JSON" style={{ padding: '5px 8px', fontSize: '11.5px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
             <Download size={13} /> JSON
           </button>
-          <button type="button" className="button secondary" onClick={handleResetTemplate} title="Reset template" style={{ padding: '5px 9px', fontSize: '11.5px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-            <RefreshCw size={13} /> Reset
+          <button type="button" className="button secondary" onClick={handleResetTemplate} title="Reset template" style={{ padding: '5px 8px', fontSize: '11.5px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+            <RefreshCw size={13} />
           </button>
-          <button type="button" className="button" onClick={handleSaveTemplate} style={{ padding: '5px 12px', fontSize: '12px', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
-            <Save size={13} /> Save Template
+          <button type="button" className="button secondary" onClick={() => openSaveModal(templateName)} style={{ padding: '5px 10px', fontSize: '11.5px', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+            Save As
+          </button>
+          <button type="button" className="button" disabled={isSavingCloud} onClick={handleQuickSave} style={{ padding: '5px 12px', fontSize: '12px', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+            <Save size={13} /> {isSavingCloud ? 'Saving...' : (templateId && templateStorage === 'cloud' ? 'Update' : 'Save')}
           </button>
         </div>
       </div>
@@ -1722,22 +2085,25 @@ const TemplatePage = ({
               {/* ============ TAB 4: HEADER & FOOTER ============ */}
               {activeTab === 'header' && (
                 <>
-                  {/* Logo */}
+                  {/* Dual Logo / Letterhead Branding */}
                   <div style={cardSectionStyle}>
                     <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '12.5px', fontWeight: 800 }}>
                       <input type="checkbox" checked={Boolean(config.logo?.show)} onChange={(e) => applyConfigChange((p) => ({ ...p, logo: { ...p.logo, show: e.target.checked, src: p.logo?.src || logoBase64 } }))} style={{ accentColor: 'var(--accent)' }} />
-                      Show Logo / Crest
+                      Primary Logo (PDF &amp; Excel)
                     </label>
                     {config.logo?.show && (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                        <div style={{ display: 'flex', gap: '6px' }}>
-                          <button type="button" className="button secondary" onClick={() => logoInputRef.current?.click()} style={{ flex: 1, padding: '5px 8px', fontSize: '11.5px', display: 'inline-flex', justifyContent: 'center', alignItems: 'center', gap: '4px' }}>
-                            <ImageIcon size={13} /> Upload Image
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '7px' }}>
+                        <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap' }}>
+                          <button type="button" className="button secondary" onClick={() => logoInputRef.current?.click()} style={{ flex: 1, padding: '5px 8px', fontSize: '11px', display: 'inline-flex', justifyContent: 'center', alignItems: 'center', gap: '4px' }}>
+                            <ImageIcon size={12} /> Upload
                           </button>
-                          <button type="button" className="button secondary" onClick={() => applyConfigChange((p) => ({ ...p, logo: { ...p.logo, src: logoBase64 } }))} style={{ padding: '5px 8px', fontSize: '11px' }}>
-                            Default Crest
+                          <button type="button" className="button secondary" onClick={() => applyConfigChange((p) => ({ ...p, logo: { ...p.logo, src: logoBase64 } }))} style={{ padding: '5px 7px', fontSize: '10.5px' }}>
+                            Crest
                           </button>
-                          <input ref={logoInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={handleLogoUpload} />
+                          <button type="button" className="button secondary" onClick={() => applyConfigChange((p) => ({ ...p, logo: { ...p.logo, src: emblemBase64 } }))} style={{ padding: '5px 7px', fontSize: '10.5px' }}>
+                            Emblem
+                          </button>
+                          <input ref={logoInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={(e) => handleLogoUpload(e, 'primary')} />
                         </div>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
                           <div style={{ display: 'flex', gap: '3px' }}>
@@ -1747,8 +2113,8 @@ const TemplatePage = ({
                                 type="button"
                                 onClick={() => applyConfigChange((p) => ({ ...p, logo: { ...p.logo, position: pos } }))}
                                 style={{
-                                  padding: '3px 8px',
-                                  fontSize: '11px',
+                                  padding: '3px 7px',
+                                  fontSize: '10.5px',
                                   textTransform: 'capitalize',
                                   borderRadius: '5px',
                                   border: '1px solid var(--line)',
@@ -1763,12 +2129,56 @@ const TemplatePage = ({
                             ))}
                           </div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
-                            <input type="range" min={10} max={36} value={config.logo?.width || 16} onChange={(e) => applyConfigChange((p) => ({ ...p, logo: { ...p.logo, width: parseInt(e.target.value, 10) } }))} style={{ width: '75px' }} />
+                            <input type="range" min={10} max={36} value={config.logo?.width || 16} onChange={(e) => applyConfigChange((p) => ({ ...p, logo: { ...p.logo, width: parseInt(e.target.value, 10) } }))} style={{ width: '68px' }} />
                             <span style={{ fontSize: '10.5px', color: 'var(--muted)', fontWeight: 700 }}>{config.logo?.width || 16}mm</span>
                           </div>
                         </div>
                       </div>
                     )}
+
+                    <div style={{ borderTop: '1px solid var(--line)', paddingTop: '8px', display: 'flex', flexDirection: 'column', gap: '7px' }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '12px', fontWeight: 700 }}>
+                        <input type="checkbox" checked={Boolean(config.secondaryLogo?.show)} onChange={(e) => applyConfigChange((p) => ({ ...p, secondaryLogo: { ...(p.secondaryLogo || { width: 16 }), show: e.target.checked, src: p.secondaryLogo?.src || emblemBase64 } }))} style={{ accentColor: 'var(--accent)' }} />
+                        Secondary Logo (Right Side)
+                      </label>
+                      {config.secondaryLogo?.show && (
+                        <>
+                          <div style={{ display: 'flex', gap: '5px' }}>
+                            <button type="button" className="button secondary" onClick={() => secondaryLogoInputRef.current?.click()} style={{ flex: 1, padding: '4px 8px', fontSize: '11px', display: 'inline-flex', justifyContent: 'center', alignItems: 'center', gap: '4px' }}>
+                              <ImageIcon size={12} /> Upload Right
+                            </button>
+                            <button type="button" className="button secondary" onClick={() => applyConfigChange((p) => ({ ...p, secondaryLogo: { ...p.secondaryLogo, src: logoBase64 } }))} style={{ padding: '4px 7px', fontSize: '10.5px' }}>
+                              Crest
+                            </button>
+                            <button type="button" className="button secondary" onClick={() => applyConfigChange((p) => ({ ...p, secondaryLogo: { ...p.secondaryLogo, src: emblemBase64 } }))} style={{ padding: '4px 7px', fontSize: '10.5px' }}>
+                              Emblem
+                            </button>
+                            <input ref={secondaryLogoInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={(e) => handleLogoUpload(e, 'secondary')} />
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                            <span style={{ fontSize: '10.5px', color: 'var(--muted)', fontWeight: 600 }}>Right logo size</span>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                              <input type="range" min={10} max={36} value={config.secondaryLogo?.width || 16} onChange={(e) => applyConfigChange((p) => ({ ...p, secondaryLogo: { ...p.secondaryLogo, width: parseInt(e.target.value, 10) } }))} style={{ width: '78px' }} />
+                              <span style={{ fontSize: '10.5px', color: 'var(--muted)', fontWeight: 700 }}>{config.secondaryLogo?.width || 16}mm</span>
+                            </div>
+                          </div>
+                        </>
+                      )}
+                    </div>
+
+                    <div style={{ borderTop: '1px solid var(--line)', paddingTop: '8px' }}>
+                      <label style={labelStyle}>Letterhead Style</label>
+                      <select
+                        value={config.headerStyle || 'accent_line'}
+                        onChange={(e) => applyConfigChange((p) => ({ ...p, headerStyle: e.target.value, showHeaderDivider: e.target.value !== 'none' }))}
+                        style={inputBaseStyle}
+                      >
+                        <option value="accent_line">Accent Single Line</option>
+                        <option value="double_rule">Official Double Rule</option>
+                        <option value="banner_box">Tinted Header Banner</option>
+                        <option value="none">Clean (No Rule)</option>
+                      </select>
+                    </div>
                   </div>
 
                   {/* Header Lines */}
@@ -1865,6 +2275,181 @@ const TemplatePage = ({
                       <input type="checkbox" checked={config.showHeaderDivider !== false} onChange={(e) => applyConfigChange((p) => ({ ...p, showHeaderDivider: e.target.checked }))} style={{ accentColor: 'var(--accent)' }} />
                       Accent divider line under header
                     </label>
+                  </div>
+
+                  {/* Metadata Key-Value Info Strip */}
+                  <div style={cardSectionStyle}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '12.5px', fontWeight: 800 }}>
+                      <input type="checkbox" checked={Boolean(config.metaFields?.show)} onChange={(e) => applyConfigChange((p) => ({ ...p, metaFields: { ...(p.metaFields || { items: [] }), show: e.target.checked } }))} style={{ accentColor: 'var(--accent)' }} />
+                      Metadata Info Strip
+                    </label>
+                    {config.metaFields?.show && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                        {(config.metaFields.items || []).map((it) => (
+                          <div key={it.id} style={{ display: 'grid', gridTemplateColumns: '92px 1fr 22px', gap: '4px', alignItems: 'center' }}>
+                            <input
+                              type="text"
+                              value={it.label || ''}
+                              placeholder="Label"
+                              onChange={(e) => applyConfigChange((p) => ({
+                                ...p,
+                                metaFields: { ...p.metaFields, items: p.metaFields.items.map((x) => (x.id === it.id ? { ...x, label: e.target.value } : x)) }
+                              }))}
+                              style={{ ...inputBaseStyle, padding: '4px 6px', fontSize: '11px', fontWeight: 700 }}
+                            />
+                            <input
+                              type="text"
+                              value={it.value || ''}
+                              placeholder="Value or {{date}}"
+                              onChange={(e) => applyConfigChange((p) => ({
+                                ...p,
+                                metaFields: { ...p.metaFields, items: p.metaFields.items.map((x) => (x.id === it.id ? { ...x, value: e.target.value } : x)) }
+                              }))}
+                              style={{ ...inputBaseStyle, padding: '4px 6px', fontSize: '11px' }}
+                            />
+                            <button type="button" onClick={() => applyConfigChange((p) => ({ ...p, metaFields: { ...p.metaFields, items: p.metaFields.items.filter((x) => x.id !== it.id) } }))} style={{ background: 'none', border: 'none', color: 'var(--danger)', cursor: 'pointer', padding: '2px', boxShadow: 'none' }}>
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
+                        ))}
+                        <button type="button" className="button secondary" onClick={() => applyConfigChange((p) => ({ ...p, metaFields: { ...p.metaFields, items: [...(p.metaFields?.items || []), { id: `m_${Date.now()}`, label: 'Field', value: '' }] } }))} style={{ padding: '4px 8px', fontSize: '11px' }}>
+                          + Add Metadata Field
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Rich Narrative Blocks */}
+                  <div style={cardSectionStyle}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '12.5px', fontWeight: 800 }}>
+                      <input type="checkbox" checked={Boolean(config.narrative?.showIntro)} onChange={(e) => applyConfigChange((p) => ({ ...p, narrative: { ...(p.narrative || {}), showIntro: e.target.checked } }))} style={{ accentColor: 'var(--accent)' }} />
+                      Intro / Executive Summary
+                    </label>
+                    {config.narrative?.showIntro && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                        <input
+                          type="text"
+                          value={config.narrative.introTitle || ''}
+                          placeholder="Section Title"
+                          onChange={(e) => applyConfigChange((p) => ({ ...p, narrative: { ...p.narrative, introTitle: e.target.value } }))}
+                          style={{ ...inputBaseStyle, fontWeight: 700, padding: '4px 7px' }}
+                        />
+                        <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+                          {[
+                            { lbl: '+ Heading', txt: '\n## Heading' },
+                            { lbl: '+ Bold', txt: ' **bold**' },
+                            { lbl: '+ Bullet', txt: '\n- Point' },
+                            { lbl: '+ Count', txt: ' {{count}}' }
+                          ].map((b) => (
+                            <button
+                              key={b.lbl}
+                              type="button"
+                              onClick={() => applyConfigChange((p) => ({ ...p, narrative: { ...p.narrative, introText: `${p.narrative?.introText || ''}${b.txt}` } }))}
+                              style={{ padding: '2px 6px', fontSize: '10px', fontWeight: 700, borderRadius: '4px', border: '1px solid var(--line)', background: 'var(--panel)', color: 'var(--ink)', cursor: 'pointer', boxShadow: 'none' }}
+                            >
+                              {b.lbl}
+                            </button>
+                          ))}
+                        </div>
+                        <textarea
+                          rows={3}
+                          value={config.narrative.introText || ''}
+                          placeholder="Add context above the table. Supports ## Heading, - Bullet, **bold**, *italic*, {{count}}, {{date}}."
+                          onChange={(e) => applyConfigChange((p) => ({ ...p, narrative: { ...p.narrative, introText: e.target.value } }))}
+                          style={{ ...inputBaseStyle, fontSize: '11.5px', resize: 'vertical' }}
+                        />
+                        <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11.5px', fontWeight: 600, cursor: 'pointer' }}>
+                          <input type="checkbox" checked={Boolean(config.narrative.introBoxed)} onChange={(e) => applyConfigChange((p) => ({ ...p, narrative: { ...p.narrative, introBoxed: e.target.checked } }))} style={{ accentColor: 'var(--accent)' }} />
+                          Display as boxed callout
+                        </label>
+                      </div>
+                    )}
+
+                    <div style={{ borderTop: '1px solid var(--line)', paddingTop: '8px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '12px', fontWeight: 700 }}>
+                        <input type="checkbox" checked={Boolean(config.narrative?.showOutro)} onChange={(e) => applyConfigChange((p) => ({ ...p, narrative: { ...(p.narrative || {}), showOutro: e.target.checked } }))} style={{ accentColor: 'var(--accent)' }} />
+                        Closing Notes / Remarks
+                      </label>
+                      {config.narrative?.showOutro && (
+                        <>
+                          <input
+                            type="text"
+                            value={config.narrative.outroTitle || ''}
+                            placeholder="Closing Title"
+                            onChange={(e) => applyConfigChange((p) => ({ ...p, narrative: { ...p.narrative, outroTitle: e.target.value } }))}
+                            style={{ ...inputBaseStyle, fontWeight: 700, padding: '4px 7px' }}
+                          />
+                          <textarea
+                            rows={3}
+                            value={config.narrative.outroText || ''}
+                            placeholder="Add disclaimers, instructions, or remarks below the table..."
+                            onChange={(e) => applyConfigChange((p) => ({ ...p, narrative: { ...p.narrative, outroText: e.target.value } }))}
+                            style={{ ...inputBaseStyle, fontSize: '11.5px', resize: 'vertical' }}
+                          />
+                          <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11.5px', fontWeight: 600, cursor: 'pointer' }}>
+                            <input type="checkbox" checked={Boolean(config.narrative.outroBoxed)} onChange={(e) => applyConfigChange((p) => ({ ...p, narrative: { ...p.narrative, outroBoxed: e.target.checked } }))} style={{ accentColor: 'var(--accent)' }} />
+                            Display as boxed callout
+                          </label>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Diagonal Watermark */}
+                  <div style={cardSectionStyle}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '12.5px', fontWeight: 800 }}>
+                      <input type="checkbox" checked={Boolean(config.watermark?.show)} onChange={(e) => applyConfigChange((p) => ({ ...p, watermark: { ...(p.watermark || { text: 'CONFIDENTIAL', opacity: 0.12, color: '#64748b' }), show: e.target.checked } }))} style={{ accentColor: 'var(--accent)' }} />
+                      Document Watermark (PDF &amp; Preview)
+                    </label>
+                    {config.watermark?.show && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                        <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+                          {['CONFIDENTIAL', 'DRAFT', 'APPROVED', 'OFFICIAL'].map((preset) => (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() => applyConfigChange((p) => ({ ...p, watermark: { ...p.watermark, text: preset } }))}
+                              style={{
+                                padding: '2px 6px', fontSize: '10px', fontWeight: 700, borderRadius: '4px', border: '1px solid var(--line)', cursor: 'pointer', boxShadow: 'none',
+                                background: config.watermark?.text === preset ? 'var(--accent)' : 'var(--panel)',
+                                color: config.watermark?.text === preset ? '#fff' : 'var(--ink)'
+                              }}
+                            >
+                              {preset}
+                            </button>
+                          ))}
+                        </div>
+                        <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                          <input
+                            type="text"
+                            value={config.watermark.text || ''}
+                            onChange={(e) => applyConfigChange((p) => ({ ...p, watermark: { ...p.watermark, text: e.target.value } }))}
+                            placeholder="Watermark text..."
+                            style={{ ...inputBaseStyle, flex: 1, padding: '4px 7px' }}
+                          />
+                          <input
+                            type="color"
+                            value={config.watermark.color || '#64748b'}
+                            onChange={(e) => applyConfigChange((p) => ({ ...p, watermark: { ...p.watermark, color: e.target.value } }))}
+                            style={{ width: '26px', height: '24px', border: 'none', background: 'transparent', cursor: 'pointer', padding: 0 }}
+                          />
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <span style={{ fontSize: '10.5px', color: 'var(--muted)', fontWeight: 600 }}>Opacity</span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            <input
+                              type="range"
+                              min={5}
+                              max={30}
+                              value={Math.round((config.watermark.opacity ?? 0.12) * 100)}
+                              onChange={(e) => applyConfigChange((p) => ({ ...p, watermark: { ...p.watermark, opacity: parseInt(e.target.value, 10) / 100 } }))}
+                              style={{ width: '90px' }}
+                            />
+                            <span style={{ fontSize: '10.5px', fontWeight: 700, color: 'var(--muted)' }}>{Math.round((config.watermark.opacity ?? 0.12) * 100)}%</span>
+                          </div>
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   {/* KPI Cards */}
@@ -2184,6 +2769,8 @@ const TemplatePage = ({
               <div
                 className="print-container"
                 style={{
+                  position: 'relative',
+                  overflow: 'hidden',
                   background: '#ffffff',
                   color: '#0f172a',
                   maxWidth: `${paperMaxWidth}px`,
@@ -2195,54 +2782,179 @@ const TemplatePage = ({
                   border: '1px solid #e2e8f0',
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: '14px'
+                  gap: '12px'
                 }}
               >
-                {/* Paper Header Block */}
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    flexDirection: config.logo?.show && config.logo?.position === 'left'
-                      ? 'row'
-                      : config.logo?.show && config.logo?.position === 'right'
-                        ? 'row-reverse'
-                        : 'column',
-                    gap: '14px',
-                    paddingBottom: config.showHeaderDivider !== false ? '10px' : '0',
-                    borderBottom: config.showHeaderDivider !== false ? `2px solid ${config.tableTheme?.accentColor || '#0284c7'}` : 'none'
-                  }}
-                >
-                  {config.logo?.show && config.logo?.src && (
-                    <img
-                      src={config.logo.src}
-                      alt="Report logo"
-                      style={{ height: `${(config.logo.width || 16) * 3}px`, width: `${(config.logo.width || 16) * 3}px`, objectFit: 'contain', flexShrink: 0 }}
-                    />
-                  )}
-                  <div style={{ flex: 1, width: '100%' }}>
-                    {(config.headersList || []).map((h, i) => (
-                      <div
-                        key={h.id || i}
-                        style={{
-                          fontSize: `${h.size || 11}pt`,
-                          fontWeight: h.bold ? 800 : 400,
-                          fontStyle: h.italic ? 'italic' : 'normal',
-                          color: h.color || '#0f172a',
-                          textAlign: h.align || 'center',
-                          lineHeight: 1.32,
-                          marginBottom: '2px'
-                        }}
-                      >
-                        {resolveTokens(h.text || '', tokenCtx)}
+                {/* Diagonal Watermark Overlay */}
+                {config.watermark?.show && String(config.watermark.text || '').trim() && (
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      position: 'absolute',
+                      inset: 0,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      pointerEvents: 'none',
+                      zIndex: 0
+                    }}
+                  >
+                    <span
+                      style={{
+                        transform: 'rotate(-40deg)',
+                        fontSize: '58px',
+                        fontWeight: 900,
+                        letterSpacing: '0.1em',
+                        color: config.watermark.color || '#64748b',
+                        opacity: config.watermark.opacity ?? 0.12,
+                        userSelect: 'none',
+                        whiteSpace: 'nowrap'
+                      }}
+                    >
+                      {String(config.watermark.text).toUpperCase()}
+                    </span>
+                  </div>
+                )}
+
+                {/* Paper Header Block (Dual Logo + Letterhead Styles) */}
+                {(() => {
+                  const hStyle = config.headerStyle || (config.showHeaderDivider === false ? 'none' : 'accent_line');
+                  const accent = config.tableTheme?.accentColor || '#0284c7';
+                  const hasPrimary = Boolean(config.logo?.show && config.logo?.src);
+                  const hasSecondary = Boolean(config.secondaryLogo?.show && config.secondaryLogo?.src);
+                  const isCenterStacked = hasPrimary && !hasSecondary && (config.logo?.position === 'center' || config.logo?.position === 'top');
+
+                  return (
+                    <div
+                      style={{
+                        position: 'relative',
+                        zIndex: 1,
+                        display: 'flex',
+                        alignItems: 'center',
+                        flexDirection: isCenterStacked
+                          ? 'column'
+                          : (hasPrimary && !hasSecondary && config.logo?.position === 'right' ? 'row-reverse' : 'row'),
+                        gap: '14px',
+                        padding: hStyle === 'banner_box' ? '14px 16px' : (hStyle === 'none' ? '0' : '0 0 10px 0'),
+                        background: hStyle === 'banner_box' ? '#f1f5f9' : 'transparent',
+                        borderRadius: hStyle === 'banner_box' ? '6px' : 0,
+                        borderTop: hStyle === 'banner_box' ? `4px solid ${accent}` : 'none',
+                        border: hStyle === 'banner_box' ? '1px solid #cbd5e1' : 'none',
+                        borderBottom: hStyle === 'accent_line'
+                          ? `2.5px solid ${accent}`
+                          : hStyle === 'double_rule'
+                            ? `4px double ${accent}`
+                            : hStyle === 'banner_box'
+                              ? '1px solid #cbd5e1'
+                              : 'none'
+                      }}
+                    >
+                      {hasPrimary && (
+                        <img
+                          src={config.logo.src}
+                          alt="Primary logo"
+                          style={{ height: `${(config.logo.width || 16) * 3}px`, width: `${(config.logo.width || 16) * 3}px`, objectFit: 'contain', flexShrink: 0 }}
+                        />
+                      )}
+                      <div style={{ flex: 1, width: '100%' }}>
+                        {(config.headersList || []).map((h, i) => (
+                          <div
+                            key={h.id || i}
+                            style={{
+                              fontSize: `${h.size || 11}pt`,
+                              fontWeight: h.bold ? 800 : 400,
+                              fontStyle: h.italic ? 'italic' : 'normal',
+                              color: h.color || '#0f172a',
+                              textAlign: h.align || 'center',
+                              lineHeight: 1.32,
+                              marginBottom: '2px'
+                            }}
+                          >
+                            {resolveTokens(h.text || '', tokenCtx)}
+                          </div>
+                        ))}
+                      </div>
+                      {hasSecondary && (
+                        <img
+                          src={config.secondaryLogo.src}
+                          alt="Secondary logo"
+                          style={{ height: `${(config.secondaryLogo.width || 16) * 3}px`, width: `${(config.secondaryLogo.width || 16) * 3}px`, objectFit: 'contain', flexShrink: 0 }}
+                        />
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* Metadata Key-Value Info Strip */}
+                {config.metaFields?.show && (config.metaFields.items || []).some((it) => it && (it.label || it.value)) && (
+                  <div
+                    style={{
+                      position: 'relative',
+                      zIndex: 1,
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                      gap: '4px 16px',
+                      padding: '8px 12px',
+                      background: '#f8fafc',
+                      border: '1px solid #cbd5e1',
+                      borderRadius: '4px',
+                      fontSize: '10.5px'
+                    }}
+                  >
+                    {(config.metaFields.items || []).filter((it) => it && (it.label || it.value)).map((it) => (
+                      <div key={it.id}>
+                        {it.label && <strong style={{ color: '#475569' }}>{it.label}: </strong>}
+                        <span style={{ color: '#0f172a' }}>{resolveTokens(it.value || '', tokenCtx)}</span>
                       </div>
                     ))}
                   </div>
-                </div>
+                )}
+
+                {/* Intro Narrative */}
+                {config.narrative?.showIntro && (config.narrative.introTitle || config.narrative.introText) && (
+                  <div
+                    style={{
+                      position: 'relative',
+                      zIndex: 1,
+                      padding: config.narrative.introBoxed ? '10px 14px' : '2px 0',
+                      background: config.narrative.introBoxed ? '#f8fafc' : 'transparent',
+                      border: config.narrative.introBoxed ? '1px solid #cbd5e1' : 'none',
+                      borderLeft: config.narrative.introBoxed ? `3.5px solid ${config.tableTheme?.accentColor || '#0284c7'}` : 'none',
+                      borderRadius: config.narrative.introBoxed ? '5px' : 0,
+                      fontSize: '11px',
+                      lineHeight: 1.5,
+                      color: '#334155'
+                    }}
+                  >
+                    {config.narrative.introTitle && (
+                      <div style={{ fontWeight: 800, fontSize: '11.5px', color: '#0f172a', marginBottom: '4px' }}>
+                        {resolveTokens(config.narrative.introTitle, tokenCtx)}
+                      </div>
+                    )}
+                    {parseRichTextBlocks(resolveTokens(config.narrative.introText || '', tokenCtx)).map((blk, bi) => (
+                      <div
+                        key={bi}
+                        style={{
+                          fontWeight: blk.type === 'heading' ? 800 : 400,
+                          fontSize: blk.type === 'heading' ? '11.5px' : '10.8px',
+                          paddingLeft: blk.type === 'bullet' ? '12px' : 0,
+                          marginBottom: '2px'
+                        }}
+                      >
+                        {blk.type === 'bullet' && '• '}
+                        {blk.runs.map((run, ri) => (
+                          <span key={ri} style={{ fontWeight: run.bold ? 700 : undefined, fontStyle: run.italic ? 'italic' : undefined }}>
+                            {run.text}
+                          </span>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+                )}
 
                 {/* KPI Summary Cards */}
                 {kpiItems.length > 0 && (
-                  <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.min(4, kpiItems.length)}, minmax(0, 1fr))`, gap: '10px' }}>
+                  <div style={{ position: 'relative', zIndex: 1, display: 'grid', gridTemplateColumns: `repeat(${Math.min(4, kpiItems.length)}, minmax(0, 1fr))`, gap: '10px' }}>
                     {kpiItems.map((k) => (
                       <div
                         key={k.id}
@@ -2265,6 +2977,8 @@ const TemplatePage = ({
                 {isGrouped && config.showGroupBanner !== false && (
                   <div
                     style={{
+                      position: 'relative',
+                      zIndex: 1,
                       display: 'flex',
                       justifyContent: 'space-between',
                       alignItems: 'center',
@@ -2283,7 +2997,7 @@ const TemplatePage = ({
                 )}
 
                 {/* Data Table */}
-                <div style={{ overflowX: 'auto' }}>
+                <div style={{ position: 'relative', zIndex: 1, overflowX: 'auto' }}>
                   <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: `${config.tableTheme?.fontSize || 8.5}pt`, fontVariantNumeric: 'tabular-nums' }}>
                     <thead>
                       <tr style={{ background: config.tableTheme?.headerBg || '#0f172a', color: config.tableTheme?.headerColor || '#ffffff' }}>
@@ -2356,7 +3070,7 @@ const TemplatePage = ({
 
                 {/* Record Count */}
                 {config.showTotalCount !== false && (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11px', color: '#475569', fontWeight: 600 }}>
+                  <div style={{ position: 'relative', zIndex: 1, display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11px', color: '#475569', fontWeight: 600 }}>
                     <span>
                       {previewRows.length > PREVIEW_ROW_CAP
                         ? `Showing first ${PREVIEW_ROW_CAP} of ${previewRows.length.toLocaleString()} rows in preview — all ${previewRows.length.toLocaleString()} rows are included in PDF/Excel exports.`
@@ -2366,9 +3080,43 @@ const TemplatePage = ({
                   </div>
                 )}
 
+                {/* Closing Narrative / Remarks */}
+                {config.narrative?.showOutro && (config.narrative.outroTitle || config.narrative.outroText) && (
+                  <div
+                    style={{
+                      position: 'relative',
+                      zIndex: 1,
+                      padding: config.narrative.outroBoxed ? '10px 14px' : '4px 0',
+                      background: config.narrative.outroBoxed ? '#f8fafc' : 'transparent',
+                      border: config.narrative.outroBoxed ? '1px solid #cbd5e1' : 'none',
+                      borderLeft: config.narrative.outroBoxed ? `3.5px solid ${config.tableTheme?.accentColor || '#0284c7'}` : 'none',
+                      borderRadius: config.narrative.outroBoxed ? '5px' : 0,
+                      fontSize: '10.8px',
+                      lineHeight: 1.5,
+                      color: '#334155'
+                    }}
+                  >
+                    {config.narrative.outroTitle && (
+                      <div style={{ fontWeight: 800, fontSize: '11px', color: '#0f172a', marginBottom: '3px' }}>
+                        {resolveTokens(config.narrative.outroTitle, tokenCtx)}
+                      </div>
+                    )}
+                    {parseRichTextBlocks(resolveTokens(config.narrative.outroText || '', tokenCtx)).map((blk, bi) => (
+                      <div key={bi} style={{ paddingLeft: blk.type === 'bullet' ? '12px' : 0, marginBottom: '2px' }}>
+                        {blk.type === 'bullet' && '• '}
+                        {blk.runs.map((run, ri) => (
+                          <span key={ri} style={{ fontWeight: run.bold ? 700 : undefined, fontStyle: run.italic ? 'italic' : undefined }}>
+                            {run.text}
+                          </span>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
                 {/* Signatures */}
                 {config.signatures?.show && (config.signatures.labels || []).length > 0 && (
-                  <div style={{ display: 'grid', gridTemplateColumns: `repeat(${config.signatures.labels.length}, 1fr)`, gap: '28px', marginTop: '32px', paddingTop: '12px' }}>
+                  <div style={{ position: 'relative', zIndex: 1, display: 'grid', gridTemplateColumns: `repeat(${config.signatures.labels.length}, 1fr)`, gap: '28px', marginTop: '30px', paddingTop: '12px' }}>
                     {config.signatures.labels.map((lbl, idx) => (
                       <div key={idx} style={{ textAlign: 'center', borderTop: '1px solid #64748b', paddingTop: '6px', fontSize: '11px', fontWeight: 700, color: '#334155' }}>
                         {lbl}
@@ -2379,7 +3127,7 @@ const TemplatePage = ({
 
                 {/* Footer */}
                 {config.footer?.show !== false && (
-                  <div style={{ marginTop: 'auto', paddingTop: '10px', borderTop: '1px solid #cbd5e1', display: 'flex', justifyContent: 'space-between', fontSize: '10px', color: '#64748b' }}>
+                  <div style={{ position: 'relative', zIndex: 1, marginTop: 'auto', paddingTop: '10px', borderTop: '1px solid #cbd5e1', display: 'flex', justifyContent: 'space-between', fontSize: '10px', color: '#64748b' }}>
                     <span>{resolveTokens(config.footer?.leftText || '', tokenCtx)}</span>
                     <span>{config.footer?.showDate !== false ? `Generated: ${tokenCtx.date} ${tokenCtx.time}` : ''}</span>
                     <span>{config.footer?.showPageNumbers !== false ? `Page ${safeGroupIdx + 1} of ${processedData.groupKeys.length}` : ''}</span>
@@ -2387,17 +3135,93 @@ const TemplatePage = ({
                 )}
               </div>
             ) : (
-              /* Full-width Data Grid View */
-              <div className="card" style={{ padding: 0, overflow: 'hidden', border: '1px solid var(--line)' }}>
-                <div style={{ overflow: 'auto', maxHeight: 'calc(100vh - 220px)' }}>
+              /* Full-width Rich Data Editor Grid View */
+              <div className="card" style={{ padding: 0, overflow: 'hidden', border: '1px solid var(--line)', display: 'flex', flexDirection: 'column' }}>
+                {/* Rich Data Edit Toolbar */}
+                <div style={{ padding: '8px 12px', background: 'var(--surface-subtle)', borderBottom: '1px solid var(--line)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                    <button type="button" className="button" onClick={handleAddRow} style={{ padding: '4px 10px', fontSize: '11.5px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                      <Plus size={12} /> Add Row
+                    </button>
+                    <button
+                      type="button"
+                      className="button secondary"
+                      onClick={() => setShowFindReplace((o) => !o)}
+                      style={{ padding: '4px 9px', fontSize: '11.5px', display: 'inline-flex', alignItems: 'center', gap: '4px', borderColor: showFindReplace ? 'var(--accent)' : undefined, color: showFindReplace ? 'var(--accent)' : undefined }}
+                    >
+                      <Search size={12} /> Find &amp; Replace
+                    </button>
+                    <div style={{ position: 'relative' }}>
+                      <button
+                        type="button"
+                        className="button secondary"
+                        onClick={() => setShowBulkClean((o) => !o)}
+                        style={{ padding: '4px 9px', fontSize: '11.5px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                      >
+                        <Wand2 size={12} /> Bulk Clean <ChevronDown size={11} />
+                      </button>
+                      {showBulkClean && (
+                        <div style={{ position: 'absolute', left: 0, top: '100%', marginTop: '4px', width: '250px', padding: '10px', background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: '9px', boxShadow: '0 12px 30px rgba(0,0,0,0.22)', zIndex: 40, display: 'flex', flexDirection: 'column', gap: '7px' }}>
+                          <select value={bulkCol} onChange={(e) => setBulkCol(e.target.value)} style={{ ...inputBaseStyle, fontSize: '11.5px', padding: '4px 6px' }}>
+                            <option value="__ALL__">All Columns</option>
+                            {activeDataset.columns.map((c) => <option key={c} value={c}>{c}</option>)}
+                          </select>
+                          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px' }}>
+                            <button type="button" className="button secondary" onClick={() => handleRunBulkTransform('trim')} style={{ padding: '5px', fontSize: '11px' }}><Eraser size={11} /> Trim Spaces</button>
+                            <button type="button" className="button secondary" onClick={() => handleRunBulkTransform('upper')} style={{ padding: '5px', fontSize: '11px' }}>UPPERCASE</button>
+                            <button type="button" className="button secondary" onClick={() => handleRunBulkTransform('lower')} style={{ padding: '5px', fontSize: '11px' }}>lowercase</button>
+                            <button type="button" className="button secondary" onClick={() => handleRunBulkTransform('title')} style={{ padding: '5px', fontSize: '11px' }}>Title Case</button>
+                          </div>
+                          <div style={{ display: 'flex', gap: '4px', borderTop: '1px solid var(--line)', paddingTop: '6px' }}>
+                            <input type="text" value={bulkFillValue} onChange={(e) => setBulkFillValue(e.target.value)} placeholder="Fill blanks with..." style={{ ...inputBaseStyle, flex: 1, padding: '4px 6px', fontSize: '11px' }} />
+                            <button type="button" className="button" onClick={() => handleRunBulkTransform('fill_blank')} style={{ padding: '4px 8px', fontSize: '11px' }}>Fill</button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', color: 'var(--muted)' }}>
+                    <span>Click any data cell to edit inline</span>
+                    <button type="button" className="button secondary" disabled={dataHistory.length === 0} onClick={handleUndoDataEdit} style={{ padding: '3px 8px', fontSize: '11px', display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
+                      <Undo2 size={11} /> Undo Edit
+                    </button>
+                    {hasDataEdits && (
+                      <button type="button" className="button secondary" onClick={onRevertDataset} style={{ padding: '3px 8px', fontSize: '11px', display: 'inline-flex', alignItems: 'center', gap: '3px', color: '#f59e0b' }}>
+                        <RotateCcw size={11} /> Revert Excel
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Find & Replace Bar */}
+                {showFindReplace && (
+                  <div style={{ padding: '8px 12px', background: 'var(--panel)', borderBottom: '1px solid var(--line)', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                    <input type="text" value={findText} onChange={(e) => setFindText(e.target.value)} placeholder="Find..." style={{ ...inputBaseStyle, width: '150px', padding: '4px 8px', fontSize: '11.5px' }} />
+                    <input type="text" value={replaceText} onChange={(e) => setReplaceText(e.target.value)} placeholder="Replace with..." style={{ ...inputBaseStyle, width: '150px', padding: '4px 8px', fontSize: '11.5px' }} />
+                    <select value={findCol} onChange={(e) => setFindCol(e.target.value)} style={{ ...inputBaseStyle, width: '140px', padding: '4px 6px', fontSize: '11.5px' }}>
+                      <option value="__ALL__">All Columns</option>
+                      {activeDataset.columns.map((c) => <option key={c} value={c}>{c}</option>)}
+                    </select>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11px', cursor: 'pointer' }}>
+                      <input type="checkbox" checked={findMatchCase} onChange={(e) => setFindMatchCase(e.target.checked)} style={{ accentColor: 'var(--accent)' }} /> Case
+                    </label>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11px', cursor: 'pointer' }}>
+                      <input type="checkbox" checked={findWholeCell} onChange={(e) => setFindWholeCell(e.target.checked)} style={{ accentColor: 'var(--accent)' }} /> Exact Cell
+                    </label>
+                    <button type="button" className="button" onClick={handleRunFindReplace} style={{ padding: '4px 10px', fontSize: '11.5px' }}>Replace All</button>
+                  </div>
+                )}
+
+                <div style={{ overflow: 'auto', maxHeight: 'calc(100vh - 280px)' }}>
                   <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12.5px', fontVariantNumeric: 'tabular-nums' }}>
                     <thead>
                       <tr style={{ position: 'sticky', top: 0, zIndex: 2, background: config.tableTheme?.headerBg || '#0f172a', color: config.tableTheme?.headerColor || '#ffffff' }}>
                         {visibleCols.map((col) => (
                           <th key={col.id} style={{ padding: '9px 10px', textAlign: 'center', fontWeight: 700, whiteSpace: 'nowrap', borderRight: '1px solid rgba(255,255,255,0.12)' }}>
-                            {col.label}
+                            {col.label}{col.kind !== 'field' && col.kind !== 'slNo' ? ' ƒ' : ''}
                           </th>
                         ))}
+                        <th style={{ padding: '9px 8px', textAlign: 'center', fontWeight: 700, width: '64px' }}>Row</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -2406,22 +3230,53 @@ const TemplatePage = ({
                           {visibleCols.map((col) => {
                             const res = resolveCellValue(row, col, rIdx);
                             const hit = evaluateConditionalRules(res, col, config.conditionalRules);
+                            const isEditable = col.kind === 'field' && col.field && !config.pivot?.enabled;
+                            const isEditingThis = editingCell && editingCell.rowObj === row && editingCell.field === col.field;
                             return (
                               <td
                                 key={col.id}
+                                onClick={() => {
+                                  if (!isEditable || isEditingThis) return;
+                                  setEditingCell({ rowObj: row, field: col.field, value: String(row[col.field] ?? '') });
+                                }}
+                                title={isEditable ? 'Click to edit cell' : undefined}
                                 style={{
-                                  padding: '7px 10px',
+                                  padding: isEditingThis ? '2px 4px' : '7px 10px',
                                   textAlign: col.align || 'left',
                                   fontWeight: hit?.bold || col.bold ? 700 : 400,
                                   background: hit?.bg || undefined,
                                   color: hit?.color || 'var(--ink)',
-                                  borderRight: '1px solid var(--line)'
+                                  borderRight: '1px solid var(--line)',
+                                  cursor: isEditable ? 'text' : 'default'
                                 }}
                               >
-                                {res.formatted}
+                                {isEditingThis ? (
+                                  <input
+                                    autoFocus
+                                    type="text"
+                                    value={editingCell.value}
+                                    onChange={(e) => setEditingCell((c) => ({ ...c, value: e.target.value }))}
+                                    onBlur={handleCommitInlineCell}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') handleCommitInlineCell();
+                                      if (e.key === 'Escape') setEditingCell(null);
+                                    }}
+                                    style={{ ...inputBaseStyle, padding: '4px 6px', fontSize: '12px', border: '1.5px solid var(--accent)' }}
+                                  />
+                                ) : (
+                                  res.formatted
+                                )}
                               </td>
                             );
                           })}
+                          <td style={{ padding: '4px 6px', textAlign: 'center', whiteSpace: 'nowrap' }}>
+                            <button type="button" onClick={() => handleDuplicateRow(row)} title="Duplicate row" style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer', padding: '2px 3px', boxShadow: 'none' }}>
+                              <Copy size={12} />
+                            </button>
+                            <button type="button" onClick={() => handleDeleteRow(row)} title="Delete row" style={{ background: 'none', border: 'none', color: 'var(--danger)', cursor: 'pointer', padding: '2px 3px', boxShadow: 'none' }}>
+                              <Trash2 size={12} />
+                            </button>
+                          </td>
                         </tr>
                       ))}
                       {summaryRow.hasSummaryRow && (
@@ -2431,6 +3286,7 @@ const TemplatePage = ({
                               {cell.formatted}
                             </td>
                           ))}
+                          <td />
                         </tr>
                       )}
                     </tbody>
@@ -2446,6 +3302,75 @@ const TemplatePage = ({
           </div>
         </section>
       </div>
+
+      {/* Save Template to Supabase Cloud Modal */}
+      {showSaveModal && (
+        <div
+          style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.55)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px' }}
+          onClick={() => setShowSaveModal(false)}
+        >
+          <form
+            onSubmit={handleSaveModalSubmit}
+            onClick={(e) => e.stopPropagation()}
+            style={{ background: 'var(--panel)', color: 'var(--ink)', border: '1px solid var(--line)', borderRadius: '12px', maxWidth: '480px', width: '100%', padding: '22px', boxShadow: '0 20px 50px rgba(0,0,0,0.3)', display: 'flex', flexDirection: 'column', gap: '12px' }}
+          >
+            <div>
+              <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <Cloud size={18} color={cloudConnected ? '#10b981' : 'var(--accent)'} />
+                Save Report Template
+              </h3>
+              <p style={{ margin: '4px 0 0', fontSize: '12px', color: 'var(--muted)' }}>
+                {cloudConnected
+                  ? 'Saves your layout, logos, letterhead, narratives, filters, and styling to Supabase Cloud so you can reuse it anytime.'
+                  : 'Currently offline/signed out — will save to your encrypted local cache.'}
+              </p>
+            </div>
+
+            <div>
+              <label style={labelStyle}>Template Name *</label>
+              <input
+                autoFocus
+                type="text"
+                required
+                value={saveFormName}
+                onChange={(e) => setSaveFormName(e.target.value)}
+                placeholder="e.g. Monthly Department Summary"
+                style={inputBaseStyle}
+              />
+              {cloudTemplates.some((t) => String(t.name || '').trim().toLowerCase() === saveFormName.trim().toLowerCase()) && (
+                <div style={{ marginTop: '4px', fontSize: '11px', color: '#f59e0b', fontWeight: 600 }}>
+                  A template with this name already exists — saving will update it.
+                </div>
+              )}
+            </div>
+
+            <div>
+              <label style={labelStyle}>Category</label>
+              <select value={saveFormCategory} onChange={(e) => setSaveFormCategory(e.target.value)} style={inputBaseStyle}>
+                {TEMPLATE_CATEGORIES.map((cat) => <option key={cat} value={cat}>{cat}</option>)}
+              </select>
+            </div>
+
+            <div>
+              <label style={labelStyle}>Description (optional)</label>
+              <textarea
+                rows={2}
+                value={saveFormDesc}
+                onChange={(e) => setSaveFormDesc(e.target.value)}
+                placeholder="Short note about when to use this template..."
+                style={{ ...inputBaseStyle, resize: 'vertical' }}
+              />
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '4px' }}>
+              <button type="button" className="button secondary" onClick={() => setShowSaveModal(false)}>Cancel</button>
+              <button type="submit" className="button" disabled={isSavingCloud} style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                <Save size={13} /> {isSavingCloud ? 'Saving...' : (cloudConnected ? 'Save to Supabase' : 'Save Template')}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Paste TSV / CSV Modal */}
       {showPasteModal && (

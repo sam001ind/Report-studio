@@ -16,8 +16,38 @@ import {
   computeKpiItems,
   resolveTokens,
   computePdfColumnWidths,
-  isLongNumericId
+  isLongNumericId,
+  parseRichTextBlocks
 } from './reportStudioEngine.js';
+
+const blendHexWithWhite = (hex, opacity = 0.12) => {
+  const [r, g, b] = hexToRgb(hex, [100, 116, 139]);
+  const a = Math.max(0.03, Math.min(0.45, Number(opacity) || 0.12));
+  return [
+    Math.round(255 + (r - 255) * a),
+    Math.round(255 + (g - 255) * a),
+    Math.round(255 + (b - 255) * a)
+  ];
+};
+
+const parseDataUrlImage = (dataUrl) => {
+  if (!dataUrl || typeof dataUrl !== 'string') return null;
+  const m = dataUrl.match(/^data:image\/(png|jpe?g);base64,([A-Za-z0-9+/=\s]+)$/i);
+  if (!m) return null;
+  const rawExt = m[1].toLowerCase();
+  const ext = rawExt === 'jpg' ? 'jpeg' : rawExt;
+  const contentType = ext === 'png' ? 'image/png' : 'image/jpeg';
+  const cleanB64 = m[2].replace(/\s+/g, '');
+  let bytes;
+  if (typeof globalThis.Buffer !== 'undefined') {
+    bytes = new Uint8Array(globalThis.Buffer.from(cleanB64, 'base64'));
+  } else {
+    const bin = atob(cleanB64);
+    bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  }
+  return { ext, contentType, bytes };
+};
 
 // ---------------------------------------------------------------------------
 // SHARED HELPERS
@@ -103,42 +133,36 @@ const triggerBlobDownload = (blob, filename) => {
 
 const drawPdfHeader = (doc, config, ctx, marginMm) => {
   const pageWidth = doc.internal.pageSize.getWidth();
+  const printableW = pageWidth - marginMm * 2;
+  const headerStyle = config.headerStyle || (config.showHeaderDivider === false ? 'none' : 'accent_line');
   const logo = config.logo || {};
-  const hasLogo = Boolean(logo.show && logo.src);
-  const logoW = Math.max(8, Math.min(40, Number(logo.width) || 16));
-  const logoH = logoW;
+  const secondaryLogo = config.secondaryLogo || {};
+  const hasPrimary = Boolean(logo.show && logo.src);
+  const hasSecondary = Boolean(secondaryLogo.show && secondaryLogo.src);
+  const pW = Math.max(8, Math.min(40, Number(logo.width) || 16));
+  const sW = Math.max(8, Math.min(40, Number(secondaryLogo.width) || 16));
+  const topPad = headerStyle === 'banner_box' ? 4 : 0;
+
+  let textLeft = marginMm + (headerStyle === 'banner_box' ? 3 : 0);
+  let textRight = pageWidth - marginMm - (headerStyle === 'banner_box' ? 3 : 0);
   let logoBottomY = marginMm;
-  let textLeft = marginMm;
-  let textRight = pageWidth - marginMm;
 
-  if (hasLogo) {
-    try {
-      let logoX = (pageWidth - logoW) / 2;
-      if (logo.position === 'left') {
-        logoX = marginMm;
-        textLeft = marginMm + logoW + 4;
-        textRight = pageWidth - marginMm;
-      } else if (logo.position === 'right') {
-        logoX = pageWidth - marginMm - logoW;
-        textLeft = marginMm;
-        textRight = logoX - 4;
-      }
-      const imgFormat = /image\/jpe?g/i.test(String(logo.src)) ? 'JPEG' : 'PNG';
-      doc.addImage(logo.src, imgFormat, logoX, marginMm, logoW, logoH);
-      logoBottomY = marginMm + logoH;
-    } catch {
-      // Ignore corrupt logo data and continue generating report
-    }
-  }
+  const isPrimaryCenter = hasPrimary && (logo.position === 'center' || logo.position === 'top') && !hasSecondary;
+  const isPrimaryLeft = hasPrimary && !isPrimaryCenter && (logo.position === 'left' || hasSecondary);
+  const isPrimaryRight = hasPrimary && !isPrimaryCenter && !isPrimaryLeft && logo.position === 'right';
 
-  let textY = (hasLogo && (logo.position === 'center' || logo.position === 'top'))
-    ? logoBottomY + 4
-    : marginMm + 2;
-
-  const isSideLogo = hasLogo && (logo.position === 'left' || logo.position === 'right');
-  const maxTextW = Math.max(40, textRight - textLeft);
-
+  // Compute banner height in advance if banner_box
+  const headerStartY = marginMm + topPad;
   const linesCfg = Array.isArray(config.headersList) ? config.headersList : [];
+
+  if (isPrimaryLeft) textLeft = marginMm + pW + (headerStyle === 'banner_box' ? 7 : 4);
+  if (isPrimaryRight) textRight = pageWidth - marginMm - pW - (headerStyle === 'banner_box' ? 7 : 4);
+  if (hasSecondary) textRight = Math.min(textRight, pageWidth - marginMm - sW - (headerStyle === 'banner_box' ? 7 : 4));
+
+  const maxTextW = Math.max(36, textRight - textLeft);
+
+  const preMeasured = [];
+  let estTextHeight = 0;
   for (const h of linesCfg) {
     const resolved = resolveTokens(h.text || '', ctx).trim();
     if (!resolved) continue;
@@ -146,31 +170,198 @@ const drawPdfHeader = (doc, config, ctx, marginMm) => {
     doc.setFont(h.font || 'helvetica', style);
     const size = Math.max(7, Math.min(28, Number(h.size) || 11));
     doc.setFontSize(size);
+    const wrapped = doc.splitTextToSize(resolved, isPrimaryCenter ? printableW - 6 : maxTextW);
+    preMeasured.push({ h, style, size, wrapped });
+    estTextHeight += wrapped.length * (size * 0.44) + 1.5;
+  }
+
+  const maxLogoH = Math.max(hasPrimary ? pW : 0, hasSecondary ? sW : 0);
+  const boxH = Math.max(isPrimaryCenter ? maxLogoH + 5 + estTextHeight : Math.max(maxLogoH, estTextHeight)) + topPad * 2;
+
+  if (headerStyle === 'banner_box') {
+    const [ar, ag, ab] = hexToRgb(config.tableTheme?.accentColor || '#0284c7');
+    doc.setFillColor(241, 245, 249);
+    doc.setDrawColor(203, 213, 225);
+    doc.setLineWidth(0.25);
+    doc.roundedRect(marginMm, marginMm, printableW, boxH, 1.8, 1.8, 'FD');
+    doc.setFillColor(ar, ag, ab);
+    doc.rect(marginMm, marginMm, printableW, 1.4, 'F');
+  }
+
+  if (hasPrimary) {
+    try {
+      let lx = (pageWidth - pW) / 2;
+      if (isPrimaryLeft) lx = marginMm + (headerStyle === 'banner_box' ? 3 : 0);
+      else if (isPrimaryRight) lx = pageWidth - marginMm - pW - (headerStyle === 'banner_box' ? 3 : 0);
+      const imgFormat = /image\/jpe?g/i.test(String(logo.src)) ? 'JPEG' : 'PNG';
+      doc.addImage(logo.src, imgFormat, lx, headerStartY, pW, pW);
+      logoBottomY = Math.max(logoBottomY, headerStartY + pW);
+    } catch {
+      // Ignore corrupt logo
+    }
+  }
+
+  if (hasSecondary) {
+    try {
+      const sx = pageWidth - marginMm - sW - (headerStyle === 'banner_box' ? 3 : 0);
+      const imgFormat = /image\/jpe?g/i.test(String(secondaryLogo.src)) ? 'JPEG' : 'PNG';
+      doc.addImage(secondaryLogo.src, imgFormat, sx, headerStartY, sW, sW);
+      logoBottomY = Math.max(logoBottomY, headerStartY + sW);
+    } catch {
+      // Ignore corrupt secondary logo
+    }
+  }
+
+  let textY = isPrimaryCenter ? logoBottomY + 3.5 : headerStartY + 2;
+  const hasSideLogo = isPrimaryLeft || isPrimaryRight || hasSecondary;
+
+  for (const item of preMeasured) {
+    const { h, style, size, wrapped } = item;
+    doc.setFont(h.font || 'helvetica', style);
+    doc.setFontSize(size);
     const [r, g, b] = hexToRgb(h.color || '#0f172a');
     doc.setTextColor(r, g, b);
-
     const align = h.align || 'center';
-    let x = isSideLogo ? (textLeft + textRight) / 2 : pageWidth / 2;
-    if (align === 'left') x = isSideLogo ? textLeft : marginMm;
-    else if (align === 'right') x = isSideLogo ? textRight : pageWidth - marginMm;
-
-    const wrapped = doc.splitTextToSize(resolved, isSideLogo ? maxTextW : pageWidth - marginMm * 2);
+    let x = hasSideLogo ? (textLeft + textRight) / 2 : pageWidth / 2;
+    if (align === 'left') x = hasSideLogo ? textLeft : (marginMm + (headerStyle === 'banner_box' ? 3 : 0));
+    else if (align === 'right') x = hasSideLogo ? textRight : (pageWidth - marginMm - (headerStyle === 'banner_box' ? 3 : 0));
     doc.text(wrapped, x, textY + size * 0.35, { align });
     textY += wrapped.length * (size * 0.44) + 1.5;
   }
 
-  let bottomY = Math.max(hasLogo ? logoBottomY : marginMm, textY);
+  let bottomY = headerStyle === 'banner_box'
+    ? marginMm + boxH + 3
+    : Math.max(logoBottomY, textY);
 
-  if (config.showHeaderDivider !== false) {
+  if (headerStyle === 'accent_line') {
     const [ar, ag, ab] = hexToRgb(config.tableTheme?.accentColor || '#0284c7');
     doc.setDrawColor(ar, ag, ab);
-    doc.setLineWidth(0.5);
+    doc.setLineWidth(0.55);
     doc.line(marginMm, bottomY + 1.5, pageWidth - marginMm, bottomY + 1.5);
     bottomY += 4.5;
-  } else {
+  } else if (headerStyle === 'double_rule') {
+    const [ar, ag, ab] = hexToRgb(config.tableTheme?.accentColor || '#0284c7');
+    doc.setDrawColor(ar, ag, ab);
+    doc.setLineWidth(0.65);
+    doc.line(marginMm, bottomY + 1.2, pageWidth - marginMm, bottomY + 1.2);
+    doc.setLineWidth(0.2);
+    doc.line(marginMm, bottomY + 2.6, pageWidth - marginMm, bottomY + 2.6);
+    bottomY += 5.5;
+  } else if (headerStyle === 'none') {
     bottomY += 2.5;
   }
   return bottomY;
+};
+
+const drawPdfMetaStrip = (doc, config, ctx, startY, marginMm) => {
+  const items = (config.metaFields?.items || []).filter((it) => it && (it.label || it.value));
+  if (!config.metaFields?.show || items.length === 0) return startY;
+
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const printableW = pageWidth - marginMm * 2;
+  const cols = items.length === 1 ? 1 : 2;
+  const colW = printableW / cols;
+  const rowH = 6.2;
+  const rows = Math.ceil(items.length / cols);
+  const totalH = rows * rowH + 2;
+
+  doc.setFillColor(248, 250, 252);
+  doc.setDrawColor(203, 213, 225);
+  doc.setLineWidth(0.2);
+  doc.rect(marginMm, startY, printableW, totalH, 'FD');
+
+  items.forEach((it, idx) => {
+    const r = Math.floor(idx / cols);
+    const c = idx % cols;
+    const x = marginMm + c * colW + 2.5;
+    const y = startY + r * rowH + 4.8;
+    const lbl = String(it.label || '').trim();
+    const val = resolveTokens(it.value || '', ctx);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(71, 85, 105);
+    const lblText = lbl ? `${lbl}: ` : '';
+    doc.text(lblText, x, y);
+    const lw = doc.getTextWidth(lblText);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(15, 23, 42);
+    doc.text(val, x + lw, y, { maxWidth: Math.max(10, colW - lw - 5) });
+  });
+
+  return startY + totalH + 3.5;
+};
+
+const drawPdfNarrative = (doc, title, text, boxed, config, ctx, startY, marginMm) => {
+  const resolvedText = resolveTokens(text || '', ctx).trim();
+  const blocks = parseRichTextBlocks(resolvedText);
+  if (!title && blocks.length === 0) return startY;
+
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const printableW = pageWidth - marginMm * 2;
+  const pad = boxed ? 3.5 : 0.5;
+  const innerW = printableW - pad * 2;
+
+  let h = pad * 2;
+  if (title) h += 5;
+  const laidOut = blocks.map((blk) => {
+    const isH = blk.type === 'heading';
+    const isB = blk.type === 'bullet';
+    doc.setFont('helvetica', isH || blk.runs.every((r) => r.bold) ? 'bold' : 'normal');
+    doc.setFontSize(isH ? 9.5 : 8.5);
+    const prefix = isB ? '•  ' : '';
+    const wrapped = doc.splitTextToSize(`${prefix}${blk.plainText}`, innerW - (isB ? 2 : 0));
+    h += wrapped.length * (isH ? 4.4 : 3.9) + (isH ? 1.2 : 0.8);
+    return { blk, wrapped, isH, isB };
+  });
+
+  let y = startY;
+  if (y + h > pageHeight - 16) {
+    doc.addPage();
+    y = marginMm + 4;
+  }
+
+  if (boxed) {
+    const [ar, ag, ab] = hexToRgb(config.tableTheme?.accentColor || '#0284c7');
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(203, 213, 225);
+    doc.setLineWidth(0.2);
+    doc.roundedRect(marginMm, y, printableW, h, 1.2, 1.2, 'FD');
+    doc.setFillColor(ar, ag, ab);
+    doc.rect(marginMm, y, 1.1, h, 'F');
+  }
+
+  let cy = y + pad + 3;
+  if (title) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9.5);
+    doc.setTextColor(15, 23, 42);
+    doc.text(resolveTokens(title, ctx), marginMm + pad + 1, cy);
+    cy += 4.8;
+  }
+
+  laidOut.forEach(({ blk, wrapped, isH, isB }) => {
+    doc.setFont('helvetica', isH || blk.runs.every((r) => r.bold) ? 'bold' : (blk.runs.every((r) => r.italic) ? 'italic' : 'normal'));
+    doc.setFontSize(isH ? 9.2 : 8.3);
+    doc.setTextColor(isH ? 15 : 51, isH ? 23 : 65, isH ? 42 : 85);
+    doc.text(wrapped, marginMm + pad + (isB ? 2.5 : 1), cy);
+    cy += wrapped.length * (isH ? 4.4 : 3.9) + (isH ? 1.2 : 0.8);
+  });
+
+  return y + h + 3.5;
+};
+
+const drawPdfWatermark = (doc, config, pageWidth, pageHeight) => {
+  const wm = config.watermark || {};
+  if (!wm.show || !String(wm.text || '').trim()) return;
+  const [r, g, b] = blendHexWithWhite(wm.color || '#64748b', wm.opacity ?? 0.12);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(Math.min(62, Math.max(32, Math.round(pageWidth * 0.22))));
+  doc.setTextColor(r, g, b);
+  doc.text(String(wm.text).trim().toUpperCase(), pageWidth / 2, pageHeight / 2, {
+    align: 'center',
+    angle: 42
+  });
 };
 
 const drawPdfKpiStrip = (doc, kpis, config, startY, marginMm) => {
@@ -316,6 +507,23 @@ export const buildStudioPdfDoc = (processedData, config, options = {}) => {
       }
     }
 
+    if (gIdx === 0 || startFreshPage) {
+      cursorY = drawPdfMetaStrip(doc, config, tokenCtx, cursorY, marginMm);
+    }
+
+    if (config.narrative?.showIntro && (gIdx === 0 || startFreshPage)) {
+      cursorY = drawPdfNarrative(
+        doc,
+        config.narrative.introTitle,
+        config.narrative.introText,
+        Boolean(config.narrative.introBoxed),
+        config,
+        tokenCtx,
+        cursorY,
+        marginMm
+      );
+    }
+
     if (config.kpiCards?.show && (gIdx === 0 || startFreshPage)) {
       const kpis = computeKpiItems(groupRows, isGrouped ? [gKey] : targetKeys, config, visibleCols);
       cursorY = drawPdfKpiStrip(doc, kpis, config, cursorY, marginMm);
@@ -420,14 +628,34 @@ export const buildStudioPdfDoc = (processedData, config, options = {}) => {
       cursorY += 5;
     }
 
+    if (config.narrative?.showOutro && (startFreshPage || gIdx === targetKeys.length - 1)) {
+      cursorY = drawPdfNarrative(
+        doc,
+        config.narrative.outroTitle,
+        config.narrative.outroText,
+        Boolean(config.narrative.outroBoxed),
+        config,
+        tokenCtx,
+        cursorY,
+        marginMm
+      );
+    }
+
     if (startFreshPage || gIdx === targetKeys.length - 1) {
       cursorY = drawPdfSignatures(doc, config, cursorY, marginMm);
     }
   });
 
-  // Two-pass repeating footer on every page
+  // Two-pass repeating watermark & footer on every page
+  const totalPages = doc.internal.getNumberOfPages();
+  if (config.watermark?.show && String(config.watermark?.text || '').trim()) {
+    for (let p = 1; p <= totalPages; p++) {
+      doc.setPage(p);
+      drawPdfWatermark(doc, config, pageWidth, pageHeight);
+    }
+  }
+
   if (config.footer?.show !== false) {
-    const totalPages = doc.internal.getNumberOfPages();
     const footY = pageHeight - 7;
     const footerCtx = {
       group: scope === 'active' ? lastGroupName : (isGrouped ? 'All Groups' : 'All Records'),
@@ -615,6 +843,30 @@ const createOoxmlStyleRegistry = (config) => {
     align: 'center'
   });
 
+  const metaStyle = addXf({
+    fontId: addFont({ size: 9, bold: false, color: '#334155' }),
+    fillId: addFill('#f8fafc'),
+    borderId: addBorder({ style: 'grid', color: '#cbd5e1' }),
+    align: 'left',
+    wrap: true
+  });
+
+  const narrativeTitleStyle = addXf({
+    fontId: addFont({ size: 10, bold: true, color: '#0f172a' }),
+    fillId: addFill('#f1f5f9'),
+    borderId: addBorder({ style: 'horizontal', color: config.tableTheme?.accentColor || '#0284c7', topStyle: 'thin' }),
+    align: 'left',
+    wrap: true
+  });
+
+  const narrativeBodyStyle = addXf({
+    fontId: addFont({ size: 9, bold: false, color: '#334155' }),
+    fillId: addFill('#f8fafc'),
+    borderId: addBorder({ style: 'horizontal', color: '#cbd5e1', bottomStyle: 'thin' }),
+    align: 'left',
+    wrap: true
+  });
+
   const getHeaderLineStyle = (h) =>
     addXf({
       fontId: addFont({ size: Math.max(8, Math.min(24, Number(h.size) || 11)), bold: !!h.bold, italic: !!h.italic, color: h.color || '#0f172a' }),
@@ -669,6 +921,9 @@ const createOoxmlStyleRegistry = (config) => {
     kpiLabelStyle,
     kpiValueStyle,
     signatureStyle,
+    metaStyle,
+    narrativeTitleStyle,
+    narrativeBodyStyle,
     getHeaderLineStyle,
     getBodyCellStyle,
     getSummaryCellStyle,
@@ -711,6 +966,48 @@ const makeFormulaCell = (ref, formula, cachedVal, styleId) => {
   return `<c r="${ref}" s="${styleId}"><f>${escapeXml(formula)}</f></c>`;
 };
 
+const buildDrawingXml = (anchors) =>
+  '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+  '<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" ' +
+  'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" ' +
+  'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+  anchors.map((anc, idx) => (
+    '<xdr:twoCellAnchor editAs="oneCell">' +
+    `<xdr:from><xdr:col>${anc.fromCol}</xdr:col><xdr:colOff>19050</xdr:colOff><xdr:row>${anc.fromRow}</xdr:row><xdr:rowOff>19050</xdr:rowOff></xdr:from>` +
+    `<xdr:to><xdr:col>${anc.toCol}</xdr:col><xdr:colOff>19050</xdr:colOff><xdr:row>${anc.toRow}</xdr:row><xdr:rowOff>19050</xdr:rowOff></xdr:to>` +
+    '<xdr:pic>' +
+    '<xdr:nvPicPr>' +
+    `<xdr:cNvPr id="${idx + 2}" name="${escapeXml(anc.name)}"/>` +
+    '<xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr>' +
+    '</xdr:nvPicPr>' +
+    '<xdr:blipFill>' +
+    `<a:blip r:embed="${anc.rId}"/>` +
+    '<a:stretch><a:fillRect/></a:stretch>' +
+    '</xdr:blipFill>' +
+    '<xdr:spPr>' +
+    '<a:xfrm><a:off x="0" y="0"/><a:ext cx="600000" cy="600000"/></a:xfrm>' +
+    '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>' +
+    '</xdr:spPr>' +
+    '</xdr:pic>' +
+    '<xdr:clientData/>' +
+    '</xdr:twoCellAnchor>'
+  )).join('') +
+  '</xdr:wsDr>';
+
+const buildDrawingRelsXml = (anchors) =>
+  '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+  '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+  anchors.map((anc) =>
+    `<Relationship Id="${anc.rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/${anc.mediaFile}"/>`
+  ).join('') +
+  '</Relationships>';
+
+const buildWorksheetRelsXml = (drawingIndex) =>
+  '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+  '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+  `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing${drawingIndex}.xml"/>` +
+  '</Relationships>';
+
 const buildWorksheetXml = ({
   rowsXml,
   colWidths,
@@ -720,7 +1017,8 @@ const buildWorksheetXml = ({
   orientation,
   paperSize,
   rowCount,
-  colCount
+  colCount,
+  hasDrawing = false
 }) => {
   const lastCol = colIndexToLetter(Math.max(0, colCount - 1));
   const dimRef = `A1:${lastCol}${Math.max(1, rowCount)}`;
@@ -734,10 +1032,12 @@ const buildWorksheetXml = ({
   const mergeXml = merges.length > 0
     ? `<mergeCells count="${merges.length}">` + merges.map((m) => `<mergeCell ref="${m}"/>`).join('') + '</mergeCells>'
     : '';
+  const drawingXml = hasDrawing ? '<drawing r:id="rId1"/>' : '';
+  const nsR = hasDrawing ? ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"' : '';
 
   return (
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
-    '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+    `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"${nsR}>` +
     '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>' +
     `<dimension ref="${dimRef}"/>` +
     `<sheetViews><sheetView workbookViewId="0">${paneXml}</sheetView></sheetViews>` +
@@ -748,6 +1048,7 @@ const buildWorksheetXml = ({
     mergeXml +
     '<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.2" footer="0.2"/>' +
     `<pageSetup orientation="${orientation}" paperSize="${paperSize}" fitToWidth="1" fitToHeight="0"/>` +
+    drawingXml +
     '</worksheet>'
   );
 };
@@ -787,7 +1088,66 @@ export const buildStudioXlsxBytes = async (processedData, config, options = {}) 
   const nowTime = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
   const usedSheetNames = new Set();
-  const sheetEntries = []; // { name, xml, printTitleRow }
+  const sheetEntries = []; // { name, xml, printTitleRow, hasDrawing }
+
+  // Prepare optional embedded logos for OOXML media folder
+  const mediaFiles = []; // { fileName, ext, contentType, bytes }
+  const logoAnchorsTemplate = [];
+  const primaryImg = config.logo?.show ? parseDataUrlImage(config.logo?.src) : null;
+  const secondaryImg = config.secondaryLogo?.show ? parseDataUrlImage(config.secondaryLogo?.src) : null;
+
+  if (primaryImg) {
+    const fileName = `image${mediaFiles.length + 1}.${primaryImg.ext}`;
+    mediaFiles.push({ fileName, ...primaryImg });
+    const pos = config.logo?.position || 'left';
+    const fromCol = pos === 'center' && !secondaryImg
+      ? Math.max(0, Math.floor(colCount / 2) - 1)
+      : (pos === 'right' && !secondaryImg ? Math.max(0, colCount - 1) : 0);
+    logoAnchorsTemplate.push({
+      rId: `rId${logoAnchorsTemplate.length + 1}`,
+      mediaFile: fileName,
+      name: 'Primary_Logo',
+      fromCol,
+      toCol: Math.min(colCount, fromCol + 1),
+      fromRow: 0,
+      toRow: 3
+    });
+  }
+  if (secondaryImg) {
+    const fileName = `image${mediaFiles.length + 1}.${secondaryImg.ext}`;
+    mediaFiles.push({ fileName, ...secondaryImg });
+    const fromCol = Math.max(0, colCount - 1);
+    logoAnchorsTemplate.push({
+      rId: `rId${logoAnchorsTemplate.length + 1}`,
+      mediaFile: fileName,
+      name: 'Secondary_Logo',
+      fromCol,
+      toCol: colCount,
+      fromRow: 0,
+      toRow: 3
+    });
+  }
+  const hasLogos = logoAnchorsTemplate.length > 0;
+
+  const appendNarrativeRows = (rowsXml, merges, startRow, title, text, tokenCtx) => {
+    const blocks = parseRichTextBlocks(resolveTokens(text || '', tokenCtx));
+    if (!title && blocks.length === 0) return startRow;
+    let r = startRow;
+    if (title) {
+      rowsXml.push(`<row r="${r}" ht="19" customHeight="1">${makeStringCell(`A${r}`, resolveTokens(title, tokenCtx), styles.narrativeTitleStyle, sst)}</row>`);
+      if (colCount > 1) merges.push(`A${r}:${lastColLetter}${r}`);
+      r += 1;
+    }
+    blocks.forEach((blk) => {
+      const lineText = blk.type === 'bullet' ? `• ${blk.plainText}` : blk.plainText;
+      const ht = Math.max(17, Math.ceil(lineText.length / Math.max(60, colCount * 14)) * 15);
+      rowsXml.push(`<row r="${r}" ht="${ht}" customHeight="1">${makeStringCell(`A${r}`, lineText, styles.narrativeBodyStyle, sst)}</row>`);
+      if (colCount > 1) merges.push(`A${r}:${lastColLetter}${r}`);
+      r += 1;
+    });
+    rowsXml.push(`<row r="${r}" ht="7" customHeight="1"/>`);
+    return r + 1;
+  };
 
   const appendHeaderAndKpi = (rowsXml, merges, tokenCtx, targetRows) => {
     let r = 1;
@@ -795,11 +1155,46 @@ export const buildStudioXlsxBytes = async (processedData, config, options = {}) 
       const text = resolveTokens(h.text || '', tokenCtx).trim();
       if (!text) return;
       const st = styles.getHeaderLineStyle(h);
-      const ht = Math.max(18, Math.round((Number(h.size) || 11) * 1.7));
+      const ht = Math.max(19, Math.round((Number(h.size) || 11) * 1.75));
       rowsXml.push(`<row r="${r}" ht="${ht}" customHeight="1">${makeStringCell(`A${r}`, text, st, sst)}</row>`);
       if (colCount > 1) merges.push(`A${r}:${lastColLetter}${r}`);
       r += 1;
     });
+
+    // Ensure enough vertical room for embedded top logo(s)
+    if (hasLogos) {
+      while (r <= 3) {
+        rowsXml.push(`<row r="${r}" ht="18" customHeight="1"/>`);
+        r += 1;
+      }
+    }
+
+    // Metadata Info Strip
+    const metaItems = (config.metaFields?.items || []).filter((it) => it && (it.label || it.value));
+    if (config.metaFields?.show && metaItems.length > 0) {
+      const pairs = metaItems.map((it) => `${it.label ? `${it.label}: ` : ''}${resolveTokens(it.value || '', tokenCtx)}`);
+      const half = Math.max(1, Math.floor(colCount / 2));
+      for (let i = 0; i < pairs.length; i += 2) {
+        const leftText = pairs[i];
+        const rightText = pairs[i + 1] || '';
+        const cells = [makeStringCell(`A${r}`, leftText, styles.metaStyle, sst)];
+        if (rightText && colCount > 1) {
+          if (half > 1) merges.push(`A${r}:${colIndexToLetter(half - 1)}${r}`);
+          const rStartLet = colIndexToLetter(half);
+          cells.push(makeStringCell(`${rStartLet}${r}`, rightText, styles.metaStyle, sst));
+          if (colCount - 1 > half) merges.push(`${rStartLet}${r}:${lastColLetter}${r}`);
+        } else if (colCount > 1) {
+          merges.push(`A${r}:${lastColLetter}${r}`);
+        }
+        rowsXml.push(`<row r="${r}" ht="18" customHeight="1">${cells.join('')}</row>`);
+        r += 1;
+      }
+    }
+
+    // Intro Narrative
+    if (config.narrative?.showIntro) {
+      r = appendNarrativeRows(rowsXml, merges, r, config.narrative.introTitle, config.narrative.introText, tokenCtx);
+    }
 
     if (config.kpiCards?.show && targetRows.length >= 0) {
       const kpis = computeKpiItems(targetRows, isGrouped ? [tokenCtx.group] : processedData.groupKeys, config, visibleCols);
@@ -925,6 +1320,10 @@ export const buildStudioXlsxBytes = async (processedData, config, options = {}) 
       r += 1;
     }
 
+    if (config.narrative?.showOutro) {
+      r = appendNarrativeRows(rowsXml, merges, r + 1, config.narrative.outroTitle, config.narrative.outroText, tokenCtx);
+    }
+
     r = appendSignatures(rowsXml, merges, r);
 
     const colWidths = maxCharLens.map((len, i) => Math.max(visibleCols[i].kind === 'slNo' ? 8 : 12, Math.min(50, len + 2)));
@@ -939,9 +1338,10 @@ export const buildStudioXlsxBytes = async (processedData, config, options = {}) 
       orientation,
       paperSize: pageSizeObj.excelPaperSize,
       rowCount: r,
-      colCount
+      colCount,
+      hasDrawing: hasLogos
     });
-    sheetEntries.push({ name, xml, printTitleRow: headerRowNum });
+    sheetEntries.push({ name, xml, printTitleRow: headerRowNum, hasDrawing: hasLogos });
   };
 
   const buildSummaryIndexSheet = () => {
@@ -1110,6 +1510,10 @@ export const buildStudioXlsxBytes = async (processedData, config, options = {}) 
       r += 1;
     }
 
+    if (config.narrative?.showOutro) {
+      r = appendNarrativeRows(rowsXml, merges, r + 1, config.narrative.outroTitle, config.narrative.outroText, tokenCtx);
+    }
+
     r = appendSignatures(rowsXml, merges, r);
     const colWidths = maxCharLens.map((len, i) => Math.max(visibleCols[i].kind === 'slNo' ? 8 : 12, Math.min(50, len + 2)));
 
@@ -1122,9 +1526,10 @@ export const buildStudioXlsxBytes = async (processedData, config, options = {}) 
       orientation,
       paperSize: pageSizeObj.excelPaperSize,
       rowCount: r,
-      colCount
+      colCount,
+      hasDrawing: hasLogos
     });
-    sheetEntries.push({ name, xml, printTitleRow: headerRowNum });
+    sheetEntries.push({ name, xml, printTitleRow: headerRowNum, hasDrawing: hasLogos });
   };
 
   if (mode === 'active_group' && activeGroupKey && processedData.groups[activeGroupKey]) {
@@ -1145,6 +1550,20 @@ export const buildStudioXlsxBytes = async (processedData, config, options = {}) 
   // Assemble OOXML package
   const zip = new JSZip();
   const sheetCount = sheetEntries.length;
+  const mediaExtDefaults = [];
+  const seenExts = new Set();
+  mediaFiles.forEach((mf) => {
+    if (!seenExts.has(mf.ext)) {
+      seenExts.add(mf.ext);
+      mediaExtDefaults.push(`<Default Extension="${mf.ext}" ContentType="${mf.contentType}"/>`);
+    }
+  });
+  const drawingOverrides = [];
+  sheetEntries.forEach((entry, i) => {
+    if (entry.hasDrawing) {
+      drawingOverrides.push(`<Override PartName="/xl/drawings/drawing${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>`);
+    }
+  });
 
   zip.file(
     '[Content_Types].xml',
@@ -1152,10 +1571,12 @@ export const buildStudioXlsxBytes = async (processedData, config, options = {}) 
     '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
     '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
     '<Default Extension="xml" ContentType="application/xml"/>' +
+    mediaExtDefaults.join('') +
     '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
     '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
     '<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>' +
     sheetEntries.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('') +
+    drawingOverrides.join('') +
     '</Types>'
   );
 
@@ -1197,8 +1618,17 @@ export const buildStudioXlsxBytes = async (processedData, config, options = {}) 
 
   zip.file('xl/styles.xml', styles.buildXml());
   zip.file('xl/sharedStrings.xml', sst.buildXml());
+  mediaFiles.forEach((mf) => {
+    zip.file(`xl/media/${mf.fileName}`, mf.bytes);
+  });
   sheetEntries.forEach((entry, i) => {
-    zip.file(`xl/worksheets/sheet${i + 1}.xml`, entry.xml);
+    const sNum = i + 1;
+    zip.file(`xl/worksheets/sheet${sNum}.xml`, entry.xml);
+    if (entry.hasDrawing) {
+      zip.file(`xl/worksheets/_rels/sheet${sNum}.xml.rels`, buildWorksheetRelsXml(sNum));
+      zip.file(`xl/drawings/drawing${sNum}.xml`, buildDrawingXml(logoAnchorsTemplate));
+      zip.file(`xl/drawings/_rels/drawing${sNum}.xml.rels`, buildDrawingRelsXml(logoAnchorsTemplate));
+    }
   });
 
   return zip.generateAsync({ type: outputType, compression: 'DEFLATE' });

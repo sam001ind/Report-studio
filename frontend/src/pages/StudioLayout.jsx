@@ -21,6 +21,8 @@ import {
 
 const mapInitialView = (activePage) => (activePage === 'library' ? 'library' : 'designer');
 
+const cloneRows = (rows = []) => rows.map((r) => ({ ...r }));
+
 const StudioLayout = () => {
   const location = useLocation();
   const topFileInputRef = useRef(null);
@@ -37,6 +39,8 @@ const StudioLayout = () => {
     }
     return { columns: [], rows: [], fileName: '' };
   });
+  const [originalDataset, setOriginalDataset] = useState(null);
+  const [editCount, setEditCount] = useState(0);
   const [workbookMeta, setWorkbookMeta] = useState(null);
   const [loadedTemplate, setLoadedTemplate] = useState(null);
   const [isUploading, setIsUploading] = useState(false);
@@ -47,11 +51,14 @@ const StudioLayout = () => {
       setActiveView(mapInitialView(location.state.activePage));
     }
     if (location.state?.dataset && Array.isArray(location.state.dataset.rows) && location.state.dataset.rows.length > 0) {
-      setDataset({
+      const nextDs = {
         columns: location.state.dataset.columns || [],
         rows: location.state.dataset.rows,
         fileName: location.state.dataset.fileName || 'Imported_Dataset.xlsx'
-      });
+      };
+      setDataset(nextDs);
+      setOriginalDataset({ ...nextDs, rows: cloneRows(nextDs.rows) });
+      setEditCount(0);
       setWorkbookMeta(null);
     }
   }, [location.state]);
@@ -63,17 +70,20 @@ const StudioLayout = () => {
       const parsed = await parseWorkbookForStudio(file, file.name);
       const firstSheet = parsed.sheets[0];
       const extracted = extractDatasetFromSheet(firstSheet, firstSheet.detectedHeaderRow);
+      const nextDs = {
+        columns: extracted.columns,
+        rows: extracted.rows,
+        fileName: parsed.fileName
+      };
       setWorkbookMeta({
         fileName: parsed.fileName,
         sheets: parsed.sheets,
         activeSheetName: firstSheet.name,
         headerRowIndex: firstSheet.detectedHeaderRow
       });
-      setDataset({
-        columns: extracted.columns,
-        rows: extracted.rows,
-        fileName: parsed.fileName
-      });
+      setDataset(nextDs);
+      setOriginalDataset({ ...nextDs, rows: cloneRows(nextDs.rows) });
+      setEditCount(0);
       setActiveView('designer');
       toast.success(`Loaded "${file.name}" (${extracted.rows.toLocaleString()} rows, ${extracted.columns.length} cols${parsed.sheets.length > 1 ? `, ${parsed.sheets.length} sheets` : ''}).`);
     } catch (err) {
@@ -87,28 +97,34 @@ const StudioLayout = () => {
     if (!workbookMeta?.sheets?.length) return;
     if (sheetName === '__ALL__') {
       const combined = combineSheetsDatasets(workbookMeta.sheets, null);
-      setWorkbookMeta((prev) => ({ ...prev, activeSheetName: '__ALL__', headerRowIndex: 0 }));
-      setDataset({
+      const nextDs = {
         columns: combined.columns,
         rows: combined.rows,
         fileName: `${workbookMeta.fileName} (All Sheets)`
-      });
+      };
+      setWorkbookMeta((prev) => ({ ...prev, activeSheetName: '__ALL__', headerRowIndex: 0 }));
+      setDataset(nextDs);
+      setOriginalDataset({ ...nextDs, rows: cloneRows(nextDs.rows) });
+      setEditCount(0);
       toast.info(`Combined ${workbookMeta.sheets.length} sheets (${combined.rows.toLocaleString()} rows).`);
       return;
     }
     const target = workbookMeta.sheets.find((s) => s.name === sheetName);
     if (!target) return;
     const extracted = extractDatasetFromSheet(target, target.detectedHeaderRow);
+    const nextDs = {
+      columns: extracted.columns,
+      rows: extracted.rows,
+      fileName: workbookMeta.fileName
+    };
     setWorkbookMeta((prev) => ({
       ...prev,
       activeSheetName: target.name,
       headerRowIndex: target.detectedHeaderRow
     }));
-    setDataset({
-      columns: extracted.columns,
-      rows: extracted.rows,
-      fileName: workbookMeta.fileName
-    });
+    setDataset(nextDs);
+    setOriginalDataset({ ...nextDs, rows: cloneRows(nextDs.rows) });
+    setEditCount(0);
   }, [workbookMeta]);
 
   const handleChangeHeaderRow = useCallback((newIndex) => {
@@ -116,40 +132,78 @@ const StudioLayout = () => {
     const safeIdx = Math.max(0, Number(newIndex) || 0);
     if (workbookMeta.activeSheetName === '__ALL__') {
       const combined = combineSheetsDatasets(workbookMeta.sheets, safeIdx);
-      setWorkbookMeta((prev) => ({ ...prev, headerRowIndex: safeIdx }));
-      setDataset({
+      const nextDs = {
         columns: combined.columns,
         rows: combined.rows,
         fileName: `${workbookMeta.fileName} (All Sheets)`
-      });
+      };
+      setWorkbookMeta((prev) => ({ ...prev, headerRowIndex: safeIdx }));
+      setDataset(nextDs);
+      setOriginalDataset({ ...nextDs, rows: cloneRows(nextDs.rows) });
+      setEditCount(0);
       return;
     }
     const target = workbookMeta.sheets.find((s) => s.name === workbookMeta.activeSheetName);
     if (!target) return;
     const extracted = extractDatasetFromSheet(target, safeIdx);
-    setWorkbookMeta((prev) => ({ ...prev, headerRowIndex: safeIdx }));
-    setDataset({
+    const nextDs = {
       columns: extracted.columns,
       rows: extracted.rows,
       fileName: workbookMeta.fileName
-    });
+    };
+    setWorkbookMeta((prev) => ({ ...prev, headerRowIndex: safeIdx }));
+    setDataset(nextDs);
+    setOriginalDataset({ ...nextDs, rows: cloneRows(nextDs.rows) });
+    setEditCount(0);
   }, [workbookMeta]);
 
   const handleClearDataset = useCallback(() => {
     setWorkbookMeta(null);
     setDataset({ columns: [], rows: [], fileName: '' });
+    setOriginalDataset(null);
+    setEditCount(0);
   }, []);
 
   const handleSetManualDataset = useCallback((nextDataset) => {
     setWorkbookMeta(null);
     setDataset(nextDataset);
+    setOriginalDataset({ ...nextDataset, rows: cloneRows(nextDataset.rows) });
+    setEditCount(0);
   }, []);
+
+  const handleMutateDatasetRows = useCallback((nextRows, { columns = null, deltaEdits = 1 } = {}) => {
+    setDataset((prev) => {
+      const nextCols = columns || prev.columns;
+      return {
+        ...prev,
+        columns: nextCols,
+        rows: nextRows
+      };
+    });
+    setOriginalDataset((orig) => orig || { columns: columns || dataset.columns, rows: cloneRows(dataset.rows), fileName: dataset.fileName || 'Edited_Data.xlsx' });
+    setEditCount((c) => Math.max(0, c + deltaEdits));
+  }, [dataset.columns, dataset.rows, dataset.fileName]);
+
+  const handleRevertDataset = useCallback(() => {
+    if (!originalDataset) return;
+    setDataset({
+      columns: [...originalDataset.columns],
+      rows: cloneRows(originalDataset.rows),
+      fileName: originalDataset.fileName
+    });
+    setEditCount(0);
+    toast.info('Reverted data to original uploaded spreadsheet.');
+  }, [originalDataset]);
 
   const handleLoadTemplateFromLibrary = useCallback((tpl, meta = {}) => {
     const config = migrateLegacyTemplate(tpl);
     setLoadedTemplate({
       _loadId: Date.now(),
+      id: tpl?.id || null,
       name: tpl?.name || 'Custom Report',
+      description: tpl?.description || tpl?.layout_data?.description || '',
+      category: tpl?.category || tpl?.layout_data?.category || 'General',
+      storage: tpl?.storage || meta.storage || 'local',
       config,
       source: meta.source || 'library'
     });
@@ -160,7 +214,11 @@ const StudioLayout = () => {
     const config = migrateLegacyPipelineConfig(legacyCfg);
     setLoadedTemplate({
       _loadId: Date.now(),
+      id: null,
       name: legacyCfg?.name || 'Migrated Report',
+      description: 'Migrated from legacy pipeline config',
+      category: 'General',
+      storage: 'local',
       config,
       source: 'legacy_pipeline'
     });
@@ -187,7 +245,6 @@ const StudioLayout = () => {
           flexWrap: 'wrap'
         }}
       >
-        {/* Left: Back + Brand + View Switcher */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0, flexWrap: 'wrap' }}>
           <Link to="/" className="og-back-btn" style={{ padding: '5px 10px', fontSize: '12px' }}>
             <ArrowLeft size={13} /> Portal
@@ -216,7 +273,6 @@ const StudioLayout = () => {
             </span>
           </div>
 
-          {/* Segmented View Switcher: Designer | Library */}
           <div
             role="tablist"
             aria-label="Report Studio views"
@@ -271,12 +327,11 @@ const StudioLayout = () => {
                 boxShadow: 'none'
               }}
             >
-              <FolderOpen size={13} /> Library
+              <FolderOpen size={13} /> Cloud Library
             </button>
           </div>
         </div>
 
-        {/* Right: Dataset Pill + Quick Upload + Global Controls */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           <div
             style={{
@@ -290,7 +345,7 @@ const StudioLayout = () => {
               fontSize: '11.5px',
               fontWeight: 600,
               color: hasData ? 'var(--accent)' : 'var(--muted)',
-              maxWidth: '280px',
+              maxWidth: '300px',
               whiteSpace: 'nowrap',
               overflow: 'hidden',
               textOverflow: 'ellipsis'
@@ -300,7 +355,7 @@ const StudioLayout = () => {
             <FileSpreadsheet size={13} style={{ flexShrink: 0 }} />
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
               {hasData
-                ? `${dataset.rows.length.toLocaleString()} rows · ${dataset.columns.length} cols`
+                ? `${dataset.rows.length.toLocaleString()} rows · ${dataset.columns.length} cols${editCount > 0 ? ` · ${editCount} edited` : ''}`
                 : 'Sample preview data'}
             </span>
           </div>
@@ -349,10 +404,13 @@ const StudioLayout = () => {
             dataset={dataset}
             workbookMeta={workbookMeta}
             initialTemplate={loadedTemplate}
+            hasDataEdits={editCount > 0 && Boolean(originalDataset)}
             onUploadWorkbookFile={handleLoadWorkbookFile}
             onSelectSheet={handleSelectSheet}
             onChangeHeaderRow={handleChangeHeaderRow}
             onSetManualDataset={handleSetManualDataset}
+            onMutateDatasetRows={handleMutateDatasetRows}
+            onRevertDataset={handleRevertDataset}
             onClearDataset={handleClearDataset}
           />
         )}

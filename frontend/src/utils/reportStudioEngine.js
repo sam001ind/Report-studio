@@ -154,6 +154,35 @@ export const DEFAULT_STUDIO_TEMPLATE = {
     position: 'left',
     width: 16
   },
+  secondaryLogo: {
+    show: false,
+    src: '',
+    width: 16
+  },
+  headerStyle: 'accent_line', // 'accent_line' | 'double_rule' | 'banner_box' | 'none'
+  metaFields: {
+    show: false,
+    items: [
+      { id: 'm1', label: 'Ref No', value: '' },
+      { id: 'm2', label: 'Date', value: '{{date}}' }
+    ]
+  },
+  narrative: {
+    showIntro: false,
+    introTitle: 'Executive Summary',
+    introText: '',
+    introBoxed: true,
+    showOutro: false,
+    outroTitle: 'Notes & Remarks',
+    outroText: '',
+    outroBoxed: false
+  },
+  watermark: {
+    show: false,
+    text: 'CONFIDENTIAL',
+    opacity: 0.12,
+    color: '#64748b'
+  },
   headersList: [
     { id: 'h1', text: 'Custom Data Report', size: 15, bold: true, italic: false, align: 'center', color: '#0f172a', font: 'helvetica' },
     { id: 'h2', text: 'Generated on {{date}} • {{count}} Records', size: 9.5, bold: false, italic: false, align: 'center', color: '#475569', font: 'helvetica' }
@@ -1211,6 +1240,17 @@ export const migrateLegacyTemplate = (raw) => {
     margins: MARGIN_PRESETS_MM[src.margins] ? src.margins : 'normal',
     autoFitColumns: src.autoFitColumns !== false,
     logo: { ...base.logo, ...(src.logo || {}) },
+    secondaryLogo: { ...base.secondaryLogo, ...(src.secondaryLogo || {}) },
+    headerStyle: ['accent_line', 'double_rule', 'banner_box', 'none'].includes(src.headerStyle)
+      ? src.headerStyle
+      : (src.showHeaderDivider === false ? 'none' : 'accent_line'),
+    metaFields: {
+      ...base.metaFields,
+      ...(src.metaFields || {}),
+      items: Array.isArray(src.metaFields?.items) ? src.metaFields.items : base.metaFields.items
+    },
+    narrative: { ...base.narrative, ...(src.narrative || {}) },
+    watermark: { ...base.watermark, ...(src.watermark || {}) },
     headersList: Array.isArray(src.headersList) && src.headersList.length > 0 ? src.headersList : base.headersList,
     tableColumns,
     tableTheme: {
@@ -1300,4 +1340,166 @@ export const migrateLegacyPipelineConfig = (legacyConfig) => {
     filters,
     tableColumns: [...base.tableColumns, ...extraColumns]
   };
+};
+
+// ---------------------------------------------------------------------------
+// 9. RICH DATA EDITING & NARRATIVE HELPERS
+// ---------------------------------------------------------------------------
+
+/**
+ * Pure Find & Replace across one column or all columns (never mutates input rows).
+ */
+export const applyFindAndReplace = (rows = [], columns = [], options = {}) => {
+  const {
+    find = '',
+    replace = '',
+    targetCol = '__ALL__',
+    matchCase = false,
+    wholeCell = false
+  } = options;
+
+  const findStr = String(find ?? '');
+  if (!findStr) return { rows: [...rows], replacedCount: 0 };
+
+  const targetCols = targetCol === '__ALL__' || !targetCol
+    ? columns
+    : (columns.includes(targetCol) ? [targetCol] : [targetCol]);
+
+  const needle = matchCase ? findStr : findStr.toLowerCase();
+  const escaped = findStr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const replaceRe = new RegExp(escaped, matchCase ? 'g' : 'gi');
+  let replacedCount = 0;
+
+  const nextRows = rows.map((row) => {
+    let rowChanged = false;
+    const copy = { ...row };
+    for (const col of targetCols) {
+      if (row[col] === undefined || row[col] === null) continue;
+      const orig = String(row[col]);
+      if (wholeCell) {
+        const cmp = matchCase ? orig : orig.toLowerCase();
+        if (cmp === needle) {
+          copy[col] = replace;
+          replacedCount += 1;
+          rowChanged = true;
+        }
+      } else {
+        const matches = orig.match(replaceRe);
+        if (matches && matches.length > 0) {
+          copy[col] = orig.replace(replaceRe, () => String(replace));
+          replacedCount += matches.length;
+          rowChanged = true;
+        }
+      }
+    }
+    return rowChanged ? copy : row;
+  });
+
+  return { rows: nextRows, replacedCount };
+};
+
+/**
+ * Applies a bulk cleanup transform to one column or all columns.
+ * Supported actions: 'trim' | 'upper' | 'lower' | 'title' | 'fill_blank'.
+ */
+export const applyBulkColumnTransform = (rows = [], columns = [], targetCol = '__ALL__', action = 'trim', fillValue = '') => {
+  const targetCols = targetCol === '__ALL__' || !targetCol ? columns : [targetCol];
+  let changedCount = 0;
+
+  const nextRows = rows.map((row) => {
+    let rowChanged = false;
+    const copy = { ...row };
+    for (const col of targetCols) {
+      const hasKey = Object.prototype.hasOwnProperty.call(row, col);
+      const origVal = row[col];
+      const str = origVal === null || origVal === undefined ? '' : String(origVal);
+
+      let nextVal = origVal;
+      if (action === 'trim' && hasKey) {
+        const cleaned = str.replace(/\s+/g, ' ').trim();
+        if (cleaned !== str) nextVal = cleaned;
+      } else if (action === 'upper' && hasKey && str !== '') {
+        if (!isLongNumericId(str)) {
+          const cleaned = str.toUpperCase();
+          if (cleaned !== str) nextVal = cleaned;
+        }
+      } else if (action === 'lower' && hasKey && str !== '') {
+        if (!isLongNumericId(str)) {
+          const cleaned = str.toLowerCase();
+          if (cleaned !== str) nextVal = cleaned;
+        }
+      } else if (action === 'title' && hasKey && str !== '') {
+        if (!isLongNumericId(str)) {
+          const cleaned = toTitleCase(str);
+          if (cleaned !== str) nextVal = cleaned;
+        }
+      } else if (action === 'fill_blank') {
+        if (str.trim() === '') {
+          nextVal = fillValue;
+        }
+      }
+
+      if (nextVal !== origVal) {
+        copy[col] = nextVal;
+        changedCount += 1;
+        rowChanged = true;
+      }
+    }
+    return rowChanged ? copy : row;
+  });
+
+  return { rows: nextRows, changedCount };
+};
+
+const parseInlineRuns = (text = '') => {
+  const runs = [];
+  const re = /(\*\*[^*]+\*\*|\*[^*]+\*)/g;
+  let lastIdx = 0;
+  let match;
+  while ((match = re.exec(text)) !== null) {
+    if (match.index > lastIdx) {
+      runs.push({ text: text.slice(lastIdx, match.index), bold: false, italic: false });
+    }
+    const token = match[0];
+    if (token.startsWith('**') && token.endsWith('**')) {
+      runs.push({ text: token.slice(2, -2), bold: true, italic: false });
+    } else {
+      runs.push({ text: token.slice(1, -1), bold: false, italic: true });
+    }
+    lastIdx = match.index + token.length;
+  }
+  if (lastIdx < text.length) {
+    runs.push({ text: text.slice(lastIdx), bold: false, italic: false });
+  }
+  return runs.length > 0 ? runs : [{ text: '', bold: false, italic: false }];
+};
+
+/**
+ * Parses lightweight rich narrative text into headings, bullets, and paragraphs
+ * with inline **bold** and *italic* runs for Preview, PDF, and Excel exports.
+ */
+export const parseRichTextBlocks = (text = '') => {
+  const lines = String(text ?? '').split(/\r?\n/);
+  const blocks = [];
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+
+    let type = 'paragraph';
+    let body = trimmed;
+    if (/^#{1,2}\s+/.test(trimmed)) {
+      type = 'heading';
+      body = trimmed.replace(/^#{1,2}\s+/, '');
+    } else if (/^[-•*]\s+/.test(trimmed)) {
+      type = 'bullet';
+      body = trimmed.replace(/^[-•*]\s+/, '');
+    }
+
+    const runs = parseInlineRuns(body);
+    const plainText = runs.map((r) => r.text).join('');
+    blocks.push({ type, raw: trimmed, plainText, runs });
+  }
+
+  return blocks;
 };
