@@ -10,6 +10,8 @@ import { getEncryptedStorageItem, setEncryptedStorageItem } from './securityCryp
 
 export const TEMPLATE_CATEGORIES = [
   'General',
+  'Analytics',
+  'Statutory / Enrolment',
   'Examination',
   'Finance',
   'Administrative',
@@ -165,13 +167,26 @@ export const saveStudioTemplateToCloud = async ({
   }
 
   const nowIso = new Date().toISOString();
+  // Guard Supabase payload size: strip large un-embedded lookup datasets > 500 rows
+  const safeConfig = config && config.lookupJoin
+    ? {
+        ...config,
+        lookupJoin: {
+          ...config.lookupJoin,
+          inlineRows: (config.lookupJoin.saveInlineInTemplate && Array.isArray(config.lookupJoin.inlineRows) && config.lookupJoin.inlineRows.length <= 500)
+            ? config.lookupJoin.inlineRows
+            : []
+        }
+      }
+    : config;
+
   const layoutData = {
     schema: 'opsgrid-report-template-v2',
     name: cleanName,
     description: String(description || '').trim(),
     category: category || 'General',
     archetype: 'CUSTOM_TABULAR',
-    config,
+    config: safeConfig,
     updatedAt: nowIso,
     createdAt: nowIso
   };

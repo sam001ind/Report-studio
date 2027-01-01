@@ -143,9 +143,9 @@ export const EXCEL_IMPORT_TEMPLATES = {
           { header: 'Result Date', required: 'Optional', format: 'DD/MM/YYYY (Text)', description: 'Result declaration date (formatted to YY-MM-DD in output).', width: 14, asText: true }
         ],
         rows: [
-          ['ANANYA KRISHNAN', 'Female', '14/05/2008', '9800000001', 'ananya.sample@example.edu', '123456789012', '100020003001', 'FYUGP BA English', 'UCAENGGS25', '77', '330', 'Government Brennen College, Thalassery', 'General', 'Nair', 'Hindu', 'India', 'Kerala', 'Rose Villa, Thalassery', 'Kannur', '670101', 'HSE - Kerala', 'Humanities', 'HSE2026001', 1050, 1200, '20/05/2026'],
-          ['MUHAMMED RASHID', 'Male', '06/10/2008', '9800000002', 'rashid.sample@example.edu', '123456789013', '100020003002', 'FYUGP BCom Finance', 'UCCCFNGS25', '100', '358', 'Govt College Kasargod, Kasargod', 'SEBC-Muslim', 'Mappila', 'Islam', 'India', 'Kerala', 'Green Lane, Vidyanagar', 'Kasaragod', '671123', 'CBSE', 'Commerce', 'CBSE2026002', 445, 500, '20/05/2026'],
-          ['SREELAKSHMI P', 'Female', '22/08/2007', '9800000003', 'sree.sample@example.edu', '123456789014', '100020003003', 'Five Year Integrated Masters Programme in  Clinical Psychology', 'PFPSYGS25', '151', '432', 'School of Behavioural Sciences, Mangattuparamba', 'Scheduled Castes', 'Pulayan', 'Hindu', 'India', 'Kerala', 'Kunnoth House, Payyannur', 'Kannur', '670307', 'HSE - Kerala', 'Science', 'HSE2026003', 1020, 1200, '20/05/2026']
+          ['STUDENT ALPHA', 'Female', '14/05/2008', '9800000001', 'student.alpha@example.edu', '123456789012', '100020003001', 'FYUGP BA English', 'UCAENGGS25', '77', '330', 'Government Brennen College, Thalassery', 'General', 'Nair', 'Hindu', 'India', 'Kerala', 'Sample House 1, Sample Road', 'Kannur', '670101', 'HSE - Kerala', 'Humanities', 'HSE2026001', 1050, 1200, '20/05/2026'],
+          ['STUDENT BETA', 'Male', '06/10/2008', '9800000002', 'student.beta@example.edu', '123456789013', '100020003002', 'FYUGP BCom Finance', 'UCCCFNGS25', '100', '358', 'Govt College Kasargod, Kasargod', 'SEBC-Muslim', 'Mappila', 'Islam', 'India', 'Kerala', 'Sample House 2, Sample Road', 'Kasaragod', '671123', 'CBSE', 'Commerce', 'CBSE2026002', 445, 500, '20/05/2026'],
+          ['STUDENT GAMMA', 'Female', '22/08/2007', '9800000003', 'student.gamma@example.edu', '123456789014', '100020003003', 'Five Year Integrated Masters Programme in  Clinical Psychology', 'PFPSYGS25', '151', '432', 'School of Behavioural Sciences, Mangattuparamba', 'Scheduled Castes', 'Pulayan', 'Hindu', 'India', 'Kerala', 'Kunnoth House, Payyannur', 'Kannur', '670307', 'HSE - Kerala', 'Science', 'HSE2026003', 1020, 1200, '20/05/2026']
         ]
       }
     ]
@@ -176,9 +176,9 @@ export const EXCEL_IMPORT_TEMPLATES = {
           { header: 'CourseName3', required: 'Optional', format: 'Text', description: 'Third course title.', width: 30 }
         ],
         rows: [
-          ['20250126001001', 'ANANYA KRISHNAN', 'Bachelor of Arts in English', 'BA Year I', 'SEMESTER I', '330', 'Government Brennen College', 'DSC English', 'DSC English Core', 'KU1DSCENG101', 'Introduction to Literature', 'KU1AECENG101', 'Communicative English', 'KU1MDCENG101', 'Media Literacy'],
-          ['20250126001002', 'MUHAMMED RASHID', 'Bachelor of Commerce', 'BCom Year I', 'SEMESTER I', '358', 'Govt College Kasargod', 'DSC Commerce', 'DSC Commerce Finance', 'KU1DSCCOM101', 'Financial Accounting', 'KU1AECCOM101', 'Business Communication', '', ''],
-          ['20250126001003', 'SREELAKSHMI P', 'Five Year Integrated Clinical Psychology', 'FYIMP Year I', 'SEMESTER I', '432', 'School of Behavioural Sciences', 'DSC Psychology', 'DSC Clinical Psychology', 'KU1DSCPSY101', 'Foundations of Psychology', 'KU1AECPSY101', 'Academic Writing', 'KU1VACPSY101', 'Mental Health Basics']
+          ['20250126001001', 'STUDENT ALPHA', 'Bachelor of Arts in English', 'BA Year I', 'SEMESTER I', '330', 'Government Brennen College', 'DSC English', 'DSC English Core', 'KU1DSCENG101', 'Introduction to Literature', 'KU1AECENG101', 'Communicative English', 'KU1MDCENG101', 'Media Literacy'],
+          ['20250126001002', 'STUDENT BETA', 'Bachelor of Commerce', 'BCom Year I', 'SEMESTER I', '358', 'Govt College Kasargod', 'DSC Commerce', 'DSC Commerce Finance', 'KU1DSCCOM101', 'Financial Accounting', 'KU1AECCOM101', 'Business Communication', '', ''],
+          ['20250126001003', 'STUDENT GAMMA', 'Five Year Integrated Clinical Psychology', 'FYIMP Year I', 'SEMESTER I', '432', 'School of Behavioural Sciences', 'DSC Psychology', 'DSC Clinical Psychology', 'KU1DSCPSY101', 'Foundations of Psychology', 'KU1AECPSY101', 'Academic Writing', 'KU1VACPSY101', 'Mental Health Basics']
         ]
       }
     ]
@@ -209,9 +209,9 @@ export const EXCEL_IMPORT_TEMPLATES = {
           asText: h.includes('REFERENCE') || h.startsWith('REF') || h === 'TRANSACTIONDATE'
         })),
         rows: [
-          ['2026-12-16 10:14:33.0', '114', 'Kannur', '267', 'Student Exam form Submission', 1015, '20261216000000005', 'NA', 'Online Exam Form Submission', 'goLang', '2026000000000031', '32852', '36', '204616', '259', '', 'Failed'],
-          ['2026-12-16 11:06:42.0', '114', 'Kannur', '267', 'Student Exam form Submission', 675, '20261216000000006', 'NA', 'Online Exam Form Submission', 'goLang', '2025000000000032', '26222', '83', '217728', '243', '', 'Failed'],
-          ['2026-12-16 14:20:57.0', '114', 'Kannur', '267', 'Student Exam form Submission', 1015, '20261216000000007', 'NA', 'Online Exam Form Submission', 'goLang', '2026000000000033', '33296', '87', '213784', '261', '', 'Success']
+          ['2026-12-16 10:14:33.0', '114', 'Kannur', '267', 'Student Exam form Submission', 1015, '20261216000000005', 'NA', 'Online Exam Form Submission', 'goLang', '2026000000000031', '1031', '36', '204616', '259', '', 'Failed'],
+          ['2026-12-16 11:06:42.0', '114', 'Kannur', '267', 'Student Exam form Submission', 675, '20261216000000006', 'NA', 'Online Exam Form Submission', 'goLang', '2025000000000032', '1032', '83', '217728', '243', '', 'Failed'],
+          ['2026-12-16 14:20:57.0', '114', 'Kannur', '267', 'Student Exam form Submission', 1015, '20261216000000007', 'NA', 'Online Exam Form Submission', 'goLang', '2026000000000033', '1033', '87', '213784', '261', '', 'Success']
         ]
       }
     ]
@@ -284,9 +284,9 @@ export const EXCEL_IMPORT_TEMPLATES = {
           { header: 'Application Type', required: 'Optional', format: 'Revaluation / Scrutiny', description: 'Type of post-exam request.', width: 20 }
         ],
         rows: [
-          ['20250126001001', 'ANANYA KRISHNAN', 'AA25ENG001', 'KU1DSCENG101', 'Introduction to Literature', 'PAID', 'Revaluation'],
-          ['20250126001002', 'MUHAMMED RASHID', 'BB25COM002', 'KU1DSCCOM101', 'Financial Accounting', 'PAID', 'Revaluation'],
-          ['20250126001003', 'SREELAKSHMI P', 'CC25PSY003', 'KU1DSCPSY101', 'Foundations of Psychology', 'PAID', 'Scrutiny']
+          ['20250126001001', 'STUDENT ALPHA', 'AA25ENG001', 'KU1DSCENG101', 'Introduction to Literature', 'PAID', 'Revaluation'],
+          ['20250126001002', 'STUDENT BETA', 'BB25COM002', 'KU1DSCCOM101', 'Financial Accounting', 'PAID', 'Revaluation'],
+          ['20250126001003', 'STUDENT GAMMA', 'CC25PSY003', 'KU1DSCPSY101', 'Foundations of Psychology', 'PAID', 'Scrutiny']
         ]
       }
     ]
@@ -311,9 +311,9 @@ export const EXCEL_IMPORT_TEMPLATES = {
           { header: 'Marks', required: 'Yes', format: 'Number', description: 'Original ESE Theory marks obtained.', width: 12 }
         ],
         rows: [
-          ['20250126001001', 'AA25ENG001', 'ANANYA KRISHNAN', 'KU1DSCENG101', 'Introduction to Literature', 'ESE', 'TH', 50, 18],
-          ['20250126001002', 'BB25COM002', 'MUHAMMED RASHID', 'KU1DSCCOM101', 'Financial Accounting', 'ESE', 'TH', 50, 22],
-          ['20250126001003', 'CC25PSY003', 'SREELAKSHMI P', 'KU1DSCPSY101', 'Foundations of Psychology', 'ESE', 'TH', 50, 14]
+          ['20250126001001', 'AA25ENG001', 'STUDENT ALPHA', 'KU1DSCENG101', 'Introduction to Literature', 'ESE', 'TH', 50, 18],
+          ['20250126001002', 'BB25COM002', 'STUDENT BETA', 'KU1DSCCOM101', 'Financial Accounting', 'ESE', 'TH', 50, 22],
+          ['20250126001003', 'CC25PSY003', 'STUDENT GAMMA', 'KU1DSCPSY101', 'Foundations of Psychology', 'ESE', 'TH', 50, 14]
         ]
       }
     ]
@@ -339,9 +339,9 @@ export const EXCEL_IMPORT_TEMPLATES = {
           { header: 'Revaluation Marks', required: 'Optional', format: 'Number', description: 'Camp revaluation mark.', width: 16 }
         ],
         rows: [
-          ['Exact Match', '20250126001001', 'AA25ENG001', 'ANANYA KRISHNAN', 'KU2DSCENG101', 'KU2DSCENG101', '99ENG0001', 'Kannur CV Camp', 18, 24],
-          ['Exact Match', '20250126001002', 'BB25COM002', 'MUHAMMED RASHID', 'KU2DSCCOM101', 'KU2DSCCOM101', '99COM0001', 'Payyannur CV Camp', 22, 29],
-          ['Exact Match', '20250126001003', 'CC25PSY003', 'SREELAKSHMI P', 'KU2DSCPSY101', 'KU2DSCPSY101', '99PSY0001', 'Thalassery CV Camp', 14, 15]
+          ['Exact Match', '20250126001001', 'AA25ENG001', 'STUDENT ALPHA', 'KU2DSCENG101', 'KU2DSCENG101', '99ENG0001', 'Kannur CV Camp', 18, 24],
+          ['Exact Match', '20250126001002', 'BB25COM002', 'STUDENT BETA', 'KU2DSCCOM101', 'KU2DSCCOM101', '99COM0001', 'Payyannur CV Camp', 22, 29],
+          ['Exact Match', '20250126001003', 'CC25PSY003', 'STUDENT GAMMA', 'KU2DSCPSY101', 'KU2DSCPSY101', '99PSY0001', 'Thalassery CV Camp', 14, 15]
         ]
       }
     ]
@@ -361,9 +361,9 @@ export const EXCEL_IMPORT_TEMPLATES = {
           { header: 'Program Term Name', required: 'Optional', format: 'Text', description: 'Semester term reference.', width: 38 }
         ],
         rows: [
-          ['20250126001001', 'AA25ENG001', 'ANANYA KRISHNAN', 'BA English - SEMESTER II'],
-          ['20250126001002', 'BB25COM002', 'MUHAMMED RASHID', 'BCom Finance - SEMESTER II'],
-          ['20250126001003', 'CC25PSY003', 'SREELAKSHMI P', 'FYIMP Clinical Psychology - SEMESTER II']
+          ['20250126001001', 'AA25ENG001', 'STUDENT ALPHA', 'BA English - SEMESTER II'],
+          ['20250126001002', 'BB25COM002', 'STUDENT BETA', 'BCom Finance - SEMESTER II'],
+          ['20250126001003', 'CC25PSY003', 'STUDENT GAMMA', 'FYIMP Clinical Psychology - SEMESTER II']
         ]
       }
     ]
@@ -394,9 +394,9 @@ export const EXCEL_IMPORT_TEMPLATES = {
           { header: 'Course Overall Max', required: 'Yes', format: 'Number', description: 'Total course maximum marks (ESE + CE).', width: 18 }
         ],
         rows: [
-          ['330', 'Bachelor of Arts in English-Regular-FYUGP-2025-BA Year I SEMESTER I', 'AA25ENG001', '20250126001001', 'ANANYA KRISHNAN', 'KU1DSCENG101', 'Introduction to Literature', 'ESE', 'TH', 50, 15, 32, 50, 25, 75],
-          ['330', 'Bachelor of Arts in English-Regular-FYUGP-2025-BA Year I SEMESTER I', 'AA25ENG002', '20250126001002', 'ARJUN MENON', 'KU1DSCENG101', 'Introduction to Literature', 'ESE', 'TH', 50, 15, 13, 50, 25, 75],
-          ['358', 'Bachelor of Science in Chemistry-Regular-FYUGP-2025-BSc Year I SEMESTER I', 'BB25CHE003', '20250126001003', 'DEVIKA NAIR', 'KU1DSCCHE101', 'General Chemistry', 'ESE', 'PR', 20, 6, 16, 70, 30, 100]
+          ['330', 'Bachelor of Arts in English-Regular-FYUGP-2025-BA Year I SEMESTER I', 'AA25ENG001', '20250126001001', 'STUDENT ALPHA', 'KU1DSCENG101', 'Introduction to Literature', 'ESE', 'TH', 50, 15, 32, 50, 25, 75],
+          ['330', 'Bachelor of Arts in English-Regular-FYUGP-2025-BA Year I SEMESTER I', 'AA25ENG002', '20250126001002', 'STUDENT DELTA', 'KU1DSCENG101', 'Introduction to Literature', 'ESE', 'TH', 50, 15, 13, 50, 25, 75],
+          ['358', 'Bachelor of Science in Chemistry-Regular-FYUGP-2025-BSc Year I SEMESTER I', 'BB25CHE003', '20250126001003', 'STUDENT EPSILON', 'KU1DSCCHE101', 'General Chemistry', 'ESE', 'PR', 20, 6, 16, 70, 30, 100]
         ]
       }
     ]
@@ -742,9 +742,9 @@ export const EXCEL_IMPORT_TEMPLATES = {
           { header: 'Paper Name', required: 'Recommended', format: 'Text', description: 'Paper/Course title.', width: 32 }
         ],
         rows: [
-          ['BA English', '20250126001001', 'ANANYA KRISHNAN', 'KU1DSCENG101', 'Introduction to Literature'],
-          ['BA English', '20250126001001', 'ANANYA KRISHNAN', 'KU1MDCHIS101', 'History of Kerala'],
-          ['BCom Finance', '20250126001002', 'MUHAMMED RASHID', 'KU1DSCCOM101', 'Financial Accounting']
+          ['BA English', '20250126001001', 'STUDENT ALPHA', 'KU1DSCENG101', 'Introduction to Literature'],
+          ['BA English', '20250126001001', 'STUDENT ALPHA', 'KU1MDCHIS101', 'History of Kerala'],
+          ['BCom Finance', '20250126001002', 'STUDENT BETA', 'KU1DSCCOM101', 'Financial Accounting']
         ]
       }
     ]
@@ -768,9 +768,9 @@ export const EXCEL_IMPORT_TEMPLATES = {
           { header: 'Course Title', required: 'Yes', format: 'Text', description: 'Registered Course/Paper title.', width: 30 }
         ],
         rows: [
-          ['AA25ENG001', '20250126001001', 'ANANYA KRISHNAN', 'FYUGP BA English', 'GB', 'Government Brennen College, Thalassery', 'KU1DSCENG101', 'Introduction to Literature'],
-          ['AA25ENG002', '20250126001002', 'ARJUN MENON', 'FYUGP BA English', 'GB', 'Government Brennen College, Thalassery', 'KU1DSCENG101', 'Introduction to Literature'],
-          ['BB25COM003', '20250126001003', 'MUHAMMED RASHID', 'FYUGP BCom Finance', 'PP', 'Payyannur College, Payyannur', 'KU1DSCCOM101', 'Financial Accounting']
+          ['AA25ENG001', '20250126001001', 'STUDENT ALPHA', 'FYUGP BA English', 'GB', 'Government Brennen College, Thalassery', 'KU1DSCENG101', 'Introduction to Literature'],
+          ['AA25ENG002', '20250126001002', 'STUDENT DELTA', 'FYUGP BA English', 'GB', 'Government Brennen College, Thalassery', 'KU1DSCENG101', 'Introduction to Literature'],
+          ['BB25COM003', '20250126001003', 'STUDENT BETA', 'FYUGP BCom Finance', 'PP', 'Payyannur College, Payyannur', 'KU1DSCCOM101', 'Financial Accounting']
         ]
       }
     ]
@@ -815,9 +815,9 @@ export const EXCEL_IMPORT_TEMPLATES = {
           { header: 'Status', required: 'Optional', format: 'Text', description: 'Status column.', width: 14 }
         ],
         rows: [
-          ['202501001', 'ANANYA KRISHNAN', 'KU1DSCENG101', 42, 'Verified'],
-          ['202501002', 'MUHAMMED RASHID', 'KU1DSCCOM101', 38, 'Pending'],
-          ['202501003', 'SREELAKSHMI P', 'KU1DSCPSY101', 47, 'Verified']
+          ['202501001', 'STUDENT ALPHA', 'KU1DSCENG101', 42, 'Verified'],
+          ['202501002', 'STUDENT BETA', 'KU1DSCCOM101', 38, 'Pending'],
+          ['202501003', 'STUDENT GAMMA', 'KU1DSCPSY101', 47, 'Verified']
         ]
       },
       {
@@ -830,9 +830,9 @@ export const EXCEL_IMPORT_TEMPLATES = {
           { header: 'Status', required: 'Optional', format: 'Text', description: 'Status column.', width: 14 }
         ],
         rows: [
-          ['202501001', 'ANANYA KRISHNAN', 'KU1DSCENG101', 42, 'Verified'],
-          ['202501002', 'MUHAMMED RASHID', 'KU1DSCCOM101', 44, 'Revised'],
-          ['202501004', 'ARJUN MENON', 'KU1DSCCHE101', 40, 'Verified']
+          ['202501001', 'STUDENT ALPHA', 'KU1DSCENG101', 42, 'Verified'],
+          ['202501002', 'STUDENT BETA', 'KU1DSCCOM101', 44, 'Revised'],
+          ['202501004', 'STUDENT DELTA', 'KU1DSCCHE101', 40, 'Verified']
         ]
       }
     ]
@@ -852,9 +852,9 @@ export const EXCEL_IMPORT_TEMPLATES = {
           { header: 'Marks', required: 'Optional', format: 'Number', description: 'Score/value.', width: 12 }
         ],
         rows: [
-          ['20250126001001', 'ANANYA KRISHNAN', '330', 44],
-          ['20250126001002', 'MUHAMMED RASHID', '358', 39],
-          ['20250126001003', 'SREELAKSHMI P', '432', 48]
+          ['20250126001001', 'STUDENT ALPHA', '330', 44],
+          ['20250126001002', 'STUDENT BETA', '358', 39],
+          ['20250126001003', 'STUDENT GAMMA', '432', 48]
         ]
       }
     ]
@@ -874,9 +874,9 @@ export const EXCEL_IMPORT_TEMPLATES = {
           { header: 'Department', required: 'Optional', format: 'Text', description: 'Department or programme.', width: 24 }
         ],
         rows: [
-          ['REG2025001', 'ANANYA KRISHNAN', '330', 'English'],
-          ['REG2025002', 'MUHAMMED RASHID', '358', 'Commerce'],
-          ['REG2025003', 'SREELAKSHMI P', '330', 'Psychology']
+          ['REG2025001', 'STUDENT ALPHA', '330', 'English'],
+          ['REG2025002', 'STUDENT BETA', '358', 'Commerce'],
+          ['REG2025003', 'STUDENT GAMMA', '330', 'Psychology']
         ]
       }
     ]
@@ -919,9 +919,9 @@ export const EXCEL_IMPORT_TEMPLATES = {
           { header: 'Marks', required: 'Optional', format: 'Number', description: 'Score/marks.', width: 12 }
         ],
         rows: [
-          ['REG2025001', 'ANANYA KRISHNAN', '330', 'Government Brennen College, Thalassery', 'KU1DSCENG101', 84],
-          ['REG2025002', 'MUHAMMED RASHID', '358', 'Govt College Kasargod, Kasargod', 'KU1DSCCOM101', 79],
-          ['REG2025003', 'SREELAKSHMI P', '432', 'School of Behavioural Sciences, Mangattuparamba', 'KU1DSCPSY101', 91]
+          ['REG2025001', 'STUDENT ALPHA', '330', 'Government Brennen College, Thalassery', 'KU1DSCENG101', 84],
+          ['REG2025002', 'STUDENT BETA', '358', 'Govt College Kasargod, Kasargod', 'KU1DSCCOM101', 79],
+          ['REG2025003', 'STUDENT GAMMA', '432', 'School of Behavioural Sciences, Mangattuparamba', 'KU1DSCPSY101', 91]
         ]
       }
     ]
@@ -948,9 +948,9 @@ export const EXCEL_IMPORT_TEMPLATES = {
           asText: h === 'Mobile' || h === 'College Code' || h === 'Faculty Index'
         })),
         rows: [
-          ['330', 'Government Brennen College, Thalassery', 'Kannur', 'DR. ANIL KUMAR K', '9800010001', 'anil.sample@example.edu', '99ENG0001'],
-          ['358', 'Govt College Kasargod, Kasargod', 'Kasaragod', 'PROF. SHAMEEMA P', '9800010002', 'shameema.sample@example.edu', '99COM0001'],
-          ['432', 'School of Behavioural Sciences, Mangattuparamba', 'Kannur', 'DR. RASHMI MENON', '9800010003', 'rashmi.sample@example.edu', '99PSY0001']
+          ['330', 'Government Brennen College, Thalassery', 'Kannur', 'FACULTY ONE', '9800010001', 'faculty.one@example.edu', '99ENG0001'],
+          ['358', 'Govt College Kasargod, Kasargod', 'Kasaragod', 'FACULTY TWO', '9800010002', 'faculty.two@example.edu', '99COM0001'],
+          ['432', 'School of Behavioural Sciences, Mangattuparamba', 'Kannur', 'FACULTY THREE', '9800010003', 'faculty.three@example.edu', '99PSY0001']
         ]
       }
     ]

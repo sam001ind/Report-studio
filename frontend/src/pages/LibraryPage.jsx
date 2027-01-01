@@ -305,7 +305,10 @@ const LibraryPage = ({ onLoadTemplate, onMigratePipeline }) => {
               <button
                 type="button"
                 className="button secondary"
-                onClick={() => onLoadTemplate({ name: bp.name, config: bp.buildConfig() }, { source: 'blueprint' })}
+                onClick={() => onLoadTemplate(
+                  { name: bp.name, config: bp.buildConfig(), autoAdaptToDataset: bp.autoAdaptToDataset || null },
+                  { source: 'blueprint', autoAdaptToDataset: bp.autoAdaptToDataset || null }
+                )}
                 style={{ width: '100%', justifyContent: 'center', display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', padding: '7px 12px', borderColor: bp.accent, color: bp.accent }}
               >
                 Use Blueprint <ArrowRight size={14} />
@@ -449,6 +452,26 @@ const LibraryPage = ({ onLoadTemplate, onMigratePipeline }) => {
                       {cfg.groupBy && cfg.groupBy !== 'none' && (
                         <span style={{ padding: '2px 7px', borderRadius: '5px', background: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
                           <Layers size={10} /> {cfg.groupBy}
+                        </span>
+                      )}
+                      {Array.isArray(cfg.sections) && cfg.sections.length > 0 && (
+                        <span style={{ padding: '2px 7px', borderRadius: '5px', background: 'rgba(190,18,60,0.12)', color: '#be123c', fontWeight: 700 }}>
+                          {cfg.sections.length}-Tab Pack
+                        </span>
+                      )}
+                      {cfg.pivot?.enabled && cfg.pivot?.mode === 'crosstab' && (
+                        <span style={{ padding: '2px 7px', borderRadius: '5px', background: 'rgba(124,58,237,0.12)', color: '#7c3aed', fontWeight: 700 }}>
+                          Cross-Tab
+                        </span>
+                      )}
+                      {cfg.lookupJoin?.enabled && (
+                        <span style={{ padding: '2px 7px', borderRadius: '5px', background: 'rgba(2,132,199,0.12)', color: '#0284c7', fontWeight: 700 }}>
+                          Lookup Join
+                        </span>
+                      )}
+                      {Array.isArray(cfg.derivedFields) && cfg.derivedFields.length > 0 && (
+                        <span style={{ padding: '2px 7px', borderRadius: '5px', background: 'rgba(15,118,110,0.12)', color: '#0f766e', fontWeight: 700 }}>
+                          {cfg.derivedFields.length} Derived
                         </span>
                       )}
                     </div>

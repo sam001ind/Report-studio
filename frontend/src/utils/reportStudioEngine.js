@@ -11,6 +11,12 @@ import JSZip from 'jszip';
 import { readWorkbook, isGuideSheet } from './readWorkbook.js';
 import { parseFlexibleDate } from './paymentReconciliationHelpers.js';
 import { sanitizeSpreadsheetRows, validateUploadedFile } from './securityGuard.js';
+import {
+  applyDerivedFields,
+  applyAdvancedPivot,
+  applyLookupJoin,
+  buildEnrolmentPackConfig
+} from './reportStudioAnalytics.js';
 
 const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
 const ALLOWED_EXTENSIONS = [
@@ -206,11 +212,34 @@ export const DEFAULT_STUDIO_TEMPLATE = {
   filterMode: 'AND',
   sortBy: [],
   dedupeBy: '',
+  derivedFields: [],
   pivot: {
     enabled: false,
+    mode: 'summary', // 'summary' | 'crosstab'
     groupCol: '',
+    rowCols: [],
+    colPivotFields: [],
+    nestedColPivot: false,
+    valueAgg: 'count',
+    valueCol: '',
+    includeRowTotal: true,
+    includeRowPct: false,
+    maxCategories: 15,
+    includeOthers: true,
     metrics: []
   },
+  lookupJoin: {
+    enabled: false,
+    tableName: 'Reference / Capacity Master',
+    joinStage: 'after_pivot', // 'after_pivot' | 'before_pivot'
+    keyMappings: [],
+    bringCols: [],
+    varianceMetrics: [],
+    inlineRows: [],
+    inlineColumns: [],
+    saveInlineInTemplate: false
+  },
+  sections: [],
   groupBy: 'none',
   groupSort: 'asc', // 'asc' | 'desc' | 'count_desc'
   showGroupBanner: true,
@@ -309,6 +338,170 @@ export const STUDIO_BLUEPRINTS = [
       tableTheme: { preset: 'slate', ...REPORT_THEME_PRESETS.slate },
       signatures: { show: true, labels: ['Prepared By', 'Invigilator / Verifier'] }
     })
+  },
+  {
+    id: 'crosstab_matrix',
+    name: '2D Cross-Tab Matrix Report',
+    description: 'Turns any category column into side-by-side count/sum columns with row totals and % share.',
+    category: 'Analytics',
+    accent: '#7c3aed',
+    buildConfig: () => ({
+      ...cloneTemplate(DEFAULT_STUDIO_TEMPLATE),
+      orientation: 'landscape',
+      headersList: [
+        { id: 'h1', text: 'Cross-Tab Matrix Summary', size: 15, bold: true, italic: false, align: 'center', color: '#0f172a', font: 'helvetica' },
+        { id: 'h2', text: 'Rows × Category Breakdown • {{count}} Groups ({{date}})', size: 9.5, bold: false, italic: false, align: 'center', color: '#475569', font: 'helvetica' }
+      ],
+      kpiCards: { show: true, items: [] },
+      pivot: {
+        ...cloneTemplate(DEFAULT_STUDIO_TEMPLATE).pivot,
+        enabled: true,
+        mode: 'crosstab',
+        groupCol: 'Department',
+        rowCols: ['Department'],
+        colPivotFields: [{ id: 'cp_status', col: 'Status', prefix: '', maxCategories: 10, includeOthers: true, sortBy: 'alpha' }],
+        nestedColPivot: false,
+        valueAgg: 'count',
+        valueCol: '',
+        includeRowTotal: true,
+        includeRowPct: true,
+        maxCategories: 10,
+        includeOthers: true,
+        metrics: []
+      },
+      tableTheme: { preset: 'executive', ...REPORT_THEME_PRESETS.executive }
+    })
+  },
+  {
+    id: 'actual_vs_target',
+    name: 'Actual vs. Target / Capacity Variance',
+    description: 'Joins a secondary target, budget, or approved intake master sheet and computes Occupancy %, Vacancy & Status.',
+    category: 'Analytics',
+    accent: '#0284c7',
+    buildConfig: () => ({
+      ...cloneTemplate(DEFAULT_STUDIO_TEMPLATE),
+      orientation: 'landscape',
+      headersList: [
+        { id: 'h1', text: 'Actual vs. Target / Capacity Analysis', size: 15, bold: true, italic: false, align: 'center', color: '#0f172a', font: 'helvetica' },
+        { id: 'h2', text: 'Variance & Occupancy Report • {{count}} Groups ({{date}})', size: 9.5, bold: false, italic: false, align: 'center', color: '#475569', font: 'helvetica' }
+      ],
+      kpiCards: { show: true, items: [] },
+      pivot: {
+        ...cloneTemplate(DEFAULT_STUDIO_TEMPLATE).pivot,
+        enabled: true,
+        mode: 'summary',
+        groupCol: 'Department',
+        rowCols: ['Department'],
+        valueAgg: 'count',
+        includeRowTotal: true
+      },
+      lookupJoin: {
+        ...cloneTemplate(DEFAULT_STUDIO_TEMPLATE).lookupJoin,
+        enabled: true,
+        tableName: 'Target / Capacity Master',
+        joinStage: 'after_pivot',
+        keyMappings: [{ id: 'km_1', sourceCol: 'Department', lookupCol: 'Department' }],
+        bringCols: [{ id: 'bc_1', lookupCol: 'Approved Intake', label: 'Target / Intake', agg: 'sum' }],
+        varianceMetrics: [
+          { id: 'vm_1', label: 'Achievement %', kind: 'ratio_pct', actualCol: 'Record Count', targetCol: 'Target / Intake' },
+          { id: 'vm_2', label: 'Vacancy / Gap', kind: 'diff_target_minus_actual', actualCol: 'Record Count', targetCol: 'Target / Intake' },
+          { id: 'vm_3', label: 'Capacity Status', kind: 'status_band', actualCol: 'Record Count', targetCol: 'Target / Intake' }
+        ]
+      },
+      conditionalRules: [
+        { id: 'cr_over', colId: 'Capacity Status', op: 'contains', val: 'Over-Subscribed', preset: 'red', enabled: true },
+        { id: 'cr_full', colId: 'Capacity Status', op: 'contains', val: 'Full', preset: 'green', enabled: true },
+        { id: 'cr_under', colId: 'Capacity Status', op: 'contains', val: 'Under-Enrolled', preset: 'amber', enabled: true }
+      ],
+      tableTheme: { preset: 'institutional', ...REPORT_THEME_PRESETS.institutional }
+    })
+  },
+  {
+    id: 'multi_section_pack',
+    name: 'Multi-Section Executive Analytics Pack',
+    description: 'Combines 3 summary & cross-tab sections into one unified multi-sheet Excel workbook and multi-page PDF.',
+    category: 'Analytics',
+    accent: '#0f766e',
+    buildConfig: () => ({
+      ...cloneTemplate(DEFAULT_STUDIO_TEMPLATE),
+      orientation: 'landscape',
+      kpiCards: { show: true, items: [] },
+      headersList: [
+        { id: 'h1', text: 'Executive Multi-Section Report Pack', size: 15, bold: true, italic: false, align: 'center', color: '#0f172a', font: 'helvetica' },
+        { id: 'h2', text: 'Generated on {{date}} • {{count}} Rows', size: 9.5, bold: false, italic: false, align: 'center', color: '#475569', font: 'helvetica' }
+      ],
+      sections: [
+        {
+          id: 'sec_exec_overview',
+          name: '1. Department Overview',
+          subtitle: 'Record counts and financial totals per department',
+          sheetName: '1_Dept_Overview',
+          enabled: true,
+          autoSyncColumns: true,
+          filters: [],
+          filterMode: 'AND',
+          pivot: {
+            enabled: true, mode: 'summary', groupCol: 'Department', rowCols: ['Department'],
+            metrics: [{ id: 'pm_amt', col: 'Amount', agg: 'sum', label: 'Total Amount' }]
+          },
+          sortBy: [{ id: 's1', col: 'Record Count', dir: 'desc' }],
+          groupBy: 'none',
+          tableColumns: [],
+          conditionalRules: []
+        },
+        {
+          id: 'sec_exec_matrix',
+          name: '2. Status Breakdown',
+          subtitle: 'Department × Status cross-tab matrix',
+          sheetName: '2_Status_Matrix',
+          enabled: true,
+          autoSyncColumns: true,
+          filters: [],
+          filterMode: 'AND',
+          pivot: {
+            enabled: true, mode: 'crosstab', groupCol: 'Department', rowCols: ['Department'],
+            colPivotFields: [{ id: 'cp_s', col: 'Status', prefix: '', maxCategories: 10, includeOthers: true, sortBy: 'alpha' }],
+            nestedColPivot: false, valueAgg: 'count', valueCol: '', includeRowTotal: true, includeRowPct: true, maxCategories: 10, includeOthers: true, metrics: []
+          },
+          sortBy: [{ id: 's2', col: 'Total', dir: 'desc' }],
+          groupBy: 'none',
+          tableColumns: [],
+          conditionalRules: []
+        },
+        {
+          id: 'sec_exec_region',
+          name: '3. Regional Matrix',
+          subtitle: 'Department × Region cross-tab breakdown',
+          sheetName: '3_Regional_Matrix',
+          enabled: true,
+          autoSyncColumns: true,
+          filters: [],
+          filterMode: 'AND',
+          pivot: {
+            enabled: true, mode: 'crosstab', groupCol: 'Department', rowCols: ['Department'],
+            colPivotFields: [{ id: 'cp_r', col: 'Region', prefix: '', maxCategories: 10, includeOthers: true, sortBy: 'alpha' }],
+            nestedColPivot: false, valueAgg: 'count', valueCol: '', includeRowTotal: true, includeRowPct: false, maxCategories: 10, includeOthers: true, metrics: []
+          },
+          sortBy: [{ id: 's3', col: 'Total', dir: 'desc' }],
+          groupBy: 'none',
+          tableColumns: [],
+          conditionalRules: []
+        }
+      ],
+      tableTheme: { preset: 'institutional', ...REPORT_THEME_PRESETS.institutional }
+    })
+  },
+  {
+    id: 'enrolment_intake_pack',
+    name: 'Programme Enrolment, Intake & Disaggregation Pack',
+    description: 'Auto-maps admission sheets into 4 statutory tabs: Total Enrolment vs Intake, Year × Gender, First-Year Admissions, and Category/PwD/Domicile.',
+    category: 'Statutory / Enrolment',
+    accent: '#be123c',
+    autoAdaptToDataset: 'enrolment_pack',
+    buildConfig: (columns = []) => buildEnrolmentPackConfig(
+      columns.length > 0 ? columns : ['Program', 'Program Code', 'Gender', 'Course Part Name', 'Admitted Under Category', 'Physical Disability', 'State', 'Country'],
+      { ...cloneTemplate(DEFAULT_STUDIO_TEMPLATE), tableTheme: { preset: 'institutional', ...REPORT_THEME_PRESETS.institutional } }
+    )
   }
 ];
 
@@ -565,10 +758,14 @@ export const isLongNumericId = (val) => {
   return LONG_DIGIT_STRING.test(s);
 };
 
-export const createColumnsFromHeaders = (headers = [], sampleRows = []) => {
+export const createColumnsFromHeaders = (headers = [], sampleRows = [], columnHints = {}, options = {}) => {
   const sampleSlice = sampleRows.slice(0, 50);
+  const maxInitialVisible = options.maxInitialVisible !== undefined
+    ? options.maxInitialVisible
+    : (headers.length > 25 ? 15 : Infinity);
 
   const generatedCols = headers.map((header, idx) => {
+    const hint = columnHints && columnHints[header] ? columnHints[header] : null;
     const nonEmpty = [];
     for (const row of sampleSlice) {
       const v = row?.[header];
@@ -577,15 +774,15 @@ export const createColumnsFromHeaders = (headers = [], sampleRows = []) => {
       }
     }
 
-    let format = 'auto';
-    let align = 'left';
+    let format = hint?.format || 'auto';
+    let align = hint?.align || 'left';
     let bold = false;
-    let summary = 'none';
+    let summary = hint?.summary || 'none';
 
     const headerLower = String(header || '').toLowerCase();
     const isIdHeader = /\b(prn|reg|register|seat|id|code|roll|phone|mobile|account|ref|reference|utr|aadhaar|pin|zip|isbn)\b/.test(headerLower);
 
-    if (nonEmpty.length > 0) {
+    if (!hint && nonEmpty.length > 0) {
       const longIds = nonEmpty.filter((s) => LONG_DIGIT_STRING.test(s)).length;
       const dates = nonEmpty.filter(isLikelyDateString).length;
       const nums = nonEmpty.map(parseStrictNumber).filter((n) => Number.isFinite(n));
@@ -601,7 +798,7 @@ export const createColumnsFromHeaders = (headers = [], sampleRows = []) => {
       } else if (!isIdHeader && nums.length / nonEmpty.length >= 0.8) {
         format = hasDecimals ? 'decimal2' : 'integer';
         align = 'right';
-        if (/\b(amount|total|fee|price|cost|salary|revenue|marks|score|qty|quantity|count|paid|due|balance|sum)\b/.test(headerLower)) {
+        if (/\b(amount|total|fee|price|cost|salary|revenue|marks|score|qty|quantity|count|paid|due|balance|sum|intake|vacancy|seats)\b/.test(headerLower)) {
           summary = 'sum';
         }
       } else if (isIdHeader && nonEmpty.every((s) => s.length <= 20)) {
@@ -609,7 +806,7 @@ export const createColumnsFromHeaders = (headers = [], sampleRows = []) => {
         align = 'center';
         bold = idx === 0;
       }
-    } else if (isIdHeader) {
+    } else if (!hint && isIdHeader) {
       format = 'text';
       align = 'center';
     }
@@ -617,7 +814,7 @@ export const createColumnsFromHeaders = (headers = [], sampleRows = []) => {
     const avgLen = nonEmpty.length > 0
       ? nonEmpty.reduce((acc, s) => acc + s.length, 0) / nonEmpty.length
       : String(header || '').length;
-    const estWidth = Math.round(Math.max(16, Math.min(48, Math.max(String(header || '').length * 1.6, avgLen * 1.55) + 6)));
+    const estWidth = Math.round(Math.max(14, Math.min(48, Math.max(String(header || '').length * 1.45, avgLen * 1.45) + 5)));
 
     return makeDefaultColumn({
       id: `col_${idx}_${String(header || '').replace(/[^a-zA-Z0-9]/g, '').slice(0, 12) || 'f'}`,
@@ -629,7 +826,7 @@ export const createColumnsFromHeaders = (headers = [], sampleRows = []) => {
       bold,
       format,
       summary,
-      visible: true
+      visible: idx < maxInitialVisible
     });
   });
 
@@ -1044,72 +1241,80 @@ const compareValues = (aRaw, bRaw) => {
   return aStr.localeCompare(bStr, undefined, { numeric: true, sensitivity: 'base' });
 };
 
-export const applyStudioPipeline = (rawRows = [], rawColumns = [], config = {}) => {
+export const applyStudioPipeline = (rawRows = [], rawColumns = [], config = {}, runtimeCtx = {}) => {
   const totalSourceRows = rawRows.length;
 
-  // Step A: Filter
+  // Step A: Derived / Classification Fields (fast no-op when empty or pre-computed by Pack runner)
+  let rows = rawRows;
+  let effectiveColumns = [...rawColumns];
+  if (!runtimeCtx.skipDerivedFields && Array.isArray(config.derivedFields) && config.derivedFields.length > 0) {
+    const derived = applyDerivedFields(rows, effectiveColumns, config.derivedFields);
+    rows = derived.rows;
+    effectiveColumns = derived.columns;
+  }
+
+  // Step B: Row Filters
   const activeFilters = (config.filters || []).filter((f) => f && f.enabled !== false && f.col);
-  let rows = activeFilters.length === 0
-    ? [...rawRows]
-    : rawRows.filter((row) => {
+  rows = activeFilters.length === 0
+    ? (rows === rawRows ? [...rows] : rows)
+    : rows.filter((row) => {
         if (config.filterMode === 'OR') return activeFilters.some((f) => matchesFilter(row, f));
         return activeFilters.every((f) => matchesFilter(row, f));
       });
 
-  // Step B: Deduplicate
+  // Step C: Deduplicate
+  let duplicatesRemoved = 0;
   if (config.dedupeBy) {
+    const beforeCount = rows.length;
     const seen = new Set();
     rows = rows.filter((row) => {
       const key = config.dedupeBy === '__ROW__'
-        ? JSON.stringify(rawColumns.map((c) => row[c] ?? ''))
+        ? JSON.stringify(effectiveColumns.map((c) => row[c] ?? ''))
         : String(row[config.dedupeBy] ?? '').trim().toLowerCase();
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
     });
+    duplicatesRemoved = beforeCount - rows.length;
   }
 
-  let effectiveColumns = [...rawColumns];
+  let columnHints = {};
+  let lookupMatchStats = null;
+  const runtimeLookupRows = Array.isArray(runtimeCtx.lookupRows) ? runtimeCtx.lookupRows : [];
 
-  // Step C: Pivot / Summary Mode
-  if (config.pivot?.enabled && config.pivot.groupCol) {
-    const gCol = config.pivot.groupCol;
-    const metrics = Array.isArray(config.pivot.metrics) ? config.pivot.metrics.filter((m) => m && (m.col || m.agg === 'count')) : [];
-    const buckets = new Map();
-
-    rows.forEach((row) => {
-      const key = String(row[gCol] ?? '').trim() || '(Blank)';
-      if (!buckets.has(key)) buckets.set(key, []);
-      buckets.get(key).push(row);
-    });
-
-    const metricHeaders = metrics.map((m, idx) => m.label || `${(m.agg || 'count').toUpperCase()} of ${m.col || 'Rows'}_${idx + 1}`);
-    effectiveColumns = [gCol, 'Record Count', ...metricHeaders];
-
-    rows = Array.from(buckets.entries()).map(([key, bucketRows]) => {
-      const out = { [gCol]: key, 'Record Count': bucketRows.length };
-      metrics.forEach((m, idx) => {
-        const hdr = metricHeaders[idx];
-        const agg = m.agg || 'sum';
-        if (agg === 'count') {
-          out[hdr] = m.col ? bucketRows.filter((r) => String(r[m.col] ?? '').trim() !== '').length : bucketRows.length;
-        } else {
-          const nums = bucketRows.map((r) => parseStrictNumber(r[m.col])).filter(Number.isFinite);
-          let val = 0;
-          if (nums.length > 0) {
-            if (agg === 'sum') val = nums.reduce((a, b) => a + b, 0);
-            else if (agg === 'avg') val = nums.reduce((a, b) => a + b, 0) / nums.length;
-            else if (agg === 'min') val = Math.min(...nums);
-            else if (agg === 'max') val = Math.max(...nums);
-          }
-          out[hdr] = Math.round(val * 100) / 100;
-        }
-      });
-      return out;
-    });
+  // Step C2: Optional Pre-Pivot Lookup Join
+  if (config.lookupJoin?.enabled && config.lookupJoin.joinStage === 'before_pivot') {
+    const joined = applyLookupJoin(rows, effectiveColumns, config.lookupJoin, runtimeLookupRows);
+    rows = joined.rows;
+    effectiveColumns = joined.columns;
+    columnHints = { ...columnHints, ...(joined.columnHints || {}) };
+    lookupMatchStats = joined.matchStats;
   }
 
-  // Step D: Multi-column Sort
+  // Step D: Pivot / Summary / 2D Cross-Tab Matrix Mode
+  const hasPivotRows = Boolean(
+    config.pivot?.enabled && (
+      (Array.isArray(config.pivot.rowCols) && config.pivot.rowCols.filter(Boolean).length > 0) ||
+      Boolean(config.pivot.groupCol)
+    )
+  );
+  if (hasPivotRows) {
+    const pivoted = applyAdvancedPivot(rows, effectiveColumns, config.pivot);
+    rows = pivoted.rows;
+    effectiveColumns = pivoted.columns;
+    columnHints = { ...columnHints, ...(pivoted.columnHints || {}) };
+  }
+
+  // Step E: Default Post-Pivot Lookup Join & Variance Metrics
+  if (config.lookupJoin?.enabled && config.lookupJoin.joinStage !== 'before_pivot') {
+    const joined = applyLookupJoin(rows, effectiveColumns, config.lookupJoin, runtimeLookupRows);
+    rows = joined.rows;
+    effectiveColumns = joined.columns;
+    columnHints = { ...columnHints, ...(joined.columnHints || {}) };
+    lookupMatchStats = joined.matchStats;
+  }
+
+  // Step F: Multi-column Sort
   const activeSorts = (config.sortBy || []).filter((s) => s && s.col);
   if (activeSorts.length > 0) {
     rows = [...rows].sort((a, b) => {
@@ -1121,8 +1326,8 @@ export const applyStudioPipeline = (rawRows = [], rawColumns = [], config = {}) 
     });
   }
 
-  // Step E: Grouping
-  const groupCol = config.groupBy && config.groupBy !== 'none' && (!config.pivot?.enabled || effectiveColumns.includes(config.groupBy))
+  // Step G: Grouping
+  const groupCol = config.groupBy && config.groupBy !== 'none' && (!hasPivotRows || effectiveColumns.includes(config.groupBy))
     ? config.groupBy
     : 'none';
 
@@ -1132,9 +1337,12 @@ export const applyStudioPipeline = (rawRows = [], rawColumns = [], config = {}) 
       groupKeys: ['All Records'],
       totalFilteredRows: rows.length,
       totalSourceRows,
+      duplicatesRemoved,
       effectiveColumns,
       flatRows: rows,
-      groupCol: 'none'
+      groupCol: 'none',
+      columnHints,
+      lookupMatchStats
     };
   }
 
@@ -1159,9 +1367,12 @@ export const applyStudioPipeline = (rawRows = [], rawColumns = [], config = {}) 
     groupKeys,
     totalFilteredRows: rows.length,
     totalSourceRows,
+    duplicatesRemoved,
     effectiveColumns,
     flatRows: rows,
-    groupCol
+    groupCol,
+    columnHints,
+    lookupMatchStats
   };
 };
 
@@ -1263,7 +1474,26 @@ export const migrateLegacyTemplate = (raw) => {
     filters: Array.isArray(src.filters) ? src.filters : [],
     filterMode: src.filterMode === 'OR' ? 'OR' : 'AND',
     sortBy: Array.isArray(src.sortBy) ? src.sortBy : [],
-    pivot: { ...base.pivot, ...(src.pivot || {}) },
+    derivedFields: Array.isArray(src.derivedFields) ? src.derivedFields : [],
+    pivot: {
+      ...base.pivot,
+      ...(src.pivot || {}),
+      rowCols: Array.isArray(src.pivot?.rowCols) && src.pivot.rowCols.length > 0
+        ? src.pivot.rowCols
+        : (src.pivot?.groupCol ? [src.pivot.groupCol] : []),
+      colPivotFields: Array.isArray(src.pivot?.colPivotFields) ? src.pivot.colPivotFields : [],
+      metrics: Array.isArray(src.pivot?.metrics) ? src.pivot.metrics : []
+    },
+    lookupJoin: {
+      ...base.lookupJoin,
+      ...(src.lookupJoin || {}),
+      keyMappings: Array.isArray(src.lookupJoin?.keyMappings) ? src.lookupJoin.keyMappings : [],
+      bringCols: Array.isArray(src.lookupJoin?.bringCols) ? src.lookupJoin.bringCols : [],
+      varianceMetrics: Array.isArray(src.lookupJoin?.varianceMetrics) ? src.lookupJoin.varianceMetrics : [],
+      inlineRows: Array.isArray(src.lookupJoin?.inlineRows) ? src.lookupJoin.inlineRows : [],
+      inlineColumns: Array.isArray(src.lookupJoin?.inlineColumns) ? src.lookupJoin.inlineColumns : []
+    },
+    sections: Array.isArray(src.sections) ? src.sections : [],
     kpiCards: { ...base.kpiCards, ...(src.kpiCards || {}) },
     conditionalRules: Array.isArray(src.conditionalRules) ? src.conditionalRules : [],
     footer: { ...base.footer, ...(src.footer || {}) },

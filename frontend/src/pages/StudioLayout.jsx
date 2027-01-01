@@ -21,11 +21,17 @@ import {
 
 const mapInitialView = (activePage) => (activePage === 'library' ? 'library' : 'designer');
 
-const cloneRows = (rows = []) => rows.map((r) => ({ ...r }));
+// Lazy copy-on-write snapshot helper — avoids cloning 41k+ row objects on upload.
+const snapshotDatasetRef = (ds) => ({
+  columns: [...(ds.columns || [])],
+  rows: ds.rows || [],
+  fileName: ds.fileName || ''
+});
 
 const StudioLayout = () => {
   const location = useLocation();
   const topFileInputRef = useRef(null);
+  const appendFileInputRef = useRef(null);
 
   const [activeView, setActiveView] = useState(() => mapInitialView(location.state?.activePage));
   const [dataset, setDataset] = useState(() => {
@@ -40,6 +46,7 @@ const StudioLayout = () => {
     return { columns: [], rows: [], fileName: '' };
   });
   const [originalDataset, setOriginalDataset] = useState(null);
+  const [lookupDataset, setLookupDataset] = useState({ fileName: '', columns: [], rows: [] });
   const [editCount, setEditCount] = useState(0);
   const [workbookMeta, setWorkbookMeta] = useState(null);
   const [loadedTemplate, setLoadedTemplate] = useState(null);
@@ -57,7 +64,7 @@ const StudioLayout = () => {
         fileName: location.state.dataset.fileName || 'Imported_Dataset.xlsx'
       };
       setDataset(nextDs);
-      setOriginalDataset({ ...nextDs, rows: cloneRows(nextDs.rows) });
+      setOriginalDataset(snapshotDatasetRef(nextDs));
       setEditCount(0);
       setWorkbookMeta(null);
     }
@@ -82,7 +89,7 @@ const StudioLayout = () => {
         headerRowIndex: firstSheet.detectedHeaderRow
       });
       setDataset(nextDs);
-      setOriginalDataset({ ...nextDs, rows: cloneRows(nextDs.rows) });
+      setOriginalDataset(snapshotDatasetRef(nextDs));
       setEditCount(0);
       setActiveView('designer');
       toast.success(`Loaded "${file.name}" (${extracted.rows.toLocaleString()} rows, ${extracted.columns.length} cols${parsed.sheets.length > 1 ? `, ${parsed.sheets.length} sheets` : ''}).`);
@@ -90,6 +97,87 @@ const StudioLayout = () => {
       toast.error(`Could not read spreadsheet: ${err.message}`);
     } finally {
       setIsUploading(false);
+    }
+  }, []);
+
+  const handleAppendWorkbookFiles = useCallback(async (fileList) => {
+    const files = Array.from(fileList || []).filter(Boolean);
+    if (files.length === 0) return;
+    setIsUploading(true);
+    try {
+      const baseCols = [...dataset.columns];
+      const colSet = new Set(baseCols);
+      const sourceTagCol = '_Source File';
+      if (!colSet.has(sourceTagCol) && dataset.rows.length > 0) {
+        colSet.add(sourceTagCol);
+        baseCols.push(sourceTagCol);
+      }
+
+      const existingRows = dataset.rows.map((r) => (
+        r[sourceTagCol] !== undefined ? r : { ...r, [sourceTagCol]: dataset.fileName || 'Initial_File' }
+      ));
+
+      let addedCount = 0;
+      const appendedNames = [];
+      const newRows = [];
+
+      for (const f of files) {
+        const parsed = await parseWorkbookForStudio(f, f.name);
+        for (const sheet of parsed.sheets) {
+          const extracted = extractDatasetFromSheet(sheet, sheet.detectedHeaderRow);
+          extracted.columns.forEach((c) => {
+            if (!colSet.has(c)) {
+              colSet.add(c);
+              baseCols.push(c);
+            }
+          });
+          if (!colSet.has(sourceTagCol)) {
+            colSet.add(sourceTagCol);
+            baseCols.push(sourceTagCol);
+          }
+          extracted.rows.forEach((r) => {
+            newRows.push({ ...r, [sourceTagCol]: f.name });
+          });
+          addedCount += extracted.rows.length;
+        }
+        appendedNames.push(f.name);
+      }
+
+      const combinedRows = [...existingRows, ...newRows];
+      const nextDs = {
+        columns: baseCols,
+        rows: combinedRows,
+        fileName: dataset.rows.length > 0
+          ? `${dataset.fileName} + ${appendedNames.length} file(s)`
+          : appendedNames.join(', ')
+      };
+      setDataset(nextDs);
+      setOriginalDataset(snapshotDatasetRef(nextDs));
+      setWorkbookMeta(null);
+      setEditCount(0);
+      setActiveView('designer');
+      toast.success(`Appended ${addedCount.toLocaleString()} rows from ${appendedNames.length} file(s). Total: ${combinedRows.length.toLocaleString()} rows.`);
+    } catch (err) {
+      toast.error(`Append failed: ${err.message}`);
+    } finally {
+      setIsUploading(false);
+    }
+  }, [dataset.columns, dataset.rows, dataset.fileName]);
+
+  const handleLoadLookupFile = useCallback(async (file) => {
+    if (!file) return;
+    try {
+      const parsed = await parseWorkbookForStudio(file, file.name);
+      const firstSheet = parsed.sheets[0];
+      const extracted = extractDatasetFromSheet(firstSheet, firstSheet.detectedHeaderRow);
+      setLookupDataset({
+        fileName: parsed.fileName,
+        columns: extracted.columns,
+        rows: extracted.rows
+      });
+      toast.success(`Loaded lookup master "${file.name}" (${extracted.rows.toLocaleString()} rows).`);
+    } catch (err) {
+      toast.error(`Could not read lookup master: ${err.message}`);
     }
   }, []);
 
@@ -104,7 +192,7 @@ const StudioLayout = () => {
       };
       setWorkbookMeta((prev) => ({ ...prev, activeSheetName: '__ALL__', headerRowIndex: 0 }));
       setDataset(nextDs);
-      setOriginalDataset({ ...nextDs, rows: cloneRows(nextDs.rows) });
+      setOriginalDataset(snapshotDatasetRef(nextDs));
       setEditCount(0);
       toast.info(`Combined ${workbookMeta.sheets.length} sheets (${combined.rows.toLocaleString()} rows).`);
       return;
@@ -123,7 +211,7 @@ const StudioLayout = () => {
       headerRowIndex: target.detectedHeaderRow
     }));
     setDataset(nextDs);
-    setOriginalDataset({ ...nextDs, rows: cloneRows(nextDs.rows) });
+    setOriginalDataset(snapshotDatasetRef(nextDs));
     setEditCount(0);
   }, [workbookMeta]);
 
@@ -139,7 +227,7 @@ const StudioLayout = () => {
       };
       setWorkbookMeta((prev) => ({ ...prev, headerRowIndex: safeIdx }));
       setDataset(nextDs);
-      setOriginalDataset({ ...nextDs, rows: cloneRows(nextDs.rows) });
+      setOriginalDataset(snapshotDatasetRef(nextDs));
       setEditCount(0);
       return;
     }
@@ -153,7 +241,7 @@ const StudioLayout = () => {
     };
     setWorkbookMeta((prev) => ({ ...prev, headerRowIndex: safeIdx }));
     setDataset(nextDs);
-    setOriginalDataset({ ...nextDs, rows: cloneRows(nextDs.rows) });
+    setOriginalDataset(snapshotDatasetRef(nextDs));
     setEditCount(0);
   }, [workbookMeta]);
 
@@ -167,7 +255,7 @@ const StudioLayout = () => {
   const handleSetManualDataset = useCallback((nextDataset) => {
     setWorkbookMeta(null);
     setDataset(nextDataset);
-    setOriginalDataset({ ...nextDataset, rows: cloneRows(nextDataset.rows) });
+    setOriginalDataset(snapshotDatasetRef(nextDataset));
     setEditCount(0);
   }, []);
 
@@ -180,7 +268,7 @@ const StudioLayout = () => {
         rows: nextRows
       };
     });
-    setOriginalDataset((orig) => orig || { columns: columns || dataset.columns, rows: cloneRows(dataset.rows), fileName: dataset.fileName || 'Edited_Data.xlsx' });
+    setOriginalDataset((orig) => orig || snapshotDatasetRef({ columns: columns || dataset.columns, rows: dataset.rows, fileName: dataset.fileName || 'Edited_Data.xlsx' }));
     setEditCount((c) => Math.max(0, c + deltaEdits));
   }, [dataset.columns, dataset.rows, dataset.fileName]);
 
@@ -188,7 +276,7 @@ const StudioLayout = () => {
     if (!originalDataset) return;
     setDataset({
       columns: [...originalDataset.columns],
-      rows: cloneRows(originalDataset.rows),
+      rows: originalDataset.rows,
       fileName: originalDataset.fileName
     });
     setEditCount(0);
@@ -205,6 +293,7 @@ const StudioLayout = () => {
       category: tpl?.category || tpl?.layout_data?.category || 'General',
       storage: tpl?.storage || meta.storage || 'local',
       config,
+      autoAdaptToDataset: tpl?.autoAdaptToDataset || meta.autoAdaptToDataset || null,
       source: meta.source || 'library'
     });
     setActiveView('designer');
@@ -388,6 +477,39 @@ const StudioLayout = () => {
             <UploadCloud size={14} /> {isUploading ? 'Reading...' : 'Upload Excel'}
           </button>
 
+          {hasData && (
+            <>
+              <input
+                ref={appendFileInputRef}
+                type="file"
+                multiple
+                accept=".xlsx,.xls,.xlsm,.csv,.tsv,.ods,.zip"
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  if (e.target.files?.length) handleAppendWorkbookFiles(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+              <button
+                type="button"
+                className="button secondary"
+                disabled={isUploading}
+                onClick={() => appendFileInputRef.current?.click()}
+                title="Append additional Excel files (e.g. continuing Year II/III/IV student sheets) onto the current dataset"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  padding: '6px 10px',
+                  fontSize: '12px',
+                  fontWeight: 700
+                }}
+              >
+                + Append
+              </button>
+            </>
+          )}
+
           <HeaderControls compact />
         </div>
       </header>
@@ -403,9 +525,14 @@ const StudioLayout = () => {
           <TemplatePage
             dataset={dataset}
             workbookMeta={workbookMeta}
+            lookupDataset={lookupDataset}
             initialTemplate={loadedTemplate}
             hasDataEdits={editCount > 0 && Boolean(originalDataset)}
             onUploadWorkbookFile={handleLoadWorkbookFile}
+            onAppendWorkbookFiles={handleAppendWorkbookFiles}
+            onLoadLookupFile={handleLoadLookupFile}
+            onUpdateLookupDataset={setLookupDataset}
+            onClearLookupDataset={() => setLookupDataset({ fileName: '', columns: [], rows: [] })}
             onSelectSheet={handleSelectSheet}
             onChangeHeaderRow={handleChangeHeaderRow}
             onSetManualDataset={handleSetManualDataset}

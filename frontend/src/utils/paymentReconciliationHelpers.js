@@ -11,7 +11,7 @@ export const normalizeRef = (val) => {
   if (val === null || val === undefined) return '';
   let str = String(val).trim();
   if (!str) return '';
-  // Guard against float strings like "20990417121827.0"
+  // Guard against float strings like "20990417000010.0"
   if (/^\d+\.0+$/.test(str)) {
     str = str.replace(/\.0+$/, '');
   }

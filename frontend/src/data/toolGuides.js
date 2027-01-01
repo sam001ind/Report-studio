@@ -476,7 +476,7 @@ export const TOOL_GUIDES = {
       },
       {
         heading: '2. Preserving Leading Zeros and Large Numeric IDs',
-        content: 'Ensures PIN codes (e.g. 067132), phone numbers, Aadhar numbers (100000000001), and registration codes are preserved as text without losing leading zeros or turning into scientific notation (3.09E+11).'
+        content: 'Ensures PIN codes (e.g. 067001), phone numbers, Aadhar numbers (100000000001), and registration codes are preserved as text without losing leading zeros or turning into scientific notation (3.09E+11).'
       },
       {
         heading: '3. NULL and Escape Handling',

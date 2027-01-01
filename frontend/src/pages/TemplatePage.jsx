@@ -85,8 +85,23 @@ import {
   exportStudioPdf,
   exportStudioXlsx,
   exportStudioCsv,
-  exportStudioZip
+  exportStudioZip,
+  exportReportPackPdf,
+  exportReportPackXlsx
 } from '../utils/reportStudioExport';
+import {
+  applyDerivedFields,
+  analyzeDatasetHealth,
+  autoDetectEnrolmentSchema,
+  buildEnrolmentPackConfig,
+  runReportPackPipeline
+} from '../utils/reportStudioAnalytics';
+import {
+  DerivedFieldsPanel,
+  AdvancedPivotPanel,
+  LookupJoinPanel,
+  ReportSectionsBar
+} from '../components/studio/StudioAnalyticsPanels';
 import { safeFileName } from '../utils/pdf/reportPdf';
 
 const MAX_HISTORY = 30;
@@ -190,9 +205,14 @@ const cardSectionStyle = {
 const TemplatePage = ({
   dataset = { columns: [], rows: [], fileName: '' },
   workbookMeta = null,
+  lookupDataset = { fileName: '', columns: [], rows: [] },
   initialTemplate = null,
   hasDataEdits = false,
   onUploadWorkbookFile,
+  onAppendWorkbookFiles,
+  onLoadLookupFile,
+  onUpdateLookupDataset,
+  onClearLookupDataset,
   onSelectSheet,
   onChangeHeaderRow,
   onSetManualDataset,
@@ -204,10 +224,12 @@ const TemplatePage = ({
   const secondaryLogoInputRef = useRef(null);
   const jsonImportRef = useRef(null);
   const dataFileInputRef = useRef(null);
+  const appendInlineInputRef = useRef(null);
   const lastDatasetSigRef = useRef('');
   const loadedTemplateMatchRef = useRef(false);
   const lastLoadedTplIdRef = useRef(null);
-  const prevPivotEnabledRef = useRef(false);
+  const prevPivotSigRef = useRef('');
+  const autoAdaptPendingRef = useRef(null);
 
   const [templateName, setTemplateName] = useState(initialTemplate?.name || 'Custom Data Report');
   const [templateId, setTemplateId] = useState(initialTemplate?.id || null);
@@ -254,7 +276,9 @@ const TemplatePage = ({
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [previewMode, setPreviewMode] = useState('paper'); // 'paper' | 'grid'
   const [previewSearch, setPreviewSearch] = useState('');
+  const [columnSearch, setColumnSearch] = useState('');
   const [activeGroupIndex, setActiveGroupIndex] = useState(0);
+  const [activeSectionIdx, setActiveSectionIdx] = useState(0);
   const [expandedColId, setExpandedColId] = useState(null);
   const [showAddColMenu, setShowAddColMenu] = useState(false);
   const [showZipMenu, setShowZipMenu] = useState(false);
@@ -343,7 +367,14 @@ const TemplatePage = ({
     lastLoadedTplIdRef.current = loadId;
 
     const migrated = migrateLegacyTemplate(initialTemplate);
-    setConfig(migrated);
+    const shouldAutoAdapt = initialTemplate.autoAdaptToDataset === 'enrolment_pack';
+    if (shouldAutoAdapt && dataset?.columns?.length > 0) {
+      setConfig(buildEnrolmentPackConfig(dataset.columns, migrated));
+      autoAdaptPendingRef.current = null;
+    } else {
+      setConfig(migrated);
+      autoAdaptPendingRef.current = shouldAutoAdapt ? 'enrolment_pack' : null;
+    }
     setTemplateName(initialTemplate.name || 'Custom Data Report');
     setTemplateId(initialTemplate.id || null);
     setTemplateDescription(initialTemplate.description || '');
@@ -353,8 +384,9 @@ const TemplatePage = ({
     setHistoryPast([]);
     setHistoryFuture([]);
     setActiveGroupIndex(0);
+    setActiveSectionIdx(0);
     loadedTemplateMatchRef.current = initialTemplate.source === 'library';
-  }, [initialTemplate]);
+  }, [initialTemplate, dataset?.columns]);
 
   // Smart Dataset Auto-Sync when a real Excel file is loaded or sheet changes
   useEffect(() => {
@@ -367,7 +399,20 @@ const TemplatePage = ({
     if (sig === lastDatasetSigRef.current) return;
     lastDatasetSigRef.current = sig;
 
+    if (autoAdaptPendingRef.current === 'enrolment_pack') {
+      autoAdaptPendingRef.current = null;
+      setConfig((prev) => buildEnrolmentPackConfig(cols, prev));
+      setActiveSectionIdx(0);
+      setActiveGroupIndex(0);
+      toast.success('Auto-mapped all 4 Enrolment & Intake Pack sections to your uploaded Excel.');
+      return;
+    }
+
     setConfig((prev) => {
+      // Preserve saved pack templates when a new file is uploaded
+      if (Array.isArray(prev.sections) && prev.sections.length > 0) {
+        return prev;
+      }
       // If user loaded a saved library template whose columns match the uploaded file, keep their layout
       if (loadedTemplateMatchRef.current) {
         const colSet = new Set(cols);
@@ -388,7 +433,7 @@ const TemplatePage = ({
         filters: [],
         sortBy: [],
         dedupeBy: '',
-        pivot: { enabled: false, groupCol: '', metrics: [] },
+        pivot: { ...prev.pivot, enabled: false, mode: 'summary', groupCol: '', rowCols: [], colPivotFields: [], metrics: [] },
         groupBy: prev.groupBy !== 'none' && cols.includes(prev.groupBy) ? prev.groupBy : 'none'
       };
     });
@@ -396,33 +441,127 @@ const TemplatePage = ({
     setActiveTab('columns');
   }, [usingSampleData, dataset]);
 
-  // Pipeline Execution
-  const processedData = useMemo(
-    () => applyStudioPipeline(activeDataset.rows, activeDataset.columns, config),
-    [activeDataset.rows, activeDataset.columns, config]
+  // Derived columns available to Filters / Pivot / Sort dropdowns
+  const derivedMeta = useMemo(
+    () => (Array.isArray(config.derivedFields) && config.derivedFields.length > 0
+      ? applyDerivedFields([], activeDataset.columns, config.derivedFields)
+      : { columns: activeDataset.columns }),
+    [activeDataset.columns, config.derivedFields]
+  );
+  const sourcePlusDerivedColumns = derivedMeta.columns;
+
+  // Dataset Health Diagnostics (duplicates & blanks on ID columns)
+  const datasetHealth = useMemo(
+    () => (activeDataset.rows.length > 0 ? analyzeDatasetHealth(activeDataset.rows, activeDataset.columns, config.dedupeBy) : null),
+    [activeDataset.rows, activeDataset.columns, config.dedupeBy]
+  );
+  const enrolmentSchema = useMemo(
+    () => autoDetectEnrolmentSchema(activeDataset.columns),
+    [activeDataset.columns]
   );
 
-  // When Pivot mode is toggled on/off, sync table columns smoothly once
+  // Multi-Section Pack Mode helpers
+  const isPackMode = Array.isArray(config.sections) && config.sections.length > 0;
+  const safeSectionIdx = isPackMode ? Math.min(activeSectionIdx, config.sections.length - 1) : 0;
+  const activeSection = isPackMode ? config.sections[safeSectionIdx] : null;
+  const activeSectionViewConfig = useMemo(
+    () => (isPackMode && activeSection
+      ? {
+          ...config,
+          filters: activeSection.filters || [],
+          filterMode: activeSection.filterMode || 'AND',
+          pivot: activeSection.pivot || { enabled: false },
+          lookupJoin: activeSection.lookupJoin
+            ? { ...(config.lookupJoin || {}), ...activeSection.lookupJoin }
+            : { enabled: false, keyMappings: [], bringCols: [], varianceMetrics: [] },
+          sortBy: activeSection.sortBy || [],
+          groupBy: activeSection.groupBy || 'none',
+          conditionalRules: activeSection.conditionalRules || []
+        }
+      : config),
+    [isPackMode, activeSection, config]
+  );
+
+  const patchActiveScope = useCallback((updater) => {
+    if (!isPackMode || !activeSection) {
+      applyConfigChange(updater);
+      return;
+    }
+    applyConfigChange((prev) => {
+      const nextSections = [...(prev.sections || [])];
+      const cur = nextSections[safeSectionIdx];
+      if (!cur) return prev;
+      const patch = typeof updater === 'function' ? updater(cur) : updater;
+      nextSections[safeSectionIdx] = { ...cur, ...patch };
+      return { ...prev, sections: nextSections };
+    });
+  }, [isPackMode, activeSection, safeSectionIdx, applyConfigChange]);
+
+  const runtimeCtx = useMemo(
+    () => ({ lookupRows: lookupDataset?.rows || [] }),
+    [lookupDataset?.rows]
+  );
+
+  // Pipeline Execution — Single Mode OR Multi-Section Pack Mode (computes derived fields once!)
+  const packResults = useMemo(
+    () => (isPackMode
+      ? runReportPackPipeline(activeDataset.rows, activeDataset.columns, config, runtimeCtx, applyStudioPipeline, createColumnsFromHeaders)
+      : []),
+    [isPackMode, activeDataset.rows, activeDataset.columns, config, runtimeCtx]
+  );
+
+  const singleProcessedData = useMemo(
+    () => (isPackMode
+      ? null
+      : applyStudioPipeline(activeDataset.rows, activeDataset.columns, config, runtimeCtx)),
+    [isPackMode, activeDataset.rows, activeDataset.columns, config, runtimeCtx]
+  );
+
+  const activePackResult = isPackMode
+    ? (packResults.find((r) => r.section?.id === activeSection?.id) || packResults[0] || null)
+    : null;
+
+  const processedData = isPackMode
+    ? (activePackResult?.processedData || { groups: { 'All Records': [] }, groupKeys: ['All Records'], totalFilteredRows: 0, totalSourceRows: activeDataset.rows.length, effectiveColumns: sourcePlusDerivedColumns, flatRows: [], groupCol: 'none', columnHints: {}, lookupMatchStats: null })
+    : singleProcessedData;
+
+  const effectiveTableColumns = useMemo(
+    () => (isPackMode
+      ? (activePackResult?.effectiveConfig?.tableColumns || [])
+      : (config.tableColumns || [])),
+    [isPackMode, activePackResult, config.tableColumns]
+  );
+
+  // When Pivot / Cross-Tab / Lookup changes output columns in Single Mode, auto-sync cleanly
   useEffect(() => {
-    const isEnabled = Boolean(config.pivot?.enabled && config.pivot?.groupCol);
-    if (isEnabled && !prevPivotEnabledRef.current) {
-      prevPivotEnabledRef.current = true;
-      const { tableColumns } = createColumnsFromHeaders(processedData.effectiveColumns, processedData.flatRows);
+    if (isPackMode || !singleProcessedData) return;
+    const isAggregated = Boolean(config.pivot?.enabled || config.lookupJoin?.enabled);
+    const sig = isAggregated ? `ON|${singleProcessedData.effectiveColumns.join('|')}` : 'OFF';
+    if (sig === prevPivotSigRef.current) return;
+    const wasOn = prevPivotSigRef.current.startsWith('ON|');
+    prevPivotSigRef.current = sig;
+
+    if (isAggregated) {
+      const { tableColumns } = createColumnsFromHeaders(
+        singleProcessedData.effectiveColumns,
+        singleProcessedData.flatRows,
+        singleProcessedData.columnHints || {},
+        { maxInitialVisible: Infinity }
+      );
       setConfig((prev) => ({ ...prev, tableColumns }));
-    } else if (!isEnabled && prevPivotEnabledRef.current) {
-      prevPivotEnabledRef.current = false;
+    } else if (wasOn) {
       const { tableColumns } = createColumnsFromHeaders(activeDataset.columns, activeDataset.rows);
       setConfig((prev) => ({ ...prev, tableColumns }));
     }
-  }, [config.pivot?.enabled, config.pivot?.groupCol, processedData.effectiveColumns, processedData.flatRows, activeDataset.columns, activeDataset.rows]);
+  }, [isPackMode, config.pivot?.enabled, config.lookupJoin?.enabled, singleProcessedData, activeDataset.columns, activeDataset.rows]);
 
   // Keep active group index valid
   const safeGroupIdx = Math.min(activeGroupIndex, Math.max(0, processedData.groupKeys.length - 1));
   const activeGroupKey = processedData.groupKeys[safeGroupIdx] || 'All Records';
   const activeGroupRows = useMemo(() => processedData.groups[activeGroupKey] || [], [processedData.groups, activeGroupKey]);
   const visibleCols = useMemo(
-    () => (config.tableColumns || []).filter((c) => c && c.visible !== false),
-    [config.tableColumns]
+    () => effectiveTableColumns.filter((c) => c && c.visible !== false),
+    [effectiveTableColumns]
   );
 
   const previewRows = useMemo(() => {
@@ -436,10 +575,15 @@ const TemplatePage = ({
     );
   }, [activeGroupRows, previewSearch, visibleCols]);
 
+  const effectiveRenderConfig = useMemo(
+    () => (isPackMode && activePackResult?.effectiveConfig ? activePackResult.effectiveConfig : config),
+    [isPackMode, activePackResult, config]
+  );
+
   const summaryRow = useMemo(() => computeSummaryRow(previewRows, visibleCols), [previewRows, visibleCols]);
   const kpiItems = useMemo(
-    () => (config.kpiCards?.show ? computeKpiItems(previewRows, processedData.groupCol !== 'none' ? [activeGroupKey] : processedData.groupKeys, config, visibleCols) : []),
-    [config, previewRows, processedData.groupCol, processedData.groupKeys, activeGroupKey, visibleCols]
+    () => (config.kpiCards?.show ? computeKpiItems(previewRows, processedData.groupCol !== 'none' ? [activeGroupKey] : processedData.groupKeys, effectiveRenderConfig, visibleCols) : []),
+    [config.kpiCards?.show, effectiveRenderConfig, previewRows, processedData.groupCol, processedData.groupKeys, activeGroupKey, visibleCols]
   );
 
   const isGrouped = processedData.groupCol && processedData.groupCol !== 'none';
@@ -839,8 +983,13 @@ const TemplatePage = ({
     if (visibleCols.length === 0) return toast.warning('Enable at least one column to export.');
     setIsExporting(true);
     try {
-      exportStudioPdf(processedData, config, { ...exportOptions, scope, activeGroupKey });
-      toast.success(scope === 'all' ? 'Downloaded Master PDF.' : 'Downloaded Page PDF.');
+      if (isPackMode && scope === 'pack') {
+        exportReportPackPdf(packResults, config, { templateName: templateName || 'Report_Pack' });
+        toast.success(`Downloaded unified ${packResults.length}-section PDF Pack.`);
+      } else {
+        exportStudioPdf(processedData, effectiveRenderConfig, { ...exportOptions, scope, activeGroupKey });
+        toast.success(scope === 'all' ? 'Downloaded Master PDF.' : 'Downloaded Page PDF.');
+      }
     } catch (err) {
       toast.error(`PDF export failed: ${err.message}`);
     } finally {
@@ -849,20 +998,152 @@ const TemplatePage = ({
   };
 
   const handleExportXlsx = async () => {
-    if (visibleCols.length === 0) return toast.warning('Enable at least one column to export.');
+    if (visibleCols.length === 0 && !isPackMode) return toast.warning('Enable at least one column to export.');
     setIsExporting(true);
     try {
-      await exportStudioXlsx(processedData, config, {
-        ...exportOptions,
-        mode: config.excelGroupMode || 'separate_sheets',
-        activeGroupKey
-      });
-      toast.success('Downloaded styled Excel (.xlsx) report.');
+      if (isPackMode) {
+        await exportReportPackXlsx(packResults, config, { templateName: templateName || 'Report_Pack', includeOverviewSheet: true });
+        toast.success(`Downloaded ${packResults.length}-section Excel Pack (.xlsx).`);
+      } else {
+        await exportStudioXlsx(processedData, config, {
+          ...exportOptions,
+          mode: config.excelGroupMode || 'separate_sheets',
+          activeGroupKey
+        });
+        toast.success('Downloaded styled Excel (.xlsx) report.');
+      }
     } catch (err) {
       toast.error(`Excel export failed: ${err.message}`);
     } finally {
       setIsExporting(false);
     }
+  };
+
+  // --- Handlers: Multi-Section Pack Management ---
+  const handleEnterPackMode = () => {
+    const firstSec = {
+      id: `sec_${Date.now()}`,
+      name: '1. Main Summary',
+      subtitle: 'Primary view',
+      sheetName: '1_Main_Summary',
+      enabled: true,
+      autoSyncColumns: true,
+      filters: [...(config.filters || [])],
+      filterMode: config.filterMode || 'AND',
+      pivot: { ...(config.pivot || { enabled: false }) },
+      lookupJoin: config.lookupJoin?.enabled ? { ...config.lookupJoin } : { enabled: false, keyMappings: [], bringCols: [], varianceMetrics: [] },
+      sortBy: [...(config.sortBy || [])],
+      groupBy: config.groupBy || 'none',
+      tableColumns: [],
+      conditionalRules: [...(config.conditionalRules || [])]
+    };
+    applyConfigChange((prev) => ({ ...prev, sections: [firstSec] }));
+    setActiveSectionIdx(0);
+    toast.success('Entered Multi-Section Pack Mode — click + Add to create more tabs.');
+  };
+
+  const handleAutoBuildEnrolmentPack = () => {
+    const next = buildEnrolmentPackConfig(activeDataset.columns, config);
+    applyConfigChange(() => next);
+    setTemplateName('Programme Enrolment & Intake Capacity Pack');
+    setTemplateCategory('Statutory / Enrolment');
+    setActiveSectionIdx(0);
+    setActiveGroupIndex(0);
+    toast.success('Built 4-section Enrolment, Intake & Disaggregation Pack! Upload Approved Intake Master in the Data tab to compute Occupancy % & Vacancy.');
+  };
+
+  const handleAddSection = () => {
+    const num = (config.sections?.length || 0) + 1;
+    const nextSec = {
+      id: `sec_${Date.now()}`,
+      name: `${num}. New Section`,
+      subtitle: '',
+      sheetName: `${num}_Section`,
+      enabled: true,
+      autoSyncColumns: true,
+      filters: [],
+      filterMode: 'AND',
+      pivot: {
+        enabled: true,
+        mode: 'crosstab',
+        groupCol: sourcePlusDerivedColumns[0] || '',
+        rowCols: [sourcePlusDerivedColumns[0] || ''].filter(Boolean),
+        colPivotFields: sourcePlusDerivedColumns[1] ? [{ id: `cp_${Date.now()}`, col: sourcePlusDerivedColumns[1], prefix: '', maxCategories: 10, includeOthers: true, sortBy: 'alpha' }] : [],
+        nestedColPivot: false,
+        valueAgg: 'count',
+        valueCol: '',
+        includeRowTotal: true,
+        includeRowPct: false,
+        maxCategories: 10,
+        includeOthers: true,
+        metrics: []
+      },
+      lookupJoin: { enabled: false, keyMappings: [], bringCols: [], varianceMetrics: [] },
+      sortBy: [],
+      groupBy: 'none',
+      tableColumns: [],
+      conditionalRules: []
+    };
+    applyConfigChange((prev) => ({ ...prev, sections: [...(prev.sections || []), nextSec] }));
+    setActiveSectionIdx(config.sections?.length || 0);
+  };
+
+  const handleUpdateSection = (idx, patch) => {
+    applyConfigChange((prev) => {
+      const arr = [...(prev.sections || [])];
+      if (!arr[idx]) return prev;
+      arr[idx] = { ...arr[idx], ...patch };
+      return { ...prev, sections: arr };
+    });
+  };
+
+  const handleDuplicateSection = (idx) => {
+    const src = config.sections?.[idx];
+    if (!src) return;
+    const copy = {
+      ...JSON.parse(JSON.stringify(src)),
+      id: `sec_${Date.now()}`,
+      name: `${src.name} (Copy)`,
+      sheetName: `${src.sheetName || 'Tab'}_Copy`.slice(0, 31)
+    };
+    applyConfigChange((prev) => {
+      const arr = [...(prev.sections || [])];
+      arr.splice(idx + 1, 0, copy);
+      return { ...prev, sections: arr };
+    });
+    setActiveSectionIdx(idx + 1);
+  };
+
+  const handleMoveSection = (idx, dir) => {
+    const target = idx + dir;
+    if (target < 0 || target >= (config.sections?.length || 0)) return;
+    applyConfigChange((prev) => {
+      const arr = [...(prev.sections || [])];
+      [arr[idx], arr[target]] = [arr[target], arr[idx]];
+      return { ...prev, sections: arr };
+    });
+    setActiveSectionIdx(target);
+  };
+
+  const handleDeleteSection = (idx) => {
+    if ((config.sections?.length || 0) <= 1) return;
+    applyConfigChange((prev) => ({ ...prev, sections: prev.sections.filter((_, i) => i !== idx) }));
+    setActiveSectionIdx((i) => Math.max(0, i >= idx ? i - 1 : i));
+  };
+
+  const handleExitPackMode = () => {
+    const cur = activeSection;
+    applyConfigChange((prev) => ({
+      ...prev,
+      sections: [],
+      filters: cur?.filters || [],
+      filterMode: cur?.filterMode || 'AND',
+      pivot: cur?.pivot || prev.pivot,
+      sortBy: cur?.sortBy || [],
+      groupBy: cur?.groupBy || 'none'
+    }));
+    setActiveSectionIdx(0);
+    toast.info('Returned to Single-Report Mode.');
   };
 
   const handleExportCsv = () => {
@@ -1254,19 +1535,63 @@ const TemplatePage = ({
                   </div>
 
                   {/* Quick Data Actions */}
-                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                    <button type="button" className="button secondary" onClick={() => setShowPasteModal(true)} style={{ flex: 1, padding: '5px 8px', fontSize: '11.5px', justifyContent: 'center', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
-                      <ClipboardPaste size={13} /> Paste Data
-                    </button>
-                    <button type="button" className="button secondary" onClick={() => downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.configUniversal)} style={{ flex: 1, padding: '5px 8px', fontSize: '11.5px', justifyContent: 'center', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
-                      <FileSpreadsheet size={13} /> Sample .xlsx
+                  <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap' }}>
+                    <button type="button" className="button secondary" onClick={() => setShowPasteModal(true)} style={{ flex: 1, padding: '5px 7px', fontSize: '11px', justifyContent: 'center', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                      <ClipboardPaste size={12} /> Paste
                     </button>
                     {!usingSampleData && (
-                      <button type="button" className="button danger" onClick={onClearDataset} title="Clear uploaded data" style={{ padding: '5px 8px', fontSize: '11.5px' }}>
+                      <>
+                        <input
+                          ref={appendInlineInputRef}
+                          type="file"
+                          multiple
+                          accept=".xlsx,.xls,.xlsm,.csv,.tsv,.ods,.zip"
+                          style={{ display: 'none' }}
+                          onChange={(e) => {
+                            if (e.target.files?.length) onAppendWorkbookFiles?.(e.target.files);
+                            e.target.value = '';
+                          }}
+                        />
+                        <button type="button" className="button secondary" onClick={() => appendInlineInputRef.current?.click()} style={{ flex: 1, padding: '5px 7px', fontSize: '11px', justifyContent: 'center', display: 'inline-flex', alignItems: 'center', gap: '4px' }} title="Append Year II/III/IV or extra files">
+                          <Plus size={12} /> Append
+                        </button>
+                      </>
+                    )}
+                    <button type="button" className="button secondary" onClick={() => downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.configUniversal)} style={{ flex: 1, padding: '5px 7px', fontSize: '11px', justifyContent: 'center', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                      <FileSpreadsheet size={12} /> Sample
+                    </button>
+                    {!usingSampleData && (
+                      <button type="button" className="button danger" onClick={onClearDataset} title="Clear uploaded data" style={{ padding: '5px 8px', fontSize: '11px' }}>
                         <Trash2 size={13} />
                       </button>
                     )}
                   </div>
+
+                  {/* Dataset Health Banner (Duplicate / Blank ID checks) */}
+                  {datasetHealth && datasetHealth.idDiagnostics.some((d) => d.duplicateCount > 0 || d.blankCount > 0) && (
+                    <div style={{ padding: '8px 10px', borderRadius: '8px', background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.35)', fontSize: '11px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                      <strong style={{ color: '#b45309' }}>Data Quality Check</strong>
+                      {datasetHealth.idDiagnostics.filter((d) => d.duplicateCount > 0 || d.blankCount > 0).map((d) => (
+                        <div key={d.col} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                          <span style={{ color: 'var(--ink)' }}>
+                            <strong>{d.col}</strong>: {d.duplicateCount} dupes{d.blankCount > 0 ? `, ${d.blankCount} blank` : ''}
+                          </span>
+                          {config.dedupeBy !== d.col && d.duplicateCount > 0 && (
+                            <button type="button" onClick={() => applyConfigChange((p) => ({ ...p, dedupeBy: d.col }))} style={{ padding: '1px 6px', fontSize: '10px', fontWeight: 700, borderRadius: '4px', border: '1px solid #d97706', background: 'transparent', color: '#b45309', cursor: 'pointer', boxShadow: 'none' }}>
+                              Dedupe
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Derived / Classification Fields (shared across pack) */}
+                  <DerivedFieldsPanel
+                    derivedFields={config.derivedFields || []}
+                    sourceColumns={activeDataset.columns}
+                    onChange={(nextDerived) => applyConfigChange((p) => ({ ...p, derivedFields: nextDerived }))}
+                  />
 
                   {/* Multi-Sheet & Header Row Controls */}
                   {workbookMeta?.sheets?.length > 0 && (
@@ -1308,27 +1633,26 @@ const TemplatePage = ({
                   <div style={cardSectionStyle}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                       <span style={{ fontSize: '12px', fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                        <Filter size={13} color="var(--accent)" /> Row Filters ({(config.filters || []).length})
+                        <Filter size={13} color="var(--accent)" /> Row Filters ({(activeSectionViewConfig.filters || []).length})
                       </span>
                       <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
-                        {(config.filters || []).length > 1 && (
+                        {(activeSectionViewConfig.filters || []).length > 1 && (
                           <button
                             type="button"
                             className="button secondary"
-                            onClick={() => applyConfigChange((p) => ({ ...p, filterMode: p.filterMode === 'OR' ? 'AND' : 'OR' }))}
+                            onClick={() => patchActiveScope((p) => ({ filterMode: p.filterMode === 'OR' ? 'AND' : 'OR' }))}
                             style={{ padding: '2px 7px', fontSize: '10.5px', fontWeight: 800 }}
                           >
-                            {config.filterMode === 'OR' ? 'ANY (OR)' : 'ALL (AND)'}
+                            {activeSectionViewConfig.filterMode === 'OR' ? 'ANY (OR)' : 'ALL (AND)'}
                           </button>
                         )}
                         <button
                           type="button"
                           className="button secondary"
-                          onClick={() => applyConfigChange((p) => ({
-                            ...p,
+                          onClick={() => patchActiveScope((p) => ({
                             filters: [
                               ...(p.filters || []),
-                              { id: `flt_${Date.now()}`, col: activeDataset.columns[0] || '', op: 'contains', val: '', val2: '', enabled: true }
+                              { id: `flt_${Date.now()}`, col: sourcePlusDerivedColumns[0] || '', op: 'contains', val: '', val2: '', enabled: true }
                             ]
                           }))}
                           style={{ padding: '3px 8px', fontSize: '11px', display: 'inline-flex', alignItems: 'center', gap: '3px' }}
@@ -1338,31 +1662,29 @@ const TemplatePage = ({
                       </div>
                     </div>
 
-                    {(config.filters || []).map((f) => (
+                    {(activeSectionViewConfig.filters || []).map((f) => (
                       <div key={f.id} style={{ padding: '8px', borderRadius: '6px', background: 'var(--panel)', border: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: '6px' }}>
                         <div style={{ display: 'flex', gap: '5px', alignItems: 'center' }}>
                           <input
                             type="checkbox"
                             checked={f.enabled !== false}
-                            onChange={(e) => applyConfigChange((p) => ({
-                              ...p,
+                            onChange={(e) => patchActiveScope((p) => ({
                               filters: (p.filters || []).map((x) => (x.id === f.id ? { ...x, enabled: e.target.checked } : x))
                             }))}
                             style={{ accentColor: 'var(--accent)' }}
                           />
                           <select
                             value={f.col}
-                            onChange={(e) => applyConfigChange((p) => ({
-                              ...p,
+                            onChange={(e) => patchActiveScope((p) => ({
                               filters: (p.filters || []).map((x) => (x.id === f.id ? { ...x, col: e.target.value } : x))
                             }))}
                             style={{ ...inputBaseStyle, flex: 1, padding: '4px 6px', fontSize: '11.5px' }}
                           >
-                            {activeDataset.columns.map((c) => <option key={c} value={c}>{c}</option>)}
+                            {sourcePlusDerivedColumns.map((c) => <option key={c} value={c}>{c}</option>)}
                           </select>
                           <button
                             type="button"
-                            onClick={() => applyConfigChange((p) => ({ ...p, filters: (p.filters || []).filter((x) => x.id !== f.id) }))}
+                            onClick={() => patchActiveScope((p) => ({ filters: (p.filters || []).filter((x) => x.id !== f.id) }))}
                             style={{ background: 'none', border: 'none', color: 'var(--danger)', cursor: 'pointer', padding: '2px', boxShadow: 'none' }}
                           >
                             <Trash2 size={13} />
@@ -1371,8 +1693,7 @@ const TemplatePage = ({
                         <div style={{ display: 'flex', gap: '5px' }}>
                           <select
                             value={f.op}
-                            onChange={(e) => applyConfigChange((p) => ({
-                              ...p,
+                            onChange={(e) => patchActiveScope((p) => ({
                               filters: (p.filters || []).map((x) => (x.id === f.id ? { ...x, op: e.target.value } : x))
                             }))}
                             style={{ ...inputBaseStyle, width: '130px', padding: '4px 6px', fontSize: '11.5px' }}
@@ -1383,8 +1704,7 @@ const TemplatePage = ({
                             <input
                               type="text"
                               value={f.val}
-                              onChange={(e) => applyConfigChange((p) => ({
-                                ...p,
+                              onChange={(e) => patchActiveScope((p) => ({
                                 filters: (p.filters || []).map((x) => (x.id === f.id ? { ...x, val: e.target.value } : x))
                               }))}
                               placeholder={f.op === 'between' ? 'Min' : 'Value...'}
@@ -1395,8 +1715,7 @@ const TemplatePage = ({
                             <input
                               type="text"
                               value={f.val2 || ''}
-                              onChange={(e) => applyConfigChange((p) => ({
-                                ...p,
+                              onChange={(e) => patchActiveScope((p) => ({
                                 filters: (p.filters || []).map((x) => (x.id === f.id ? { ...x, val2: e.target.value } : x))
                               }))}
                               placeholder="Max"
@@ -1411,12 +1730,11 @@ const TemplatePage = ({
                   {/* Multi-Column Sort */}
                   <div style={cardSectionStyle}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span style={{ fontSize: '12px', fontWeight: 800 }}>Sort Order ({(config.sortBy || []).length})</span>
+                      <span style={{ fontSize: '12px', fontWeight: 800 }}>Sort Order ({(activeSectionViewConfig.sortBy || []).length})</span>
                       <button
                         type="button"
                         className="button secondary"
-                        onClick={() => applyConfigChange((p) => ({
-                          ...p,
+                        onClick={() => patchActiveScope((p) => ({
                           sortBy: [...(p.sortBy || []), { id: `srt_${Date.now()}`, col: availableFields[0] || '', dir: 'asc' }]
                         }))}
                         style={{ padding: '3px 8px', fontSize: '11px', display: 'inline-flex', alignItems: 'center', gap: '3px' }}
@@ -1424,12 +1742,11 @@ const TemplatePage = ({
                         <Plus size={12} /> Add
                       </button>
                     </div>
-                    {(config.sortBy || []).map((s) => (
+                    {(activeSectionViewConfig.sortBy || []).map((s) => (
                       <div key={s.id} style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
                         <select
                           value={s.col}
-                          onChange={(e) => applyConfigChange((p) => ({
-                            ...p,
+                          onChange={(e) => patchActiveScope((p) => ({
                             sortBy: (p.sortBy || []).map((x) => (x.id === s.id ? { ...x, col: e.target.value } : x))
                           }))}
                           style={{ ...inputBaseStyle, flex: 1, padding: '4px 6px', fontSize: '11.5px' }}
@@ -1438,8 +1755,7 @@ const TemplatePage = ({
                         </select>
                         <select
                           value={s.dir}
-                          onChange={(e) => applyConfigChange((p) => ({
-                            ...p,
+                          onChange={(e) => patchActiveScope((p) => ({
                             sortBy: (p.sortBy || []).map((x) => (x.id === s.id ? { ...x, dir: e.target.value } : x))
                           }))}
                           style={{ ...inputBaseStyle, width: '90px', padding: '4px 6px', fontSize: '11.5px' }}
@@ -1449,7 +1765,7 @@ const TemplatePage = ({
                         </select>
                         <button
                           type="button"
-                          onClick={() => applyConfigChange((p) => ({ ...p, sortBy: (p.sortBy || []).filter((x) => x.id !== s.id) }))}
+                          onClick={() => patchActiveScope((p) => ({ sortBy: (p.sortBy || []).filter((x) => x.id !== s.id) }))}
                           style={{ background: 'none', border: 'none', color: 'var(--danger)', cursor: 'pointer', padding: '2px', boxShadow: 'none' }}
                         >
                           <Trash2 size={13} />
@@ -1468,96 +1784,32 @@ const TemplatePage = ({
                     >
                       <option value="">Keep all rows</option>
                       <option value="__ROW__">Exact duplicate full rows</option>
-                      {activeDataset.columns.map((c) => <option key={c} value={c}>Unique by: {c}</option>)}
+                      {sourcePlusDerivedColumns.map((c) => <option key={c} value={c}>Unique by: {c}</option>)}
                     </select>
                   </div>
 
-                  {/* Pivot / Summary Mode */}
-                  <div style={cardSectionStyle}>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '12.5px', fontWeight: 800 }}>
-                      <input
-                        type="checkbox"
-                        checked={Boolean(config.pivot?.enabled)}
-                        onChange={(e) => applyConfigChange((p) => ({
-                          ...p,
-                          pivot: {
-                            ...(p.pivot || {}),
-                            enabled: e.target.checked,
-                            groupCol: p.pivot?.groupCol || activeDataset.columns[0] || '',
-                            metrics: p.pivot?.metrics || []
-                          }
-                        }))}
-                        style={{ accentColor: 'var(--accent)' }}
-                      />
-                      Pivot / Summary Aggregation Mode
-                    </label>
-                    {config.pivot?.enabled && (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                        <div>
-                          <label style={labelStyle}>Summarize By</label>
-                          <select
-                            value={config.pivot.groupCol || ''}
-                            onChange={(e) => applyConfigChange((p) => ({ ...p, pivot: { ...p.pivot, groupCol: e.target.value } }))}
-                            style={inputBaseStyle}
-                          >
-                            {activeDataset.columns.map((c) => <option key={c} value={c}>{c}</option>)}
-                          </select>
-                        </div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                          <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)' }}>Metrics</span>
-                          <button
-                            type="button"
-                            className="button secondary"
-                            onClick={() => applyConfigChange((p) => ({
-                              ...p,
-                              pivot: {
-                                ...p.pivot,
-                                metrics: [...(p.pivot.metrics || []), { id: `pm_${Date.now()}`, col: activeDataset.columns[0] || '', agg: 'sum', label: '' }]
-                              }
-                            }))}
-                            style={{ padding: '2px 7px', fontSize: '11px' }}
-                          >
-                            + Metric
-                          </button>
-                        </div>
-                        {(config.pivot.metrics || []).map((m) => (
-                          <div key={m.id} style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
-                            <select
-                              value={m.agg}
-                              onChange={(e) => applyConfigChange((p) => ({
-                                ...p,
-                                pivot: { ...p.pivot, metrics: p.pivot.metrics.map((x) => (x.id === m.id ? { ...x, agg: e.target.value } : x)) }
-                              }))}
-                              style={{ ...inputBaseStyle, width: '78px', padding: '4px', fontSize: '11px' }}
-                            >
-                              <option value="sum">SUM</option>
-                              <option value="avg">AVG</option>
-                              <option value="count">COUNT</option>
-                              <option value="min">MIN</option>
-                              <option value="max">MAX</option>
-                            </select>
-                            <select
-                              value={m.col}
-                              onChange={(e) => applyConfigChange((p) => ({
-                                ...p,
-                                pivot: { ...p.pivot, metrics: p.pivot.metrics.map((x) => (x.id === m.id ? { ...x, col: e.target.value } : x)) }
-                              }))}
-                              style={{ ...inputBaseStyle, flex: 1, padding: '4px', fontSize: '11px' }}
-                            >
-                              {activeDataset.columns.map((c) => <option key={c} value={c}>{c}</option>)}
-                            </select>
-                            <button
-                              type="button"
-                              onClick={() => applyConfigChange((p) => ({ ...p, pivot: { ...p.pivot, metrics: p.pivot.metrics.filter((x) => x.id !== m.id) } }))}
-                              style={{ background: 'none', border: 'none', color: 'var(--danger)', cursor: 'pointer', padding: '2px', boxShadow: 'none' }}
-                            >
-                              <Trash2 size={12} />
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
+                  {/* Advanced 2D Cross-Tab & Multi-Breakdown Pivot Engine */}
+                  <AdvancedPivotPanel
+                    pivot={activeSectionViewConfig.pivot || {}}
+                    sourceColumns={sourcePlusDerivedColumns}
+                    onChange={(nextPivot) => patchActiveScope({ pivot: nextPivot })}
+                  />
+
+                  {/* Secondary Lookup Join & Capacity / Target Variance */}
+                  <LookupJoinPanel
+                    lookupJoin={activeSectionViewConfig.lookupJoin || {}}
+                    sourceColumns={processedData.effectiveColumns || sourcePlusDerivedColumns}
+                    sourceRows={activeDataset.rows}
+                    lookupDataset={lookupDataset}
+                    matchStats={processedData.lookupMatchStats}
+                    onChange={(nextLookup) => patchActiveScope({ lookupJoin: nextLookup })}
+                    onUploadLookupFile={onLoadLookupFile}
+                    onUpdateLookupDataset={onUpdateLookupDataset}
+                    onClearLookupDataset={() => {
+                      onClearLookupDataset?.();
+                      patchActiveScope((p) => ({ lookupJoin: { ...(p.lookupJoin || {}), inlineRows: [], inlineColumns: [] } }));
+                    }}
+                  />
                 </>
               )}
 
@@ -1634,9 +1886,42 @@ const TemplatePage = ({
                     )}
                   </div>
 
+                  {/* Column Search & Wide-Sheet Helpers */}
+                  {effectiveTableColumns.length > 10 && (
+                    <div style={{ display: 'flex', gap: '5px', alignItems: 'center' }}>
+                      <input
+                        type="text"
+                        value={columnSearch}
+                        onChange={(e) => setColumnSearch(e.target.value)}
+                        placeholder={`Search ${effectiveTableColumns.length} columns...`}
+                        style={{ ...inputBaseStyle, flex: 1, padding: '4px 8px', fontSize: '11.5px' }}
+                      />
+                      <button
+                        type="button"
+                        className="button secondary"
+                        onClick={() => applyConfigChange((p) => ({ ...p, tableColumns: (p.tableColumns || []).map((c) => ({ ...c, visible: true })) }))}
+                        style={{ padding: '4px 7px', fontSize: '10.5px', whiteSpace: 'nowrap' }}
+                        title="Show all columns"
+                      >
+                        All
+                      </button>
+                      <button
+                        type="button"
+                        className="button secondary"
+                        onClick={() => applyConfigChange((p) => ({ ...p, tableColumns: (p.tableColumns || []).map((c, i) => ({ ...c, visible: i < 12 })) }))}
+                        style={{ padding: '4px 7px', fontSize: '10.5px', whiteSpace: 'nowrap' }}
+                        title="Show only first 12 columns"
+                      >
+                        Top 12
+                      </button>
+                    </div>
+                  )}
+
                   {/* Column Cards */}
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '7px' }}>
-                    {(config.tableColumns || []).map((col, idx) => {
+                    {effectiveTableColumns
+                      .filter((c) => !columnSearch.trim() || String(c.label || '').toLowerCase().includes(columnSearch.trim().toLowerCase()))
+                      .map((col, idx) => {
                       const isExpanded = expandedColId === col.id;
                       const isVisible = col.visible !== false;
                       return (
@@ -2607,6 +2892,23 @@ const TemplatePage = ({
 
         {/* RIGHT LIVE CANVAS */}
         <section style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden', background: 'var(--bg)' }}>
+          {/* Multi-Section Report Pack Bar */}
+          <ReportSectionsBar
+            sections={config.sections || []}
+            activeSectionIdx={safeSectionIdx}
+            sectionResults={packResults}
+            looksLikeEnrolmentData={enrolmentSchema.looksLikeEnrolmentData}
+            onSelectSection={(idx) => { setActiveSectionIdx(idx); setActiveGroupIndex(0); }}
+            onEnterPackMode={handleEnterPackMode}
+            onAutoBuildEnrolmentPack={handleAutoBuildEnrolmentPack}
+            onAddSection={handleAddSection}
+            onUpdateSection={handleUpdateSection}
+            onDuplicateSection={handleDuplicateSection}
+            onMoveSection={handleMoveSection}
+            onDeleteSection={handleDeleteSection}
+            onExitPackMode={handleExitPackMode}
+          />
+
           {/* Sticky Preview & Export Toolbar */}
           <div
             style={{
@@ -2697,23 +2999,35 @@ const TemplatePage = ({
                 disabled={isExporting}
                 onClick={handleExportXlsx}
                 style={{ padding: '6px 11px', fontSize: '12px', fontWeight: 700, background: '#107c41', borderColor: '#107c41', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
-                title="Download styled Excel workbook (.xlsx) with formulas, merged headers, freeze panes & print titles"
+                title={isPackMode ? 'Download all pack sections as separate styled Excel tabs in one workbook' : 'Download styled Excel workbook (.xlsx) with formulas, merged headers, freeze panes & print titles'}
               >
-                <FileSpreadsheet size={14} /> Excel (.xlsx)
+                <FileSpreadsheet size={14} /> {isPackMode ? `Excel Pack (${packResults.length})` : 'Excel (.xlsx)'}
               </button>
 
               <button
                 type="button"
                 className="button"
                 disabled={isExporting}
-                onClick={() => handleExportPdf(isGrouped ? 'active' : 'all')}
+                onClick={() => handleExportPdf(isPackMode ? 'pack' : (isGrouped ? 'active' : 'all'))}
                 style={{ padding: '6px 11px', fontSize: '12px', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '5px' }}
                 title="Download formatted vector PDF"
               >
-                <Download size={14} /> {isGrouped ? 'Page PDF' : 'PDF'}
+                <Download size={14} /> {isPackMode ? `PDF Pack (${packResults.length})` : (isGrouped ? 'Page PDF' : 'PDF')}
               </button>
 
-              {isGrouped && (
+              {isPackMode && (
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled={isExporting}
+                  onClick={() => handleExportPdf('all')}
+                  style={{ padding: '6px 10px', fontSize: '12px', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                >
+                  <FileText size={13} /> Section PDF
+                </button>
+              )}
+
+              {!isPackMode && isGrouped && (
                 <button
                   type="button"
                   className="button secondary"
@@ -3024,7 +3338,7 @@ const TemplatePage = ({
                           <tr key={rIdx} style={{ background: zebraBg }}>
                             {visibleCols.map((col) => {
                               const res = resolveCellValue(row, col, rIdx);
-                              const hit = evaluateConditionalRules(res, col, config.conditionalRules);
+                              const hit = evaluateConditionalRules(res, col, effectiveRenderConfig.conditionalRules);
                               const bStyle = config.tableTheme?.borderStyle || 'grid';
                               return (
                                 <td
@@ -3229,8 +3543,8 @@ const TemplatePage = ({
                         <tr key={rIdx} style={{ borderBottom: '1px solid var(--line)', background: rIdx % 2 === 1 ? 'var(--surface-subtle)' : 'var(--panel)' }}>
                           {visibleCols.map((col) => {
                             const res = resolveCellValue(row, col, rIdx);
-                            const hit = evaluateConditionalRules(res, col, config.conditionalRules);
-                            const isEditable = col.kind === 'field' && col.field && !config.pivot?.enabled;
+                            const hit = evaluateConditionalRules(res, col, effectiveRenderConfig.conditionalRules);
+                            const isEditable = col.kind === 'field' && col.field && !effectiveRenderConfig.pivot?.enabled;
                             const isEditingThis = editingCell && editingCell.rowObj === row && editingCell.field === col.field;
                             return (
                               <td

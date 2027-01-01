@@ -538,8 +538,8 @@ test('Reconciles across multiple payment gateway files simultaneously and handle
 
 test('Builds Atom and ePay Reconciliation Ticket Format workbooks preserving 17-digit IDs and RNS priority', () => {
   const upsRows = [
-    { CLIENTAPPTRANSCATIONREFERENCENUMBER: '20261215000000001', REF1: '2025000000000021', REF2: 22040, AMOUNT: 530, UPSSTATUS: 'Failed', PURPOSENAME: 'Student Exam form Submission' },
-    { CLIENTAPPTRANSCATIONREFERENCENUMBER: '20261216000000002', REF1: '2025000000000022', REF2: 17697, AMOUNT: 965, UPSSTATUS: 'Failed', PURPOSENAME: 'Student Exam form Submission' },
+    { CLIENTAPPTRANSCATIONREFERENCENUMBER: '20261215000000001', REF1: '2025000000000021', REF2: 1021, AMOUNT: 530, UPSSTATUS: 'Failed', PURPOSENAME: 'Student Exam form Submission' },
+    { CLIENTAPPTRANSCATIONREFERENCENUMBER: '20261216000000002', REF1: '2025000000000022', REF2: 1022, AMOUNT: 965, UPSSTATUS: 'Failed', PURPOSENAME: 'Student Exam form Submission' },
     { CLIENTAPPTRANSCATIONREFERENCENUMBER: '20261216000000999', REF1: '2025012600000999', REF2: 999, AMOUNT: 500, UPSSTATUS: 'Failed', PURPOSENAME: 'Student Exam form Submission' },
     { CLIENTAPPTRANSCATIONREFERENCENUMBER: '20261216999888777', REF1: '2025012600999999', REF2: 9999, AMOUNT: 1200, UPSSTATUS: 'initiated', PURPOSENAME: 'Student Exam form Submission' }
   ];
@@ -547,7 +547,7 @@ test('Builds Atom and ePay Reconciliation Ticket Format workbooks preserving 17-
     {
       'Merchant Name': 'KANNUR UNIVERSITY',
       'Merchant ID': '600001',
-      'Client Code': '22040',
+      'Client Code': '1021',
       'Atom Txn ID': '10000000000001',
       'Merchant Txn ID': '20261215000000001',
       Amount: '530.00',
@@ -566,7 +566,7 @@ test('Builds Atom and ePay Reconciliation Ticket Format workbooks preserving 17-
     {
       'Merchant Name': 'KANNUR UNIVERSITY',
       'Merchant ID': '600001',
-      'Client Code': '17697',
+      'Client Code': '1022',
       'Atom Txn ID': '10000000000002',
       'Merchant Txn ID': '20261216000000002',
       Amount: '965.00',
@@ -1871,7 +1871,7 @@ test('Transforms studentmaster_fyugp 43 database dump columns into the exact 44 
     address: 'SAMPLE HOUSE,SAMPLE ROAD,SAMPLE TOWN',
     district: 'Kasaragod',
     state: 'Kerala',
-    pin: '671323',
+    pin: '670001',
     phone: '9000000011',
     religion: 'Hindu',
     caste: 'Bhandari or Bhondari',
@@ -1885,7 +1885,7 @@ test('Transforms studentmaster_fyugp 43 database dump columns into the exact 44 
     qcyear: '2026',
     qcboard: 'HSE - Kerala',
     collegecode: '200',
-    admnum: '7119',
+    admnum: '1001',
     email: 'student.alpha@example.edu',
     aadhar: '100000000001',
     abcid: '200000000001',
@@ -1969,7 +1969,7 @@ test('Transforms 38-column kreap26vfyfyimp2026 source file into exact 44 master 
     corrStateName: 'Kerala',
     corrAddress: 'SAMPLE HOUSE,NEAR SAMPLE LIBRARY,SAMPLE TOWN',
     corrCity: 'Sample Town',
-    corrPin: 671314,
+    corrPin: 670002,
     CategoryId: 6,
     categoryName: 'SEBC-Other Backward Hindu',
     CasteId: 378,
@@ -1986,10 +1986,10 @@ test('Transforms 38-column kreap26vfyfyimp2026 source file into exact 44 master 
     Stream: 'Commerce',
     CertificateNumber: 25400002,
     NoOfAttempts: 1,
-    MarksObtained: 1043,
-    Percentage: 86.9167,
+    MarksObtained: 1000,
+    Percentage: 83.3333,
     MarksOutOf: 1200,
-    CGPA: 86.9167,
+    CGPA: 83.3333,
     'Seat Number': 25400002,
     'Result Date': 2026,
     'Result Status': 'Passed'
@@ -2035,10 +2035,10 @@ test('Transforms 38-column kreap26vfyfyimp2026 source file into exact 44 master 
 
   // Verify Percentage and CGPA preserve precision and match source file value
   let pct = String(sourceRow.Percentage).trim();
-  assert.equal(pct, '86.9167');
+  assert.equal(pct, '83.3333');
 
   let cg = String(sourceRow.CGPA || sourceRow.Percentage).trim();
-  assert.equal(cg, '86.9167');
+  assert.equal(cg, '83.3333');
 
   // Verify Col 23 PGM Name keeps the Program Name as it is in the source file
   const rawProgramName = sourceRow['Program Name'];
@@ -2066,7 +2066,7 @@ test('Transforms 38-column kreap26vfyfyimp2026 source file into exact 44 master 
   const testTransformedRow = {
     CountryId: 107,
     corrStateId: 18,
-    corrPin: 671314,
+    corrPin: 670002,
     categoryId: 10,
     CasteId: 320,
     religionId: 1,
@@ -2076,10 +2076,10 @@ test('Transforms 38-column kreap26vfyfyimp2026 source file into exact 44 master 
     QualificationFacultyId: 2,
     QualificationSpecializationId: 2,
     NoOfAttempts: 1,
-    MarksObtained: 1043,
-    Percentage: 86.9167,
+    MarksObtained: 1000,
+    Percentage: 83.3333,
     MarksOutOf: 1200,
-    CGPA: 86.9167,
+    CGPA: 83.3333,
     SeatNumber: 25400002,
     Mobile: 9000000012,
     Name: 'STUDENT BETA',
@@ -3475,7 +3475,7 @@ CREATE TABLE students (
 );
 
 COPY students (regno, name, pin, aadhar, address) FROM stdin;
-\\N	STUDENT ALPHA	067132	100000000001	HOUSE 1\\nBADAJE
+\\N	STUDENT ALPHA	067001	100000000001	HOUSE 1\\nSAMPLE TOWN
 PR24BBA901	STUDENT GAMMA	670741	100000000003	VILLAGE\\\\STREET
 \\.
 `;
@@ -3517,11 +3517,11 @@ PR24BBA901	STUDENT GAMMA	670741	100000000003	VILLAGE\\\\STREET
   assert.equal(tables['students'].rows[0][0], '');
   assert.equal(tables['students'].rows[0][1], 'STUDENT ALPHA');
   // Leading zero in PIN must be preserved exactly
-  assert.equal(tables['students'].rows[0][2], '067132');
+  assert.equal(tables['students'].rows[0][2], '067001');
   // Aadhar 12 digits must be preserved as exact text string
   assert.equal(tables['students'].rows[0][3], '100000000001');
   // Newline must be unescaped
-  assert.equal(tables['students'].rows[0][4], 'HOUSE 1\nBADAJE');
+  assert.equal(tables['students'].rows[0][4], 'HOUSE 1\nSAMPLE TOWN');
 
   // Row 2
   assert.equal(tables['students'].rows[1][0], 'PR24BBA901');
@@ -5545,7 +5545,7 @@ await test('Seat Number decoder (SS24BOTR910) resolves College Email Directory, 
   assert.equal(s1.programmeCode, 'BOT');
   assert.equal(s1.programmeName, 'Botany');
   assert.equal(s1.modeCode, 'R');
-  assert.equal(s1.rollNo, '010');
+  assert.equal(s1.rollNo, '910');
 
   // Case 1: College Transfer (SS -> PP, same Botany programme)
   const collegeTransferStudent = {
@@ -7238,13 +7238,13 @@ await test('Excel Sheet Merger streaming engine: strict sci-notation, XLSX+CSV m
   const wb1 = XLSX.utils.book_new();
   const ws1 = XLSX.utils.aoa_to_sheet([
     ['REF1', 'Code', 'Amount', 'Note'],
-    [{ t: 's', v: '202600000000001112' }, '24E10002', 45.5, 'Fee & Tax <OK> "Paid" ₹100'],
+    [{ t: 's', v: '202600000000000512' }, '24E10002', 45.5, 'Fee & Tax <OK> "Paid" ₹100'],
     [{ t: 's', v: '001234' }, '2024E500000', 120, '  leading space  ']
   ]);
   XLSX.utils.book_append_sheet(wb1, ws1, 'SheetA');
   const xlsxBytes = XLSX.write(wb1, { bookType: 'xlsx', type: 'array' });
 
-  const csvText = '\uFEFFNote,ExtraCol,REF1,Code,Amount\r\n"Row, with ""quotes""",EX-1,202600000000001199,ABC123,75.25\r\n';
+  const csvText = '\uFEFFNote,ExtraCol,REF1,Code,Amount\r\n"Row, with ""quotes""",EX-1,202600000000000599,ABC123,75.25\r\n';
   const csvBytes = new TextEncoder().encode(csvText).buffer;
 
   const merged = await mergeSpreadsheetFiles(
@@ -7276,11 +7276,11 @@ await test('Excel Sheet Merger streaming engine: strict sci-notation, XLSX+CSV m
   // Verify explicit text preservation (t='s', z='@') on REF1, leading-zero IDs, and 18-digit values
   assert.equal(rtSheet.B2.t, 's');
   assert.equal(rtSheet.B2.z, '@');
-  assert.equal(rtSheet.B2.v, '202600000000001112');
+  assert.equal(rtSheet.B2.v, '202600000000000512');
   assert.equal(rtSheet.B3.t, 's');
   assert.equal(rtSheet.B3.z, '@');
   assert.equal(rtSheet.B3.v, '001234');
-  assert.equal(rtSheet.B4.v, '202600000000001199');
+  assert.equal(rtSheet.B4.v, '202600000000000599');
 
   // Verify alphanumeric code untouched & normal numeric cell stays numeric
   assert.equal(rtSheet.C2.v, '24E10002');
@@ -7296,7 +7296,7 @@ await test('Excel Sheet Merger streaming engine: strict sci-notation, XLSX+CSV m
   // 3. Multi-sheet automatic split (7 rows, cap 3 => 3 sheets: 3 + 3 + 1)
   const sevenRows = Array.from({ length: 7 }, (_, i) => [
     'split.xlsx',
-    `20260000000000110${i}`,
+    `20260000000000050${i}`,
     `C${i}`,
     String(i + 1),
     `Row ${i + 1}`,
@@ -7318,7 +7318,7 @@ await test('Excel Sheet Merger streaming engine: strict sci-notation, XLSX+CSV m
   assert.equal(csvRes.totalRows, 3);
   const outCsv = new TextDecoder('utf-8', { ignoreBOM: true }).decode(csvRes.data);
   assert.equal(outCsv.charCodeAt(0), 0xfeff);
-  assert.ok(outCsv.includes('202600000000001112'));
+  assert.ok(outCsv.includes('202600000000000512'));
   assert.ok(outCsv.includes('"Row, with ""quotes"""'));
 
   // 5. Duplicate normalized headers within the same sheet stay distinct (e.g. Specialized Grp Name vs SpecializedGrpName)
@@ -7939,7 +7939,7 @@ await test('Report Template Studio: pipeline, formulas, conditional styles, PDF 
 await test('Report Template Studio: rich data editing, narratives, dual-logo OOXML embedding & branding migration', async () => {
   const rows = [
     { Name: '  aarav nair  ', Dept: 'Ops', Status: 'pending', Note: '' },
-    { Name: 'MEERA MENON', Dept: 'ops', Status: 'Pending', Note: 'verified' },
+    { Name: 'STUDENT BETA', Dept: 'ops', Status: 'Pending', Note: 'verified' },
     { Name: 'Rohan Pillai', Dept: 'Finance', Status: 'Approved', Note: '' }
   ];
   const cols = ['Name', 'Dept', 'Status', 'Note'];
@@ -7955,7 +7955,7 @@ await test('Report Template Studio: rich data editing, narratives, dual-logo OOX
   assert.equal(trimmed.rows[0].Name, 'aarav nair');
   const titled = applyBulkColumnTransform(trimmed.rows, cols, 'Name', 'title');
   assert.equal(titled.rows[0].Name, 'Aarav Nair');
-  assert.equal(titled.rows[1].Name, 'Meera Menon');
+  assert.equal(titled.rows[1].Name, 'Student Beta');
   const filled = applyBulkColumnTransform(titled.rows, cols, 'Note', 'fill_blank', 'N/A');
   assert.equal(filled.changedCount, 2);
   assert.equal(filled.rows[0].Note, 'N/A');
@@ -8024,6 +8024,163 @@ await test('Report Template Studio: rich data editing, narratives, dual-logo OOX
   assert.equal(mig.watermark.text, 'CONFIDENTIAL');
   assert.equal(mig.narrative.showIntro, false);
   assert.equal(mig.metaFields.show, false);
+});
+
+await test('Report Template Studio: generic derived fields, 2D cross-tab, lookup join, enrolment pack & 15k-row perf', async () => {
+  const analytics = await import('../src/utils/reportStudioAnalytics.js');
+  const exportMod = await import('../src/utils/reportStudioExport.js');
+
+  const sampleAdmissions = [
+    { 'Admission/Application Form NO': 'APP001', 'PRN Number': '2026000010010001', Program: 'BCom (Finance)', 'Program Code': 'BCMF', 'Course Part Name': 'BCom Year I', Gender: 'Female', 'Admitted Under Category': 'SEBC', 'Physical Disability': '', 'Physical Disability Percentage': '', State: 'Kerala', Country: 'India', 'Permanent State': 'Kerala', CGPA: 82.5 },
+    { 'Admission/Application Form NO': 'APP002', 'PRN Number': '2026000010010002', Program: 'BCom (Finance)', 'Program Code': 'BCMF', 'Course Part Name': 'BCom Year I', Gender: 'Male', 'Admitted Under Category': 'General', 'Physical Disability': 'Locomotor', 'Physical Disability Percentage': '45', State: 'Karnataka', Country: 'India', 'Permanent State': 'Karnataka', CGPA: 74.0 },
+    { 'Admission/Application Form NO': 'APP003', 'PRN Number': '2026000010010003', Program: 'BCom (Finance)', 'Program Code': 'BCMF', 'Course Part Name': 'BCom Year II', Gender: 'Transgender', 'Admitted Under Category': 'SC', 'Physical Disability': 'No', 'Physical Disability Percentage': '0', State: '', Country: '', 'Permanent State': 'Kerala', CGPA: 68.0 },
+    { 'Admission/Application Form NO': 'APP004', 'PRN Number': '2026000010010004', Program: 'BBA', 'Program Code': 'BBA1', 'Course Part Name': 'BBA Year 1', Gender: 'Female', 'Admitted Under Category': 'ST', 'Physical Disability': '', 'Physical Disability Percentage': '', State: 'Dubai', Country: 'UAE', 'Permanent State': '', CGPA: 91.2 },
+    { 'Admission/Application Form NO': 'APP005', 'PRN Number': '2026000010010005', Program: 'BBA', 'Program Code': 'BBA1', 'Course Part Name': 'BBA Year III', Gender: 'Male', 'Admitted Under Category': 'OEC', 'Physical Disability': '', 'Physical Disability Percentage': '', State: '', Country: '', 'Permanent State': '', CGPA: 42.0 },
+    // Duplicate PRN to verify health diagnostics
+    { 'Admission/Application Form NO': 'APP006', 'PRN Number': '2026000010010005', Program: 'BBA', 'Program Code': 'BBA1', 'Course Part Name': 'BBA Year III', Gender: 'Female', 'Admitted Under Category': 'SEBC', 'Physical Disability': '', 'Physical Disability Percentage': '', State: 'Kerala', Country: 'India', 'Permanent State': 'Kerala', CGPA: 76.0 }
+  ];
+  const cols = Object.keys(sampleAdmissions[0]);
+
+  // 1. Derived fields: Domicile, Year of Study, Disability Status, Numeric Buckets, Coalesce
+  const dfDom = analytics.buildDerivedFieldFromRecipe('domicile', cols, { homeState: 'Kerala', homeCountry: 'India' });
+  const dfYr = analytics.buildDerivedFieldFromRecipe('year_of_study', cols);
+  const dfPwd = analytics.buildDerivedFieldFromRecipe('disability_status', cols);
+  const dfBand = analytics.buildDerivedFieldFromRecipe('numeric_buckets', cols, { name: 'CGPA Band' });
+  const dfCoal = { id: 'df_coal', name: 'Resolved State', enabled: true, mode: 'coalesce', sourceCols: ['State', 'Permanent State'], defaultValue: 'Unknown' };
+
+  const derived = analytics.applyDerivedFields(sampleAdmissions, cols, [dfDom, dfYr, dfPwd, dfBand, dfCoal]);
+  assert.equal(derived.rows[0].Domicile, 'Kerala');
+  assert.equal(derived.rows[1].Domicile, 'Other Indian States');
+  assert.equal(derived.rows[2].Domicile, 'Kerala'); // Permanent State fallback
+  assert.equal(derived.rows[3].Domicile, 'Foreign');
+  assert.equal(derived.rows[4].Domicile, 'Not Available');
+  assert.equal(derived.rows[1]['Disability Status'], 'PwD');
+  assert.equal(derived.rows[2]['Disability Status'], 'Non-PwD');
+  assert.equal(derived.rows[3]['Year of Study'], 'Year I'); // Normalized from Year 1
+  assert.equal(derived.rows[2]['Year of Study'], 'Year II');
+  assert.equal(derived.rows[0]['CGPA Band'], '75 & Above');
+  assert.equal(derived.rows[4]['CGPA Band'], 'Below 50');
+  assert.equal(derived.rows[2]['Resolved State'], 'Kerala');
+  assert.equal(derived.rows[4]['Resolved State'], 'Unknown');
+
+  // 2. Health Diagnostics detects duplicate PRN cleanly
+  const health = analytics.analyzeDatasetHealth(sampleAdmissions, cols, 'PRN Number');
+  assert.equal(health.dedupeDuplicates, 1);
+
+  // 3. 2D Cross-Tab, Nested Matrix, count_distinct & maxCategories "Other" rollup
+  const ct = analytics.applyAdvancedPivot(derived.rows, derived.columns, {
+    mode: 'crosstab',
+    rowCols: ['Program'],
+    colPivotFields: [{ id: 'g', col: 'Gender', maxCategories: 2, includeOthers: true, sortBy: 'count_desc' }],
+    valueAgg: 'count',
+    includeRowTotal: true,
+    includeRowPct: true
+  });
+  assert.ok(ct.columns.includes('Other'));
+  assert.ok(ct.columns.includes('Total'));
+  assert.ok(ct.columns.includes('% Share'));
+  const bcomRow = ct.rows.find((r) => r.Program === 'BCom (Finance)');
+  assert.equal(bcomRow.Total, 3);
+  assert.equal(bcomRow.Other, 1);
+
+  const nested = analytics.applyAdvancedPivot(derived.rows, derived.columns, {
+    mode: 'crosstab',
+    rowCols: ['Program'],
+    colPivotFields: [
+      { id: 'y', col: 'Year of Study', maxCategories: 5, includeOthers: false },
+      { id: 'g', col: 'Gender', maxCategories: 5, includeOthers: false }
+    ],
+    nestedColPivot: true,
+    valueAgg: 'count_distinct',
+    valueCol: 'PRN Number',
+    includeRowTotal: true
+  });
+  const bbaNested = nested.rows.find((r) => r.Program === 'BBA');
+  assert.equal(bbaNested.Total, 2); // APP005 & APP006 share PRN 2026000010010005
+
+  // 4. Generic Lookup Join with multi-row SUM rollup + composite keys + Variance metrics
+  const lookupRows = [
+    { Program: 'BCom (Finance)', College: 'C1', 'Approved Intake': 2 },
+    { Program: 'bcom (finance) ', College: 'C2', 'Approved Intake': 2 }, // sums to 4 (normalized key!)
+    { Program: 'BBA', College: 'C1', 'Approved Intake': 2 }
+  ];
+  const joined = analytics.applyLookupJoin(
+    [{ Program: 'BCom (Finance)', Total: 3 }, { Program: 'BBA', Total: 3 }],
+    ['Program', 'Total'],
+    {
+      enabled: true,
+      keyMappings: [{ sourceCol: 'Program', lookupCol: 'Program' }],
+      bringCols: [{ lookupCol: 'Approved Intake', label: 'Approved Intake', agg: 'sum' }],
+      varianceMetrics: [
+        { label: 'Occupancy %', kind: 'ratio_pct', actualCol: 'Total', targetCol: 'Approved Intake' },
+        { label: 'Vacancy', kind: 'diff_target_minus_actual', actualCol: 'Total', targetCol: 'Approved Intake' },
+        { label: 'Capacity Status', kind: 'status_band', actualCol: 'Total', targetCol: 'Approved Intake' }
+      ]
+    },
+    lookupRows
+  );
+  assert.equal(joined.matchStats.matched, 2);
+  assert.equal(joined.rows[0]['Approved Intake'], 4);
+  assert.equal(joined.rows[0]['Occupancy %'], 0.75);
+  assert.equal(joined.rows[0].Vacancy, 1);
+  assert.equal(joined.rows[0]['Capacity Status'], 'Healthy (75–95%)');
+  assert.equal(joined.rows[1]['Capacity Status'], 'Over-Subscribed (>100%)');
+
+  // 5. Smart 4-Section Enrolment Pack + Multi-Sheet OOXML XLSX Export
+  const packCfg = analytics.buildEnrolmentPackConfig(cols, DEFAULT_STUDIO_TEMPLATE);
+  assert.equal(packCfg.sections.length, 4);
+  const packResults = analytics.runReportPackPipeline(
+    sampleAdmissions,
+    cols,
+    packCfg,
+    { lookupRows },
+    applyStudioPipeline,
+    createColumnsFromHeaders
+  );
+  assert.equal(packResults.length, 4);
+  assert.equal(packResults[2].processedData.flatRows.reduce((a, r) => a + r.Total, 0), 3); // 3 Year I students
+  assert.ok(packResults[3].processedData.effectiveColumns.some((c) => c.startsWith('Category:')));
+  assert.ok(packResults[3].processedData.effectiveColumns.some((c) => c.startsWith('PwD:')));
+  assert.ok(packResults[3].processedData.effectiveColumns.some((c) => c.startsWith('Domicile:')));
+
+  const packBytes = await exportMod.buildReportPackXlsxBytes(packResults, packCfg, { templateName: 'KU_Enrolment_Pack', outputType: 'uint8array' });
+  const packZip = await JSZip.loadAsync(packBytes);
+  assert.ok(packZip.file('xl/styles.xml'));
+  const wbXml = await packZip.file('xl/workbook.xml').async('string');
+  assert.ok(wbXml.includes('_xlnm.Print_Titles'));
+  const parsedPackWb = XLSX.read(packBytes, { type: 'array' });
+  assert.equal(parsedPackWb.SheetNames.length, 5); // Overview_Index + 4 report sheets
+  assert.ok(parsedPackWb.SheetNames.every((n) => n.length <= 31));
+  const sec2Xml = await packZip.file('xl/worksheets/sheet2.xml').async('string');
+  assert.ok(sec2Xml.includes('<f>SUM('));
+  assert.ok(sec2Xml.includes('state="frozen"'));
+
+  // 6. Lookup Template Generator
+  const lkTpl = analytics.generateLookupTemplateRows(derived.rows, ['Program', 'Year of Study'], ['Approved Intake']);
+  assert.ok(lkTpl.rows.length >= 4);
+  assert.deepEqual(lkTpl.columns, ['Program', 'Year of Study', 'Approved Intake']);
+
+  // 7. 15,000-row performance benchmark (< 2000ms)
+  const bigRows = Array.from({ length: 15000 }, (_, i) => ({
+    Program: `Program_${i % 50}`,
+    'Course Part Name': `Year ${(i % 3) + 1}`,
+    Gender: i % 3 === 0 ? 'Male' : 'Female',
+    State: i % 10 === 0 ? 'Karnataka' : 'Kerala',
+    Country: i % 50 === 0 ? 'UAE' : 'India',
+    'Physical Disability': i % 100 === 0 ? 'Yes' : ''
+  }));
+  const t0 = Date.now();
+  const bigRes = analytics.runReportPackPipeline(
+    bigRows,
+    Object.keys(bigRows[0]),
+    packCfg,
+    { lookupRows: [] },
+    applyStudioPipeline,
+    createColumnsFromHeaders
+  );
+  const elapsedMs = Date.now() - t0;
+  assert.equal(bigRes.length, 4);
+  assert.ok(elapsedMs < 2000, `Expected 15k-row 4-section pack < 2000ms, took ${elapsedMs}ms`);
 });
 
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);

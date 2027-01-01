@@ -1690,3 +1690,602 @@ export const exportStudioZip = async (processedData, config, options = {}) => {
   const suffix = format === 'xlsx' ? 'Excel_Batch' : format === 'both' ? 'PDF_and_Excel_Batch' : 'PDF_Batch';
   triggerBlobDownload(zipBlob, `${safeFileName(templateName)}_${suffix}.zip`);
 };
+
+// ---------------------------------------------------------------------------
+// 4. MULTI-SECTION REPORT PACK EXPORTERS (ONE XLSX / ONE PDF)
+// ---------------------------------------------------------------------------
+
+/**
+ * Generates ONE styled OOXML `.xlsx` containing an optional Overview_Index tab
+ * plus a styled worksheet tab for every section in `sectionResults`.
+ */
+export const buildReportPackXlsxBytes = async (sectionResults = [], rootConfig = {}, options = {}) => {
+  const {
+    templateName = 'Report_Pack',
+    includeOverviewSheet = true,
+    outputType = 'uint8array'
+  } = options;
+
+  const validSections = (Array.isArray(sectionResults) ? sectionResults : []).filter((sr) => sr && sr.processedData);
+  const styles = createOoxmlStyleRegistry(rootConfig);
+  const sst = createSharedStrings();
+  const pageSizeObj = PAGE_SIZES_MM[rootConfig.pageSize] || PAGE_SIZES_MM.A4;
+  const orientation = rootConfig.orientation === 'landscape' ? 'landscape' : 'portrait';
+  const density = DENSITY_OPTIONS[rootConfig.tableTheme?.density] || DENSITY_OPTIONS.normal;
+  const nowDate = new Date().toLocaleDateString('en-GB');
+  const nowTime = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+
+  const mediaFiles = [];
+  const logoAnchorsTemplate = [];
+  const primaryImg = rootConfig.logo?.show ? parseDataUrlImage(rootConfig.logo?.src) : null;
+  const secondaryImg = rootConfig.secondaryLogo?.show ? parseDataUrlImage(rootConfig.secondaryLogo?.src) : null;
+  const maxColSpan = Math.max(4, ...validSections.map((sr) => getVisibleColumns(sr.effectiveConfig).length));
+
+  if (primaryImg) {
+    const fileName = `image${mediaFiles.length + 1}.${primaryImg.ext}`;
+    mediaFiles.push({ fileName, ...primaryImg });
+    logoAnchorsTemplate.push({
+      rId: `rId${logoAnchorsTemplate.length + 1}`,
+      mediaFile: fileName,
+      name: 'Primary_Logo',
+      fromCol: 0,
+      toCol: 1,
+      fromRow: 0,
+      toRow: 3
+    });
+  }
+  if (secondaryImg) {
+    const fileName = `image${mediaFiles.length + 1}.${secondaryImg.ext}`;
+    mediaFiles.push({ fileName, ...secondaryImg });
+    logoAnchorsTemplate.push({
+      rId: `rId${logoAnchorsTemplate.length + 1}`,
+      mediaFile: fileName,
+      name: 'Secondary_Logo',
+      fromCol: Math.max(1, maxColSpan - 1),
+      toCol: maxColSpan,
+      fromRow: 0,
+      toRow: 3
+    });
+  }
+  const hasLogos = logoAnchorsTemplate.length > 0;
+
+  const usedSheetNames = new Set();
+  const sheetEntries = [];
+
+  if (includeOverviewSheet && validSections.length > 1) {
+    const name = sanitizeExcelSheetName('Overview_Index', usedSheetNames);
+    const rowsXml = [];
+    const merges = [];
+    rowsXml.push(`<row r="1" ht="26" customHeight="1">${makeStringCell('A1', `${templateName} — Report Pack Overview`, styles.getHeaderLineStyle({ size: 14, bold: true, color: '#0f172a', align: 'center' }), sst)}</row>`);
+    merges.push('A1:D1');
+    rowsXml.push(`<row r="2" ht="18" customHeight="1">${makeStringCell('A2', `${validSections.length} Report Sections • Generated on ${nowDate} ${nowTime}`, styles.getHeaderLineStyle({ size: 9.5, color: '#475569', align: 'center' }), sst)}</row>`);
+    merges.push('A2:D2');
+    rowsXml.push('<row r="3" ht="8" customHeight="1"/>');
+    rowsXml.push(
+      '<row r="4" ht="24" customHeight="1">' +
+      ['#', 'Section Name', 'Description', 'Rows Exported']
+        .map((h, i) => makeStringCell(`${colIndexToLetter(i)}4`, h, styles.tableHeaderStyle, sst))
+        .join('') +
+      '</row>'
+    );
+
+    let r = 5;
+    validSections.forEach((sr, idx) => {
+      const zebra = idx % 2 === 1;
+      rowsXml.push(
+        `<row r="${r}" ht="20" customHeight="1">` +
+        makeNumberCell(`A${r}`, idx + 1, styles.getBodyCellStyle({ col: { format: 'integer', align: 'center', bold: true }, zebra })) +
+        makeStringCell(`B${r}`, sr.section.name || `Section ${idx + 1}`, styles.getBodyCellStyle({ col: { format: 'text', align: 'left', bold: true }, zebra }), sst) +
+        makeStringCell(`C${r}`, sr.section.subtitle || '', styles.getBodyCellStyle({ col: { format: 'text', align: 'left' }, zebra }), sst) +
+        makeNumberCell(`D${r}`, sr.processedData.flatRows.length, styles.getBodyCellStyle({ col: { format: 'integer', align: 'right' }, zebra })) +
+        '</row>'
+      );
+      r += 1;
+    });
+
+    const xml = buildWorksheetXml({
+      rowsXml,
+      colWidths: [8, 34, 52, 16],
+      merges,
+      freezeRow: 4,
+      autoFilterRef: `A4:D${Math.max(4, r - 1)}`,
+      orientation,
+      paperSize: pageSizeObj.excelPaperSize,
+      rowCount: r,
+      colCount: 4,
+      hasDrawing: false
+    });
+    sheetEntries.push({ name, xml, printTitleRow: 4, hasDrawing: false, anchors: [] });
+  }
+
+  validSections.forEach((sr, sIdx) => {
+    const cfg = sr.effectiveConfig;
+    const pData = sr.processedData;
+    const visibleCols = getVisibleColumns(cfg);
+    const colCount = Math.max(1, visibleCols.length);
+    const lastColLetter = colIndexToLetter(colCount - 1);
+    const sheetName = sanitizeExcelSheetName(sr.section.sheetName || sr.section.name || `Section_${sIdx + 1}`, usedSheetNames);
+    const rowsXml = [];
+    const merges = [];
+    const rows = pData.flatRows || [];
+    const tokenCtx = {
+      group: sr.section.name || `Section ${sIdx + 1}`,
+      count: rows.length,
+      totalRows: pData.totalSourceRows,
+      date: nowDate,
+      time: nowTime,
+      sheet: sheetName,
+      title: templateName
+    };
+
+    let r = 1;
+    (cfg.headersList || []).forEach((h) => {
+      const text = resolveTokens(h.text || '', tokenCtx).trim();
+      if (!text) return;
+      const st = styles.getHeaderLineStyle(h);
+      const ht = Math.max(19, Math.round((Number(h.size) || 11) * 1.75));
+      rowsXml.push(`<row r="${r}" ht="${ht}" customHeight="1">${makeStringCell(`A${r}`, text, st, sst)}</row>`);
+      if (colCount > 1) merges.push(`A${r}:${lastColLetter}${r}`);
+      r += 1;
+    });
+
+    if (hasLogos) {
+      while (r <= 3) {
+        rowsXml.push(`<row r="${r}" ht="18" customHeight="1"/>`);
+        r += 1;
+      }
+    }
+
+    if (cfg.kpiCards?.show) {
+      const kpis = computeKpiItems(rows, ['All Records'], cfg, visibleCols);
+      if (kpis.length > 0 && colCount >= kpis.length) {
+        rowsXml.push(`<row r="${r}" ht="7" customHeight="1"/>`);
+        r += 1;
+        const labelCells = [];
+        const valCells = [];
+        const span = Math.floor(colCount / kpis.length);
+        kpis.forEach((kpi, idx) => {
+          const startC = idx * span;
+          const endC = idx === kpis.length - 1 ? colCount - 1 : (startC + span - 1);
+          const sLet = colIndexToLetter(startC);
+          const eLet = colIndexToLetter(endC);
+          labelCells.push(makeStringCell(`${sLet}${r}`, kpi.label.toUpperCase(), styles.kpiLabelStyle, sst));
+          valCells.push(makeStringCell(`${sLet}${r + 1}`, kpi.formatted, styles.kpiValueStyle, sst));
+          if (endC > startC) {
+            merges.push(`${sLet}${r}:${eLet}${r}`);
+            merges.push(`${sLet}${r + 1}:${eLet}${r + 1}`);
+          }
+        });
+        rowsXml.push(`<row r="${r}" ht="15" customHeight="1">${labelCells.join('')}</row>`);
+        rowsXml.push(`<row r="${r + 1}" ht="20" customHeight="1">${valCells.join('')}</row>`);
+        r += 2;
+      }
+    }
+
+    rowsXml.push(`<row r="${r}" ht="7" customHeight="1"/>`);
+    r += 1;
+
+    const headerRowNum = r;
+    rowsXml.push(
+      `<row r="${r}" ht="25" customHeight="1">` +
+      visibleCols.map((col, cIdx) => makeStringCell(`${colIndexToLetter(cIdx)}${r}`, col.label, styles.tableHeaderStyle, sst)).join('') +
+      '</row>'
+    );
+    r += 1;
+
+    const dataStartRow = r;
+    const maxCharLens = visibleCols.map((c) => Math.max(10, String(c.label || '').length + 3));
+
+    rows.forEach((row, rIdx) => {
+      const zebra = cfg.tableTheme?.zebra !== false && rIdx % 2 === 1;
+      const cells = visibleCols.map((col, cIdx) => {
+        const res = resolveCellValue(row, col, rIdx);
+        const condHit = evaluateConditionalRules(res, col, cfg.conditionalRules);
+        const forceText = col.format === 'text' || isLongNumericId(res.raw);
+        const st = styles.getBodyCellStyle({ col, zebra, condHit, forceText });
+        const ref = `${colIndexToLetter(cIdx)}${r}`;
+        const displayLen = String(res.formatted ?? '').length;
+        if (displayLen > maxCharLens[cIdx]) maxCharLens[cIdx] = Math.min(48, displayLen + 2);
+
+        if (!forceText && res.isNumber && Number.isFinite(res.numericValue)) {
+          return makeNumberCell(ref, res.numericValue, st);
+        }
+        return makeStringCell(ref, col.format === 'upper' || col.format === 'title' || col.format === 'date_dmy' ? res.formatted : (res.raw ?? ''), st, sst);
+      });
+      rowsXml.push(`<row r="${r}" ht="${density.excelRowHeight}" customHeight="1">${cells.join('')}</row>`);
+      r += 1;
+    });
+
+    const dataEndRow = r - 1;
+    const summary = computeSummaryRow(rows, visibleCols);
+    if (summary.hasSummaryRow && rows.length > 0) {
+      const sumCells = visibleCols.map((col, cIdx) => {
+        const cellInfo = summary.cells[cIdx];
+        const colLetter = colIndexToLetter(cIdx);
+        const ref = `${colLetter}${r}`;
+        const formula = buildSummaryFormulaForRange(cellInfo.agg, colLetter, dataStartRow, dataEndRow);
+        if (formula) {
+          return makeFormulaCell(ref, formula, cellInfo.value, styles.getSummaryCellStyle(col, true));
+        }
+        return makeStringCell(ref, cellInfo.formatted || '', styles.getSummaryCellStyle(col, false), sst);
+      });
+      rowsXml.push(`<row r="${r}" ht="21" customHeight="1">${sumCells.join('')}</row>`);
+      r += 1;
+    }
+
+    const colWidths = maxCharLens.map((len, i) => Math.max(visibleCols[i].kind === 'slNo' ? 7 : 11, Math.min(50, len + 2)));
+    const autoFilterRef = rows.length > 0 ? `A${headerRowNum}:${lastColLetter}${Math.max(headerRowNum, dataEndRow)}` : '';
+
+    // Per-sheet logo anchor clamped to actual colCount
+    const sheetAnchors = logoAnchorsTemplate.map((anc) => ({
+      ...anc,
+      fromCol: anc.name === 'Secondary_Logo' ? Math.max(0, colCount - 1) : 0,
+      toCol: anc.name === 'Secondary_Logo' ? colCount : Math.min(colCount, 1)
+    }));
+
+    const xml = buildWorksheetXml({
+      rowsXml,
+      colWidths,
+      merges,
+      freezeRow: headerRowNum,
+      autoFilterRef,
+      orientation,
+      paperSize: pageSizeObj.excelPaperSize,
+      rowCount: r,
+      colCount,
+      hasDrawing: hasLogos
+    });
+    sheetEntries.push({ name: sheetName, xml, printTitleRow: headerRowNum, hasDrawing: hasLogos, anchors: sheetAnchors });
+  });
+
+  const zip = new JSZip();
+  const sheetCount = sheetEntries.length;
+  const mediaExtDefaults = [];
+  const seenExts = new Set();
+  mediaFiles.forEach((mf) => {
+    if (!seenExts.has(mf.ext)) {
+      seenExts.add(mf.ext);
+      mediaExtDefaults.push(`<Default Extension="${mf.ext}" ContentType="${mf.contentType}"/>`);
+    }
+  });
+  const drawingOverrides = [];
+  sheetEntries.forEach((entry, i) => {
+    if (entry.hasDrawing) {
+      drawingOverrides.push(`<Override PartName="/xl/drawings/drawing${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>`);
+    }
+  });
+
+  zip.file(
+    '[Content_Types].xml',
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+    '<Default Extension="xml" ContentType="application/xml"/>' +
+    mediaExtDefaults.join('') +
+    '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+    '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
+    '<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>' +
+    sheetEntries.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('') +
+    drawingOverrides.join('') +
+    '</Types>'
+  );
+
+  zip.file(
+    '_rels/.rels',
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>' +
+    '</Relationships>'
+  );
+
+  zip.file(
+    'xl/_rels/workbook.xml.rels',
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    sheetEntries.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('') +
+    `<Relationship Id="rId${sheetCount + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>` +
+    `<Relationship Id="rId${sheetCount + 2}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>` +
+    '</Relationships>'
+  );
+
+  const definedNames = sheetEntries
+    .map((entry, idx) => {
+      const escapedSheet = entry.name.replace(/'/g, "''");
+      return `<definedName name="_xlnm.Print_Titles" localSheetId="${idx}">'${escapeXml(escapedSheet)}'!$${entry.printTitleRow}:$${entry.printTitleRow}</definedName>`;
+    })
+    .join('');
+
+  zip.file(
+    'xl/workbook.xml',
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+    '<sheets>' +
+    sheetEntries.map((entry, i) => `<sheet name="${escapeXml(entry.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('') +
+    '</sheets>' +
+    `<definedNames>${definedNames}</definedNames>` +
+    '</workbook>'
+  );
+
+  zip.file('xl/styles.xml', styles.buildXml());
+  zip.file('xl/sharedStrings.xml', sst.buildXml());
+  mediaFiles.forEach((mf) => {
+    zip.file(`xl/media/${mf.fileName}`, mf.bytes);
+  });
+  sheetEntries.forEach((entry, i) => {
+    const sNum = i + 1;
+    zip.file(`xl/worksheets/sheet${sNum}.xml`, entry.xml);
+    if (entry.hasDrawing) {
+      zip.file(`xl/worksheets/_rels/sheet${sNum}.xml.rels`, buildWorksheetRelsXml(sNum));
+      zip.file(`xl/drawings/drawing${sNum}.xml`, buildDrawingXml(entry.anchors));
+      zip.file(`xl/drawings/_rels/drawing${sNum}.xml.rels`, buildDrawingRelsXml(entry.anchors));
+    }
+  });
+
+  return zip.generateAsync({ type: outputType, compression: 'DEFLATE' });
+};
+
+export const exportReportPackXlsx = async (sectionResults, rootConfig, options = {}) => {
+  const blob = await buildReportPackXlsxBytes(sectionResults, rootConfig, { ...options, outputType: 'blob' });
+  triggerBlobDownload(blob, `${safeFileName(options.templateName || 'Report_Pack')}_Pack.xlsx`);
+};
+
+/**
+ * Generates ONE unified vector PDF containing every section in `sectionResults`
+ * on fresh pages with letterhead, dual logos, KPIs, auto-fit tables, watermarks & Page X of Y.
+ */
+export const buildReportPackPdfDoc = (sectionResults = [], rootConfig = {}, options = {}) => {
+  const { templateName = 'Report_Pack' } = options;
+  const validSections = (Array.isArray(sectionResults) ? sectionResults : []).filter((sr) => sr && sr.processedData);
+
+  const pageSizeKey = PAGE_SIZES_MM[rootConfig.pageSize] ? rootConfig.pageSize : 'A4';
+  const orientation = rootConfig.orientation === 'landscape' ? 'landscape' : 'portrait';
+  const marginMm = MARGIN_PRESETS_MM[rootConfig.margins] ?? MARGIN_PRESETS_MM.normal;
+  const density = DENSITY_OPTIONS[rootConfig.tableTheme?.density] || DENSITY_OPTIONS.normal;
+  const borderStyle = rootConfig.tableTheme?.borderStyle || 'grid';
+  const doc = createReportPdf(orientation === 'landscape' ? 'l' : 'p', 'mm', pageSizeKey.toLowerCase());
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const printableW = pageWidth - marginMm * 2;
+  const footerReserve = rootConfig.footer?.show !== false ? 12 : 4;
+  const nowDate = new Date().toLocaleDateString('en-GB');
+  const nowTime = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+
+  const [hBgR, hBgG, hBgB] = hexToRgb(rootConfig.tableTheme?.headerBg, [15, 23, 42]);
+  const [hTxtR, hTxtG, hTxtB] = hexToRgb(rootConfig.tableTheme?.headerColor, [255, 255, 255]);
+  const [bdrR, bdrG, bdrB] = hexToRgb(rootConfig.tableTheme?.borderColor, [203, 213, 225]);
+  const [zBgR, zBgG, zBgB] = hexToRgb(rootConfig.tableTheme?.zebraBg, [248, 250, 252]);
+
+  validSections.forEach((sr, sIdx) => {
+    const cfg = sr.effectiveConfig;
+    const pData = sr.processedData;
+    const rows = pData.flatRows || [];
+    const visibleCols = getVisibleColumns(cfg);
+    if (sIdx > 0) doc.addPage();
+
+    const tokenCtx = {
+      group: sr.section.name || `Section ${sIdx + 1}`,
+      count: rows.length,
+      totalRows: pData.totalSourceRows,
+      date: nowDate,
+      time: nowTime,
+      sheet: sr.section.sheetName || '',
+      title: templateName
+    };
+
+    let cursorY = drawPdfHeader(doc, cfg, tokenCtx, marginMm);
+    if (sIdx === 0) cursorY = drawPdfMetaStrip(doc, cfg, tokenCtx, cursorY, marginMm);
+    if (sIdx === 0 && cfg.narrative?.showIntro) {
+      cursorY = drawPdfNarrative(doc, cfg.narrative.introTitle, cfg.narrative.introText, Boolean(cfg.narrative.introBoxed), cfg, tokenCtx, cursorY, marginMm);
+    }
+    if (cfg.kpiCards?.show) {
+      const kpis = computeKpiItems(rows, ['All Records'], cfg, visibleCols);
+      cursorY = drawPdfKpiStrip(doc, kpis, cfg, cursorY, marginMm);
+    }
+
+    const colWidths = computePdfColumnWidths(visibleCols, printableW, cfg.autoFitColumns !== false);
+    const columnStyles = {};
+    visibleCols.forEach((col, i) => {
+      columnStyles[i] = { cellWidth: colWidths[i], halign: col.align || 'left', valign: 'middle', fontStyle: col.bold ? 'bold' : 'normal' };
+    });
+
+    const bodyFontSize = Math.max(5.5, Math.min(12, visibleCols.length > 14 ? 6.2 : visibleCols.length > 10 ? 7 : Number(cfg.tableTheme?.fontSize) || 8.2));
+    const headFontSize = Math.max(5.8, Math.min(12, bodyFontSize + 0.25));
+
+    const condStylesMap = new Map();
+    const body = rows.map((row, rIdx) =>
+      visibleCols.map((col, cIdx) => {
+        const res = resolveCellValue(row, col, rIdx);
+        const hit = evaluateConditionalRules(res, col, cfg.conditionalRules);
+        if (hit) condStylesMap.set(`${rIdx}:${cIdx}`, hit);
+        return res.formatted;
+      })
+    );
+
+    const summary = computeSummaryRow(rows, visibleCols);
+    const summaryRowIndex = summary.hasSummaryRow ? body.length : -1;
+    if (summary.hasSummaryRow) body.push(summary.cells.map((c) => c.formatted));
+
+    autoTable(doc, {
+      startY: cursorY,
+      margin: { left: marginMm, right: marginMm, top: marginMm, bottom: marginMm + footerReserve },
+      head: [visibleCols.map((c) => c.label)],
+      body,
+      theme: borderStyle === 'grid' ? 'grid' : 'plain',
+      showHead: 'everyPage',
+      styles: {
+        font: 'helvetica',
+        fontSize: bodyFontSize,
+        valign: 'middle',
+        cellPadding: Math.max(1.2, visibleCols.length > 14 ? 1.4 : density.pdfPadding),
+        textColor: [15, 23, 42],
+        lineColor: [bdrR, bdrG, bdrB],
+        lineWidth: borderStyle === 'minimal' ? 0 : 0.2,
+        overflow: 'linebreak'
+      },
+      headStyles: {
+        fillColor: [hBgR, hBgG, hBgB],
+        textColor: [hTxtR, hTxtG, hTxtB],
+        fontStyle: 'bold',
+        halign: 'center',
+        valign: 'middle',
+        fontSize: headFontSize,
+        lineColor: [bdrR, bdrG, bdrB],
+        lineWidth: borderStyle === 'minimal' ? 0 : 0.25
+      },
+      alternateRowStyles: cfg.tableTheme?.zebra !== false ? { fillColor: [zBgR, zBgG, zBgB] } : undefined,
+      columnStyles,
+      didParseCell: (data) => {
+        if (data.section !== 'body') return;
+        if (data.row.index === summaryRowIndex) {
+          data.cell.styles.fillColor = [226, 232, 240];
+          data.cell.styles.textColor = [15, 23, 42];
+          data.cell.styles.fontStyle = 'bold';
+          return;
+        }
+        const hit = condStylesMap.get(`${data.row.index}:${data.column.index}`);
+        if (hit) {
+          data.cell.styles.fillColor = hexToRgb(hit.bg, [254, 243, 199]);
+          data.cell.styles.textColor = hexToRgb(hit.color, [146, 64, 14]);
+          if (hit.bold) data.cell.styles.fontStyle = 'bold';
+        }
+      }
+    });
+
+    cursorY = (doc.lastAutoTable?.finalY || cursorY) + 3;
+    if (sIdx === validSections.length - 1) {
+      if (cfg.narrative?.showOutro) {
+        cursorY = drawPdfNarrative(doc, cfg.narrative.outroTitle, cfg.narrative.outroText, Boolean(cfg.narrative.outroBoxed), cfg, tokenCtx, cursorY, marginMm);
+      }
+      drawPdfSignatures(doc, cfg, cursorY, marginMm);
+    }
+  });
+
+  const totalPages = doc.internal.getNumberOfPages();
+  if (rootConfig.watermark?.show && String(rootConfig.watermark?.text || '').trim()) {
+    for (let p = 1; p <= totalPages; p++) {
+      doc.setPage(p);
+      drawPdfWatermark(doc, rootConfig, pageWidth, pageHeight);
+    }
+  }
+  if (rootConfig.footer?.show !== false) {
+    const footY = pageHeight - 7;
+    const leftText = resolveTokens(rootConfig.footer?.leftText || '', { group: templateName, count: validSections.length, date: nowDate, time: nowTime, title: templateName }).trim();
+    for (let p = 1; p <= totalPages; p++) {
+      doc.setPage(p);
+      doc.setDrawColor(203, 213, 225);
+      doc.setLineWidth(0.2);
+      doc.line(marginMm, footY - 4, pageWidth - marginMm, footY - 4);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.5);
+      doc.setTextColor(100, 116, 139);
+      if (leftText) doc.text(leftText, marginMm, footY);
+      if (rootConfig.footer?.showDate !== false) doc.text(`Generated: ${nowDate} ${nowTime}`, pageWidth / 2, footY, { align: 'center' });
+      if (rootConfig.footer?.showPageNumbers !== false) doc.text(`Page ${p} of ${totalPages}`, pageWidth - marginMm, footY, { align: 'right' });
+    }
+  }
+
+  return doc;
+};
+
+export const exportReportPackPdf = (sectionResults, rootConfig, options = {}) => {
+  const doc = buildReportPackPdfDoc(sectionResults, rootConfig, options);
+  doc.save(`${safeFileName(options.templateName || 'Report_Pack')}_Pack.pdf`);
+  return doc;
+};
+
+/**
+ * Generates a clean styled `.xlsx` lookup template pre-populated with unique keys
+ * in row 1 header layout so users can fill in target/intake numbers and upload straight back.
+ */
+export const exportLookupTemplateXlsx = async (columns = [], rows = [], fileName = 'Lookup_Intake_Template') => {
+  const safeCols = columns.length > 0 ? columns : ['Key', 'Approved Intake'];
+  const colDefs = safeCols.map((c, idx) => ({
+    id: `lk_${idx}`,
+    label: c,
+    kind: 'field',
+    field: c,
+    width: Math.max(18, Math.min(44, c.length + 8)),
+    align: idx === safeCols.length - 1 ? 'right' : 'left',
+    format: idx === safeCols.length - 1 ? 'integer' : 'text',
+    summary: 'none',
+    visible: true
+  }));
+
+  const styles = createOoxmlStyleRegistry({
+    tableTheme: { headerBg: '#0f766e', headerColor: '#ffffff', borderColor: '#cbd5e1', borderStyle: 'grid', zebra: true, zebraBg: '#f8fafc', fontSize: 9.5 }
+  });
+  const sst = createSharedStrings();
+  const rowsXml = [
+    '<row r="1" ht="24" customHeight="1">' +
+      colDefs.map((c, i) => makeStringCell(`${colIndexToLetter(i)}1`, c.label, styles.tableHeaderStyle, sst)).join('') +
+    '</row>'
+  ];
+
+  rows.forEach((row, idx) => {
+    const r = idx + 2;
+    const zebra = idx % 2 === 1;
+    rowsXml.push(
+      `<row r="${r}" ht="19" customHeight="1">` +
+      colDefs.map((c, ci) =>
+        makeStringCell(`${colIndexToLetter(ci)}${r}`, row[c.field] ?? '', styles.getBodyCellStyle({ col: c, zebra, forceText: c.format === 'text' }), sst)
+      ).join('') +
+      '</row>'
+    );
+  });
+
+  const colWidths = colDefs.map((c) => Math.max(16, Math.min(48, c.width)));
+  const sheetXml = buildWorksheetXml({
+    rowsXml,
+    colWidths,
+    merges: [],
+    freezeRow: 1,
+    autoFilterRef: `A1:${colIndexToLetter(colDefs.length - 1)}${Math.max(1, rows.length + 1)}`,
+    orientation: 'landscape',
+    paperSize: 9,
+    rowCount: rows.length + 1,
+    colCount: colDefs.length
+  });
+
+  const zip = new JSZip();
+  zip.file(
+    '[Content_Types].xml',
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+    '<Default Extension="xml" ContentType="application/xml"/>' +
+    '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
+    '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
+    '<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>' +
+    '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+    '</Types>'
+  );
+  zip.file(
+    '_rels/.rels',
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>' +
+    '</Relationships>'
+  );
+  zip.file(
+    'xl/_rels/workbook.xml.rels',
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+    '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+    '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>' +
+    '</Relationships>'
+  );
+  zip.file(
+    'xl/workbook.xml',
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+    '<sheets><sheet name="Intake_Master" sheetId="1" r:id="rId1"/></sheets>' +
+    '</workbook>'
+  );
+  zip.file('xl/styles.xml', styles.buildXml());
+  zip.file('xl/sharedStrings.xml', sst.buildXml());
+  zip.file('xl/worksheets/sheet1.xml', sheetXml);
+
+  const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+  triggerBlobDownload(blob, `${safeFileName(fileName)}.xlsx`);
+};
