@@ -5849,7 +5849,7 @@ const StudentCourseAggregatorPage = () => {
                         <div style={{ fontSize: '11.5px', color: 'var(--muted)', marginTop: '3px' }}>
                           Pathway: <strong>{selectedStudentAudit.detectedPathway}</strong>
                           {' '}(from the papers selected, passed or not)
-                          {selectedStudentAudit.admissionYear ? ` · Admission: ${selectedStudentAudit.admissionYear} (Max ${selectedStudentRules.MAX_YEARS_DURATION}-Yr Limit: ${selectedStudentAudit.maxCompletionYear})` : ''}
+                          {selectedStudentAudit.admissionYear ? ` · Admission: ${selectedStudentAudit.admissionYear} (finish by ${selectedStudentAudit.maxCompletionYear3Yr}${selectedStudentRules.ENABLE_4YR_EXIT !== false ? `, or ${selectedStudentAudit.maxCompletionYear} for the 4-year degree` : ''})` : ''}
                           {selectedStudentAudit.cumulativePercent !== null ? ` · Sem 1–6 Score: ${formatScore(selectedStudentAudit)}` : ''}
                         </div>
                       </div>
@@ -6222,17 +6222,17 @@ const StudentCourseAggregatorPage = () => {
                       )}
                       <div style={{ marginTop: '6px', paddingTop: '5px', borderTop: '1px dashed var(--line)', fontSize: '10.5px', color: 'var(--muted)', display: 'flex', flexDirection: 'column', gap: '2px' }}>
                         <div>
-                          Max Duration: <strong>{selectedStudentRules.MAX_YEARS_DURATION} yrs</strong>
-                          {selectedStudentAudit.maxCompletionYear ? ` (Limit ${selectedStudentAudit.maxCompletionYear})` : ''}
+                          Max Duration: <strong>3-Yr {Math.min(selectedStudentRules.MAX_YEARS_3YR ?? selectedStudentRules.MAX_YEARS_DURATION, selectedStudentRules.MAX_YEARS_DURATION)} yrs</strong>
+                          {selectedStudentRules.ENABLE_4YR_EXIT !== false && <> / <strong>4-Yr {selectedStudentRules.MAX_YEARS_DURATION} yrs</strong></>}
                           {' · '}Fast-Track (N−1): <strong>3-Yr {selectedStudentRules.FAST_TRACK_3YR_SEMESTERS ?? 5}s</strong>{selectedStudentAudit.exit3Yr.fastTrackEligible ? ' ✓' : ''}
                           {selectedStudentRules.ENABLE_4YR_EXIT !== false && (
                             <> / <strong>4-Yr {selectedStudentRules.FAST_TRACK_4YR_SEMESTERS ?? selectedStudentRules.FAST_TRACK_SEMESTERS ?? 7}s</strong>{selectedStudentAudit.exit4Yr.fastTrackEligible ? ' ✓' : ''}</>
                           )}
                         </div>
                         <div>
-                          Slow-Pace (N+2, Cl. 7.5): <strong>3-Yr max {selectedStudentRules.SLOW_PACE_3YR_MAX_SEMESTERS ?? 8} Sem</strong>
+                          Slow-Pace (Cl. 7.4): <strong>3-Yr max {selectedStudentRules.SLOW_PACE_3YR_MAX_SEMESTERS ?? 10} Sem</strong>
                           {selectedStudentRules.ENABLE_4YR_EXIT !== false && (
-                            <> / <strong>4-Yr max {selectedStudentRules.SLOW_PACE_4YR_MAX_SEMESTERS ?? 10} Sem</strong></>
+                            <> / <strong>4-Yr max {selectedStudentRules.SLOW_PACE_4YR_MAX_SEMESTERS ?? 12} Sem</strong></>
                           )}
                           {(selectedStudentAudit.exit3Yr.slowPaceMode || selectedStudentAudit.exit4Yr.slowPaceMode) && (
                             <span style={{ color: 'var(--info-ink)', fontWeight: 700 }}> · Active</span>

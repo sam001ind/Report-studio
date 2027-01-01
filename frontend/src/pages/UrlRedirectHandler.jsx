@@ -2,9 +2,9 @@ import { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import ThemeToggle from '../components/ThemeToggle';
 import { ExternalLink, RefreshCw, AlertCircle } from 'lucide-react';
-import { supabase } from '../supabaseClient';
 import { sanitizeSafeHttpUrl } from '../utils/securityGuard';
 import { getEncryptedStorageItem } from '../utils/securityCrypto';
+import { lookUpOwnLink, lookUpPublicLink } from '../utils/shortLinks';
 import { useAuth } from '../context/AuthContext';
 
 const STORAGE_KEY = 'rs_short_urls_history';
@@ -17,6 +17,7 @@ const UrlRedirectHandler = () => {
   const [targetUrl, setTargetUrl] = useState('');
 
   useEffect(() => {
+    let active = true;
     const resolveLink = async () => {
       if (!code) {
         setError('No short link code provided.');
@@ -40,29 +41,22 @@ const UrlRedirectHandler = () => {
         }
       }
 
-      // 2. Check authenticated Supabase configs table
-      try {
-        const { data, error: sbErr } = await supabase
-          .from('configs')
-          .select('config_data')
-          .eq('name', `shortlink_${code}`)
-          .maybeSingle();
-
-        const safeUrl = !sbErr && data?.config_data?.longUrl ? sanitizeSafeHttpUrl(data.config_data.longUrl) : null;
-        if (safeUrl) {
-          setTargetUrl(safeUrl);
-          setStatus(`Redirecting to ${safeUrl}...`);
-          window.location.href = safeUrl;
-          return;
-        }
-      } catch {
-        // continue
+      // 2. The database: open to everyone when the short link function is there, otherwise only the maker's own links
+      const safeUrl = (await lookUpPublicLink(code)).url || (await lookUpOwnLink(code));
+      if (!active) return;
+      if (safeUrl) {
+        setError('');
+        setTargetUrl(safeUrl);
+        setStatus(`Redirecting to ${safeUrl}...`);
+        window.location.href = safeUrl;
+        return;
       }
 
-      setError(`Could not find a destination for short code "/s/${code}". The link may have expired or was created in another browser session.`);
+      setError(`The short link "${code}" could not be opened. Check that it is typed correctly. If you made it yourself, sign in first.`);
     };
 
     resolveLink();
+    return () => { active = false; };
   }, [code, vaultReady]);
 
   return (

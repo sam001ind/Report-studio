@@ -1,4 +1,5 @@
 import * as XLSX from 'xlsx';
+import { readWorkbook } from './readWorkbook.js';
 
 export const normalizeText = (text) => String(text ?? '').trim().toUpperCase();
 
@@ -388,20 +389,7 @@ const isSummaryOrBlankRow = (arr) => {
  * Parses an ArrayBuffer / Uint8Array into a SheetJS workbook while preserving
  * 16+ digit transaction IDs and leading zeros across .xlsx, .xls, .csv, and HTML-table exports.
  */
-export const parsePaymentWorkbook = (buffer) => {
-  const uint8 = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
-  try {
-    return XLSX.read(uint8, { type: 'array', cellDates: false, raw: true });
-  } catch {
-    try {
-      const text = new TextDecoder('utf-8').decode(uint8);
-      return XLSX.read(text, { type: 'string', cellDates: false, raw: true });
-    } catch {
-      const text = new TextDecoder('windows-1252').decode(uint8);
-      return XLSX.read(text, { type: 'string', cellDates: false, raw: true });
-    }
-  }
-};
+export const parsePaymentWorkbook = (buffer) => readWorkbook(buffer, { cellDates: false, raw: true });
 
 /**
  * Scans the top 25 rows of a worksheet to locate the actual table header row

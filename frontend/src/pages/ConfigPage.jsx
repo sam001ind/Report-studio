@@ -1,3 +1,4 @@
+import { parseFlexibleDate } from '../utils/paymentReconciliationHelpers';
 import { useState, useEffect, useCallback } from 'react';
 import * as XLSX from 'xlsx';
 import useEscapeKey from '../utils/useEscapeKey';
@@ -184,8 +185,8 @@ const ConfigPage = ({ _onDataLoaded, dataset = { columns: [], rows: [] }, setDat
           const val = row[step.col] || '';
           let extracted = '';
           if (val) {
-            const d = new Date(val);
-            if (!isNaN(d.getTime())) {
+            const d = parseFlexibleDate(val); // day first, and Excel date numbers
+            if (d) {
               if (step.part === 'day_of_week') {
                 extracted = d.toLocaleDateString(undefined, { weekday: 'long' });
               } else if (step.part === 'day_of_month') {

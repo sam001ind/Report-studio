@@ -1,6 +1,7 @@
 import { useState, useMemo, useEffect, useDeferredValue } from 'react';
 import ToolTopBar from '../components/ToolTopBar';
 import * as XLSX from 'xlsx';
+import { readWorkbook } from '../utils/readWorkbook';
 import JSZip from 'jszip';
 import { 
   Upload, 
@@ -1072,7 +1073,7 @@ export default function CourseMasterImportPage() {
 
     try {
       const buffer = await file.arrayBuffer();
-      const workbook = XLSX.read(buffer, { type: 'array' });
+      const workbook = readWorkbook(buffer, { type: 'array' });
       const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
       const { parsed, headerMap: map } = parseSheetWithSmartHeaders(firstSheet);
 

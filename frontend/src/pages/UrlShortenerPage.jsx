@@ -16,14 +16,35 @@ import {
   Upload,
   Globe
 } from 'lucide-react';
-import { supabase } from '../supabaseClient';
 import { readSpreadsheetFile } from '../utils/excelParser';
 import { getEncryptedStorageItem, setEncryptedStorageItem } from '../utils/securityCrypto';
 import { useAuth } from '../context/AuthContext';
 import { downloadGuidedExcelTemplate, EXCEL_IMPORT_TEMPLATES } from '../utils/excelTemplateBuilder';
-import { confirmDialog } from '../components/ui/feedback';
+import { confirmDialog, toast } from '../components/ui/feedback';
+import {
+  inAppShortUrl,
+  lookUpOwnLink,
+  lookUpPublicLink,
+  normalizeLongUrl,
+  qrDataUrl,
+  randomSlug,
+  saveLinks,
+  shortenWithService
+} from '../utils/shortLinks';
 
 const STORAGE_KEY = 'rs_short_urls_history';
+
+const PRIVATE_LINK_NOTE = 'This link opens only for you, while you are signed in. For a link that anyone can open, use TinyURL, or ask the administrator to add the short link function to the database.';
+
+const QrImage = ({ text }) => {
+  const [src, setSrc] = useState('');
+  useEffect(() => {
+    let active = true;
+    qrDataUrl(text, 350).then((url) => { if (active) setSrc(url); }).catch(() => {});
+    return () => { active = false; };
+  }, [text]);
+  return src ? <img src={src} alt="QR code of the short link" style={{ width: '110px', height: '110px', display: 'block' }} /> : <div style={{ width: '110px', height: '110px' }} />;
+};
 
 const UrlShortenerPage = () => {
   const { user, vaultReady } = useAuth() || {};
@@ -33,11 +54,12 @@ const UrlShortenerPage = () => {
   const [longUrl, setLongUrl] = useState('');
   const [customSlug, setCustomSlug] = useState('');
   const [titleTag, setTitleTag] = useState('');
-  const [selectedProvider, setSelectedProvider] = useState('inapp'); // 'inapp' | 'tinyurl' | 'cleanuri' | 'ulvis'
+  const [selectedProvider, setSelectedProvider] = useState('inapp'); // 'inapp' | 'tinyurl' | 'cleanuri'
   const [isLoading, setIsLoading] = useState(false);
   const [currentResult, setCurrentResult] = useState(null);
   const [copySuccess, setCopySuccess] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [linkNote, setLinkNote] = useState('');
 
   // Bulk Shortener State
   const [bulkFile, setBulkFile] = useState(null);
@@ -48,6 +70,8 @@ const UrlShortenerPage = () => {
   const [isBulkProcessing, setIsBulkProcessing] = useState(false);
   const [bulkProgress, setBulkProgress] = useState(0);
   const [bulkResults, setBulkResults] = useState(null);
+  const [bulkNote, setBulkNote] = useState('');
+  const [isZipping, setIsZipping] = useState(false);
 
   // History State
   const [historyList, setHistoryList] = useState([]);
@@ -67,26 +91,14 @@ const UrlShortenerPage = () => {
     return () => { active = false; };
   }, [vaultReady]);
 
-  // Save history strictly with AES-256-GCM encryption + user-owned Supabase sync
-  const saveToHistory = (entry) => {
+  // The last 50 links stay in this browser, encrypted
+  const addToHistory = (entries) => {
     setHistoryList(prev => {
-      const updated = [entry, ...prev.filter(i => i.id !== entry.id)].slice(0, 50);
+      const ids = new Set(entries.map((e) => e.id));
+      const updated = [...entries, ...prev.filter(i => !ids.has(i.id))].slice(0, 50);
       setEncryptedStorageItem(STORAGE_KEY, updated).catch(() => {});
       return updated;
     });
-
-    if (user?.id) {
-      try {
-        supabase.from('configs').insert([{
-          name: `shortlink_${entry.slug}`,
-          config_data: entry,
-          user_id: user.id,
-          created_at: new Date().toISOString()
-        }]).then(() => {}).catch(() => {});
-      } catch {
-        // ignore
-      }
-    }
   };
 
   const deleteHistoryItem = (id) => {
@@ -108,137 +120,95 @@ const UrlShortenerPage = () => {
     }
   };
 
-  // Helper to generate clean random slug
-  const generateRandomSlug = (len = 6) => {
-    const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
-    let res = '';
-    for (let i = 0; i < len; i++) {
-      res += chars.charAt(Math.floor(Math.random() * chars.length));
-    }
-    return res;
-  };
+  const makeEntry = ({ slug, title, longUrl: target, shortUrl, provider }) => ({
+    id: `url_${Date.now()}_${slug}`,
+    slug,
+    title,
+    longUrl: target,
+    shortUrl,
+    provider,
+    createdAt: new Date().toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
+    clicks: 0
+  });
 
   // Shorten a single URL
   const handleShortenSingle = async (e) => {
     e.preventDefault();
     setErrorMsg('');
+    setLinkNote('');
     setCopySuccess(false);
+    setCurrentResult(null);
 
-    let trimmed = longUrl.trim();
-    if (!trimmed) {
-      setErrorMsg('Please enter a valid URL to shorten.');
-      return;
-    }
-
-    if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
-      trimmed = 'https://' + trimmed;
-      setLongUrl(trimmed);
-    }
-
-    try {
-      new URL(trimmed);
-    } catch {
-      setErrorMsg('Invalid URL format. Please ensure it is a valid web address.');
+    const target = normalizeLongUrl(longUrl);
+    if (!target) {
+      setErrorMsg('This is not a web address. Example: https://example.com/page');
       return;
     }
 
     setIsLoading(true);
-
     try {
-      let shortUrl = '';
-      const slug = customSlug.trim() ? customSlug.trim().replace(/[^a-zA-Z0-9_-]/g, '-') : generateRandomSlug(6);
-      const appBaseUrl = `${window.location.origin}${window.location.pathname.replace(/\/+$/, '')}/#`;
-
+      const alias = customSlug.trim().replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
+      const slug = selectedProvider === 'inapp' && alias ? alias : randomSlug();
+      const title = titleTag.trim() || target.replace(/^https?:\/\//, '').slice(0, 30);
+      let entry;
       if (selectedProvider === 'inapp') {
-        // In-App redirect link
-        shortUrl = `${appBaseUrl}/s/${slug}`;
-      } else if (selectedProvider === 'tinyurl') {
-        // Try TinyURL API
-        try {
-          const resp = await fetch(`https://tinyurl.com/api-create.php?url=${encodeURIComponent(trimmed)}`);
-          if (resp.ok) {
-            shortUrl = await resp.text();
-          } else {
-            throw new Error('TinyURL service response error');
-          }
-        } catch {
-          // Fallback to in-app
-          shortUrl = `${appBaseUrl}/s/${slug}`;
+        const open = await lookUpPublicLink(slug);
+        if (open.url || (alias && await lookUpOwnLink(slug))) {
+          throw new Error(`The alias "${slug}" is already used. Choose another one.`);
         }
-      } else if (selectedProvider === 'cleanuri') {
-        // Try CleanURI API
+        entry = makeEntry({ slug, title, longUrl: target, shortUrl: inAppShortUrl(slug), provider: 'inapp' });
+        if (!user?.id) throw new Error('Sign in first, so that the link can be saved.');
         try {
-          const resp = await fetch('https://cleanuri.com/api/v1/shorten', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: `url=${encodeURIComponent(trimmed)}`
-          });
-          const data = await resp.json();
-          if (data && data.result_url) {
-            shortUrl = data.result_url;
-          } else {
-            throw new Error('CleanURI error');
-          }
-        } catch {
-          // Fallback to in-app
-          shortUrl = `${appBaseUrl}/s/${slug}`;
+          await saveLinks([entry], user.id);
+        } catch (err) {
+          throw new Error(`The link could not be saved: ${err.message}`, { cause: err });
         }
+        if (!open.available) setLinkNote(PRIVATE_LINK_NOTE);
       } else {
-        // Fallback
-        shortUrl = `${appBaseUrl}/s/${slug}`;
+        entry = makeEntry({ slug, title, longUrl: target, shortUrl: await shortenWithService(selectedProvider, target), provider: selectedProvider });
+        if (alias) setLinkNote('The alias was not used, because only the OpsGrid link can have one.');
       }
-
-      const qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=350x350&data=${encodeURIComponent(shortUrl)}`;
-
-      const entry = {
-        id: `url_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
-        slug,
-        title: titleTag.trim() || trimmed.replace(/^https?:\/\//, '').slice(0, 30),
-        longUrl: trimmed,
-        shortUrl,
-        qrCodeUrl,
-        provider: selectedProvider,
-        createdAt: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
-        clicks: 0
-      };
-
       setCurrentResult(entry);
-      saveToHistory(entry);
+      addToHistory([entry]);
     } catch (err) {
-      setErrorMsg('Failed to generate short link: ' + err.message);
+      setErrorMsg(err.message);
     } finally {
       setIsLoading(false);
     }
   };
 
   // Copy to clipboard
-  const handleCopy = (text) => {
-    navigator.clipboard.writeText(text);
-    setCopySuccess(true);
-    setTimeout(() => setCopySuccess(false), 2500);
+  const handleCopy = async (text) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopySuccess(true);
+      setTimeout(() => setCopySuccess(false), 2500);
+    } catch {
+      toast.error('The browser did not allow copying. Select the link and copy it yourself.');
+    }
   };
 
-  // Download QR Code image
-  const handleDownloadQR = async (qrUrl, slug) => {
+  const saveFile = (href, name) => {
+    const a = document.createElement('a');
+    a.href = href;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  };
+
+  const handleDownloadQR = async (shortUrl, slug) => {
     try {
-      const resp = await fetch(qrUrl);
-      const blob = await resp.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `QR_Code_${slug || 'shortlink'}.png`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-    } catch {
-      window.open(qrUrl, '_blank', 'noopener,noreferrer');
+      saveFile(await qrDataUrl(shortUrl), `QR_Code_${slug || 'shortlink'}.png`);
+    } catch (err) {
+      toast.error(`The QR code could not be made: ${err.message}`);
     }
   };
 
   // Handle Bulk Excel Upload
   const handleBulkUpload = async (e) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
 
     setBulkFile(file);
@@ -274,56 +244,79 @@ const UrlShortenerPage = () => {
     setIsBulkProcessing(true);
     setBulkProgress(0);
 
-    const appBaseUrl = `${window.location.origin}${window.location.pathname.replace(/\/+$/, '')}/#`;
     const total = bulkRows.length;
-    const enrichedRows = [];
+    const shortUrls = new Array(total).fill('');
+    const notes = new Array(total).fill('');
+    const entries = [];
+    let done = 0;
+    let isPublic = true;
 
-    for (let i = 0; i < total; i++) {
-      const row = bulkRows[i];
-      let rawVal = String(row[selectedUrlCol] || '').trim();
-
-      if (rawVal && !rawVal.startsWith('http://') && !rawVal.startsWith('https://') && rawVal.includes('.')) {
-        rawVal = 'https://' + rawVal;
+    const shortenRow = async (i) => {
+      const raw = String(bulkRows[i][selectedUrlCol] ?? '').trim();
+      const target = normalizeLongUrl(raw);
+      if (!target) {
+        notes[i] = raw ? 'Not a web address' : 'Empty';
+        return;
       }
+      const slug = randomSlug();
+      const shortUrl = bulkProvider === 'inapp' ? inAppShortUrl(slug) : await shortenWithService(bulkProvider, target);
+      shortUrls[i] = shortUrl;
+      entries.push(makeEntry({ slug, title: `Row ${i + 1}: ${target.replace(/^https?:\/\//, '').slice(0, 25)}`, longUrl: target, shortUrl, provider: bulkProvider }));
+    };
 
-      let shortUrl = '';
-      let qrCodeUrl = '';
-
-      if (rawVal && rawVal.startsWith('http')) {
-        const slug = generateRandomSlug(6);
-        if (bulkProvider === 'inapp') {
-          shortUrl = `${appBaseUrl}/s/${slug}`;
-        } else {
-          // In-app as reliable default for bulk batches
-          shortUrl = `${appBaseUrl}/s/${slug}`;
+    try {
+      let next = 0;
+      const worker = async () => {
+        while (next < total) {
+          const i = next++;
+          try {
+            await shortenRow(i);
+          } catch (err) {
+            notes[i] = err.message;
+          }
+          done++;
+          if (bulkProvider !== 'inapp' || done === total) setBulkProgress(Math.round((done / total) * 100));
         }
-        qrCodeUrl = `https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(shortUrl)}`;
+      };
+      await Promise.all(Array.from({ length: bulkProvider === 'inapp' ? 1 : 4 }, worker));
 
-        // Save to history index
-        saveToHistory({
-          id: `bulk_${Date.now()}_${i}`,
-          slug,
-          title: `Bulk #${i + 1}: ${rawVal.replace(/^https?:\/\//, '').slice(0, 25)}`,
-          longUrl: rawVal,
-          shortUrl,
-          qrCodeUrl,
-          provider: bulkProvider,
-          createdAt: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-          clicks: 0
-        });
+      if (bulkProvider === 'inapp' && entries.length > 0) {
+        if (!user?.id) throw new Error('Sign in first, so that the links can be saved.');
+        await saveLinks(entries, user.id);
+        isPublic = (await lookUpPublicLink(entries[0].slug)).available;
       }
-
-      enrichedRows.push({
+      addToHistory(entries.slice(-50).reverse());
+      setBulkNote(isPublic ? '' : PRIVATE_LINK_NOTE.replace('This link opens', 'These links open'));
+      setBulkResults(bulkRows.map((row, i) => ({
         ...row,
-        "Shortened_URL": shortUrl || '—',
-        "QR_Code_Link": qrCodeUrl || '—'
-      });
-
-      setBulkProgress(Math.round(((i + 1) / total) * 100));
+        Shortened_URL: shortUrls[i] || `(${notes[i]})`,
+        QR_Code_File: shortUrls[i] ? qrFileName(i) : ''
+      })));
+    } catch (err) {
+      toast.error(`The links could not be saved: ${err.message}`);
+    } finally {
+      setIsBulkProcessing(false);
     }
+  };
 
-    setBulkResults(enrichedRows);
-    setIsBulkProcessing(false);
+  const qrFileName = (i) => `QR_row_${String(i + 1).padStart(4, '0')}.png`;
+
+  const downloadBulkQrZip = async () => {
+    setIsZipping(true);
+    try {
+      const { default: JSZip } = await import('jszip');
+      const zip = new JSZip();
+      for (const row of bulkResults) {
+        if (row.QR_Code_File) zip.file(row.QR_Code_File, (await qrDataUrl(row.Shortened_URL, 500)).split(',')[1], { base64: true });
+      }
+      const url = URL.createObjectURL(await zip.generateAsync({ type: 'blob' }));
+      saveFile(url, `QR_Codes_${(bulkFile?.name || 'Data').replace(/\.[^/.]+$/, '')}.zip`);
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch (err) {
+      toast.error(`The QR codes could not be made: ${err.message}`);
+    } finally {
+      setIsZipping(false);
+    }
   };
 
   // Download Bulk Output Excel
@@ -583,14 +576,12 @@ const UrlShortenerPage = () => {
                   </div>
                 </div>
 
+                {linkNote && <div className="ui-banner ui-banner--warning"><div className="ui-banner__body">{linkNote}</div></div>}
+
                 {/* QR Code Section */}
                 <div style={{ display: 'flex', alignItems: 'center', gap: '20px', background: 'var(--bg)', padding: '16px', borderRadius: '10px', border: '1px solid var(--line)' }}>
                   <div style={{ background: 'white', padding: '8px', borderRadius: '8px', border: '1px solid var(--line)', flexShrink: 0 }}>
-                    <img 
-                      src={currentResult.qrCodeUrl} 
-                      alt="QR Code" 
-                      style={{ width: '110px', height: '110px', display: 'block' }}
-                    />
+                    <QrImage text={currentResult.shortUrl} />
                   </div>
 
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', flex: 1 }}>
@@ -600,7 +591,7 @@ const UrlShortenerPage = () => {
                     </div>
                     <button 
                       className="secondary"
-                      onClick={() => handleDownloadQR(currentResult.qrCodeUrl, currentResult.slug)}
+                      onClick={() => handleDownloadQR(currentResult.shortUrl, currentResult.slug)}
                       style={{ alignSelf: 'flex-start', display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', padding: '6px 12px' }}
                     >
                       <Download size={14} /> Download QR PNG
@@ -719,9 +710,9 @@ const UrlShortenerPage = () => {
               <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', background: 'rgba(16,185,129,0.1)', padding: '16px 20px', borderRadius: '10px', border: '1px solid rgba(16,185,129,0.3)' }}>
                   <div>
-                    <strong style={{ color: '#059669', fontSize: '15px' }}>✅ Successfully Processed {bulkResults.length} Records!</strong>
+                    <strong style={{ color: '#059669', fontSize: '15px' }}>Made {bulkResults.filter((r) => r.QR_Code_File).length} short links from {bulkResults.length} rows</strong>
                     <div style={{ fontSize: '12.5px', color: 'var(--muted)', marginTop: '2px' }}>
-                      Appended <strong>[Shortened_URL]</strong> and <strong>[QR_Code_Link]</strong> columns to your data.
+                      The Excel file has two new columns, <strong>Shortened_URL</strong> and <strong>QR_Code_File</strong>. The ZIP has the QR pictures with those names.
                     </div>
                   </div>
                   <button 
@@ -730,7 +721,17 @@ const UrlShortenerPage = () => {
                   >
                     <Download size={16} /> Download Enriched Excel (.xlsx)
                   </button>
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={downloadBulkQrZip}
+                    disabled={isZipping || !bulkResults.some((r) => r.QR_Code_File)}
+                    style={{ padding: '10px 20px', fontSize: '14px', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '8px' }}
+                  >
+                    <QrCode size={16} /> {isZipping ? 'Making QR codes...' : 'Download QR codes (ZIP)'}
+                  </button>
                 </div>
+                {bulkNote && <div className="ui-banner ui-banner--warning"><div className="ui-banner__body">{bulkNote}</div></div>}
 
                 {/* Preview Table */}
                 <div style={{ overflowX: 'auto', maxHeight: '300px', border: '1px solid var(--line)', borderRadius: '8px' }}>
@@ -740,7 +741,7 @@ const UrlShortenerPage = () => {
                         <th style={{ padding: '8px 10px', textAlign: 'left' }}>#</th>
                         <th style={{ padding: '8px 10px', textAlign: 'left' }}>Original URL</th>
                         <th style={{ padding: '8px 10px', textAlign: 'left' }}>Shortened URL</th>
-                        <th style={{ padding: '8px 10px', textAlign: 'left' }}>QR Code Link</th>
+                        <th style={{ padding: '8px 10px', textAlign: 'left' }}>QR Code File</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -749,7 +750,7 @@ const UrlShortenerPage = () => {
                           <td style={{ padding: '8px 10px', color: 'var(--muted)' }}>{idx + 1}</td>
                           <td style={{ padding: '8px 10px', maxWidth: '200px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r[selectedUrlCol]}</td>
                           <td style={{ padding: '8px 10px', color: 'var(--accent)', fontWeight: 600 }}>{r.Shortened_URL}</td>
-                          <td style={{ padding: '8px 10px', color: 'var(--muted)' }}>{r.QR_Code_Link}</td>
+                          <td style={{ padding: '8px 10px', color: 'var(--muted)' }}>{r.QR_Code_File}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -828,7 +829,7 @@ const UrlShortenerPage = () => {
                         <div style={{ display: 'flex', justifyContent: 'center', gap: '8px' }}>
                           <button 
                             className="secondary"
-                            onClick={() => handleDownloadQR(item.qrCodeUrl, item.slug)}
+                            onClick={() => handleDownloadQR(item.shortUrl, item.slug)}
                             style={{ padding: '4px 8px', fontSize: '11px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
                             title="Download QR code"
                           >

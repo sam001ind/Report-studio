@@ -1589,7 +1589,7 @@ export const evaluateStudentFyugpEligibility = (
     .filter((c) => /[A-Z]/i.test(String(c.course.programTermName || '').replace(/UNSPECIFIED PROGRAMME TERM|\bSEM(?:ESTER)?\s*[-:]?\s*(?:[IVX]+|\d+)\b/gi, '')))
     .reduce((latest, c) => (c.info.semester >= latest.semester
       ? { semester: c.info.semester, name: String(c.course.programTermName || '') }
-      : latest), { semester: -1, name: '' }).name;
+      : latest), { semester: -1, name: '' }).name || String(termNames[termNames.length - 1] || '');
   const subjectAliases = buildSubjectAliases(
     classifiedCourses.filter((c) => c.info.isDiscipline).map((c) => c.info),
     rawSeatSubjectCode,
@@ -1975,11 +1975,19 @@ export const evaluateStudentFyugpEligibility = (
   const missingEarlySemesters = [1, 2, 3].filter((sem) => sem < maxSemesterReached && !semestersPresent.has(sem));
   // Any 133-credit student has the 94 credits of Clauses 14.6 / 14.7, so the numbers alone do not make a
   // student multidisciplinary: the programme name says so, or no subject is large enough to be a major.
+  // A student admitted to a subject keeps it as the major while the semesters left can still complete it.
+  const creditsLeftToTake =
+    Math.max(0, (Number(rules.STANDARD_3YR_SEMESTERS) || 6) - maxSemesterReached) * (Number(rules.MAX_SEMESTER_CREDITS) || 30);
+  const canStillCompleteMajor =
+    creditsLeftToTake > 0 &&
+    majorA.subjectCode === programmeSubjectCode &&
+    majorA.registeredCredits + creditsLeftToTake >= rules.MAJOR_MIN_CREDITS;
   const looksMultidisciplinary =
     isMultidisciplinaryProgramme ||
     (maxSemesterReached >= 5 &&
       disciplines.length >= 3 &&
       !looksLikeDoubleMajor &&
+      !canStillCompleteMajor &&
       majorA.registeredCredits * 100 < registeredTotal * rules.MULTIDISC_TOP_SUBJECT_MAX_PERCENT);
 
   const makePathway = (key, rawMet, detail) => {
@@ -2348,13 +2356,16 @@ export const evaluateStudentFyugpEligibility = (
     exit4YrDeficits.push('3-Year Exit criteria not yet satisfied');
   }
 
-  const maxCompletionYear = admissionYear ? admissionYear + rules.MAX_YEARS_DURATION : null;
+  // Clause 7.2: six years for the 3-year degree, eight for the 4-year degree
+  const maxYears3Yr = Math.min(rules.MAX_YEARS_3YR ?? rules.MAX_YEARS_DURATION, rules.MAX_YEARS_DURATION);
+  const maxCompletionYear3Yr = admissionYear ? admissionYear + maxYears3Yr : null;
+  const maxCompletionYear = admissionYear ? admissionYear + (enable4YrExit ? rules.MAX_YEARS_DURATION : maxYears3Yr) : null;
 
-  // Clause 7.3 Fast-Track (N - 1) & Clause 7.5 Slow-Pace / Slow Learners (N + 2)
+  // Clause 7.3 Fast-Track (N - 1) & Clause 7.4 Slow-Pace
   const fastTrack3YrSem = rules.FAST_TRACK_3YR_SEMESTERS ?? 5;
   const fastTrack4YrSem = rules.FAST_TRACK_4YR_SEMESTERS ?? rules.FAST_TRACK_SEMESTERS ?? 7;
-  const slowPace3YrMaxSem = rules.SLOW_PACE_3YR_MAX_SEMESTERS ?? 8;
-  const slowPace4YrMaxSem = rules.SLOW_PACE_4YR_MAX_SEMESTERS ?? 10;
+  const slowPace3YrMaxSem = rules.SLOW_PACE_3YR_MAX_SEMESTERS ?? 10;
+  const slowPace4YrMaxSem = rules.SLOW_PACE_4YR_MAX_SEMESTERS ?? 12;
 
   const fastTrack3YrEligible =
     exit3YrEligible && maxSemesterReached > 0 && maxSemesterReached <= fastTrack3YrSem;
@@ -2859,6 +2870,7 @@ export const evaluateStudentFyugpEligibility = (
     sem1to6Max,
     admissionYear,
     maxCompletionYear,
+    maxCompletionYear3Yr,
     maxSemesterReached,
     creditsBySemester,
     underloadedSemesters,

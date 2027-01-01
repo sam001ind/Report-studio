@@ -907,7 +907,7 @@ export const parseDelimitedCourseText = (rawText = '', sourceLabel = 'Bulk Paste
   const usesTabs = lines.some((l) => l.includes('\t'));
   const aoa = usesTabs
     ? lines.map((l) => l.split('\t'))
-    : XLSX.utils.sheet_to_json(XLSX.read(rawText, { type: 'string' }).Sheets.Sheet1 || {}, {
+    : XLSX.utils.sheet_to_json(XLSX.read(rawText, { type: 'string', raw: true }).Sheets.Sheet1 || {}, {
         header: 1,
         defval: '',
         raw: false
@@ -1736,6 +1736,7 @@ export const buildAggregatedStudentWorkbook = (
                 ? `Exceeds ${aRules.EXIT_4YR_MAX_CREDITS} Max`
                 : `Not Yet (${audit.exit4Yr.creditsRemaining} cr short)`,
           [`Fast-Track (${aRules.FAST_TRACK_SEMESTERS} Sem)`]: audit.exit4Yr.fastTrackEligible ? 'Yes' : 'No',
+          'Max Duration Year (3-Yr)': audit.maxCompletionYear3Yr || 'N/A',
           'Max Duration Year': audit.maxCompletionYear || 'N/A',
           'Closest Exit Pathway': audit.exitPlanner?.closestPathway?.label || audit.detectedPathway,
           'Next-Sem Credits Needed (Subject-Wise)': audit.exitPlanner?.recommendedActionLine || '-',

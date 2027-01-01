@@ -225,49 +225,6 @@ export const syncCollegeEmailsToSupabase = async (supabaseClient, records = [], 
   }
 };
 
-// Strict DD/MM/YYYY date normalizer
-export const formatExamDate = (raw) => {
-  if (raw === null || raw === undefined || raw === '') return '';
-  const s = String(raw).trim();
-  if (!s) return '';
-
-  // Excel serial number (e.g. 45600)
-  if (/^\d{5}$/.test(s)) {
-    const serial = parseInt(s, 10);
-    if (serial > 30000 && serial < 60000) {
-      const utcDays = serial - 25569;
-      const d = new Date(utcDays * 86400 * 1000);
-      d.setHours(12, 0, 0, 0);
-      const dd = String(d.getDate()).padStart(2, '0');
-      const mm = String(d.getMonth() + 1).padStart(2, '0');
-      const yyyy = d.getFullYear();
-      return `${dd}/${mm}/${yyyy}`;
-    }
-  }
-
-  // Already DD/MM/YYYY
-  const ddmmyyyy = s.match(/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{4})$/);
-  if (ddmmyyyy) {
-    const [, d, m, y] = ddmmyyyy;
-    return `${d.padStart(2, '0')}/${m.padStart(2, '0')}/${y}`;
-  }
-
-  // YYYY-MM-DD
-  const yyyymmdd = s.match(/^(\d{4})[\/\-\.](\d{1,2})[\/\-\.](\d{1,2})/);
-  if (yyyymmdd) {
-    const [, y, m, d] = yyyymmdd;
-    return `${d.padStart(2, '0')}/${m.padStart(2, '0')}/${y}`;
-  }
-
-  const dt = new Date(s);
-  if (!isNaN(dt.getTime())) {
-    const dd = String(dt.getDate()).padStart(2, '0');
-    const mm = String(dt.getMonth() + 1).padStart(2, '0');
-    const yyyy = dt.getFullYear();
-    return `${dd}/${mm}/${yyyy}`;
-  }
-
-  return s;
-};
+export { formatExamDate } from './examDate.js';
 
 export const normalizeKey = (key) => String(key || '').toLowerCase().replace(/[^a-z0-9]/g, '');

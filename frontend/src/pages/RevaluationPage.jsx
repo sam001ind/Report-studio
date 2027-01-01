@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import * as XLSX from 'xlsx';
+import { readWorkbook } from '../utils/readWorkbook';
 import { TableProperties } from 'lucide-react';
 import ToolTopBar from '../components/ToolTopBar';
 import useEscapeKey from '../utils/useEscapeKey';
@@ -13,6 +14,19 @@ import { loadSavedUserDetails, fetchUserDetailsFromSupabase } from '../data/user
 import { neutralizeFormulaCell } from '../utils/securityGuard';
 import { downloadGuidedExcelTemplate, EXCEL_IMPORT_TEMPLATES } from '../utils/excelTemplateBuilder';
 import { confirmDialog } from '../components/ui/feedback';
+
+/** The sample rows use courses of the chosen semesters, so the three templates match each other. */
+const applicationTemplate = (valuationType) => {
+  const template = EXCEL_IMPORT_TEMPLATES.revalApplications;
+  if (valuationType !== 'even') return template;
+  return {
+    ...template,
+    sheets: template.sheets.map((sheet) => ({
+      ...sheet,
+      rows: sheet.rows.map((row) => row.map((cell) => String(cell).replace(/^KU1/, 'KU2')))
+    }))
+  };
+};
 
 const RevaluationPage = () => {
   const navigate = useNavigate();
@@ -76,7 +90,7 @@ const RevaluationPage = () => {
   const parseAdesFile = async (file) => {
     try {
       const buf = await file.arrayBuffer();
-      const wb = XLSX.read(buf, { type: 'array' });
+      const wb = readWorkbook(buf, { type: 'array' });
       const collected = [];
       for (const sheetName of wb.SheetNames || []) {
         const ws = wb.Sheets[sheetName];
@@ -339,6 +353,9 @@ const RevaluationPage = () => {
       if (datasetObj) {
         setMergedCols(datasetObj.columns || []);
         setMergedData(datasetObj.rows || []);
+        setMatchedFlags([]);
+        setMatchStats(null);
+        setMatchFilter('all');
         alert(`Loaded database dataset "${datasetInfo.name}" successfully! See preview below.`);
       } else {
         alert("Selected config is not a valid dataset.");
@@ -461,7 +478,7 @@ const RevaluationPage = () => {
             <strong style={{ display: 'block' }}>Application Reports (Upload multiple)</strong>
             <button
               type="button"
-              onClick={() => downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.revalApplications)}
+              onClick={() => downloadGuidedExcelTemplate(applicationTemplate(valuationType))}
               title="Download guided Application Reports template with 3 sample rows and Instructions_Guide"
               style={{ padding: '4px 9px', fontSize: '11.5px', fontWeight: 600, borderRadius: '5px', border: '1px solid var(--line)', background: 'var(--bg)', color: 'var(--ink)', cursor: 'pointer', whiteSpace: 'nowrap' }}
             >

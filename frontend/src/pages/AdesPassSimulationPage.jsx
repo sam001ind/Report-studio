@@ -1,6 +1,7 @@
 import { useState, useMemo, useEffect, useRef, useCallback, useDeferredValue } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import * as XLSX from 'xlsx';
+import { readWorkbook } from '../utils/readWorkbook';
 import JSZip from 'jszip';
 import {
   TrendingUp,
@@ -146,7 +147,7 @@ const AdesPassSimulationPage = () => {
           );
           for (const entryName of entries) {
             const uint8 = await zip.files[entryName].async('uint8array');
-            const wb = XLSX.read(uint8, { type: 'array', cellStyles: false, cellNF: false, cellHTML: false, sheetStubs: false });
+            const wb = readWorkbook(uint8, { type: 'array', cellStyles: false, cellNF: false, cellHTML: false, sheetStubs: false });
             if (wb?.SheetNames?.length) {
               const { bestParsed } = extractBestSheetFromWorkbook(wb);
               if (bestParsed && bestParsed.rows.length > 0) {
@@ -159,7 +160,7 @@ const AdesPassSimulationPage = () => {
         } else {
           const buf = await file.arrayBuffer();
           const data = new Uint8Array(buf);
-          const wb = XLSX.read(data, { type: 'array', cellStyles: false, cellNF: false, cellHTML: false, sheetStubs: false });
+          const wb = readWorkbook(data, { type: 'array', cellStyles: false, cellNF: false, cellHTML: false, sheetStubs: false });
           if (wb?.SheetNames?.length) {
             const { bestSheet, bestParsed } = extractBestSheetFromWorkbook(wb);
             if (files.length === 1) {

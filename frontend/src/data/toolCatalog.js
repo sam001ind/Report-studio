@@ -130,7 +130,7 @@ export const TOOL_CATALOG = [
     requiredPermission: 'can_access_studio',
     category: 'finance',
     title: 'Database Dump & Backup Extractor',
-    description: 'Convert PostgreSQL COPY dumps, MySQL INSERT INTO, and SQL backup files (.dump, .sql, .bak) into structured Excel (.xlsx) workbooks with formats intact.',
+    description: 'Convert PostgreSQL COPY dumps, MySQL INSERT INTO, and PostgreSQL backup files (.sql, .dump) into structured Excel (.xlsx) workbooks with formats intact.',
     icon: Database,
     guideKey: 'dump-extractor',
     keywords: 'postgres sql mysql dump backup xlsx'
@@ -174,7 +174,7 @@ export const TOOL_CATALOG = [
     requiredPermission: 'can_access_studio',
     category: 'utilities',
     title: 'PDF Tool Studio',
-    description: 'Merge, split, compress, watermark, rotate, stamp signatures, add page numbers, and convert images to PDF.',
+    description: 'Merge, split, compress, sign, redact and protect PDFs, read scans, and convert to and from Word, Excel, PowerPoint and pictures.',
     icon: FileText,
     guideKey: 'pdf-tools',
     keywords: 'pdf merge split compress watermark stamp'

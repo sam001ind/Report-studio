@@ -6,7 +6,8 @@ import {
   parseDobDMY,
   formatDobYYMMDD 
 } from '../utils/dateHelpers';
-import { sanitizeAoaForCsv } from '../utils/securityGuard';
+import { neutralizeFormulaCell } from '../utils/securityGuard';
+import { readDatabaseDump } from '../utils/sqlDump';
 import {
   Upload,
   Database,
@@ -20,11 +21,22 @@ import {
   Info
 } from 'lucide-react';
 
+const EXCEL_MAX_ROWS = 1048575;
+const EXCEL_MAX_CHARS = 32767;
+
+const uniqueSheetName = (name, used) => {
+  const clean = name.replace(/[:\\/?*[\]]/g, '_').replace(/^'|'$/g, '_') || 'Table';
+  let out = clean.slice(0, 31);
+  for (let n = 2; used.has(out.toLowerCase()); n++) out = `${clean.slice(0, 31 - String(n).length - 1)}_${n}`;
+  used.add(out.toLowerCase());
+  return out;
+};
+
 const DatabaseDumpExtractorPage = () => {
 
   const [dumpFile, setDumpFile] = useState(null);
   const [isProcessing, setIsProcessing] = useState(false);
-  const [statusMsg, setStatusMsg] = useState('Upload a PostgreSQL or SQL database dump / backup file (.dump, .sql, .dmp, .bak, .txt)');
+  const [statusMsg, setStatusMsg] = useState('Upload a PostgreSQL or SQL database dump / backup file (.sql, .dump, .gz, .zip)');
   const [statusType, setStatusType] = useState('normal'); // 'normal' | 'error' | 'success'
 
   // Parsed Tables: { [tableName: string]: { cols: string[], rows: any[][] } }
@@ -50,209 +62,39 @@ const DatabaseDumpExtractorPage = () => {
     return String(val).trim();
   };
 
-  // Unescape PostgreSQL COPY string
-  const unescapePgVal = (val) => {
-    if (val === '\\N') return '';
-    if (!val.includes('\\')) return val;
-    return val.replace(/\\n/g, '\n').replace(/\\r/g, '\r').replace(/\\t/g, '\t').replace(/\\\\/g, '\\');
-  };
-
-  // Parse SQL INSERT INTO values string
-  const parseSqlValues = (valuesStr) => {
-    const rows = [];
-    let currentRow = [];
-    let currentVal = [];
-    let inQuotes = false;
-    let quoteChar = null;
-    let escaped = false;
-    let inTuple = false;
-
-    const n = valuesStr.length;
-    for (let i = 0; i < n; i++) {
-      const ch = valuesStr[i];
-
-      if (!inTuple) {
-        if (ch === '(') {
-          inTuple = true;
-          currentRow = [];
-          currentVal = [];
-        }
-        continue;
-      }
-
-      if (inQuotes) {
-        if (escaped) {
-          currentVal.push(ch);
-          escaped = false;
-        } else if (ch === '\\') {
-          escaped = true;
-        } else if (ch === quoteChar) {
-          if (i + 1 < n && valuesStr[i + 1] === quoteChar) {
-            currentVal.push(quoteChar);
-            i++;
-          } else {
-            inQuotes = false;
-          }
-        } else {
-          currentVal.push(ch);
-        }
-      } else {
-        if (ch === "'" || ch === '"' || ch === '`') {
-          inQuotes = true;
-          quoteChar = ch;
-        } else if (ch === ',') {
-          const valStr = currentVal.join('').trim();
-          currentRow.push(valStr.toUpperCase() === 'NULL' ? '' : valStr);
-          currentVal = [];
-        } else if (ch === ')') {
-          const valStr = currentVal.join('').trim();
-          currentRow.push(valStr.toUpperCase() === 'NULL' ? '' : valStr);
-          rows.push(currentRow);
-          currentRow = [];
-          currentVal = [];
-          inTuple = false;
-        } else {
-          currentVal.push(ch);
-        }
-      }
-    }
-
-    return rows;
-  };
-
   // Main File Upload Handler
   const handleFileUpload = async (e) => {
     const file = e.target.files[0];
+    e.target.value = ''; // so the same file can be picked again
     if (!file) return;
 
     setDumpFile(file);
+    setTablesData({});
+    setActiveTable('');
+    setSearchQuery('');
     setIsProcessing(true);
     setStatusMsg(`Scanning and extracting dump file: ${file.name} (${(file.size / (1024 * 1024)).toFixed(2)} MB)...`);
     setStatusType('normal');
 
     try {
-      const text = await file.text();
-      const lines = text.split(/\r?\n/);
-
-      const parsedTables = {};
-      const tableSchemas = {};
-
-      let currentCopyTable = null;
-      let inCreateTable = false;
-      let currentCreateTable = '';
-      let currentCreateCols = [];
-
-      for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
-
-        // 1. Inside COPY block
-        if (currentCopyTable !== null) {
-          if (line.trim() === '\\.') {
-            currentCopyTable = null;
-            continue;
-          }
-          const rawParts = line.split('\t');
-          const cleanedRow = rawParts.map(unescapePgVal);
-          parsedTables[currentCopyTable].rows.push(cleanedRow);
-          continue;
-        }
-
-        const stripped = line.trim();
-        if (!stripped || stripped.startsWith('--') || stripped.startsWith('/*')) continue;
-
-        // 2. CREATE TABLE detection
-        if (!inCreateTable) {
-          const mCreate = stripped.match(/^CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+(?:ONLY\s+)?(?:[a-zA-Z0-9_]+\.)?([a-zA-Z0-9_"`]+)\s*\(/i);
-          if (mCreate) {
-            inCreateTable = true;
-            currentCreateTable = mCreate[1].replace(/["`]/g, '').trim();
-            currentCreateCols = [];
-            if (stripped.endsWith(');')) {
-              inCreateTable = false;
-              tableSchemas[currentCreateTable] = currentCreateCols;
-            }
-            continue;
-          }
-        } else {
-          if (stripped.startsWith(');')) {
-            inCreateTable = false;
-            tableSchemas[currentCreateTable] = currentCreateCols;
-            continue;
-          }
-          const mCol = stripped.match(/^\s*([a-zA-Z0-9_"`]+)\s+([a-zA-Z0-9_]+(?:\([^)]*\))?)/);
-          if (mCol) {
-            const cname = mCol[1].replace(/["`]/g, '').trim();
-            if (!['CONSTRAINT', 'PRIMARY', 'KEY', 'FOREIGN', 'UNIQUE', 'CHECK'].includes(cname.toUpperCase())) {
-              currentCreateCols.push(cname);
-            }
-          }
-          continue;
-        }
-
-        // 3. COPY block detection (e.g. COPY studentmaster_fyugp (col1, col2) FROM stdin;)
-        const mCopy = stripped.match(/^COPY\s+(?:ONLY\s+)?(?:[a-zA-Z0-9_]+\.)?([a-zA-Z0-9_"`]+)\s*(?:\(([^)]+)\))?\s+FROM\s+stdin;/i);
-        if (mCopy) {
-          const tname = mCopy[1].replace(/["`]/g, '').trim();
-          const colsStr = mCopy[2];
-          const cols = colsStr ? colsStr.split(',').map(c => c.trim().replace(/["`]/g, '')) : (tableSchemas[tname] || []);
-
-          if (!parsedTables[tname]) {
-            parsedTables[tname] = { cols, rows: [] };
-          } else if (cols.length > 0 && parsedTables[tname].cols.length === 0) {
-            parsedTables[tname].cols = cols;
-          }
-
-          currentCopyTable = tname;
-          continue;
-        }
-
-        // 4. INSERT INTO detection
-        const mInsert = stripped.match(/^INSERT\s+INTO\s+(?:[a-zA-Z0-9_]+\.)?([a-zA-Z0-9_"`]+)\s*(?:\(([^)]+)\))?\s+VALUES\s*(.*);?$/i);
-        if (mInsert) {
-          const tname = mInsert[1].replace(/["`]/g, '').trim();
-          const colsStr = mInsert[2];
-          const valuesPart = mInsert[3];
-
-          const cols = colsStr ? colsStr.split(',').map(c => c.trim().replace(/["`]/g, '')) : (tableSchemas[tname] || []);
-
-          if (!parsedTables[tname]) {
-            parsedTables[tname] = { cols, rows: [] };
-          } else if (cols.length > 0 && parsedTables[tname].cols.length === 0) {
-            parsedTables[tname].cols = cols;
-          }
-
-          if (valuesPart) {
-            const rows = parseSqlValues(valuesPart);
-            parsedTables[tname].rows.push(...rows);
-          }
-          continue;
-        }
-      }
-
-      const tableNames = Object.keys(parsedTables);
-      if (tableNames.length === 0) {
-        setStatusMsg('No table data (COPY or INSERT INTO) found in the uploaded dump file.');
+      const parsedTables = await readDatabaseDump(file, (part) =>
+        setStatusMsg(`Reading ${file.name}: ${Math.round(part * 100)}%`)
+      );
+      const found = Object.keys(parsedTables);
+      if (found.length === 0) {
+        setStatusMsg(`No table rows were found in ${file.name}. Check that the backup was made with its data, not only the structure.`);
         setStatusType('error');
-        setTablesData({});
-        setActiveTable('');
       } else {
-        // Ensure columns exist for all tables
-        tableNames.forEach(tname => {
-          const t = parsedTables[tname];
-          if ((!t.cols || t.cols.length === 0) && t.rows.length > 0) {
-            t.cols = t.rows[0].map((_, idx) => `Column_${idx + 1}`);
-          }
-        });
-
-        setTablesData(parsedTables);
-        setActiveTable(tableNames[0]);
-        const totalRows = tableNames.reduce((sum, n) => sum + parsedTables[n].rows.length, 0);
-        setStatusMsg(`Successfully extracted ${tableNames.length} table(s) with ${totalRows.toLocaleString()} total records!`);
+        // Open on a table that has rows
+        setActiveTable(found.find((n) => parsedTables[n].rows.length > 0) || found[0]);
+        const totalRows = found.reduce((sum, n) => sum + parsedTables[n].rows.length, 0);
+        setStatusMsg(`Extracted ${found.length} table${found.length === 1 ? '' : 's'} with ${totalRows.toLocaleString()} rows.`);
         setStatusType('success');
       }
+      setTablesData(parsedTables);
     } catch (err) {
       console.error(err);
-      setStatusMsg(`Error parsing dump file: ${err.message}`);
+      setStatusMsg(`Could not read ${file.name}. ${err.message}`);
       setStatusType('error');
     } finally {
       setIsProcessing(false);
@@ -273,78 +115,71 @@ const DatabaseDumpExtractorPage = () => {
     });
   }, [currentTableData.rows, deferredSearchQuery]);
 
-  // Export current table or all tables to XLSX
+  const isDobCol = (col) => ['dob', 'dateofbirth', 'birthdate'].includes(String(col).toLowerCase().replace(/[\s_]/g, ''));
+
+  const fileBase = () => (dumpFile ? dumpFile.name.replace(/(\.[a-z0-9]{1,5}){1,2}$/i, '') : 'database_dump');
+
+  // Every cell is written as text, so leading zeroes and long IDs stay as they are
   const exportToExcel = (exportAll = true) => {
     if (tableNames.length === 0) return;
+    try {
+      const wb = XLSX.utils.book_new();
+      const used = new Set();
+      let shortened = 0;
 
-    const wb = XLSX.utils.book_new();
-    const targetTables = exportAll ? tableNames : [activeTable];
+      (exportAll ? tableNames : [activeTable]).forEach((tname) => {
+        const t = tablesData[tname];
+        if (!t || !t.cols.length) return;
+        const dobCols = t.cols.map(isDobCol);
+        const cell = (value, c) => {
+          if (value === null || value === undefined) return '';
+          const text = String(dobCols[c] ? formatDobVal(value, dobFormat) : value);
+          if (text.length <= EXCEL_MAX_CHARS) return text;
+          shortened++;
+          return text.slice(0, EXCEL_MAX_CHARS);
+        };
+        const cols = t.cols.map((col, c) => {
+          let widest = String(col).length;
+          for (let r = 0; r < Math.min(200, t.rows.length); r++) widest = Math.max(widest, String(t.rows[r][c] ?? '').length);
+          return { wch: Math.min(50, Math.max(12, widest + 3)) };
+        });
 
-    targetTables.forEach(tname => {
-      const t = tablesData[tname];
-      if (!t || (!t.rows.length && !t.cols.length)) return;
-
-      const dobIndices = t.cols
-        .map((col, idx) => (['dob', 'dateofbirth', 'birthdate'].includes(String(col).toLowerCase().replace(/_/g, '')) ? idx : -1))
-        .filter(idx => idx !== -1);
-
-      // Ensure every cell is written with exact text string format to preserve leading zeroes and IDs
-      const aoa = [
-        t.cols,
-        ...t.rows.map(r => r.map((c, cIdx) => {
-          if (c === null || c === undefined) return '';
-          if (dobIndices.includes(cIdx)) {
-            return formatDobVal(c, dobFormat);
-          }
-          return String(c);
-        }))
-      ];
-
-      const ws = XLSX.utils.aoa_to_sheet(sanitizeAoaForCsv(aoa));
-
-      // Auto-fit column widths
-      const colWidths = t.cols.map((col, cIdx) => {
-        let maxL = String(col).length;
-        for (let r = 0; r < Math.min(200, t.rows.length); r++) {
-          const val = t.rows[r][cIdx];
-          if (val) maxL = Math.max(maxL, String(val).length);
+        // A sheet holds 1,048,576 rows; a longer table goes on in a second sheet
+        for (let start = 0; start === 0 || start < t.rows.length; start += EXCEL_MAX_ROWS) {
+          const ws = XLSX.utils.aoa_to_sheet([t.cols, ...t.rows.slice(start, start + EXCEL_MAX_ROWS).map((row) => row.map(cell))]);
+          ws['!cols'] = cols;
+          XLSX.utils.book_append_sheet(wb, ws, uniqueSheetName(tname, used));
         }
-        return { wch: Math.min(50, Math.max(12, maxL + 3)) };
       });
-      ws['!cols'] = colWidths;
 
-      // Safe sheet name (max 31 chars)
-      const safeTitle = tname.slice(0, 31).replace(/[:\\/?*[\]]/g, '_');
-      XLSX.utils.book_append_sheet(wb, ws, safeTitle);
-    });
-
-    const baseName = dumpFile ? dumpFile.name.replace(/\.[^.]+$/, '') : 'database_dump';
-    const fileName = `${baseName}_extracted.xlsx`;
-    XLSX.writeFile(wb, fileName);
+      XLSX.writeFile(wb, `${fileBase()}${exportAll ? '' : `_${activeTable}`}_extracted.xlsx`, { compression: true });
+      if (shortened) {
+        setStatusMsg(`Excel file saved. ${shortened} value${shortened === 1 ? ' was' : 's were'} longer than Excel allows (32,767 letters) and had to be cut. The CSV has them in full.`);
+        setStatusType('normal');
+      }
+    } catch (err) {
+      console.error(err);
+      setStatusMsg(`The Excel file could not be made: ${err.message}. Try exporting one table, or use CSV.`);
+      setStatusType('error');
+    }
   };
 
   // Export active table to CSV
   const exportToCsv = () => {
     if (!activeTable || !currentTableData.rows.length) return;
 
-    const dobIndices = currentTableData.cols
-      .map((col, idx) => (['dob', 'dateofbirth', 'birthdate'].includes(String(col).toLowerCase().replace(/_/g, '')) ? idx : -1))
-      .filter(idx => idx !== -1);
-
-    const aoa = [
-      currentTableData.cols,
-      ...currentTableData.rows.map(r => r.map((c, cIdx) => {
-        if (c === null || c === undefined) return '';
-        if (dobIndices.includes(cIdx)) {
-          return formatDobVal(c, dobFormat);
-        }
-        return String(c);
-      }))
-    ];
-
-    const ws = XLSX.utils.aoa_to_sheet(sanitizeAoaForCsv(aoa));
-    const csvContent = XLSX.utils.sheet_to_csv(ws);
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const dobCols = currentTableData.cols.map(isDobCol);
+    const line = (row) =>
+      row.map((value, c) => {
+        const text = String(neutralizeFormulaCell(dobCols[c] ? formatDobVal(value, dobFormat) : value));
+        return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+      }).join(',');
+    // The mark in front makes Excel read Malayalam and other letters correctly
+    const parts = ['\uFEFF', line(currentTableData.cols), '\r\n'];
+    for (let i = 0; i < currentTableData.rows.length; i += 5000) {
+      parts.push(currentTableData.rows.slice(i, i + 5000).map(line).join('\r\n'), '\r\n');
+    }
+    const blob = new Blob(parts, { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -390,7 +225,7 @@ const DatabaseDumpExtractorPage = () => {
           <div>
             <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700 }}>Upload Database Dump File</h3>
             <span style={{ fontSize: '12px', color: 'var(--muted)' }}>
-              Supports PostgreSQL, MySQL, MariaDB, SQLite dump and backup files (<code>.dump</code>, <code>.sql</code>, <code>.dmp</code>, <code>.bak</code>, <code>.txt</code>)
+              Reads PostgreSQL backups (<code>.sql</code>, <code>.dump</code>), SQL dumps from MySQL, MariaDB, SQLite and SQL Server, and <code>.gz</code> or <code>.zip</code> copies of them
             </span>
           </div>
         </div>
@@ -418,7 +253,7 @@ const DatabaseDumpExtractorPage = () => {
           </span>
           <input
             type="file"
-            accept=".dump,.sql,.dmp,.bak,.txt"
+            accept=".dump,.sql,.dmp,.bak,.txt,.backup,.gz,.zip"
             onChange={handleFileUpload}
             style={{ display: 'none' }}
           />
@@ -498,6 +333,14 @@ const DatabaseDumpExtractorPage = () => {
               </button>
 
               <button
+                onClick={() => exportToExcel(false)}
+                className="btn-secondary"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 14px', fontSize: '13px' }}
+              >
+                <FileSpreadsheet size={15} /> Export Table Excel
+              </button>
+
+              <button
                 onClick={() => exportToExcel(true)}
                 className="btn-primary"
                 style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 16px', fontSize: '13px', fontWeight: 600 }}
@@ -569,7 +412,7 @@ const DatabaseDumpExtractorPage = () => {
                       {rIdx + 1}
                     </td>
                     {currentTableData.cols.map((colName, cIdx) => {
-                      const isDob = ['dob', 'dateofbirth', 'birthdate'].includes(String(colName).toLowerCase().replace(/_/g, ''));
+                      const isDob = isDobCol(colName);
                       const rawVal = row[cIdx];
                       const val = isDob ? formatDobVal(rawVal, dobFormat) : rawVal;
                       return (
@@ -617,7 +460,7 @@ const DatabaseDumpExtractorPage = () => {
           <Terminal size={16} /> Python CLI Tool for High-Volume Dumps
         </h4>
         <p style={{ margin: '0 0 12px 0', fontSize: '13px', color: 'var(--muted)' }}>
-          For massive database dumps exceeding 100+ megabytes, you can also run the bundled Python CLI extractor directly from your terminal:
+          For plain .sql dumps of several hundred megabytes, you can also run the bundled Python extractor from your terminal:
         </p>
         <div style={{ background: '#0f172a', color: '#f8fafc', padding: '12px 16px', borderRadius: '8px', fontFamily: 'monospace', fontSize: '12.5px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <code>python3 /Users/abhijitht/.gemini/antigravity/scratch/report-studio/extract_dump_to_xlsx.py "/path/to/dumpfile.dump"</code>

@@ -2961,7 +2961,8 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
               {renderNumberField('EXIT_4YR_MIN_CREDITS', '4-Yr Exit Min Credits')}
               {renderNumberField('EXIT_4YR_SEM78_CREDITS', 'Sem 7–8 Min Credits')}
               {renderNumberField('EXIT_4YR_MAX_CREDITS', '4-Yr Exit Max Extra Credits')}
-              {renderNumberField('MAX_YEARS_DURATION', 'Max Duration (Years)')}
+              {renderNumberField('MAX_YEARS_3YR', '3-Yr Degree: Max Years', { hint: 'Cl. 7.2: 6' })}
+              {renderNumberField('MAX_YEARS_DURATION', '4-Yr Degree: Max Years', { hint: 'Cl. 7.2: 8' })}
               {renderNumberField('STANDARD_3YR_SEMESTERS', 'Standard 3-Yr Semesters (N)', { hint: 'Default 6 semesters' })}
               {renderNumberField('STANDARD_4YR_SEMESTERS', 'Standard 4-Yr Semesters (N)', { hint: 'Default 8 semesters' })}
               {renderNumberField('PASS_MIN_ESE_PERCENT', 'Pass Minimum: ESE %', { hint: 'Cl. 18.9.15: 30%, rounded up to a whole mark' })}
@@ -2970,8 +2971,8 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
               {renderNumberField('CGPA_SCALE', 'CGPA Scale', { step: 0.5, hint: 'e.g. 10 (India) or 4' })}
               {renderNumberField('FAST_TRACK_3YR_SEMESTERS', '3-Yr Fast-Track (N−1 Sem)', { hint: '5 for 6-sem track' })}
               {renderNumberField('FAST_TRACK_4YR_SEMESTERS', '4-Yr Fast-Track (N−1 Sem)', { hint: 'Cl. 7.3: 7 for 8-sem track' })}
-              {renderNumberField('SLOW_PACE_3YR_MAX_SEMESTERS', '3-Yr Slow-Pace Max (N+2 Sem)', { hint: 'Cl. 7.5: 8 for 6-sem track' })}
-              {renderNumberField('SLOW_PACE_4YR_MAX_SEMESTERS', '4-Yr Slow-Pace Max (N+2 Sem)', { hint: 'Cl. 7.5: 10 for 8-sem track' })}
+              {renderNumberField('SLOW_PACE_3YR_MAX_SEMESTERS', '3-Yr Slow-Pace Max (Sem)', { hint: 'Cl. 7.4: 10' })}
+              {renderNumberField('SLOW_PACE_4YR_MAX_SEMESTERS', '4-Yr Slow-Pace Max (Sem)', { hint: 'Cl. 7.4: 12' })}
               <div style={{ display: 'flex', alignItems: 'center', paddingTop: '18px' }}>
                 <label style={{ display: 'inline-flex', alignItems: 'center', gap: '7px', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}>
                   <input

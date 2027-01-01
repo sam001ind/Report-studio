@@ -96,6 +96,9 @@ const onDrop = (e) => {
 export const installFileDrop = () => {
   if (installed || typeof window === 'undefined') return;
   installed = true;
+  // Browsers stay silent when the same file is chosen twice. Empty the box as the picker opens,
+  // so a corrected file with the same name is read again.
+  window.addEventListener('click', (e) => { if (isFileInput(e.target)) e.target.value = ''; }, true);
   window.addEventListener('dragover', onDragOver);
   window.addEventListener('drop', onDrop);
   window.addEventListener('dragleave', (e) => {

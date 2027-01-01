@@ -98,9 +98,13 @@ export const DEFAULT_KANNUR_STREAM_OVERRIDES = {
     ENABLE_RESEARCH_ENTRY: false,
     INTERNSHIP_DUE_BY_SEMESTER: 0
   },
+  // FYIMP regulation (July 2026): 7.2 (8 years) and 10.1 (33 foundation credits: AEC 9, MDC 9, VAC 6, SEC 9)
   FYIMP: {
     INTERNSHIP_DUE_BY_SEMESTER: 6,
     MAX_YEARS_DURATION: 8,
+    MAX_YEARS_3YR: 8,
+    FOUNDATION_TOTAL_CREDITS: 33,
+    FOUNDATION_BREAKDOWN: { AEC: 9, VAC: 6 },
     SLOW_PACE_4YR_MAX_SEMESTERS: 12
   }
 };
@@ -144,6 +148,7 @@ export const DEFAULT_BASE_RULES = {
   ENABLE_HONOURS_ENTRY: true,
   ENABLE_RESEARCH_ENTRY: true,
   MAX_YEARS_DURATION: 8,
+  MAX_YEARS_3YR: 6, // Clause 7.2
   STANDARD_3YR_SEMESTERS: 6,
   STANDARD_4YR_SEMESTERS: 8,
   CGPA_SCALE: 10,
@@ -153,8 +158,9 @@ export const DEFAULT_BASE_RULES = {
   FAST_TRACK_3YR_SEMESTERS: 5,
   FAST_TRACK_4YR_SEMESTERS: 7,
   FAST_TRACK_SEMESTERS: 7,
-  SLOW_PACE_3YR_MAX_SEMESTERS: 8,
-  SLOW_PACE_4YR_MAX_SEMESTERS: 10,
+  // Clause 7.4
+  SLOW_PACE_3YR_MAX_SEMESTERS: 10,
+  SLOW_PACE_4YR_MAX_SEMESTERS: 12,
   ALLOW_SLOW_PACE_BELOW_MIN: true,
   MIN_SEMESTER_CREDITS: 16,
   MAX_SEMESTER_CREDITS: 30,
@@ -414,8 +420,32 @@ export const cloneBaseRules = (rules = DEFAULT_BASE_RULES) => ({
     : []
 });
 
+// Rules saved on a computer before a default was corrected still hold the old value. Revision 2 corrected the
+// slow-pace limits and the FYIMP foundation credits; values the user had changed are left alone.
+const RULES_REVISION = 2;
+
+const correctOldDefaults = (raw) => {
+  const isKannur = !raw.id || raw.id === DEFAULT_PROFILE_ID || /kannur/i.test(raw.universityName || '');
+  if (!isKannur || Number(raw.rulesRevision) >= RULES_REVISION) return raw;
+  const baseRules = { ...(raw.baseRules || {}) };
+  if (baseRules.SLOW_PACE_3YR_MAX_SEMESTERS === 8) delete baseRules.SLOW_PACE_3YR_MAX_SEMESTERS;
+  if (baseRules.SLOW_PACE_4YR_MAX_SEMESTERS === 10) delete baseRules.SLOW_PACE_4YR_MAX_SEMESTERS;
+  const fyimp = raw.streamOverrides?.FYIMP;
+  const addFyimp =
+    fyimp && fyimp.FOUNDATION_TOTAL_CREDITS === undefined && fyimp.FOUNDATION_BREAKDOWN === undefined &&
+    (baseRules.FOUNDATION_TOTAL_CREDITS ?? 39) === 39;
+  return {
+    ...raw,
+    baseRules,
+    streamOverrides: addFyimp
+      ? { ...raw.streamOverrides, FYIMP: { ...DEFAULT_KANNUR_STREAM_OVERRIDES.FYIMP, ...fyimp } }
+      : raw.streamOverrides
+  };
+};
+
 export const DEFAULT_FYUGP_RULES_CONFIG = {
   version: 2,
+  rulesRevision: RULES_REVISION,
   id: DEFAULT_PROFILE_ID,
   universityName: 'Kannur University',
   schemeName: 'FYUGP 2024 Regulations',
@@ -447,6 +477,7 @@ const NUMERIC_RULE_LIMITS = {
   EXIT_4YR_SEM78_CREDITS: [0, 300],
   EXIT_4YR_MAX_CREDITS: [0, 800],
   MAX_YEARS_DURATION: [1, 20],
+  MAX_YEARS_3YR: [1, 20],
   STANDARD_3YR_SEMESTERS: [2, 12],
   STANDARD_4YR_SEMESTERS: [4, 16],
   CGPA_SCALE: [4, 10],
@@ -1128,10 +1159,12 @@ const sanitizeSemesterPaperRules = (raw, validCategorySet) => {
   };
 };
 
-export const sanitizeFyugpRulesConfig = (raw = null) => {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+export const sanitizeFyugpRulesConfig = (input = null) => {
+  const raw = input && typeof input === 'object' && !Array.isArray(input) ? correctOldDefaults(input) : null;
+  if (!raw) {
     return {
       version: 2,
+      rulesRevision: RULES_REVISION,
       id: DEFAULT_PROFILE_ID,
       universityName: 'Kannur University',
       schemeName: 'FYUGP 2024 Regulations',
@@ -1336,6 +1369,7 @@ export const sanitizeFyugpRulesConfig = (raw = null) => {
 
   return {
     version: 2,
+    rulesRevision: RULES_REVISION,
     id,
     universityName,
     schemeName,

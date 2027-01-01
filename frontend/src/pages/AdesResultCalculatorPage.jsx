@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useRef, Fragment, useDeferredValue } from "react";
 import { Link } from "react-router-dom";
 import * as XLSX from "xlsx";
+import { readWorkbook } from '../utils/readWorkbook';
 import HeaderControls from "../components/HeaderControls";
 import { 
   ArrowLeft, 
@@ -722,7 +723,7 @@ export default function AdesResultCalculatorPage() {
       setStatus(`Loading comparison file "${file.name}"...`, "info");
       const data = await file.arrayBuffer();
       // Performance: skip formatting/style parsing — only need cell values
-      const wb = XLSX.read(data, {
+      const wb = readWorkbook(data, {
         type: "array",
         cellStyles: false,
         cellNF: false,
@@ -3415,7 +3416,7 @@ export default function AdesResultCalculatorPage() {
       try {
         const data = new Uint8Array(evt.target.result);
         // Performance: skip cell styles, formatting, HTML and stub cells for faster parsing
-        const wb = XLSX.read(data, {
+        const wb = readWorkbook(data, {
           type: "array",
           cellStyles: false,
           cellNF: false,
@@ -3555,7 +3556,7 @@ export default function AdesResultCalculatorPage() {
     reader.onload = (evt) => {
       try {
         const data = new Uint8Array(evt.target.result);
-        const wb = XLSX.read(data, {
+        const wb = readWorkbook(data, {
           type: "array",
           cellStyles: false,
           cellNF: false,
@@ -3623,7 +3624,7 @@ export default function AdesResultCalculatorPage() {
         const buffer = await file.arrayBuffer();
         const data = new Uint8Array(buffer);
         // Performance: skip formatting/style parsing — only need cell values
-        const wb = XLSX.read(data, {
+        const wb = readWorkbook(data, {
           type: "array",
           cellStyles: false,
           cellNF: false,

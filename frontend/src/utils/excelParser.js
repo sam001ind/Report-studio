@@ -1,4 +1,5 @@
 import * as XLSX from "xlsx";
+import { readWorkbook } from './readWorkbook.js';
 import JSZip from "jszip";
 import { sanitizeSpreadsheetRows, validateUploadedFile } from "./securityGuard.js";
 
@@ -75,6 +76,12 @@ export const cleanTimeText = (val) => {
       return `${hh}:${mm}${ss}`;
     }
     return val.toLocaleTimeString();
+  }
+  // Excel keeps a time as a part of a day: 0.5625 is 01:30 PM
+  if ((typeof val === 'number' || /^0?\.\d{2,}$/.test(String(val).trim())) && Number(val) > 0 && Number(val) < 1) {
+    const minutes = Math.round(Number(val) * 1440) % 1440;
+    const hours = Math.floor(minutes / 60);
+    return `${String(hours % 12 || 12).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')} ${hours >= 12 ? 'PM' : 'AM'}`;
   }
   let str = String(val).trim();
   // Match full JS date strings for 1899 / 1900 (e.g. "Sat Dec 30 1899 13:30:00 GMT+0521 (India Standard Time)")
@@ -154,28 +161,14 @@ export const sanitizeWorksheetTimes = (sheet) => {
 };
 
 /**
- * Parses raw ArrayBuffer / Uint8Array with multi-stage fallback and memory-efficient dense mode:
- * 1. Binary (True OpenXML .xlsx & BIFF8 .xls) with dense: true
- * 2. UTF-8 String (HTML-tables, CSVs, TSVs exported as .xls/.xlsx)
- * 3. Windows-1252 String
+ * Parses Excel files, and CSV, TSV or HTML tables saved as .xls/.xlsx, in the memory-efficient dense mode.
  */
 export const parseWorkbookFromBuffer = (buffer) => {
-  const uint8 = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
   let wb = null;
   try {
-    wb = XLSX.read(uint8, { type: "array", cellDates: false, dense: true });
+    wb = readWorkbook(buffer, { cellDates: false, dense: true });
   } catch {
-    try {
-      const text = new TextDecoder("utf-8").decode(uint8);
-      wb = XLSX.read(text, { type: "string", raw: true, dense: true });
-    } catch {
-      try {
-        const text = new TextDecoder("windows-1252").decode(uint8);
-        wb = XLSX.read(text, { type: "string", raw: true, dense: true });
-      } catch {
-        return null;
-      }
-    }
+    return null;
   }
 
   if (wb && wb.Sheets) {
@@ -184,6 +177,22 @@ export const parseWorkbookFromBuffer = (buffer) => {
     });
   }
   return wb;
+};
+
+/** Rows as objects. Title lines above the headings (one or two filled cells over a wide table) are skipped. */
+const sheetToRows = (sheet) => {
+  if (!sheet["!ref"]) return [];
+  const area = XLSX.utils.decode_range(sheet["!ref"]);
+  const top = XLSX.utils.sheet_to_json(sheet, {
+    header: 1,
+    defval: "",
+    blankrows: true,
+    range: { s: area.s, e: { r: Math.min(area.e.r, area.s.r + 14), c: area.e.c } }
+  });
+  const filled = top.map((row) => row.filter((c) => String(c ?? "").trim() !== "").length);
+  const widest = Math.max(0, ...filled);
+  const skip = filled[0] <= 2 && widest >= 4 ? filled.findIndex((n) => n >= widest * 0.6) : 0;
+  return XLSX.utils.sheet_to_json(sheet, { defval: "", range: area.s.r + skip });
 };
 
 /**
@@ -219,7 +228,7 @@ export const readSpreadsheetFile = async (file) => {
             wb.SheetNames.forEach(sheetName => {
               const sheet = wb.Sheets[sheetName];
               if (sheet) {
-                const json = XLSX.utils.sheet_to_json(sheet, { defval: "" });
+                const json = sheetToRows(sheet);
                 if (json && json.length > 0) {
                   if (detectedCols.length === 0) {
                     detectedCols = Object.keys(json[0]);
@@ -240,7 +249,7 @@ export const readSpreadsheetFile = async (file) => {
       const wb = parseWorkbookFromBuffer(buf);
       if (wb && wb.SheetNames && wb.SheetNames.length > 0) {
         const firstSheet = wb.Sheets[wb.SheetNames[0]];
-        const json = XLSX.utils.sheet_to_json(firstSheet, { defval: "" });
+        const json = sheetToRows(firstSheet);
         if (json && json.length > 0) {
           detectedCols = Object.keys(json[0]);
           allRows = json;
@@ -255,7 +264,7 @@ export const readSpreadsheetFile = async (file) => {
       wb.SheetNames.forEach(sheetName => {
         const sheet = wb.Sheets[sheetName];
         if (sheet) {
-          const json = XLSX.utils.sheet_to_json(sheet, { defval: "" });
+          const json = sheetToRows(sheet);
           if (json && json.length > 0) {
             if (detectedCols.length === 0) {
               detectedCols = Object.keys(json[0]);
@@ -505,4 +514,40 @@ export const parseAdmissionWideWorkbookBuffer = async (buffer, fileName = '', { 
     fileCount: 1,
     extractedFiles: [fileName]
   };
+};
+
+const plainHeader = (h) => String(h ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const isCourseHeader = (h) => /^(?:[ab]?)(?:course|paper|subject)(?:code|name|title)$/.test(plainHeader(h));
+
+/** ERP exports can have title rows above the headings: take the row that names the course column. */
+export const splitHeaderRow = (aoa) => {
+  const found = aoa.slice(0, 30).findIndex((row) => Array.isArray(row) && row.some(isCourseHeader));
+  const at = Math.max(found, 0);
+  return {
+    hasCourseColumn: found !== -1,
+    headers: Array.from(aoa[at] || [], (h, i) => (h ? String(h).trim() : `Column ${i + 1}`)),
+    rows: aoa.slice(at + 1).filter((row) => row.some((c) => String(c ?? '').trim() !== ''))
+  };
+};
+
+/** Joins several files under one heading row. Columns are matched by name, so their order may differ. */
+export const combineFileRows = (aoas) => {
+  const headers = [];
+  const rows = [];
+  aoas.filter((aoa) => aoa?.length > 0).forEach((aoa) => {
+    const part = splitHeaderRow(aoa);
+    const used = new Set();
+    const to = part.headers.map((h) => {
+      let at = headers.findIndex((x, i) => !used.has(i) && plainHeader(x) === plainHeader(h));
+      if (at === -1) at = headers.push(h) - 1;
+      used.add(at);
+      return at;
+    });
+    part.rows.forEach((row) => {
+      const out = new Array(headers.length).fill('');
+      row.forEach((value, i) => { if (to[i] !== undefined) out[to[i]] = value; });
+      rows.push(out);
+    });
+  });
+  return { headers, rows };
 };

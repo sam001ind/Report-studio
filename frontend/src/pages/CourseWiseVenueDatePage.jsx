@@ -10,9 +10,10 @@ import {
   AlertCircle,
   Calendar
 } from 'lucide-react';
-import { readSpreadsheetAsAoa, cleanTimeText, normalizeKeyText, cleanDisplayField } from '../utils/excelParser';
+import { readSpreadsheetAsAoa, splitHeaderRow, cleanTimeText, normalizeKeyText, cleanDisplayField } from '../utils/excelParser';
 import { sanitizeRowsForCsv } from '../utils/securityGuard';
 import { downloadGuidedExcelTemplate, EXCEL_IMPORT_TEMPLATES } from '../utils/excelTemplateBuilder';
+import { compareExamDates, formatExamDate } from '../utils/examDate';
 import ToolTopBar from '../components/ToolTopBar';
 
 const CourseWiseVenueDatePage = () => {
@@ -229,6 +230,7 @@ const CourseWiseVenueDatePage = () => {
   // Handle uploading Source 1 (Pre-Exam)
   const handlePreExamUpload = async (e) => {
     const file = e.target.files[0];
+    e.target.value = ''; // so a corrected copy of the same file can be picked again
     if (!file) return;
 
     setPreExamFile(file);
@@ -239,8 +241,7 @@ const CourseWiseVenueDatePage = () => {
     try {
       const aoa = await readSpreadsheetAsAoa(file);
       if (aoa && aoa.length > 0) {
-        const detectedHeaders = aoa[0].map((h, i) => h ? String(h).trim() : `Column ${i + 1}`);
-        const rows = aoa.slice(1);
+        const { headers: detectedHeaders, rows } = splitHeaderRow(aoa);
         setPreExamHeaders(detectedHeaders);
         setPreExamRows(rows);
 
@@ -265,6 +266,7 @@ const CourseWiseVenueDatePage = () => {
   // Handle uploading Source 2 (Timetable)
   const handleTimetableUpload = async (e) => {
     const file = e.target.files[0];
+    e.target.value = ''; // so a corrected copy of the same file can be picked again
     if (!file) return;
 
     setTimetableFile(file);
@@ -275,8 +277,7 @@ const CourseWiseVenueDatePage = () => {
     try {
       const aoa = await readSpreadsheetAsAoa(file);
       if (aoa && aoa.length > 0) {
-        const detectedHeaders = aoa[0].map((h, i) => h ? String(h).trim() : `Column ${i + 1}`);
-        const rows = aoa.slice(1);
+        const { headers: detectedHeaders, rows } = splitHeaderRow(aoa);
         setTimetableHeaders(detectedHeaders);
         setTimetableRows(rows);
 
@@ -298,62 +299,17 @@ const CourseWiseVenueDatePage = () => {
     }
   };
 
-  // Format date strictly to DD/MM/YYYY
-  const formatExamDate = (val) => {
-    if (!val) return '';
-    if (val instanceof Date && !isNaN(val.getTime())) {
-      // Add 12 hours to neutralize LMT/historic timezone offset (23:59:50 -> 11:59:50 next day)
-      const noon = new Date(val.getTime() + 12 * 3600 * 1000);
-      const dd = String(noon.getDate()).padStart(2, '0');
-      const mm = String(noon.getMonth() + 1).padStart(2, '0');
-      const yyyy = noon.getFullYear();
-      return `${dd}/${mm}/${yyyy}`;
-    }
-    if (typeof val === 'number') {
-      if (XLSX?.SSF?.parse_date_code) {
-        const p = XLSX.SSF.parse_date_code(val);
-        if (p && p.y && p.m && p.d) {
-          return `${String(p.d).padStart(2, '0')}/${String(p.m).padStart(2, '0')}/${p.y}`;
-        }
-      }
-      const d = new Date(Math.round((val - 25569) * 86400 * 1000) + 12 * 3600 * 1000);
-      const dd = String(d.getUTCDate()).padStart(2, '0');
-      const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
-      const yyyy = d.getUTCFullYear();
-      return `${dd}/${mm}/${yyyy}`;
-    }
-    const str = String(val).replace(/[\u00A0\u200B\uFEFF]/g, ' ').trim();
-    if (/^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}/.test(str)) {
-      const p = str.split(/[-/.T\s]/);
-      return `${p[2].padStart(2, '0')}/${p[1].padStart(2, '0')}/${p[0]}`;
-    }
-    if (/^\d{1,2}[-/.]\d{1,2}[-/.]\d{4}$/.test(str)) {
-      const p = str.split(/[-/.]/);
-      return `${p[0].padStart(2, '0')}/${p[1].padStart(2, '0')}/${p[2]}`;
-    }
-    // Also parse date strings like "Tue Nov 10 2026 00:00:00 GMT+0530..." or "05 Nov 2026"
-    const parsed = new Date(str);
-    if (!isNaN(parsed.getTime()) && parsed.getFullYear() > 1900) {
-      const noon = new Date(parsed.getTime() + 12 * 3600 * 1000);
-      const dd = String(noon.getDate()).padStart(2, '0');
-      const mm = String(noon.getMonth() + 1).padStart(2, '0');
-      const yyyy = noon.getFullYear();
-      return `${dd}/${mm}/${yyyy}`;
-    }
-    return str;
-  };
-
   // Convert time values to Excel day fraction
   const calcTimeFraction = (hr, min, ampm, directTimeVal) => {
     if (directTimeVal !== undefined && directTimeVal !== null && directTimeVal !== '') {
-      if (typeof directTimeVal === 'number' && directTimeVal < 1) return directTimeVal;
+      if (typeof directTimeVal === 'number') return directTimeVal % 1; // a date with a time keeps only the time
       const cleaned = cleanTimeText(directTimeVal);
       if (cleaned) {
-        const match = cleaned.match(/(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?/i);
+        const match = cleaned.match(/(\d{1,2})[:.](\d{2})(?::\d{2})?\s*([AP])?\.?M?/i);
         if (match) {
           let h = parseInt(match[1], 10);
           const m = parseInt(match[2], 10);
-          const ap = match[3] ? match[3].toUpperCase() : '';
+          const ap = match[3] ? `${match[3].toUpperCase()}M` : '';
           if (ap === 'PM' && h !== 12) h += 12;
           if (ap === 'AM' && h === 12) h = 0;
           return ((h * 60) + m) / 1440;
@@ -432,7 +388,7 @@ const CourseWiseVenueDatePage = () => {
     if (preExamRows.length === 0 || timetableRows.length === 0) return { rows: [], unmapped: [] };
 
     // 1. Build Timetable Indexes
-    const ttPgmMap = new Map();
+    const ttPgmMap = new Map(); // course code -> [{ programme, entry }]
     const ttCodeMap = new Map();
 
     timetableRows.forEach(row => {
@@ -440,7 +396,7 @@ const CourseWiseVenueDatePage = () => {
       if (!cCodeRaw) return;
       const cleanCode = normalizeKeyText(cCodeRaw);
 
-      const termAbbr = timetableMapping.termAbbr !== -1 && row[timetableMapping.termAbbr] ? String(row[timetableMapping.termAbbr]).trim().toLowerCase() : '';
+      const termAbbr = timetableMapping.termAbbr !== -1 && row[timetableMapping.termAbbr] ? normalizeKeyText(row[timetableMapping.termAbbr]) : '';
       const parentGroup = timetableMapping.parentGroupName !== -1 && row[timetableMapping.parentGroupName] ? cleanDisplayField(row[timetableMapping.parentGroupName]) : '';
       const immGroup = timetableMapping.immediateGroupName !== -1 && row[timetableMapping.immediateGroupName] ? cleanDisplayField(row[timetableMapping.immediateGroupName]) : '';
       const courseName = timetableMapping.courseName !== -1 && row[timetableMapping.courseName] ? cleanDisplayField(row[timetableMapping.courseName]) : '';
@@ -472,8 +428,8 @@ const CourseWiseVenueDatePage = () => {
       };
 
       if (termAbbr) {
-        const fullKey = `${termAbbr}__${cleanCode}`;
-        ttPgmMap.set(fullKey, entry);
+        if (!ttPgmMap.has(cleanCode)) ttPgmMap.set(cleanCode, []);
+        ttPgmMap.get(cleanCode).push({ programme: termAbbr, entry });
       }
       if (!ttCodeMap.has(cleanCode)) {
         ttCodeMap.set(cleanCode, entry);
@@ -530,19 +486,14 @@ const CourseWiseVenueDatePage = () => {
 
     groupMap.forEach((val) => {
       const cleanCode = normalizeKeyText(val.code);
-      const pgmLower = val.pgm.toLowerCase();
+      const pgmLower = normalizeKeyText(val.pgm);
 
       // Find matching Timetable slot
-      let matched = null;
-      for (const [ttKey, entry] of ttPgmMap.entries()) {
-        if (ttKey.startsWith(pgmLower) && ttKey.endsWith('__' + cleanCode)) {
-          matched = entry;
-          break;
-        }
-      }
-      if (!matched) {
-        matched = ttCodeMap.get(cleanCode);
-      }
+      const slots = (pgmLower && ttPgmMap.get(cleanCode)) || [];
+      const matched = (
+        slots.find((slot) => slot.programme === pgmLower) ||
+        slots.find((slot) => slot.programme.startsWith(pgmLower))
+      )?.entry || ttCodeMap.get(cleanCode);
 
       if (!matched) {
         unmappedCourses.add(val.code);
@@ -575,7 +526,6 @@ const CourseWiseVenueDatePage = () => {
         venueName: val.vName,
         concatGroupCourse: concat1,
         concatPgmDateCourseVenue: concat2,
-        sortDate: examDate
       });
     });
 
@@ -592,7 +542,7 @@ const CourseWiseVenueDatePage = () => {
   const datesList = useMemo(() => {
     const s = new Set();
     reportData.rows.forEach(r => { if (r.examDate) s.add(r.examDate); });
-    return Array.from(s).sort();
+    return Array.from(s).sort(compareExamDates);
   }, [reportData.rows]);
 
   const groupsList = useMemo(() => {
@@ -632,7 +582,7 @@ const CourseWiseVenueDatePage = () => {
     // Sort order
     return [...result].sort((a, b) => {
       if (sortBy === 'date') {
-        if (a.examDate !== b.examDate) return a.examDate.localeCompare(b.examDate);
+        if (a.examDate !== b.examDate) return compareExamDates(a.examDate, b.examDate);
         return a.courseCode.localeCompare(b.courseCode);
       }
       if (sortBy === 'course') {
@@ -640,7 +590,7 @@ const CourseWiseVenueDatePage = () => {
       }
       if (sortBy === 'venue') {
         if (a.venueCode !== b.venueCode) return a.venueCode.localeCompare(b.venueCode);
-        return a.examDate.localeCompare(b.examDate);
+        return compareExamDates(a.examDate, b.examDate);
       }
       if (sortBy === 'count') {
         return b.studentCount - a.studentCount;

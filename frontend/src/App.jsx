@@ -590,11 +590,8 @@ function App() {
                   <SeatNumberGeneratorPage />
                 </ProtectedRoute>
               } />
-              <Route path="/s/:code" element={
-                <ProtectedRoute requiredPermission="can_access_studio" toolKey="shortener">
-                  <UrlRedirectHandler />
-                </ProtectedRoute>
-              } />
+              {/* Short links are for people without an account, so no sign-in here */}
+              <Route path="/s/:code" element={<UrlRedirectHandler />} />
               <Route path="/scheduler" element={
                 <ProtectedRoute requiredPermission="can_access_scheduler" toolKey="scheduler">
                   <SchedulerPage />

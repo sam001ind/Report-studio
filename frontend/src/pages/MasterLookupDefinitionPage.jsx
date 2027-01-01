@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import ToolTopBar from '../components/ToolTopBar';
 import ActionMenu from '../components/ActionMenu';
 import * as XLSX from 'xlsx';
+import { readWorkbook } from '../utils/readWorkbook';
 import {
   Search,
   Plus,
@@ -201,7 +202,7 @@ export default function MasterLookupDefinitionPage() {
     setIsProcessing(true);
     try {
       const buf = await file.arrayBuffer();
-      const wb = XLSX.read(buf, { type: 'array' });
+      const wb = readWorkbook(buf, { type: 'array' });
       const sheetName = wb.SheetNames.find((n) => n !== 'Instructions_Guide') || wb.SheetNames[0];
       const aoa = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { header: 1, defval: '' });
       const parsed = parseSubjectIdentificationsFromAoA(aoa);
@@ -1612,7 +1613,7 @@ export default function MasterLookupDefinitionPage() {
     reader.onload = (evt) => {
       try {
         const data = new Uint8Array(evt.target.result);
-        const workbook = XLSX.read(data, { type: 'array' });
+        const workbook = readWorkbook(data, { type: 'array' });
         const { imported, summary, total } = parseUploadedLookupSpreadsheet(workbook, activeTab);
 
         // Check for User Details sheet or columns (College Code, College Name, College District, Name, Mobile, Email, Faculty Index)

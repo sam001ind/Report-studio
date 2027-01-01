@@ -775,3 +775,28 @@ img, canvas, video { max-width: 100%; }
   .ui-dl dd { margin-bottom: 8px; }
   .ui-toast-stack { right: 10px; left: 10px; bottom: 10px; width: auto; }
 }
+
+/* PDF Tools: tool list, work area and settings side by side; stacked on narrow screens */
+.pdf-tools-layout { display: flex; flex: 1; min-height: 0; overflow: hidden; }
+.pdf-tools-list { width: 250px; flex-shrink: 0; background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 12px; gap: 10px; overflow-y: auto; }
+.pdf-tools-buttons { display: flex; flex-direction: column; gap: 3px; }
+.pdf-tools-main { flex: 1; min-width: 0; padding: 18px 24px; overflow-y: auto; }
+.pdf-tools-settings { width: 300px; flex-shrink: 0; background: var(--panel); border-left: 1px solid var(--line); padding: 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+@media (max-width: 900px) {
+  .pdf-tools-layout { flex-direction: column; overflow-y: auto; }
+  .pdf-tools-list, .pdf-tools-settings { width: 100%; border: 0; overflow: visible; }
+  .pdf-tools-buttons { flex-direction: row; overflow-x: auto; }
+  .pdf-tools-buttons > button { flex-shrink: 0; }
+  .pdf-tools-main { overflow: visible; flex: none; }
+}
+
+/* Image Tools on a phone: tools, picture and settings one under the other */
+@media (max-width: 860px) {
+  .image-tools { height: auto !important; min-height: 100vh; overflow: visible !important; }
+  .image-tools > header { flex-wrap: wrap; gap: 8px; padding: 10px 14px !important; }
+  .image-tools > header > div { flex-wrap: wrap; }
+  .image-tools > div:has(> aside) { flex-direction: column; overflow: visible !important; }
+  .image-tools aside { width: 100% !important; overflow: visible !important; border: 0 !important; }
+  .image-tools main { flex: none !important; height: 60vh; }
+  .image-tools main canvas { max-width: calc(100vw - 32px) !important; max-height: 55vh !important; }
+}

@@ -1,6 +1,7 @@
 import { useState, useMemo, useDeferredValue } from 'react';
 import ToolTopBar from '../components/ToolTopBar';
 import * as XLSX from 'xlsx';
+import { readWorkbook } from '../utils/readWorkbook';
 import JSZip from 'jszip';
 import { 
   Upload, 
@@ -199,23 +200,10 @@ export const extractAdmissionRowsFromSheet = (sheet) => {
 
 export const parseWorkbookFromBytes = (buffer) => {
   const uint8 = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
-  // 1. Try binary Excel with cellDates: false to avoid SheetJS timezone day-skips
   try {
-    return XLSX.read(uint8, { type: 'array', cellDates: false, raw: false });
-  } catch {
-    // 2. Try UTF-8 string (HTML tables, CSV, TSV)
-    try {
-      const text = new TextDecoder('utf-8').decode(uint8);
-      return XLSX.read(text, { type: 'string', cellDates: false, raw: false });
-    } catch {
-      // 3. Try Windows-1252 string
-      try {
-        const text = new TextDecoder('windows-1252').decode(uint8);
-        return XLSX.read(text, { type: 'string', cellDates: false, raw: false });
-      } catch (err) {
-        throw new Error(`Failed to read spreadsheet buffer: ${err.message}`, { cause: err });
-      }
-    }
+    return readWorkbook(uint8, { cellDates: false });
+  } catch (err) {
+    throw new Error(`Failed to read spreadsheet buffer: ${err.message}`, { cause: err });
   }
 };
 

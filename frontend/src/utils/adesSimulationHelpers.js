@@ -1,4 +1,5 @@
 import * as XLSX from 'xlsx';
+import { readWorkbook } from './readWorkbook.js';
 import { buildGuidedExcelWorkbook, EXCEL_IMPORT_TEMPLATES } from './excelTemplateBuilder.js';
 
 export const normalizeKey = (key) => String(key || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -1143,7 +1144,7 @@ export const parseExceptionFiles = async (fileList, builderFn) => {
 
   for (const file of files) {
     const buf = await file.arrayBuffer();
-    const wb = XLSX.read(new Uint8Array(buf), { type: 'array', cellStyles: false, cellNF: false, cellHTML: false, sheetStubs: false });
+    const wb = readWorkbook(new Uint8Array(buf), { type: 'array', cellStyles: false, cellNF: false, cellHTML: false, sheetStubs: false });
     (wb?.SheetNames || []).forEach((sName) => {
       const ws = wb.Sheets[sName];
       const scanned = parseSheetWithHeaderScan(ws);

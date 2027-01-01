@@ -2,6 +2,7 @@ import { useState, useMemo, useDeferredValue } from 'react';
 import { Link } from 'react-router-dom';
 import HeaderControls from '../components/HeaderControls';
 import * as XLSX from 'xlsx';
+import { readWorkbook } from '../utils/readWorkbook';
 import { 
   ArrowLeft, 
   Download, 
@@ -459,7 +460,7 @@ export default function AffiliatedProgrammePage() {
     reader.onload = (evt) => {
       try {
         const data = new Uint8Array(evt.target.result);
-        const wb = XLSX.read(data, { type: 'array' });
+        const wb = readWorkbook(data, { type: 'array' });
         setWorkbook(wb);
         setSheetNames(wb.SheetNames);
 

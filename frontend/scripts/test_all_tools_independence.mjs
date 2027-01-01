@@ -14,6 +14,9 @@
 import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
 import JSZip from 'jszip';
+import { combineFileRows, parseWorkbookFromBuffer } from '../src/utils/excelParser.js';
+import { compareExamDates, formatExamDate as formatDayFirst } from '../src/utils/examDate.js';
+import { readDatabaseDump } from '../src/utils/sqlDump.js';
 import {
   normalizeKeyText, 
   cleanDisplayField,
@@ -5673,19 +5676,21 @@ await test('Sem 6 / Exit Credit Planner calculates exact per-subject credits nee
   assert.ok(rows[0]['Closest Exit Pathway']);
   assert.ok(rows[0]['Next-Sem Credits Needed (Subject-Wise)'].includes('Need'));
 
-  // Regression: PRN 2024000000000062 profile (BOT 44 cr, CHE 28 cr, ZOO 12 cr) is Major with Multiple Disciplines, NOT Multidisciplinary
+  // Regression: a Botany student with BOT 44 cr, CHE 28 cr, ZOO 12 cr is NOT Multidisciplinary: Botany can still
+  // reach 68 credits in Semester 6, and CHE already has a full minor (24 cr)
   const bot44Che28Zoo12 = [
-    ...Array.from({ length: 11 }, (_, i) => mk(`KU${Math.min(5, Math.floor(i / 2) + 1)}DSCBOT${101 + i}`)),
-    ...Array.from({ length: 7 }, (_, i) => mk(`KU${Math.min(5, Math.floor(i / 2) + 1)}DSCCHE${101 + i}`)),
-    ...Array.from({ length: 3 }, (_, i) => mk(`KU${i + 1}DSCZOO${101 + i}`))
+    // Minor papers are in Semesters 1 to 3, as in the University's course tables
+    ...[1, 2, 3, 3, 4, 4, 4, 5, 5, 5, 5].map((sem, i) => mk(`KU${sem}DSCBOT${101 + i}`)),
+    ...[1, 1, 2, 2, 3, 3, 3].map((sem, i) => mk(`KU${sem}DSCCHE${101 + i}`)),
+    ...[1, 2, 3].map((sem, i) => mk(`KU${sem}DSCZOO${101 + i}`))
   ];
   const regAudit = evaluateStudentFyugpEligibility({
-    prn: '2024000000000062',
+    prn: '2024012600100001',
     programTerms: ['Bachelor of Science in Botany(with Credits)-Regular-FYUGP-2024-Botany-BSc Year III SEMESTER V'],
     courses: bot44Che28Zoo12
   });
-  assert.equal(regAudit.currentPathwayKey, 'majorWithMultipleDisciplines');
-  assert.equal(regAudit.detectedPathway, 'Major with Multiple Disciplines (In Progress)');
+  assert.equal(regAudit.currentPathwayKey, 'majorWithMinor');
+  assert.equal(regAudit.detectedPathway, 'Major with Minor (In Progress)');
 
   // True balanced 3-subject student (BOT 28 / CHE 28 / ZOO 24) classifies as Multidisciplinary
   const balancedMulti = [
@@ -5974,6 +5979,13 @@ await test('Audits real Kannur edge-case course codes, trailing-colon dedup, ter
 // -------------------------------------------------------------
 // 35. Multi-University Configurable Rules Engine (Zero Fixed MDC)
 // -------------------------------------------------------------
+// Every paper passed: credits are earned, and awards given, only with complete results (Clause 22.3)
+const withPassMarks = (courses) =>
+  courses.map((c) => ({
+    ...c,
+    entries: [{ assessmentMethod: 'ESE', assessmentType: 'TH', marks: '80', amMaxMarks: '100', atMaxMarks: '100', remark: 'Pass' }]
+  }));
+
 console.log('\n[Test Suite 35: Multi-University Configurable Rules Engine]');
 
 await test('Custom university profile supports custom prefixes, foundation categories, per-category credits, mandatory in VAC & ANY category, disabled pathways/gates, and stream exemptions', async () => {
@@ -6115,6 +6127,10 @@ await test('Custom university profile supports custom prefixes, foundation categ
       { courseCode: 'CU3COREPHY301', courseName: 'Indian Knowledge System in Physics', programTermName: 'SEMESTER III' }
     ]
   };
+  const awaitingAudit = evaluateStudentFyugpEligibility(completeStudent, null, null, customUnivCfg);
+  assert.equal(awaitingAudit.exit3Yr.eligible, false); // no marks yet
+  assert.equal(awaitingAudit.exit3Yr.provisional, true);
+  completeStudent.courses = withPassMarks(completeStudent.courses);
   const compAudit = evaluateStudentFyugpEligibility(completeStudent, null, null, customUnivCfg);
   assert.equal(compAudit.allMandatory3YrMet, true);
   assert.equal(compAudit.missingMandatoryRules.length, 0);
@@ -6138,7 +6154,9 @@ await test('Custom university profile supports custom prefixes, foundation categ
 
   // 5. Explicit zero mandatory courses ([]) passes with no mandatory deficits
   const zeroMandCfg = sanitizeFyugpRulesConfig({ ...customUnivCfg, mandatoryCourses: [] });
-  const zeroAudit = evaluateStudentFyugpEligibility(incompleteStudent, null, null, zeroMandCfg);
+  const zeroAudit = evaluateStudentFyugpEligibility(
+    { ...incompleteStudent, courses: withPassMarks(incompleteStudent.courses) }, null, null, zeroMandCfg
+  );
   assert.equal(zeroAudit.mandatoryStatus.length, 0);
   assert.equal(zeroAudit.allMandatory3YrMet, true);
   assert.equal(zeroAudit.exit3Yr.eligible, true);
@@ -6174,7 +6192,8 @@ await test('Foundation required vs extra credits, shortfall tracking, internship
   });
 
   // Matches user example: AEC 12/12 (4x3), MDC 15/9 (5x3 incl. KU3MDCARB203), VAC 12/9 (4x3), SEC 6/9 (2x3),
-  // Internship 2 cr (KU5INTERN301, 46/50 in Sem 5), DSC 84 cr (21x4) => Total Sem 1-6 = 45 + 2 + 84 = 131 cr
+  // Internship 2 cr (KU5INTERN301, 46/50 in Sem 5), DSC 84 cr (21x4)
+  // => 131 cr registered; one MDC paper is absent, so 42 + 2 + 84 = 128 cr earned
   const courses = [
     // AEC (12 cr)
     mkCourse('KU1AECENG101', 'English 1', 'BA-FYUGP-2024 SEMESTER I'),
@@ -6211,24 +6230,24 @@ await test('Foundation required vs extra credits, shortfall tracking, internship
     courses
   });
 
-  assert.equal(audit.foundationTotal, 45);
-  assert.equal(audit.foundationCoursesCount, 15);
+  assert.equal(audit.foundationTotal, 42); // the absent MDC paper earns no credits
+  assert.equal(audit.foundationCoursesCount, 14);
   assert.equal(audit.foundationRequiredEarned, 36);
-  assert.equal(audit.foundationExtraCredits, 9);
+  assert.equal(audit.foundationExtraCredits, 6);
   assert.equal(audit.foundationShortfallCredits, 3);
   assert.equal(audit.hasKks, true);
 
   const mdcCat = audit.foundationCategories.find((c) => c.code === 'MDC');
   const secCat = audit.foundationCategories.find((c) => c.code === 'SEC');
-  assert.equal(mdcCat.count, 5);
-  assert.equal(mdcCat.extraCredits, 6);
+  assert.equal(mdcCat.count, 4);
+  assert.equal(mdcCat.extraCredits, 3);
   assert.equal(secCat.count, 2);
   assert.equal(secCat.shortfallCredits, 3);
 
-  assert.equal(audit.sem1to6Credits, 131);
+  assert.equal(audit.sem1to6Credits, 128);
   assert.equal(audit.sem1to6EffectiveRequiredCredits, 122); // 36 found req + 2 intern + 84 disc
-  assert.equal(audit.sem1to6ExtraCredits, 9);
-  assert.equal(audit.sem1to6HeadroomCredits, 49); // 180 - 131
+  assert.equal(audit.sem1to6ExtraCredits, 6);
+  assert.equal(audit.sem1to6HeadroomCredits, 52); // 180 - 128
   assert.equal(audit.internshipCourses.length, 1);
   assert.equal(audit.internshipCourses[0].courseCode, 'KU5INTERN301');
   assert.equal(audit.internshipCourses[0].onTime, true);
@@ -6312,7 +6331,7 @@ await test('Configurable internship due semester (strict & per-stream) and custo
 
   // 2. Switching internship due semester to Sem 6 (or FYIMP -> Sem 8) passes!
   const fyimpAudit = evaluateStudentFyugpEligibility(
-    { prn: '202400222', programTerms: ['Five Year Integrated-FYIMP-2024 SEMESTER VI'], courses: baseCourses },
+    { prn: '202400222', programTerms: ['Five Year Integrated-FYIMP-2024 SEMESTER VI'], courses: withPassMarks(baseCourses) },
     null,
     null,
     strictSem5Cfg
@@ -6352,14 +6371,33 @@ await test('KU-FYUGP 2024 audit fixes: N-1 fast-track (3-Yr=5, 4-Yr=7), N+2 slow
   );
   assert.equal(DEFAULT_FYUGP_RULES_CONFIG.baseRules.FAST_TRACK_3YR_SEMESTERS, 5);
   assert.equal(DEFAULT_FYUGP_RULES_CONFIG.baseRules.FAST_TRACK_4YR_SEMESTERS, 7);
-  assert.equal(DEFAULT_FYUGP_RULES_CONFIG.baseRules.SLOW_PACE_3YR_MAX_SEMESTERS, 8);
-  assert.equal(DEFAULT_FYUGP_RULES_CONFIG.baseRules.SLOW_PACE_4YR_MAX_SEMESTERS, 10);
+  assert.equal(DEFAULT_FYUGP_RULES_CONFIG.baseRules.SLOW_PACE_3YR_MAX_SEMESTERS, 10);
+  assert.equal(DEFAULT_FYUGP_RULES_CONFIG.baseRules.SLOW_PACE_4YR_MAX_SEMESTERS, 12);
   assert.equal(DEFAULT_FYUGP_RULES_CONFIG.baseRules.MIN_SEMESTER_CREDITS, 16);
   assert.equal(DEFAULT_FYUGP_RULES_CONFIG.baseRules.CCA_THEORY_PERCENT, 30);
   assert.equal(DEFAULT_FYUGP_RULES_CONFIG.baseRules.ESE_THEORY_PERCENT, 70);
   assert.equal(DEFAULT_FYUGP_RULES_CONFIG.baseRules.CCA_IMPROVEMENT_ALLOWED, false);
   assert.equal(resolveStreamRules(DEFAULT_FYUGP_RULES_CONFIG, 'SLL').ENABLE_4YR_EXIT, false);
   assert.equal(resolveStreamRules(DEFAULT_FYUGP_RULES_CONFIG, 'FYIMP').INTERNSHIP_DUE_BY_SEMESTER, 6);
+
+  // Clause 7.2 and FYIMP 10.1, and old saved defaults are corrected once
+  assert.equal(DEFAULT_FYUGP_RULES_CONFIG.baseRules.MAX_YEARS_3YR, 6);
+  const fyimpRules = resolveStreamRules(DEFAULT_FYUGP_RULES_CONFIG, 'FYIMP');
+  assert.equal(fyimpRules.FOUNDATION_TOTAL_CREDITS, 33);
+  assert.deepEqual(fyimpRules.FOUNDATION_BREAKDOWN, { AEC: 9, MDC: 9, VAC: 6, SEC: 9 });
+  const oldSaved = {
+    ...DEFAULT_FYUGP_RULES_CONFIG,
+    rulesRevision: undefined,
+    baseRules: { ...DEFAULT_FYUGP_RULES_CONFIG.baseRules, SLOW_PACE_3YR_MAX_SEMESTERS: 8, SLOW_PACE_4YR_MAX_SEMESTERS: 11 },
+    streamOverrides: { FYIMP: { INTERNSHIP_DUE_BY_SEMESTER: 7 } }
+  };
+  const corrected = sanitizeFyugpRulesConfig(oldSaved);
+  assert.equal(corrected.baseRules.SLOW_PACE_3YR_MAX_SEMESTERS, 10);
+  assert.equal(corrected.baseRules.SLOW_PACE_4YR_MAX_SEMESTERS, 11); // changed by the user, so kept
+  assert.equal(corrected.streamOverrides.FYIMP.INTERNSHIP_DUE_BY_SEMESTER, 7);
+  assert.equal(corrected.streamOverrides.FYIMP.FOUNDATION_TOTAL_CREDITS, 33);
+  corrected.baseRules.SLOW_PACE_3YR_MAX_SEMESTERS = 8; // set on purpose afterwards
+  assert.equal(sanitizeFyugpRulesConfig(corrected).baseRules.SLOW_PACE_3YR_MAX_SEMESTERS, 8);
 
   // 2. Clean JSON export omits redundant legacy kks & keeps explicitCourseCodeMeta sourceType tags
   const exported = exportCleanUniversityProfileJson(DEFAULT_FYUGP_RULES_CONFIG);
@@ -6375,7 +6413,7 @@ await test('KU-FYUGP 2024 audit fixes: N-1 fast-track (3-Yr=5, 4-Yr=7), N+2 slow
     programTermName: `BSc Botany-Regular-FYUGP-2024 SEMESTER ${['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'][sem]}`,
     entries: []
   });
-  const vocCourses = [
+  const vocCourses = withPassMarks([
     mk('KU1AECENG101', 'AEC 1', 1),
     mk('KU1AECMAL102', 'AEC 2', 1),
     mk('KU2AECENG103', 'AEC 3', 2),
@@ -6396,7 +6434,7 @@ await test('KU-FYUGP 2024 audit fixes: N-1 fast-track (3-Yr=5, 4-Yr=7), N+2 slow
     ...Array.from({ length: 6 }, (_, i) =>
       mk(`KU${Math.min(5, i + 1)}DSCVBC${101 + i}`, `Vocational Minor ${i + 1}`, Math.min(5, i + 1))
     )
-  ];
+  ]);
   const vocAudit = evaluateStudentFyugpEligibility(
     { prn: '2024012600044444', programTerms: ['BSc Botany-Regular-FYUGP-2024 SEMESTER V'], courses: vocCourses },
     null,
@@ -6436,12 +6474,12 @@ await test('KU-FYUGP 2024 audit fixes: N-1 fast-track (3-Yr=5, 4-Yr=7), N+2 slow
   );
   assert.equal(noProjAudit.exit4Yr.projectRequirementMet, false);
   assert.equal(noProjAudit.exit4Yr.eligible, false);
-  const sem7WithProj = [
+  const sem7WithProj = withPassMarks([
     ...Array.from({ length: 8 }, (_, i) => mk(`KU7DSCBOT${401 + i}`, `H${i}`, 7)),
     mk('KU7PROBOT491', 'Research Project 1', 7),
     mk('KU7PROBOT492', 'Research Project 2', 7),
     mk('KU7PROBOT493', 'Research Project 3', 7)
-  ];
+  ]);
   const withProjAudit = evaluateStudentFyugpEligibility(
     { prn: '2024012600077777', programTerms: ['BSc Botany-Regular-FYUGP-2024 SEMESTER VII'], courses: [...vocCourses, ...sem7WithProj] },
     null,
@@ -6795,12 +6833,12 @@ await test('Deleted restriction rules persist empty, stream/semester scopes & bl
   assert.deepEqual(scopedCfg.courseRestrictionRules[0].applyToSemesters, [1, 2]);
   assert.equal(scopedCfg.courseRestrictionRules[0].blocksExit, true);
 
-  const mkC = (courseCode, seatNumber, term, marks = '40') => ({
+  const mkC = (courseCode, seatNumber, term, marks = '80') => ({
     courseCode,
     courseName: courseCode,
     seatNumber,
     programTermName: term,
-    entries: [{ marks, amMaxMarks: '50', atMaxMarks: '50', remark: 'Pass' }]
+    entries: [{ marks, amMaxMarks: '100', atMaxMarks: '100', remark: 'Pass' }]
   });
 
   // FYUGP student with Sem 1 ZOO conflict -> flagged AND blocks 3-Yr exit!
@@ -6811,8 +6849,8 @@ await test('Deleted restriction rules persist empty, stream/semester scopes & bl
     seatNumbers: ['SS24BOTR901'],
     programTerms: ['BSc Botany-Regular-FYUGP-2024 SEMESTER I'],
     courses: [
-      mkC('KU1DSCBOT101', 'SS24BOTR901', 'BSc Botany-Regular-FYUGP-2024 SEMESTER I', '40'),
-      mkC('KU1DSCZOO101', 'SS24BOTR901', 'BSc Botany-Regular-FYUGP-2024 SEMESTER I', '40')
+      mkC('KU1DSCBOT101', 'SS24BOTR901', 'BSc Botany-Regular-FYUGP-2024 SEMESTER I', '80'),
+      mkC('KU1DSCZOO101', 'SS24BOTR901', 'BSc Botany-Regular-FYUGP-2024 SEMESTER I', '80')
     ]
   };
   const blockedAudit = evaluateStudentFyugpEligibility(fyugpConflict, null, null, scopedCfg, null);
@@ -7670,6 +7708,37 @@ await test('ADES Pass Simulation official Course-Wise & Subject-Wise report row 
   const engGroup = groups.find((g) => g.subjectCode === 'ENG');
   assert.ok(btcGroup && btcGroup.courses.length === 2);
   assert.ok(engGroup && engGroup.courses.length === 1);
+});
+
+test('CSV files keep Indian dates, long PRNs, leading zeros and Malayalam', () => {
+  const csv = 'PRN,Name,Date,Code,Mark\n1234567890123456,അനു,05/11/2026,00123,42.5\n';
+  const wb = parseWorkbookFromBuffer(new TextEncoder().encode(csv));
+  const cells = [].concat(wb.Sheets[wb.SheetNames[0]]['!data'] || wb.Sheets[wb.SheetNames[0]])[1].map((c) => c.v);
+  assert.deepEqual(cells, ['1234567890123456', 'അനു', '05/11/2026', '00123', 42.5]);
+});
+
+test('Exam dates are read day first and sorted by year, month and day', () => {
+  assert.equal(formatDayFirst('5-11-26'), '05/11/2026');
+  assert.equal(formatDayFirst('05/11/2026 00:00:00'), '05/11/2026');
+  assert.equal(formatDayFirst(46331), '05/11/2026');
+  assert.equal(formatDayFirst('To be announced'), 'To be announced');
+  assert.deepEqual(['02/01/2027', '', '20/11/2026', '10/12/2026'].sort(compareExamDates), ['20/11/2026', '10/12/2026', '02/01/2027', '']);
+});
+
+test('Files with title rows and different column orders join under the right headings', () => {
+  const { headers, rows } = combineFileRows([
+    [['Title'], ['Course Code', 'Exam Date'], ['C1', 'd1']],
+    [['Exam Date', 'Course Code'], ['d2', 'C2']]
+  ]);
+  assert.deepEqual(headers, ['Course Code', 'Exam Date']);
+  assert.deepEqual(rows, [['C1', 'd1'], ['C2', 'd2']]);
+});
+
+const dumpSql = "CREATE TABLE public.st (\n  id int,\n  note text DEFAULT 'a,b(c',\n  CONSTRAINT k PRIMARY KEY (id)\n);\n" +
+  "INSERT INTO public.st (id, note) VALUES\n (1, 'O''Brien; (A)'),\n (2, NULL);\nCOPY public.st (id, note) FROM stdin;\n003\tline\\nnext\n\\.\n";
+const dump = await readDatabaseDump(new Blob([dumpSql]));
+test('Dump Extractor reads INSERT over several lines and COPY blocks', () => {
+  assert.deepEqual(dump, { st: { cols: ['id', 'note'], rows: [['1', "O'Brien; (A)"], ['2', ''], ['003', 'line\nnext']] } });
 });
 
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);

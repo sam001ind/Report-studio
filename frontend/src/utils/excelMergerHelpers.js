@@ -1,4 +1,5 @@
 import * as XLSX from 'xlsx';
+import { isGuideSheet, readWorkbook } from './readWorkbook.js';
 import JSZip from 'jszip';
 
 export const DEFAULT_TEXT_HEADERS = [
@@ -365,8 +366,9 @@ export const streamReadXlsxRows = async (
   { headerRow = 1, sheetNames = null, onSheetHeader, onRow, onProgress = null } = {}
 ) => {
   const zip = await JSZip.loadAsync(buffer);
-  const sheets = (await resolveXlsxSheetTargets(zip)).filter(
-    (s) => !sheetNames || sheetNames.includes(s.name)
+  const all = await resolveXlsxSheetTargets(zip);
+  const sheets = all.filter((s) =>
+    sheetNames ? sheetNames.includes(s.name) : all.length === 1 || !isGuideSheet(s.name)
   );
   if (sheets.length === 0) return { sheetsProcessed: 0 };
 
@@ -560,7 +562,7 @@ export const readLegacyXlsRows = (
   buffer,
   { headerRow = 1, sheetNames = null, onSheetHeader, onRow } = {}
 ) => {
-  const workbook = XLSX.read(buffer, {
+  const workbook = readWorkbook(buffer, {
     type: 'array',
     cellDates: false,
     cellText: true,

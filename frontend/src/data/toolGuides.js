@@ -185,15 +185,15 @@ export const TOOL_GUIDES = {
     sections: [
       {
         heading: '1. Link Shortening & Aliases',
-        content: 'Creates 6-character unique base62 aliases or custom semantic slugs linked to target URLs.'
+        content: 'Makes a short link with a random code or your own alias. OpsGrid links open for everyone once the short link function is in the database; until then they open only for you, and TinyURL is the choice for links you share.'
       },
       {
         heading: '2. Batch Excel Processing',
-        content: 'Upload an Excel sheet with a column of long URLs; appends short links and QR image embeds in batch.'
+        content: 'Upload an Excel sheet with a column of long URLs; adds the short links to the sheet and gives the QR codes as a ZIP of pictures.'
       },
       {
-        heading: '3. Vector QR Generator',
-        content: 'Generates high-contrast printable QR codes in PNG and SVG formats.'
+        heading: '3. QR Codes',
+        content: 'QR codes are drawn in your browser as PNG pictures large enough to print.'
       }
     ]
   },
@@ -219,19 +219,19 @@ export const TOOL_GUIDES = {
   'pdf-tools': {
     title: 'PDF Tool Studio - Logic & Guide',
     icon: 'FileText',
-    description: 'Merge, split, compress, watermark, rotate, stamp signatures, add page numbers, and convert images to PDF.',
+    description: '28 PDF tools: merge, split and organize pages, convert to and from Word, Excel, PowerPoint and pictures, read scans, sign, redact, protect and compress.',
     sections: [
       {
-        heading: '1. Client-Side PDF Engine',
-        content: 'Powered by pdf-lib to manipulate vector structures without cloud dependencies.'
+        heading: '1. Your files stay on this computer',
+        content: 'Every tool runs in the browser. No PDF is sent to a server, and scanned text in English and Malayalam is read here too.'
       },
       {
-        heading: '2. Operations Supported',
-        content: 'Merge multiple PDFs, split by page ranges, stamp signatures with coordinates, watermark draft pages, and paginate.'
+        heading: '2. What to check afterwards',
+        content: 'Text read from a scan can have mistakes, so compare names, numbers and marks with the original. Converted Word and PowerPoint files keep text, tables and pictures, but the layout can differ a little, and charts are left out.'
       },
       {
-        heading: '3. Batch Processing',
-        content: 'Process dozens of documents simultaneously with instant ZIP export.'
+        heading: '3. Redact and protect',
+        content: 'Redact turns the page into a picture, so the hidden words are really gone. Protect encrypts the file with your password; nobody can open it if the password is lost. Sign PDF places a picture of a signature, which is not a digital certificate.'
       }
     ]
   },
@@ -460,7 +460,7 @@ export const TOOL_GUIDES = {
   'dump-extractor': {
     title: 'Database Dump & Backup to Excel Extractor - Logic & Guide',
     icon: 'Database',
-    description: 'Convert raw SQL & database dump files (.dump, .sql, .dmp, .bak, .txt) into structured Excel (.xlsx) workbooks while preserving data integrity and formatting.',
+    description: 'Convert SQL dumps and PostgreSQL backups (.sql, .dump, and .gz or .zip copies) into structured Excel (.xlsx) workbooks while preserving data integrity and formatting.',
     sections: [
       {
         heading: '1. PostgreSQL COPY & SQL INSERT Extraction',

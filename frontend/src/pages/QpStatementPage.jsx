@@ -2,6 +2,7 @@ import { useState, useMemo, useDeferredValue } from 'react';
 import * as XLSX from 'xlsx';
 import { CalendarRange } from 'lucide-react';
 import ToolTopBar from '../components/ToolTopBar';
+import { examDateParts } from '../utils/examDate';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import JSZip from 'jszip';
@@ -21,37 +22,12 @@ import {
   Sliders,
   MapPin
 } from 'lucide-react';
-import { readSpreadsheetAsAoa, cleanTimeText, normalizeKeyText, cleanDisplayField } from '../utils/excelParser';
+import { combineFileRows, readSpreadsheetAsAoa, cleanTimeText, normalizeKeyText, cleanDisplayField } from '../utils/excelParser';
 import { downloadGuidedExcelTemplate, EXCEL_IMPORT_TEMPLATES } from '../utils/excelTemplateBuilder';
 
-// Robust Date Parser
 const parseDateObject = (dateVal) => {
-  if (!dateVal) return null;
-  if (dateVal instanceof Date && !isNaN(dateVal.getTime())) {
-    return dateVal;
-  }
-  if (typeof dateVal === 'number') {
-    const d = new Date(Math.round((dateVal - 25569) * 86400 * 1000));
-    return isNaN(d.getTime()) ? null : d;
-  }
-  const strVal = String(dateVal).replace(/[\u00A0\u200B\uFEFF]/g, ' ').trim();
-  if (!strVal) return null;
-
-  // YYYY-MM-DD or YYYY/MM/DD
-  if (/^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}/.test(strVal)) {
-    const parts = strVal.split(/[-/.T\s]/);
-    const d = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
-    if (!isNaN(d.getTime())) return d;
-  }
-  // DD/MM/YYYY or DD-MM-YYYY
-  if (/^\d{1,2}[-/.]\d{1,2}[-/.]\d{4}/.test(strVal)) {
-    const parts = strVal.split(/[-/.T\s]/);
-    const d = new Date(parseInt(parts[2], 10), parseInt(parts[1], 10) - 1, parseInt(parts[0], 10));
-    if (!isNaN(d.getTime())) return d;
-  }
-  const parsed = new Date(strVal);
-  if (!isNaN(parsed.getTime())) return parsed;
-  return null;
+  const p = examDateParts(dateVal);
+  return p ? new Date(p.y, p.m - 1, p.d) : null;
 };
 
 // Helper to format date with Day of Week
@@ -193,21 +169,7 @@ const QpStatementPage = () => {
 
     try {
       const allFilesRows = await Promise.all(files.map(file => readSpreadsheetAsAoa(file)));
-      let combinedData = [];
-      let detectedHeaders = [];
-
-      allFilesRows.forEach((fileRows) => {
-        if (fileRows && fileRows.length > 0) {
-          if (detectedHeaders.length === 0) {
-            detectedHeaders = fileRows[0].map((cell, idx) => cell ? String(cell).trim() : `Column ${idx + 1}`);
-            // Exclude header row from data
-            combinedData = combinedData.concat(fileRows.slice(1));
-          } else {
-            // Append data rows
-            combinedData = combinedData.concat(fileRows.slice(1));
-          }
-        }
-      });
+      const { headers: detectedHeaders, rows: combinedData } = combineFileRows(allFilesRows);
 
       if (detectedHeaders.length > 0) {
         setHeaders(detectedHeaders);

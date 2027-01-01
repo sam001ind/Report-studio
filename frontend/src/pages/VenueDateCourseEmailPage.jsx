@@ -2,6 +2,7 @@ import { useState, useMemo, useCallback, useEffect, useDeferredValue } from 'rea
 import { supabase } from '../supabaseClient';
 import { useAuth } from '../context/AuthContext';
 import ToolTopBar from '../components/ToolTopBar';
+import { formatExamDate } from '../utils/examDate';
 import useEscapeKey from '../utils/useEscapeKey';
 import * as XLSX from 'xlsx';
 import {
@@ -23,7 +24,7 @@ import {
   Edit2,
   FileText
 } from 'lucide-react';
-import { readSpreadsheetAsAoa, normalizeKeyText, cleanDisplayField } from '../utils/excelParser';
+import { splitHeaderRow, readSpreadsheetAsAoa, normalizeKeyText, cleanDisplayField } from '../utils/excelParser';
 import { sanitizeRowsForCsv } from '../utils/securityGuard';
 import {
   DEFAULT_COLLEGE_EMAILS,
@@ -129,51 +130,6 @@ export const SAMPLE_EXAM_SCHEDULE_ROWS = [
     'College Email': 'principal.beta@example.edu'
   }
 ];
-
-/**
- * Strict date formatting to DD/MM/YYYY
- */
-export const formatExamDate = (val) => {
-  if (!val) return '';
-  if (val instanceof Date && !isNaN(val.getTime())) {
-    const noon = new Date(val.getTime() + 12 * 3600 * 1000);
-    const dd = String(noon.getDate()).padStart(2, '0');
-    const mm = String(noon.getMonth() + 1).padStart(2, '0');
-    const yyyy = noon.getFullYear();
-    return `${dd}/${mm}/${yyyy}`;
-  }
-  if (typeof val === 'number') {
-    if (XLSX?.SSF?.parse_date_code) {
-      const p = XLSX.SSF.parse_date_code(val);
-      if (p && p.y && p.m && p.d) {
-        return `${String(p.d).padStart(2, '0')}/${String(p.m).padStart(2, '0')}/${p.y}`;
-      }
-    }
-    const d = new Date(Math.round((val - 25569) * 86400 * 1000) + 12 * 3600 * 1000);
-    const dd = String(d.getUTCDate()).padStart(2, '0');
-    const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
-    const yyyy = d.getUTCFullYear();
-    return `${dd}/${mm}/${yyyy}`;
-  }
-  const str = String(val).replace(/[\u00A0\u200B\uFEFF]/g, ' ').trim();
-  if (/^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}/.test(str)) {
-    const p = str.split(/[-/.T\s]/);
-    return `${p[2].padStart(2, '0')}/${p[1].padStart(2, '0')}/${p[0]}`;
-  }
-  if (/^\d{1,2}[-/.]\d{1,2}[-/.]\d{4}$/.test(str)) {
-    const p = str.split(/[-/.]/);
-    return `${p[0].padStart(2, '0')}/${p[1].padStart(2, '0')}/${p[2]}`;
-  }
-  const parsed = new Date(str);
-  if (!isNaN(parsed.getTime()) && parsed.getFullYear() > 1900) {
-    const noon = new Date(parsed.getTime() + 12 * 3600 * 1000);
-    const dd = String(noon.getDate()).padStart(2, '0');
-    const mm = String(noon.getMonth() + 1).padStart(2, '0');
-    const yyyy = noon.getFullYear();
-    return `${dd}/${mm}/${yyyy}`;
-  }
-  return str;
-};
 
 /**
  * Intelligent helper to auto-detect columns from headers
@@ -434,16 +390,20 @@ const VenueDateCourseEmailPage = () => {
     try {
       const aoa = await readSpreadsheetAsAoa(file);
       if (aoa && aoa.length > 0) {
-        const detectedHeaders = aoa[0].map((h, i) => h ? String(h).trim() : `Column ${i + 1}`);
-        const rows = aoa.slice(1);
+        const { headers: detectedHeaders, rows, hasCourseColumn } = splitHeaderRow(aoa);
         setScheduleHeaders(detectedHeaders);
         setScheduleRows(rows);
 
         const mapping = detectExamColumns(detectedHeaders);
         setScheduleMapping(mapping);
 
-        setStatusMsg(`Successfully loaded ${rows.length.toLocaleString()} rows from "${file.name}".`);
-        setStatusType('success');
+        if (hasCourseColumn) {
+          setStatusMsg(`Successfully loaded ${rows.length.toLocaleString()} rows from "${file.name}".`);
+          setStatusType('success');
+        } else {
+          setStatusMsg(`"${file.name}" has no Course Code or Course Name column, so no report can be made. Upload the exam schedule here, or choose the columns under Columns.`);
+          setStatusType('error');
+        }
       } else {
         setStatusMsg('No data found in uploaded schedule file.');
         setStatusType('error');

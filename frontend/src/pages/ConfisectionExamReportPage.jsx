@@ -2,6 +2,7 @@ import { useState, useMemo, useRef, useEffect, useDeferredValue } from 'react';
 import { supabase } from '../supabaseClient';
 import { useAuth } from '../context/AuthContext';
 import ToolTopBar from '../components/ToolTopBar';
+import { compareExamDates } from '../utils/examDate';
 import ActionMenu from '../components/ActionMenu';
 import useEscapeKey from '../utils/useEscapeKey';
 import {
@@ -418,7 +419,7 @@ export default function ConfisectionExamReportPage() {
     });
 
     list.sort((a, b) => {
-      if (a.examDate !== b.examDate) return a.examDate.localeCompare(b.examDate);
+      if (a.examDate !== b.examDate) return compareExamDates(a.examDate, b.examDate);
       if (a.venueCode !== b.venueCode) return a.venueCode.localeCompare(b.venueCode);
       return a.courseCode.localeCompare(b.courseCode);
     });
@@ -501,7 +502,7 @@ export default function ConfisectionExamReportPage() {
 
     const list = Array.from(map.values());
     list.sort((a, b) => {
-      if (a.examDate !== b.examDate) return a.examDate.localeCompare(b.examDate);
+      if (a.examDate !== b.examDate) return compareExamDates(a.examDate, b.examDate);
       if (a.session !== b.session) return a.session.localeCompare(b.session);
       return a.courseCode.localeCompare(b.courseCode);
     });
@@ -587,7 +588,7 @@ export default function ConfisectionExamReportPage() {
     });
 
     return {
-      dates: Array.from(dates).sort(),
+      dates: Array.from(dates).sort(compareExamDates),
       venues: Array.from(venues.entries()).map(([code, name]) => ({ code, name }))
     };
   }, [consolidatedRows]);

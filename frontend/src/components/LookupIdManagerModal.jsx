@@ -1,5 +1,6 @@
 import { useState, useMemo, useRef } from 'react';
 import * as XLSX from 'xlsx';
+import { readWorkbook } from '../utils/readWorkbook';
 import {
   X,
   Search,
@@ -433,7 +434,7 @@ export default function LookupIdManagerModal({
       setStatusAlert({ type: 'info', message: `Reading "${file.name}"...` });
 
       const buffer = await file.arrayBuffer();
-      const workbook = XLSX.read(buffer, { type: 'array' });
+      const workbook = readWorkbook(buffer, { type: 'array' });
       const { imported, total } = parseUploadedLookupSpreadsheet(workbook, activeTab);
 
       if (total === 0) {
