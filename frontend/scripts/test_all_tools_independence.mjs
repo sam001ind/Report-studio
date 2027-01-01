@@ -23,6 +23,19 @@ import { layoutSheet, PAPERS } from '../src/utils/image/presets.js';
 import { padJpeg, withDpi } from '../src/utils/image/encode.js';
 import { pageToCorners, resizeTarget } from '../src/utils/image/render.js';
 import {
+  DEFAULT_STUDIO_TEMPLATE,
+  createColumnsFromHeaders,
+  applyStudioPipeline,
+  resolveCellValue,
+  evaluateConditionalRules,
+  computeSummaryRow,
+  computePdfColumnWidths,
+  migrateLegacyTemplate,
+  migrateLegacyPipelineConfig,
+  makeDefaultColumn
+} from '../src/utils/reportStudioEngine.js';
+import { buildStudioXlsxBytes } from '../src/utils/reportStudioExport.js';
+import {
   normalizeKeyText, 
   cleanDisplayField,
   parseAdmissionWideWorkbookBuffer,
@@ -7806,6 +7819,106 @@ test('Image Tools: page corners and new sizes are worked out correctly', () => {
   assert.deepEqual(resizeTarget({ mode: 'px', lock: true, w: 400, h: '', last: 'w' }, 800, 600), [400, 300]);
   assert.deepEqual(resizeTarget({ mode: 'px', lock: true, w: '', h: 300, last: 'h' }, 800, 600), [400, 300]);
   assert.deepEqual(resizeTarget({ mode: 'percent', percent: 200 }, 800, 600), [1600, 1200]);
+});
+
+await test('Report Template Studio: pipeline, formulas, conditional styles, PDF auto-fit & styled OOXML XLSX', async () => {
+  const sampleRows = [
+    { PRN: '2026000000000011', Name: 'Aarav', Dept: 'Department_With_Very_Long_Prefix_Alpha', Qty: 10, Amount: 1500.5, Date: '2026-12-02', Status: 'Approved', Note: '=CMD()|bad' },
+    { PRN: '2026000000000012', Name: 'Meera', Dept: 'Department_With_Very_Long_Prefix_Beta', Qty: 5, Amount: 499.5, Date: '2026-12-05', Status: 'Rejected', Note: 'OK' },
+    { PRN: '2026000000000012', Name: 'Meera', Dept: 'Department_With_Very_Long_Prefix_Beta', Qty: 5, Amount: 499.5, Date: '2026-12-05', Status: 'Rejected', Note: 'OK' },
+    { PRN: '2026000000000013', Name: 'Rohan', Dept: 'Department_With_Very_Long_Prefix_Alpha', Qty: 20, Amount: 3000, Date: '2026-12-08', Status: 'Approved', Note: 'Clean' }
+  ];
+  const headers = ['PRN', 'Name', 'Dept', 'Qty', 'Amount', 'Date', 'Status', 'Note'];
+
+  // 1. Smart column detection
+  const detected = createColumnsFromHeaders(headers, sampleRows);
+  assert.equal(detected.suggestedOrientation, 'landscape');
+  assert.equal(detected.tableColumns[0].kind, 'slNo');
+  const prnCol = detected.tableColumns.find((c) => c.field === 'PRN');
+  assert.equal(prnCol.format, 'text');
+  assert.equal(detected.tableColumns.find((c) => c.field === 'Amount').summary, 'sum');
+
+  // 2. Pipeline: filter, dedupe, sort, group
+  const cfg = {
+    ...DEFAULT_STUDIO_TEMPLATE,
+    dedupeBy: 'PRN',
+    filters: [{ id: 'f1', col: 'Qty', op: 'between', val: '5', val2: '20', enabled: true }],
+    filterMode: 'AND',
+    sortBy: [{ id: 's1', col: 'Amount', dir: 'desc' }],
+    groupBy: 'Dept',
+    groupSort: 'count_desc',
+    excelGroupMode: 'separate_sheets',
+    includeSummarySheet: true,
+    tableColumns: [
+      makeDefaultColumn({ id: 'c_sl', label: 'Sl No', kind: 'slNo', width: 12, align: 'center', bold: true }),
+      makeDefaultColumn({ id: 'c_prn', label: 'PRN', kind: 'field', field: 'PRN', format: 'text', width: 32, align: 'center' }),
+      makeDefaultColumn({ id: 'c_cmb', label: 'NameDept', kind: 'combine', combineCols: ['Name', 'Status'], separator: ' / ', width: 34 }),
+      makeDefaultColumn({ id: 'c_qty', label: 'Qty', kind: 'field', field: 'Qty', format: 'integer', summary: 'sum', width: 16, align: 'right' }),
+      makeDefaultColumn({ id: 'c_amt', label: 'Amount', kind: 'field', field: 'Amount', format: 'currency_inr', summary: 'sum', width: 22, align: 'right' }),
+      makeDefaultColumn({ id: 'c_tot', label: 'LineTotal', kind: 'formula', formulaOp: 'MULTIPLY', colA: 'Qty', constantVal: 2, format: 'integer', summary: 'sum', width: 18, align: 'right' }),
+      makeDefaultColumn({ id: 'c_mon', label: 'Month', kind: 'date_part', field: 'Date', datePart: 'month', width: 20, align: 'center' }),
+      makeDefaultColumn({ id: 'c_note', label: 'Note', kind: 'field', field: 'Note', width: 20 })
+    ],
+    conditionalRules: [{ id: 'r1', colId: '*', op: 'contains', val: 'Rejected', preset: 'red', enabled: true }]
+  };
+
+  const pipe = applyStudioPipeline(sampleRows, headers, cfg);
+  assert.equal(pipe.totalFilteredRows, 3);
+  assert.equal(pipe.groupKeys[0], 'Department_With_Very_Long_Prefix_Alpha');
+  assert.equal(pipe.groups['Department_With_Very_Long_Prefix_Alpha'].length, 2);
+
+  // 3. Pivot aggregation
+  const pivotPipe = applyStudioPipeline(sampleRows, headers, {
+    ...DEFAULT_STUDIO_TEMPLATE,
+    dedupeBy: 'PRN',
+    pivot: { enabled: true, groupCol: 'Status', metrics: [{ id: 'm1', col: 'Amount', agg: 'sum', label: 'TotalAmt' }] }
+  });
+  assert.equal(pivotPipe.flatRows.length, 2);
+  const approvedPivot = pivotPipe.flatRows.find((r) => r.Status === 'Approved');
+  assert.equal(approvedPivot['Record Count'], 2);
+  assert.equal(approvedPivot.TotalAmt, 4500.5);
+
+  // 4. Cell resolution, formatting, conditional rule & summary row
+  const row0 = pipe.groups['Department_With_Very_Long_Prefix_Alpha'][0];
+  assert.equal(resolveCellValue(row0, cfg.tableColumns[1], 0).formatted, '2026000000000013');
+  assert.equal(resolveCellValue(row0, cfg.tableColumns[2], 0).formatted, 'Rohan / Approved');
+  assert.equal(resolveCellValue(row0, cfg.tableColumns[5], 0).numericValue, 40);
+  assert.equal(resolveCellValue(row0, cfg.tableColumns[6], 0).formatted, 'December');
+  assert.equal(evaluateConditionalRules({ formatted: 'Meera / Rejected', raw: 'Meera / Rejected' }, cfg.tableColumns[2], cfg.conditionalRules).id, 'red');
+  const sum = computeSummaryRow(pipe.flatRows, cfg.tableColumns);
+  assert.equal(sum.hasSummaryRow, true);
+  assert.equal(sum.cells[4].value, 5000);
+
+  // 5. PDF auto-fit width strictly fits printable width even for 15 wide columns
+  const wideCols = Array.from({ length: 15 }, (_, i) => makeDefaultColumn({ id: `w${i}`, label: `Col${i}`, width: 40 }));
+  const fitted = computePdfColumnWidths(wideCols, 182, true);
+  assert.ok(fitted.reduce((a, b) => a + b, 0) <= 182.05);
+
+  // 6. Styled OOXML XLSX integrity, unique 31-char sheet names, formula injection safety, 16-digit PRN, freeze pane, Print Titles & SUM formula
+  const xlsxBytes = await buildStudioXlsxBytes(pipe, cfg, { templateName: 'Studio_Test', outputType: 'uint8array' });
+  const zip = await JSZip.loadAsync(xlsxBytes);
+  assert.ok(zip.file('xl/styles.xml'));
+  const wbXml = await zip.file('xl/workbook.xml').async('string');
+  assert.ok(wbXml.includes('_xlnm.Print_Titles'));
+  const sheet2Xml = await zip.file('xl/worksheets/sheet2.xml').async('string');
+  assert.ok(sheet2Xml.includes('<mergeCells'));
+  assert.ok(sheet2Xml.includes('state="frozen"'));
+  assert.ok(sheet2Xml.includes('<f>SUM('));
+
+  const parsedWb = XLSX.read(xlsxBytes, { type: 'array' });
+  assert.equal(parsedWb.SheetNames.length, 3); // Summary_Index + 2 uniquely truncated sheets
+  assert.ok(new Set(parsedWb.SheetNames.map((n) => n.toLowerCase())).size === 3);
+  assert.ok(parsedWb.SheetNames.every((n) => n.length <= 31));
+  const rawXmlStrings = await zip.file('xl/sharedStrings.xml').async('string');
+  assert.ok(rawXmlStrings.includes('2026000000000013'));
+  assert.ok(rawXmlStrings.includes('&apos;=CMD()|bad'));
+
+  // 7. Legacy template & pipeline migration
+  const migratedTpl = migrateLegacyTemplate({ name: 'Old', config: { tableColumns: [{ label: 'Reg', field: 'seatNo' }], groupBy: 'none' } });
+  assert.equal(migratedTpl.tableColumns[0].kind, 'field');
+  const migratedPipe = migrateLegacyPipelineConfig({ name: 'OldPipe', config_data: { pipeline: [{ type: 'filter', col: 'Qty', op: 'greater', val: '5' }, { type: 'combine', cols: ['Name', 'Status'], newName: 'Combined' }] } });
+  assert.equal(migratedPipe.filters[0].op, 'gt');
+  assert.ok(migratedPipe.tableColumns.some((c) => c.kind === 'combine' && c.label === 'Combined'));
 });
 
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);

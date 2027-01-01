@@ -41,11 +41,11 @@ export const TOOL_CATALOG = [
     route: '/studio',
     requiredPermission: 'can_access_studio',
     category: 'utilities',
-    title: 'Custom Template Builder',
-    description: 'Build custom data-driven templates and generate hundreds of printable reports in seconds.',
+    title: 'Report Template Studio',
+    description: 'Upload any Excel, CSV, or ZIP workbook and build publication-grade PDF and styled Excel reports with filtering, grouping, pivots, formulas, KPI cards, and reusable templates.',
     icon: LayoutTemplate,
     guideKey: 'studio',
-    keywords: 'template pdf print custom generator studio'
+    keywords: 'report template studio excel pdf maker builder pivot grouping formulas styling'
   },
   {
     key: 'revaluation',

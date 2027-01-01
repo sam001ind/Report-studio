@@ -1,20 +1,20 @@
 export const TOOL_GUIDES = {
   'studio': {
-    title: 'Custom Template Builder - Extraction & Generation Guide',
+    title: 'Report Template Studio - Excel & PDF Report Maker Guide',
     icon: 'LayoutTemplate',
-    description: 'Build custom data-driven templates and generate hundreds of printable reports in seconds.',
+    description: 'Turn any uploaded Excel, CSV, TSV, or ZIP spreadsheet into polished, print-ready PDF and styled Excel (.xlsx) reports with reusable templates.',
     sections: [
       {
-        heading: '1. Input Data & Templating Engine',
-        content: 'Accepts Excel (.xlsx, .xls) and CSV files. Template placeholders use double curly braces {{Column_Name}} corresponding to headers in your data sheet.'
+        heading: '1. Multi-Sheet Data, Cleaning & Pivot Engine',
+        content: 'Upload .xlsx, .xls, .csv, .tsv, or .zip files, pick any sheet (or combine all sheets), override the detected header row, filter with AND/OR rules, sort by multiple columns, deduplicate, and optionally aggregate into a Pivot Summary.'
       },
       {
-        heading: '2. Conditional & Loop Directives',
-        content: 'Supports conditional blocks (e.g. {{#if Condition}}...{{/if}}) and repeating table rows for multi-course student rosters.'
+        heading: '2. Computed Columns, Formats & Conditional Highlights',
+        content: 'Add Excel fields, serial numbers, combined columns, math/percentage formulas, date parts, static labels, or signature boxes. Format numbers, INR/USD currency, percentages, dates, and preserve 12+ digit IDs/PRNs as exact text. Highlight matching cells automatically.'
       },
       {
-        heading: '3. Output Formats',
-        content: 'Generates high-resolution vector PDFs, combined multi-page documents, and printer-ready batches with custom page breaks.'
+        heading: '3. Styled PDF, OOXML Excel & Reusable Templates',
+        content: 'Export auto-fitted multi-page PDFs with repeating headers, KPI cards, group banners, Page X of Y footers, and signature lines — or styled .xlsx workbooks with merged headers, freeze panes, auto-filters, native SUM/AVERAGE formulas, print titles, and batch ZIP archives. Save, undo/redo, or share templates as JSON.'
       }
     ]
   },

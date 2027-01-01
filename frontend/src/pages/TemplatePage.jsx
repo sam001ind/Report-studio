@@ -1,1590 +1,2482 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
-import { addToZip, createReportPdf, safeFileName } from '../utils/pdf/reportPdf';
-import autoTable from 'jspdf-autotable';
-import * as XLSX from 'xlsx';
-import JSZip from 'jszip';
-import { 
-  FileText, 
-  TableProperties, 
-  Edit3, 
-  Sliders, 
-  Download, 
-  Printer, 
-  Archive, 
-  Save, 
-  Sparkles, 
-  Layers, 
-  ChevronLeft, 
-  ChevronRight,
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import {
+  LayoutTemplate,
+  Database,
+  Columns3,
+  Palette,
+  FileText,
+  Layers,
+  Save,
+  Undo2,
+  Redo2,
+  Download,
+  Upload,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   Trash2,
+  Eye,
+  EyeOff,
+  ArrowUp,
+  ArrowDown,
+  Copy,
+  FileSpreadsheet,
+  Archive,
+  Printer,
+  ChevronLeft,
+  ChevronRight,
+  ChevronDown,
+  Search,
+  Sparkles,
   Image as ImageIcon,
   Bold,
   Italic,
   AlignLeft,
   AlignCenter,
   AlignRight,
-  ArrowUp,
-  ArrowDown,
-  ArrowLeft,
-  ArrowRight as ArrowRightIcon,
-  FileSpreadsheet
+  UploadCloud,
+  X,
+  ClipboardPaste,
+  Table2,
+  RefreshCw,
+  Filter
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import { logoBase64 } from '../assets/logoBase64';
-import { DEFAULT_REPORT_TEMPLATE, autoDetectDatasetColumns } from '../utils/templateEngine';
 import { getEncryptedStorageItem, setEncryptedStorageItem } from '../utils/securityCrypto';
-import { neutralizeFormulaCell } from '../utils/securityGuard';
+import { toast, confirmDialog } from '../components/ui/feedback';
+import useEscapeKey from '../utils/useEscapeKey';
+import { downloadGuidedExcelTemplate, EXCEL_IMPORT_TEMPLATES } from '../utils/excelTemplateBuilder';
+import { readWorkbook } from '../utils/readWorkbook';
+import { sanitizeSpreadsheetRows } from '../utils/securityGuard';
+import {
+  REPORT_THEME_PRESETS,
+  CONDITIONAL_STYLE_PRESETS,
+  PAGE_SIZES_MM,
+  DENSITY_OPTIONS,
+  DEFAULT_STUDIO_TEMPLATE,
+  SAMPLE_STUDIO_DATASET,
+  cloneTemplate,
+  makeDefaultColumn,
+  createColumnsFromHeaders,
+  applyStudioPipeline,
+  resolveCellValue,
+  evaluateConditionalRules,
+  computeSummaryRow,
+  computeKpiItems,
+  resolveTokens,
+  migrateLegacyTemplate
+} from '../utils/reportStudioEngine';
+import {
+  exportStudioPdf,
+  exportStudioXlsx,
+  exportStudioCsv,
+  exportStudioZip
+} from '../utils/reportStudioExport';
+import { safeFileName } from '../utils/pdf/reportPdf';
 
-const hexToRgb = (hex) => {
-  let c = String(hex || '#000000').replace(/^#/, '');
-  if (c.length === 3) c = c.split('').map(x => x + x).join('');
-  const num = parseInt(c, 16);
-  if (isNaN(num)) return [0, 0, 0];
-  return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
+const MAX_HISTORY = 30;
+const PREVIEW_ROW_CAP = 60;
+
+const FORMAT_OPTIONS = [
+  { value: 'auto', label: 'Auto' },
+  { value: 'text', label: 'Text (@)' },
+  { value: 'integer', label: 'Integer' },
+  { value: 'decimal2', label: 'Decimal (0.00)' },
+  { value: 'currency_inr', label: 'Currency (₹)' },
+  { value: 'currency_usd', label: 'Currency ($)' },
+  { value: 'percent', label: 'Percent (%)' },
+  { value: 'date_dmy', label: 'Date (DD/MM/YYYY)' },
+  { value: 'upper', label: 'UPPERCASE' },
+  { value: 'title', label: 'Title Case' }
+];
+
+const SUMMARY_OPTIONS = [
+  { value: 'none', label: 'None' },
+  { value: 'sum', label: 'Sum' },
+  { value: 'avg', label: 'Average' },
+  { value: 'count', label: 'Count' },
+  { value: 'min', label: 'Min' },
+  { value: 'max', label: 'Max' }
+];
+
+const FILTER_OPS = [
+  { value: 'equals', label: 'Equals (=)' },
+  { value: 'not_equals', label: 'Not Equals (≠)' },
+  { value: 'contains', label: 'Contains' },
+  { value: 'not_contains', label: 'Does Not Contain' },
+  { value: 'starts_with', label: 'Starts With' },
+  { value: 'ends_with', label: 'Ends With' },
+  { value: 'gt', label: 'Greater Than (>)' },
+  { value: 'gte', label: 'At Least (≥)' },
+  { value: 'lt', label: 'Less Than (<)' },
+  { value: 'lte', label: 'At Most (≤)' },
+  { value: 'between', label: 'Between' },
+  { value: 'is_blank', label: 'Is Blank' },
+  { value: 'not_blank', label: 'Not Blank' }
+];
+
+const COND_OPS = [
+  { value: 'equals', label: '=' },
+  { value: 'not_equals', label: '≠' },
+  { value: 'contains', label: 'Contains' },
+  { value: 'gt', label: '>' },
+  { value: 'gte', label: '≥' },
+  { value: 'lt', label: '<' },
+  { value: 'lte', label: '≤' },
+  { value: 'is_blank', label: 'Blank' }
+];
+
+const INSPECTOR_TABS = [
+  { id: 'data', label: 'Data', icon: Database },
+  { id: 'columns', label: 'Cols', icon: Columns3 },
+  { id: 'style', label: 'Style', icon: Palette },
+  { id: 'header', label: 'Header', icon: FileText },
+  { id: 'group', label: 'Group', icon: Layers }
+];
+
+const TOKEN_CHIPS = [
+  { token: '{{group}}', label: 'Group' },
+  { token: '{{count}}', label: 'Count' },
+  { token: '{{date}}', label: 'Date' },
+  { token: '{{sheet}}', label: 'Sheet' }
+];
+
+const labelStyle = {
+  display: 'block',
+  fontSize: '11px',
+  fontWeight: 700,
+  color: 'var(--muted)',
+  marginBottom: '4px',
+  textTransform: 'uppercase',
+  letterSpacing: '0.025em'
 };
 
-const TemplatePage = ({ dataset = { columns: [], rows: [] }, initialTemplate }) => {
-  const fileInputRef = useRef(null);
+const inputBaseStyle = {
+  width: '100%',
+  fontSize: '12.5px',
+  padding: '6px 9px',
+  borderRadius: '6px',
+  border: '1px solid var(--line)',
+  background: 'var(--bg)',
+  color: 'var(--ink)',
+  boxSizing: 'border-box'
+};
 
-  // Template Configuration
-  const [templateConfig, setTemplateConfig] = useState(() => {
-    if (initialTemplate?.config) {
-      return JSON.parse(JSON.stringify(initialTemplate.config));
-    }
-    return JSON.parse(JSON.stringify(DEFAULT_REPORT_TEMPLATE));
+const cardSectionStyle = {
+  padding: '12px',
+  borderRadius: '9px',
+  border: '1px solid var(--line)',
+  background: 'var(--bg)',
+  display: 'flex',
+  flexDirection: 'column',
+  gap: '10px'
+};
+
+const TemplatePage = ({
+  dataset = { columns: [], rows: [], fileName: '' },
+  workbookMeta = null,
+  initialTemplate = null,
+  onUploadWorkbookFile,
+  onSelectSheet,
+  onChangeHeaderRow,
+  onSetManualDataset,
+  onClearDataset
+}) => {
+  const logoInputRef = useRef(null);
+  const jsonImportRef = useRef(null);
+  const dataFileInputRef = useRef(null);
+  const lastDatasetSigRef = useRef('');
+  const loadedTemplateMatchRef = useRef(false);
+  const lastLoadedTplIdRef = useRef(null);
+  const prevPivotEnabledRef = useRef(false);
+
+  const [templateName, setTemplateName] = useState(initialTemplate?.name || 'Custom Data Report');
+  const [config, setConfig] = useState(() => {
+    if (initialTemplate?.config) return migrateLegacyTemplate(initialTemplate.config);
+    return cloneTemplate(DEFAULT_STUDIO_TEMPLATE);
   });
 
-  const [columnMappings, setColumnMappings] = useState(() => autoDetectDatasetColumns(dataset?.columns || []));
-  const [templateName, setTemplateName] = useState(initialTemplate?.name || 'Custom Tabular Report');
-  const [isProcessing, setIsProcessing] = useState(false);
-  const [activePreviewIndex, setActivePreviewIndex] = useState(0);
+  // Undo / Redo History
+  const [historyPast, setHistoryPast] = useState([]);
+  const [historyFuture, setHistoryFuture] = useState([]);
 
-  // Active Tool Tab: 'columns' | 'headers' | 'page' | 'grouping' | 'styling'
-  const [activeToolTab, setActiveToolTab] = useState('columns');
+  // UI State
+  const [activeTab, setActiveTab] = useState('data');
+  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [previewMode, setPreviewMode] = useState('paper'); // 'paper' | 'grid'
+  const [previewSearch, setPreviewSearch] = useState('');
+  const [activeGroupIndex, setActiveGroupIndex] = useState(0);
+  const [expandedColId, setExpandedColId] = useState(null);
+  const [showAddColMenu, setShowAddColMenu] = useState(false);
+  const [showZipMenu, setShowZipMenu] = useState(false);
+  const [showPasteModal, setShowPasteModal] = useState(false);
+  const [pastedText, setPastedText] = useState('');
+  const [isDragging, setIsDragging] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
+  const [lastFocusedHeaderId, setLastFocusedHeaderId] = useState(null);
 
-  // Auto-detect columns and optionally build initial tableColumns when dataset changes
+  useEscapeKey(showPasteModal, () => setShowPasteModal(false));
+  useEscapeKey(showAddColMenu, () => setShowAddColMenu(false));
+  useEscapeKey(showZipMenu, () => setShowZipMenu(false));
+
+  const usingSampleData = !(dataset?.rows?.length > 0);
+  const activeDataset = useMemo(
+    () => (usingSampleData ? SAMPLE_STUDIO_DATASET : dataset),
+    [usingSampleData, dataset]
+  );
+
+  // History-aware config updater
+  const applyConfigChange = useCallback((updater, recordHistory = true) => {
+    setConfig((prev) => {
+      const next = typeof updater === 'function' ? updater(prev) : { ...prev, ...updater };
+      if (recordHistory) {
+        setHistoryPast((p) => [...p.slice(-(MAX_HISTORY - 1)), prev]);
+        setHistoryFuture([]);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    setHistoryPast((past) => {
+      if (past.length === 0) return past;
+      const previous = past[past.length - 1];
+      setHistoryFuture((fut) => [config, ...fut.slice(0, MAX_HISTORY - 1)]);
+      setConfig(previous);
+      return past.slice(0, -1);
+    });
+  }, [config]);
+
+  const handleRedo = useCallback(() => {
+    setHistoryFuture((fut) => {
+      if (fut.length === 0) return fut;
+      const next = fut[0];
+      setHistoryPast((past) => [...past.slice(-(MAX_HISTORY - 1)), config]);
+      setConfig(next);
+      return fut.slice(1);
+    });
+  }, [config]);
+
+  // Keyboard shortcuts: Ctrl/Cmd+Z & Ctrl/Cmd+Shift+Z
   useEffect(() => {
-    if (dataset?.columns?.length > 0) {
-      const detected = autoDetectDatasetColumns(dataset.columns);
-      setColumnMappings(detected);
+    const onKeyDown = (e) => {
+      const tag = e.target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleUndo, handleRedo]);
 
-      // If templateColumns is empty or only default, populate from dataset columns
-      setTemplateConfig(prev => {
-        if (!prev.tableColumns || prev.tableColumns.length === 0) {
-          const autoCols = dataset.columns.slice(0, 8).map((colName, idx) => ({
-            id: `col_${Date.now()}_${idx}`,
-            label: colName,
-            field: colName,
-            width: 30,
-            align: idx === 0 ? 'center' : 'left',
-            bold: idx === 0
-          }));
-          return {
-            ...prev,
-            tableColumns: [
-              { id: `col_slno_${Date.now()}`, label: 'Sl No', field: 'slNo', width: 12, align: 'center', bold: true },
-              ...autoCols
-            ]
-          };
-        }
-        return prev;
-      });
-    }
-  }, [dataset]);
-
-  // Load from initialTemplate
+  // Load template selected from Library or Blueprints
   useEffect(() => {
-    if (initialTemplate) {
-      if (initialTemplate.config) {
-        setTemplateConfig(initialTemplate.config);
-      }
-      if (initialTemplate.columnMappings) {
-        setColumnMappings(initialTemplate.columnMappings);
-      }
-      if (initialTemplate.name) {
-        setTemplateName(initialTemplate.name);
-      }
-    }
+    if (!initialTemplate) return;
+    const loadId = initialTemplate._loadId || initialTemplate.name;
+    if (loadId && loadId === lastLoadedTplIdRef.current) return;
+    lastLoadedTplIdRef.current = loadId;
+
+    const migrated = migrateLegacyTemplate(initialTemplate);
+    setConfig(migrated);
+    setTemplateName(initialTemplate.name || 'Custom Data Report');
+    setHistoryPast([]);
+    setHistoryFuture([]);
+    setActiveGroupIndex(0);
+    loadedTemplateMatchRef.current = initialTemplate.source === 'library';
   }, [initialTemplate]);
 
-  const updateConfig = (updates) => {
-    setTemplateConfig(prev => ({
+  // Smart Dataset Auto-Sync when a real Excel file is loaded or sheet changes
+  useEffect(() => {
+    if (usingSampleData) {
+      lastDatasetSigRef.current = '';
+      return;
+    }
+    const cols = dataset.columns || [];
+    const sig = `${dataset.fileName}|${dataset.rows.length}|${cols.join('||')}`;
+    if (sig === lastDatasetSigRef.current) return;
+    lastDatasetSigRef.current = sig;
+
+    setConfig((prev) => {
+      // If user loaded a saved library template whose columns match the uploaded file, keep their layout
+      if (loadedTemplateMatchRef.current) {
+        const colSet = new Set(cols);
+        const fieldCols = (prev.tableColumns || []).filter((c) => c.kind === 'field' && c.field);
+        const matched = fieldCols.filter((c) => colSet.has(c.field)).length;
+        if (fieldCols.length > 0 && matched >= Math.max(1, Math.floor(fieldCols.length * 0.5))) {
+          loadedTemplateMatchRef.current = false;
+          return prev;
+        }
+        loadedTemplateMatchRef.current = false;
+      }
+
+      const { tableColumns, suggestedOrientation } = createColumnsFromHeaders(cols, dataset.rows);
+      return {
+        ...prev,
+        tableColumns,
+        orientation: suggestedOrientation,
+        filters: [],
+        sortBy: [],
+        dedupeBy: '',
+        pivot: { enabled: false, groupCol: '', metrics: [] },
+        groupBy: prev.groupBy !== 'none' && cols.includes(prev.groupBy) ? prev.groupBy : 'none'
+      };
+    });
+    setActiveGroupIndex(0);
+    setActiveTab('columns');
+  }, [usingSampleData, dataset]);
+
+  // Pipeline Execution
+  const processedData = useMemo(
+    () => applyStudioPipeline(activeDataset.rows, activeDataset.columns, config),
+    [activeDataset.rows, activeDataset.columns, config]
+  );
+
+  // When Pivot mode is toggled on/off, sync table columns smoothly once
+  useEffect(() => {
+    const isEnabled = Boolean(config.pivot?.enabled && config.pivot?.groupCol);
+    if (isEnabled && !prevPivotEnabledRef.current) {
+      prevPivotEnabledRef.current = true;
+      const { tableColumns } = createColumnsFromHeaders(processedData.effectiveColumns, processedData.flatRows);
+      setConfig((prev) => ({ ...prev, tableColumns }));
+    } else if (!isEnabled && prevPivotEnabledRef.current) {
+      prevPivotEnabledRef.current = false;
+      const { tableColumns } = createColumnsFromHeaders(activeDataset.columns, activeDataset.rows);
+      setConfig((prev) => ({ ...prev, tableColumns }));
+    }
+  }, [config.pivot?.enabled, config.pivot?.groupCol, processedData.effectiveColumns, processedData.flatRows, activeDataset.columns, activeDataset.rows]);
+
+  // Keep active group index valid
+  const safeGroupIdx = Math.min(activeGroupIndex, Math.max(0, processedData.groupKeys.length - 1));
+  const activeGroupKey = processedData.groupKeys[safeGroupIdx] || 'All Records';
+  const activeGroupRows = useMemo(() => processedData.groups[activeGroupKey] || [], [processedData.groups, activeGroupKey]);
+  const visibleCols = useMemo(
+    () => (config.tableColumns || []).filter((c) => c && c.visible !== false),
+    [config.tableColumns]
+  );
+
+  const previewRows = useMemo(() => {
+    const q = previewSearch.trim().toLowerCase();
+    if (!q) return activeGroupRows;
+    return activeGroupRows.filter((row, idx) =>
+      visibleCols.some((col) => {
+        const res = resolveCellValue(row, col, idx);
+        return String(res.formatted ?? '').toLowerCase().includes(q);
+      })
+    );
+  }, [activeGroupRows, previewSearch, visibleCols]);
+
+  const summaryRow = useMemo(() => computeSummaryRow(previewRows, visibleCols), [previewRows, visibleCols]);
+  const kpiItems = useMemo(
+    () => (config.kpiCards?.show ? computeKpiItems(previewRows, processedData.groupCol !== 'none' ? [activeGroupKey] : processedData.groupKeys, config, visibleCols) : []),
+    [config, previewRows, processedData.groupCol, processedData.groupKeys, activeGroupKey, visibleCols]
+  );
+
+  const isGrouped = processedData.groupCol && processedData.groupCol !== 'none';
+  const availableFields = processedData.effectiveColumns;
+
+  // --- Handlers: Data / Paste / Upload ---
+  const handleDrop = (e) => {
+    e.preventDefault();
+    setIsDragging(false);
+    const f = e.dataTransfer?.files?.[0];
+    if (f && onUploadWorkbookFile) onUploadWorkbookFile(f);
+  };
+
+  const handlePasteSubmit = () => {
+    if (!pastedText.trim()) {
+      toast.warning('Please paste tab- or comma-separated table text.');
+      return;
+    }
+    try {
+      const wb = readWorkbook(new TextEncoder().encode(pastedText), { cellDates: false, dense: true });
+      const firstSheetName = wb.SheetNames?.[0];
+      if (!firstSheetName) throw new Error('Could not detect rows.');
+      const ws = wb.Sheets[firstSheetName];
+      const matrix = (ws && ws['!ref']) ? [] : null;
+      if (matrix === null) throw new Error('Empty pasted data.');
+      const jsonRows = [];
+      const aoa = [];
+      const ref = ws['!ref'];
+      const [sCell, eCell] = ref.split(':');
+      const parseRef = (r) => {
+        const m = String(r).match(/^([A-Z]+)(\d+)$/i);
+        if (!m) return { r: 0, c: 0 };
+        let c = 0;
+        for (const ch of m[1].toUpperCase()) c = c * 26 + (ch.charCodeAt(0) - 64);
+        return { r: parseInt(m[2], 10) - 1, c: c - 1 };
+      };
+      const start = parseRef(sCell);
+      const end = parseRef(eCell || sCell);
+      for (let r = start.r; r <= end.r; r++) {
+        const arr = [];
+        for (let c = start.c; c <= end.c; c++) {
+          const denseRow = ws[r];
+          let cell = null;
+          if (Array.isArray(denseRow)) cell = denseRow[c];
+          else {
+            let colStr = '';
+            let n = c;
+            while (n >= 0) {
+              colStr = String.fromCharCode((n % 26) + 65) + colStr;
+              n = Math.floor(n / 26) - 1;
+            }
+            cell = ws[`${colStr}${r + 1}`];
+          }
+          arr.push(cell ? String(cell.w ?? cell.v ?? '').trim() : '');
+        }
+        if (arr.some((x) => x !== '')) aoa.push(arr);
+      }
+      if (aoa.length < 2) throw new Error('Need at least a header row and 1 data row.');
+      const headers = aoa[0].map((h, i) => h || `Column_${i + 1}`);
+      for (let i = 1; i < aoa.length; i++) {
+        const obj = {};
+        headers.forEach((h, c) => { obj[h] = aoa[i][c] ?? ''; });
+        jsonRows.push(obj);
+      }
+      const cleanRows = sanitizeSpreadsheetRows(jsonRows);
+      onSetManualDataset?.({ columns: headers, rows: cleanRows, fileName: 'Pasted_Data.csv' });
+      setShowPasteModal(false);
+      setPastedText('');
+      toast.success(`Loaded ${cleanRows.length} pasted rows (${headers.length} columns).`);
+    } catch (err) {
+      toast.error(`Could not parse pasted text: ${err.message}`);
+    }
+  };
+
+  // --- Handlers: Columns ---
+  const addColumnByKind = (kind) => {
+    const firstField = availableFields[0] || '';
+    const secondField = availableFields[1] || firstField;
+    let col;
+    if (kind === 'slNo') {
+      col = makeDefaultColumn({ label: 'Sl No', kind: 'slNo', width: 12, align: 'center', bold: true });
+    } else if (kind === 'formula') {
+      col = makeDefaultColumn({ label: 'Calculated', kind: 'formula', formulaOp: 'ADD', colA: firstField, colB: secondField, align: 'right', format: 'decimal2', summary: 'sum', width: 22 });
+    } else if (kind === 'combine') {
+      col = makeDefaultColumn({ label: 'Combined', kind: 'combine', combineCols: [firstField, secondField].filter(Boolean), separator: ' - ', width: 38 });
+    } else if (kind === 'date_part') {
+      col = makeDefaultColumn({ label: 'Month', kind: 'date_part', field: firstField, datePart: 'month', align: 'center', width: 22 });
+    } else if (kind === 'static') {
+      col = makeDefaultColumn({ label: 'Label', kind: 'static', staticText: '', align: 'center', width: 22 });
+    } else if (kind === 'blank') {
+      col = makeDefaultColumn({ label: 'Signature', kind: 'blank', align: 'center', width: 28 });
+    } else {
+      col = makeDefaultColumn({ label: firstField || 'Column', kind: 'field', field: firstField, width: 28 });
+    }
+    applyConfigChange((prev) => ({ ...prev, tableColumns: [...(prev.tableColumns || []), col] }));
+    setExpandedColId(col.id);
+    setShowAddColMenu(false);
+  };
+
+  const updateColumn = (id, updates) => {
+    applyConfigChange((prev) => ({
       ...prev,
-      ...updates
+      tableColumns: (prev.tableColumns || []).map((c) => (c.id === id ? { ...c, ...updates } : c))
     }));
   };
 
-  // Top Page Headers Helpers
-  const addHeaderLine = () => {
-    const newHeader = {
-      id: `h_${Date.now()}`,
-      text: 'New Institutional Header Line',
-      size: 11,
-      bold: true,
-      italic: false,
-      align: 'center',
-      color: '#000000',
-      font: 'helvetica'
-    };
-    updateConfig({
-      headersList: [...(templateConfig.headersList || []), newHeader]
+  const removeColumn = (id) => {
+    applyConfigChange((prev) => ({
+      ...prev,
+      tableColumns: (prev.tableColumns || []).filter((c) => c.id !== id)
+    }));
+  };
+
+  const duplicateColumn = (col) => {
+    const copy = makeDefaultColumn({ ...col, id: `col_${Date.now()}`, label: `${col.label} Copy` });
+    applyConfigChange((prev) => ({ ...prev, tableColumns: [...(prev.tableColumns || []), copy] }));
+    setExpandedColId(copy.id);
+  };
+
+  const moveColumn = (idx, dir) => {
+    applyConfigChange((prev) => {
+      const list = [...(prev.tableColumns || [])];
+      const target = idx + dir;
+      if (target < 0 || target >= list.length) return prev;
+      [list[idx], list[target]] = [list[target], list[idx]];
+      return { ...prev, tableColumns: list };
     });
   };
 
-  const updateHeaderLine = (id, updates) => {
-    const list = (templateConfig.headersList || []).map(h => h.id === id ? { ...h, ...updates } : h);
-    updateConfig({ headersList: list });
+  const handleSyncAllColumns = () => {
+    const { tableColumns, suggestedOrientation } = createColumnsFromHeaders(availableFields, processedData.flatRows);
+    applyConfigChange((prev) => ({ ...prev, tableColumns, orientation: suggestedOrientation }));
+    toast.success(`Synced ${tableColumns.length} columns from ${usingSampleData ? 'sample data' : 'Excel sheet'}.`);
   };
 
-  const removeHeaderLine = (id) => {
-    const list = (templateConfig.headersList || []).filter(h => h.id !== id);
-    updateConfig({ headersList: list });
-  };
-
-  const moveHeaderLine = (index, direction) => {
-    const list = [...(templateConfig.headersList || [])];
-    const targetIdx = index + direction;
-    if (targetIdx < 0 || targetIdx >= list.length) return;
-    const temp = list[index];
-    list[index] = list[targetIdx];
-    list[targetIdx] = temp;
-    updateConfig({ headersList: list });
-  };
-
-  // Table Columns Helpers
-  const addTableColumn = () => {
-    const cols = templateConfig.tableColumns || [];
-    const newCol = {
-      id: `col_${Date.now()}`,
-      label: `Column ${cols.length + 1}`,
-      field: dataset?.columns?.[0] || 'blank',
-      width: 30,
-      align: 'left',
-      bold: false
+  // --- Handlers: Save / JSON Export / Import ---
+  const handleSaveTemplate = async () => {
+    const cleanName = templateName.trim();
+    if (!cleanName) {
+      toast.warning('Please enter a template name before saving.');
+      return;
+    }
+    const payload = {
+      name: cleanName,
+      archetype: 'CUSTOM_TABULAR',
+      config,
+      createdAt: new Date().toISOString()
     };
-    updateConfig({ tableColumns: [...cols, newCol] });
+
+    let savedCloud = false;
+    try {
+      const { data: authData } = await supabase.auth.getUser();
+      if (authData?.user?.id) {
+        const { error } = await supabase
+          .from('templates')
+          .insert([{ name: cleanName, layout_data: payload, user_id: authData.user.id }]);
+        if (!error) savedCloud = true;
+      }
+    } catch {
+      // Offline / unauthenticated
+    }
+
+    try {
+      const existing = await getEncryptedStorageItem('saved_templates');
+      const list = Array.isArray(existing) ? existing : [];
+      const entry = { id: `tpl_${Date.now()}`, name: cleanName, layout_data: payload, created_at: new Date().toISOString() };
+      await setEncryptedStorageItem('saved_templates', [entry, ...list.filter((t) => t.name !== cleanName)]);
+      toast.success(savedCloud ? `Saved "${cleanName}" to Cloud & Local Library.` : `Saved "${cleanName}" to Local Library.`);
+    } catch (err) {
+      toast.error(`Failed to save template: ${err.message}`);
+    }
   };
 
-  const importAllDatasetColumns = () => {
-    if (!dataset?.columns?.length) return alert('Please upload an Excel spreadsheet in Report Config first.');
-    const imported = [
-      { id: `col_slno_${Date.now()}`, label: 'Sl No', field: 'slNo', width: 12, align: 'center', bold: true },
-      ...dataset.columns.map((colName, idx) => ({
-        id: `col_${Date.now()}_${idx}`,
-        label: colName,
-        field: colName,
-        width: 30,
-        align: 'left',
-        bold: false
-      }))
-    ];
-    updateConfig({ tableColumns: imported });
+  const handleExportJson = () => {
+    const payload = {
+      schema: 'opsgrid-report-template-v2',
+      name: templateName || 'Report_Template',
+      config,
+      exportedAt: new Date().toISOString()
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${safeFileName(templateName || 'Report_Template')}.template.json`;
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast.success('Exported template JSON.');
   };
 
-  const updateTableColumn = (id, updates) => {
-    const cols = (templateConfig.tableColumns || []).map(c => c.id === id ? { ...c, ...updates } : c);
-    updateConfig({ tableColumns: cols });
+  const handleImportJson = async (e) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    try {
+      const parsed = JSON.parse(await f.text());
+      const migrated = migrateLegacyTemplate(parsed);
+      applyConfigChange(() => migrated);
+      if (parsed.name) setTemplateName(parsed.name);
+      toast.success(`Loaded template "${parsed.name || f.name}".`);
+    } catch (err) {
+      toast.error(`Invalid template JSON: ${err.message}`);
+    }
   };
 
-  const removeTableColumn = (id) => {
-    const cols = (templateConfig.tableColumns || []).filter(c => c.id !== id);
-    updateConfig({ tableColumns: cols });
+  const handleResetTemplate = async () => {
+    const ok = await confirmDialog({
+      title: 'Reset template to defaults?',
+      message: 'This clears custom headers, styling, filters, and column overrides. Your uploaded Excel data remains loaded.',
+      confirmLabel: 'Reset',
+      tone: 'danger'
+    });
+    if (!ok) return;
+    const base = cloneTemplate(DEFAULT_STUDIO_TEMPLATE);
+    if (!usingSampleData) {
+      const { tableColumns, suggestedOrientation } = createColumnsFromHeaders(dataset.columns, dataset.rows);
+      base.tableColumns = tableColumns;
+      base.orientation = suggestedOrientation;
+    }
+    applyConfigChange(() => base);
+    toast.info('Template reset to defaults.');
   };
 
-  const moveTableColumn = (index, direction) => {
-    const cols = [...(templateConfig.tableColumns || [])];
-    const targetIdx = index + direction;
-    if (targetIdx < 0 || targetIdx >= cols.length) return;
-    const temp = cols[index];
-    cols[index] = cols[targetIdx];
-    cols[targetIdx] = temp;
-    updateConfig({ tableColumns: cols });
+  // --- Handlers: Exports ---
+  const exportOptions = useMemo(() => ({
+    templateName: templateName || 'Report',
+    sheetName: workbookMeta?.activeSheetName === '__ALL__' ? 'All Sheets' : (workbookMeta?.activeSheetName || activeDataset.fileName || '')
+  }), [templateName, workbookMeta?.activeSheetName, activeDataset.fileName]);
+
+  const handleExportPdf = async (scope) => {
+    if (visibleCols.length === 0) return toast.warning('Enable at least one column to export.');
+    setIsExporting(true);
+    try {
+      exportStudioPdf(processedData, config, { ...exportOptions, scope, activeGroupKey });
+      toast.success(scope === 'all' ? 'Downloaded Master PDF.' : 'Downloaded Page PDF.');
+    } catch (err) {
+      toast.error(`PDF export failed: ${err.message}`);
+    } finally {
+      setIsExporting(false);
+    }
   };
 
-  // Logo Upload Handler
+  const handleExportXlsx = async () => {
+    if (visibleCols.length === 0) return toast.warning('Enable at least one column to export.');
+    setIsExporting(true);
+    try {
+      await exportStudioXlsx(processedData, config, {
+        ...exportOptions,
+        mode: config.excelGroupMode || 'separate_sheets',
+        activeGroupKey
+      });
+      toast.success('Downloaded styled Excel (.xlsx) report.');
+    } catch (err) {
+      toast.error(`Excel export failed: ${err.message}`);
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handleExportCsv = () => {
+    if (visibleCols.length === 0) return toast.warning('Enable at least one column to export.');
+    exportStudioCsv(previewSearch.trim() ? previewRows : processedData.flatRows, visibleCols, templateName || 'Report');
+    toast.success('Downloaded CSV file.');
+  };
+
+  const handleExportZip = async (format) => {
+    setShowZipMenu(false);
+    if (visibleCols.length === 0) return toast.warning('Enable at least one column to export.');
+    setIsExporting(true);
+    try {
+      await exportStudioZip(processedData, config, { ...exportOptions, format });
+      toast.success('Downloaded batch ZIP archive.');
+    } catch (err) {
+      toast.error(`ZIP export failed: ${err.message}`);
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  // --- Header & Logo Helpers ---
   const handleLogoUpload = (e) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     const reader = new FileReader();
     reader.onload = (evt) => {
-      updateConfig({
-        logo: {
-          ...templateConfig.logo,
-          show: true,
-          src: evt.target.result
-        }
-      });
+      applyConfigChange((prev) => ({
+        ...prev,
+        logo: { ...prev.logo, show: true, src: evt.target.result }
+      }));
     };
     reader.readAsDataURL(file);
   };
 
-  // Realistic Mock Fallback when no dataset is loaded
-  const sampleRows = useMemo(() => {
-    return [
-      { 'slNo': 1, 'seatNo': 'XT99BB001', 'name': 'STUDENT ALPHA', 'course': 'XT9VACBBA200 - Project Management', 'status': 'Registered', 'Department': 'Management Studies', 'Venue': 'Alpha Arts and Science College, Sample Town' },
-      { 'slNo': 2, 'seatNo': 'XT99BB002', 'name': 'STUDENT BETA', 'course': 'XT9SECBBA201 - Soft Skills & Personality', 'status': 'Registered', 'Department': 'Management Studies', 'Venue': 'Alpha Arts and Science College, Sample Town' },
-      { 'slNo': 3, 'seatNo': 'XT99BB003', 'name': 'STUDENT GAMMA', 'course': 'XT9MDCBBA202 - Digital Marketing & E-Commerce', 'status': 'Registered', 'Department': 'Commerce', 'Venue': 'Beta Commerce and Science College, Example City' },
-      { 'slNo': 4, 'seatNo': 'XT99BB004', 'name': 'STUDENT DELTA', 'course': 'XT9AECBBA203 - Business Ethics', 'status': 'Registered', 'Department': 'Commerce', 'Venue': 'Beta Commerce and Science College, Example City' },
-      { 'slNo': 5, 'seatNo': 'XT99BB005', 'name': 'STUDENT EPSILON', 'course': 'XT9VACBBA200 - Project Management', 'status': 'Registered', 'Department': 'Management Studies', 'Venue': 'Alpha Arts and Science College, Sample Town' }
-    ];
-  }, []);
-
-  // Processed Data & Grouping Engine
-  const processedData = useMemo(() => {
-    const rawRows = dataset?.rows?.length ? dataset.rows : sampleRows;
-    const groupByCol = templateConfig.groupBy;
-
-    if (!groupByCol || groupByCol === 'none') {
-      return {
-        groups: { 'All Records': rawRows },
-        groupKeys: ['All Records'],
-        totalCount: 1,
-        totalRows: rawRows.length
-      };
-    }
-
-    const groups = {};
-    rawRows.forEach(row => {
-      const gVal = String(row[groupByCol] !== undefined && row[groupByCol] !== null ? row[groupByCol] : 'Unassigned').trim();
-      if (!groups[gVal]) {
-        groups[gVal] = [];
-      }
-      groups[gVal].push(row);
-    });
-
-    const groupKeys = Object.keys(groups).sort();
-    return {
-      groups,
-      groupKeys,
-      totalCount: groupKeys.length,
-      totalRows: rawRows.length
-    };
-  }, [dataset, sampleRows, templateConfig.groupBy]);
-
-  const effectiveGroupKey = processedData.groupKeys[activePreviewIndex] || processedData.groupKeys[0] || 'All Records';
-  const currentPreviewRows = processedData.groups[effectiveGroupKey] || [];
-  const activeCols = templateConfig.tableColumns || DEFAULT_REPORT_TEMPLATE.tableColumns;
-
-  // Draw Dynamic Headers on PDF
-  const drawDynamicHeaders = (doc, pageWidth) => {
-    let startY = 12;
-
-    // 1. Draw Logo if enabled
-    if (templateConfig.logo?.show && templateConfig.logo?.src) {
-      try {
-        const logoW = templateConfig.logo.width || 18;
-        const logoH = logoW;
-        let logoX = (pageWidth / 2) - (logoW / 2);
-
-        if (templateConfig.logo.position === 'left') {
-          logoX = 16;
-        } else if (templateConfig.logo.position === 'right') {
-          logoX = pageWidth - 16 - logoW;
-        }
-
-        doc.addImage(templateConfig.logo.src, 'PNG', logoX, startY, logoW, logoH);
-        if (templateConfig.logo.position === 'top' || templateConfig.logo.position === 'center') {
-          startY += logoH + 3;
-        }
-      } catch (e) {
-        console.warn('Could not draw logo:', e);
-      }
-    }
-
-    // 2. Draw Header Lines
-    (templateConfig.headersList || []).forEach(h => {
-      if (!h.text || !h.text.trim()) return;
-
-      doc.setFont(h.font || 'helvetica', h.bold ? (h.italic ? 'bolditalic' : 'bold') : (h.italic ? 'italic' : 'normal'));
-      doc.setFontSize(h.size || 11);
-
-      const [r, g, b] = hexToRgb(h.color || '#000000');
-      doc.setTextColor(r, g, b);
-
-      let textX = pageWidth / 2;
-      let alignOption = 'center';
-      if (h.align === 'left') {
-        textX = 16;
-        alignOption = 'left';
-      } else if (h.align === 'right') {
-        textX = pageWidth - 16;
-        alignOption = 'right';
-      }
-
-      const lines = doc.splitTextToSize(h.text, pageWidth - 32);
-      doc.text(lines, textX, startY + (h.size * 0.35), { align: alignOption });
-      startY += lines.length * (h.size * 0.42) + 2;
-    });
-
-    return startY + 4;
+  const insertTokenIntoHeader = (token) => {
+    const list = config.headersList || [];
+    if (list.length === 0) return;
+    const targetId = list.some((h) => h.id === lastFocusedHeaderId) ? lastFocusedHeaderId : list[list.length - 1].id;
+    applyConfigChange((prev) => ({
+      ...prev,
+      headersList: (prev.headersList || []).map((h) =>
+        h.id === targetId ? { ...h, text: `${h.text || ''}${h.text && !h.text.endsWith(' ') ? ' ' : ''}${token}` } : h
+      )
+    }));
   };
 
-  // Generate Vector PDF for any dataset group
-  const generatePdfForGroup = (groupRows, groupTitle, targetDoc = null) => {
-    const isLandscape = templateConfig.orientation === 'landscape';
-    const doc = targetDoc || createReportPdf(isLandscape ? 'l' : 'p', 'mm', (templateConfig.pageSize || 'a4').toLowerCase());
-    const pageWidth = doc.internal.pageSize.getWidth();
+  const tokenCtx = useMemo(() => ({
+    group: activeGroupKey,
+    count: previewRows.length,
+    totalRows: processedData.totalFilteredRows,
+    date: new Date().toLocaleDateString('en-GB'),
+    time: new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }),
+    sheet: workbookMeta?.activeSheetName === '__ALL__' ? 'All Sheets' : (workbookMeta?.activeSheetName || activeDataset.fileName || ''),
+    title: templateName
+  }), [activeGroupKey, previewRows.length, processedData.totalFilteredRows, workbookMeta?.activeSheetName, activeDataset.fileName, templateName]);
 
-    let startY = drawDynamicHeaders(doc, pageWidth);
+  const densityObj = DENSITY_OPTIONS[config.tableTheme?.density] || DENSITY_OPTIONS.normal;
+  const pageDims = PAGE_SIZES_MM[config.pageSize] || PAGE_SIZES_MM.A4;
+  const paperMaxWidth = config.orientation === 'landscape'
+    ? Math.round(pageDims.h * 3.78)
+    : Math.round(pageDims.w * 3.78);
 
-    // Optional Group Header Banner
-    if (templateConfig.groupBy && templateConfig.groupBy !== 'none' && groupTitle) {
-      doc.setFontSize(10);
-      doc.setFont('helvetica', 'bold');
-      doc.setTextColor(23, 107, 135);
-      doc.text(`${templateConfig.groupBy}: ${groupTitle}`, 16, startY);
-      startY += 6;
-    }
-
-    const cols = templateConfig.tableColumns || DEFAULT_REPORT_TEMPLATE.tableColumns;
-    const tableBody = groupRows.map((row, idx) => {
-      return cols.map(col => {
-        if (col.field === 'slNo') return idx + 1;
-        if (col.field === 'blank') return '';
-        if (col.field === 'seatNo') return row[columnMappings.seatNo] || row['seatNo'] || row['Register Number'] || row['Register No'] || '';
-        if (col.field === 'name') return row[columnMappings.name] || row['name'] || row['Candidate Name'] || '';
-        return row[col.field] !== undefined ? row[col.field] : (row[col.label] || '');
-      });
-    });
-
-    const [hBgR, hBgG, hBgB] = hexToRgb(templateConfig.tableTheme?.headerBg || '#f1f5f9');
-    const [hTxtR, hTxtG, hTxtB] = hexToRgb(templateConfig.tableTheme?.headerColor || '#000000');
-    const [bdrR, bdrG, bdrB] = hexToRgb(templateConfig.tableTheme?.borderColor || '#64748b');
-
-    const colStylesObj = {};
-    cols.forEach((c, i) => {
-      colStylesObj[i] = {
-        cellWidth: isLandscape ? Math.round((c.width || 25) * 1.3) : (c.width || 25),
-        halign: c.align || 'left',
-        valign: 'middle'
-      };
-      if (c.bold) colStylesObj[i].fontStyle = 'bold';
-    });
-
-    autoTable(doc, {
-      startY,
-      head: [cols.map(c => c.label)],
-      body: tableBody,
-      theme: 'grid',
-      styles: { 
-        font: 'helvetica', 
-        fontSize: templateConfig.tableTheme?.fontSize || 8.5, 
-        valign: 'middle', 
-        cellPadding: 2.5, 
-        textColor: [0, 0, 0], 
-        lineColor: [bdrR, bdrG, bdrB], 
-        lineWidth: 0.2 
-      },
-      headStyles: { 
-        fillColor: [hBgR, hBgG, hBgB], 
-        textColor: [hTxtR, hTxtG, hTxtB], 
-        fontStyle: 'bold', 
-        halign: 'center', 
-        valign: 'middle', 
-        fontSize: 9, 
-        lineColor: [bdrR, bdrG, bdrB], 
-        lineWidth: 0.25 
-      },
-      columnStyles: colStylesObj
-    });
-
-    return doc;
-  };
-
-  // --- MULTI-FORMAT EXPORT HANDLERS --- //
-
-  // 1. Single Page Vector PDF
-  const handleDownloadSinglePdf = () => {
-    if (!currentPreviewRows.length) return alert('No data available to export.');
-    const doc = generatePdfForGroup(currentPreviewRows, effectiveGroupKey);
-    const safeName = safeFileName(templateName);
-    doc.save(`${safeName}_Page_${activePreviewIndex + 1}.pdf`);
-  };
-
-  // 2. Master Consolidated Vector PDF
-  const handleDownloadConsolidatedPdf = () => {
-    if (!processedData.groupKeys.length) return alert('No records found to export.');
-    setIsProcessing(true);
-
-    try {
-      const isLandscape = templateConfig.orientation === 'landscape';
-      const doc = createReportPdf(isLandscape ? 'l' : 'p', 'mm', (templateConfig.pageSize || 'a4').toLowerCase());
-
-      processedData.groupKeys.forEach((gKey, idx) => {
-        if (idx > 0) doc.addPage();
-        generatePdfForGroup(processedData.groups[gKey], gKey, doc);
-      });
-
-      const safeName = safeFileName(templateName);
-      doc.save(`Master_Consolidated_${safeName}.pdf`);
-    } catch (err) {
-      console.error(err);
-      alert(`Error generating PDF: ${err.message}`);
-    } finally {
-      setIsProcessing(false);
-    }
-  };
-
-  // 3. Export Styled Excel Spreadsheet (.xlsx)
-  const handleExportExcel = () => {
-    const rawRows = dataset?.rows?.length ? dataset.rows : sampleRows;
-    if (!rawRows.length) return alert('No data to export to Excel.');
-
-    try {
-      const wb = XLSX.utils.book_new();
-      const cols = templateConfig.tableColumns || DEFAULT_REPORT_TEMPLATE.tableColumns;
-
-      const appendSheetForGroup = (sheetRows, sheetTitle) => {
-        const sheetData = [];
-
-        // 1. Top Header Rows
-        (templateConfig.headersList || []).forEach(h => {
-          if (h.text && h.text.trim()) {
-            sheetData.push([h.text.trim()]);
-          }
-        });
-        if (templateConfig.groupBy && templateConfig.groupBy !== 'none' && sheetTitle) {
-          sheetData.push([`${templateConfig.groupBy}: ${sheetTitle}`]);
-        }
-        sheetData.push([]); // blank row
-
-        // 2. Column Headers
-        sheetData.push(cols.map(c => c.label));
-
-        // 3. Data Rows
-        sheetRows.forEach((row, idx) => {
-          const rowData = cols.map(c => {
-            if (c.field === 'slNo') return idx + 1;
-            if (c.field === 'blank') return '';
-            if (c.field === 'seatNo') return row[columnMappings.seatNo] || row['seatNo'] || row['Register Number'] || row['Register No'] || '';
-            if (c.field === 'name') return row[columnMappings.name] || row['name'] || row['Candidate Name'] || '';
-            return row[c.field] !== undefined ? row[c.field] : (row[c.label] || '');
-          });
-          sheetData.push(rowData);
-        });
-
-        const ws = XLSX.utils.aoa_to_sheet(sheetData);
-        ws['!cols'] = cols.map(c => ({ wch: Math.max(String(c.label).length + 4, 16) }));
-        const safeSheetName = (sheetTitle || 'Report Data').replace(/[/\\?%*:|"<>]/g, '_').slice(0, 31);
-        XLSX.utils.book_append_sheet(wb, ws, safeSheetName);
-      };
-
-      if (templateConfig.groupBy && templateConfig.groupBy !== 'none') {
-        processedData.groupKeys.forEach(gKey => {
-          appendSheetForGroup(processedData.groups[gKey], gKey);
-        });
-      } else {
-        appendSheetForGroup(rawRows, 'Report Data');
-      }
-
-      const safeName = safeFileName(templateName);
-      XLSX.writeFile(wb, `${safeName}_Report.xlsx`);
-    } catch (err) {
-      console.error(err);
-      alert(`Error exporting Excel: ${err.message}`);
-    }
-  };
-
-  // 4. Export CSV (.csv)
-  const handleExportCsv = () => {
-    const rawRows = dataset?.rows?.length ? dataset.rows : sampleRows;
-    if (!rawRows.length) return alert('No data to export.');
-    const cols = templateConfig.tableColumns || DEFAULT_REPORT_TEMPLATE.tableColumns;
-    
-    const headerRow = cols.map(c => `"${c.label.replace(/"/g, '""')}"`).join(',');
-    const dataRows = rawRows.map((row, idx) => {
-      return cols.map(c => {
-        let val;
-        if (c.field === 'slNo') val = idx + 1;
-        else if (c.field === 'blank') val = '';
-        else if (c.field === 'seatNo') val = row[columnMappings.seatNo] || row['seatNo'] || '';
-        else if (c.field === 'name') val = row[columnMappings.name] || row['name'] || '';
-        else val = row[c.field] !== undefined ? row[c.field] : (row[c.label] || '');
-        return `"${String(neutralizeFormulaCell(val)).replace(/"/g, '""')}"`;
-      }).join(',');
-    }).join('\n');
-
-    const csvContent = `${headerRow}\n${dataRows}`;
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${safeFileName(templateName)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  // 5. Individual Files in ZIP (PDFs & Excel files per group)
-  const handleDownloadZip = async () => {
-    if (!processedData.groupKeys.length) return alert('No data to export.');
-    setIsProcessing(true);
-
-    try {
-      const zip = new JSZip();
-      const sanitize = (str) => String(str || '').replace(/[/\\?%*:|"<>•]/g, '_').replace(/\s+/g, ' ').trim();
-
-      processedData.groupKeys.forEach((gKey) => {
-        const groupRows = processedData.groups[gKey];
-        const doc = generatePdfForGroup(groupRows, gKey);
-        const pdfBlob = doc.output('blob');
-        const safeGroup = sanitize(gKey).slice(0, 50);
-        addToZip(zip, `PDF_Reports/${safeGroup}_Report.pdf`, pdfBlob);
-      });
-
-      const zipBlob = await zip.generateAsync({ type: 'blob' });
-      const url = URL.createObjectURL(zipBlob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${safeFileName(templateName)}_Individual_PDFs.zip`;
-      a.click();
-      URL.revokeObjectURL(url);
-    } catch (err) {
-      console.error(err);
-      alert(`Error creating ZIP: ${err.message}`);
-    } finally {
-      setIsProcessing(false);
-    }
-  };
-
-  // Save Template to Cloud and Local Workspace
-  const handleSaveTemplate = async () => {
-    if (!templateName.trim()) return alert('Please enter a template name.');
-    
-    const templateData = {
-      name: templateName,
-      archetype: 'CUSTOM_TABULAR',
-      config: templateConfig,
-      columnMappings,
-      createdAt: new Date().toISOString()
-    };
-
-    let authUserId = null;
-    try {
-      const { data: authData } = await supabase.auth.getUser();
-      if (authData?.user?.id) {
-        authUserId = authData.user.id;
-      }
-    } catch {
-      // not logged in
-    }
-
-    let savedToCloud = false;
-    if (authUserId) {
-      const { error } = await supabase
-        .from('templates')
-        .insert([{ name: templateName, layout_data: templateData, user_id: authUserId }]);
-      if (!error) {
-        savedToCloud = true;
-      }
-    }
-
-    // Persist strictly to AES-256-GCM encrypted workspace storage
-    try {
-      const existing = await getEncryptedStorageItem('saved_templates');
-      const localTemplates = Array.isArray(existing) ? existing : [];
-      const newTemplate = { id: `tpl_${Date.now()}`, name: templateName, layout_data: templateData, created_at: new Date().toISOString() };
-      const updated = [newTemplate, ...localTemplates.filter(t => t.name !== templateName)];
-      await setEncryptedStorageItem('saved_templates', updated);
-    } catch (e) {
-      console.warn('Encrypted storage error:', e);
-    }
-
-    if (savedToCloud) {
-      alert('Template saved to Cloud and Local Workspace successfully!');
-    } else {
-      alert('Template saved successfully to your Local Workspace!');
-    }
-  };
+  const activeFilterCount = (config.filters || []).filter((f) => f && f.enabled !== false && f.col).length;
+  const activeSortCount = (config.sortBy || []).filter((s) => s && s.col).length;
 
   return (
-    <div style={{ padding: '24px 32px 80px', maxWidth: '1600px', margin: '0 auto', fontFamily: 'var(--font-family)' }}>
-      
-      {/* Top Title & Save Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px', flexWrap: 'wrap', gap: '16px' }}>
-        <div>
-          <h1 style={{ margin: 0, fontSize: '24px', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <Sparkles size={24} color="var(--accent)" /> Report Template Studio
-          </h1>
-          <p style={{ margin: '4px 0 0 0', color: 'var(--muted)', fontSize: '13.5px' }}>
-            Design custom reports for any Excel spreadsheet with rich headers, customizable columns, grouping, and multi-format exports (.pdf, .xlsx, .csv).
-          </p>
-        </div>
+    <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' }}>
+      {/* Workspace Sub-Bar */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '10px',
+          padding: '7px 16px',
+          background: 'var(--surface-subtle)',
+          borderBottom: '1px solid var(--line)',
+          flexShrink: 0,
+          flexWrap: 'wrap'
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: '1 1 280px', minWidth: 0 }}>
+          <button
+            type="button"
+            className="button secondary"
+            onClick={() => setInspectorOpen((o) => !o)}
+            title={inspectorOpen ? 'Hide Inspector' : 'Show Inspector'}
+            style={{ padding: '5px 8px', display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '11.5px' }}
+          >
+            {inspectorOpen ? <PanelLeftClose size={14} /> : <PanelLeftOpen size={14} />}
+            <span>{inspectorOpen ? 'Hide Controls' : 'Show Controls'}</span>
+          </button>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-          <input 
+          <input
             type="text"
             value={templateName}
             onChange={(e) => setTemplateName(e.target.value)}
-            placeholder="Template Name..."
-            style={{ padding: '8px 14px', fontSize: '13px', fontWeight: 600, borderRadius: '8px', border: '1.5px solid var(--line)', width: '260px' }}
+            placeholder="Report Template Name..."
+            aria-label="Report template name"
+            style={{
+              ...inputBaseStyle,
+              maxWidth: '280px',
+              fontWeight: 700,
+              background: 'var(--panel)'
+            }}
           />
-          <button 
-            className="button"
-            onClick={handleSaveTemplate}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13px', padding: '8px 16px' }}
-          >
-            <Save size={15} /> Save Template
+
+          <div style={{ display: 'inline-flex', gap: '3px' }}>
+            <button
+              type="button"
+              className="button secondary"
+              disabled={historyPast.length === 0}
+              onClick={handleUndo}
+              title="Undo (Ctrl+Z)"
+              style={{ padding: '5px 7px' }}
+            >
+              <Undo2 size={14} />
+            </button>
+            <button
+              type="button"
+              className="button secondary"
+              disabled={historyFuture.length === 0}
+              onClick={handleRedo}
+              title="Redo (Ctrl+Shift+Z)"
+              style={{ padding: '5px 7px' }}
+            >
+              <Redo2 size={14} />
+            </button>
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+          <input ref={jsonImportRef} type="file" accept=".json" style={{ display: 'none' }} onChange={handleImportJson} />
+          <button type="button" className="button secondary" onClick={() => jsonImportRef.current?.click()} title="Import template JSON" style={{ padding: '5px 9px', fontSize: '11.5px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+            <Upload size={13} /> Load JSON
+          </button>
+          <button type="button" className="button secondary" onClick={handleExportJson} title="Export template JSON" style={{ padding: '5px 9px', fontSize: '11.5px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+            <Download size={13} /> JSON
+          </button>
+          <button type="button" className="button secondary" onClick={handleResetTemplate} title="Reset template" style={{ padding: '5px 9px', fontSize: '11.5px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+            <RefreshCw size={13} /> Reset
+          </button>
+          <button type="button" className="button" onClick={handleSaveTemplate} style={{ padding: '5px 12px', fontSize: '12px', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+            <Save size={13} /> Save Template
           </button>
         </div>
       </div>
 
-      {/* Main Studio Two-Column Grid: Config Controls (Left) + WYSIWYG A4 Preview (Right) */}
-      <div style={{ display: 'grid', gridTemplateColumns: '460px 1fr', gap: '24px' }}>
-        
-        {/* LEFT COLUMN: Customization Sub-Tabs */}
-        <div>
-          
-          {/* Sub-Tab Navigation Bar */}
-          <div data-tool-tabs style={{ display: 'flex', background: 'var(--panel)', borderRadius: '8px', padding: '4px', marginBottom: '16px', gap: '4px', border: '1px solid var(--line)', flexWrap: 'wrap' }}>
-            <button
-              aria-pressed={activeToolTab === 'columns'} onClick={() => setActiveToolTab('columns')}
+      {/* Main Split Workspace: Collapsible Inspector + Live Canvas */}
+      <div style={{ display: 'flex', flex: 1, minHeight: 0, overflow: 'hidden' }}>
+        {/* LEFT INSPECTOR */}
+        {inspectorOpen && (
+          <aside
+            style={{
+              width: '385px',
+              flexShrink: 0,
+              background: 'var(--panel)',
+              borderRight: '1px solid var(--line)',
+              display: 'flex',
+              flexDirection: 'column',
+              minHeight: 0,
+              overflow: 'hidden'
+            }}
+          >
+            {/* 5 Crisp Inspector Tabs */}
+            <div
+              data-tool-tabs
               style={{
-                flex: 1,
-                minWidth: '80px',
-                padding: '8px 4px',
-                fontSize: '11.5px',
-                fontWeight: 700,
-                borderRadius: '6px',
-                border: 'none',
-                cursor: 'pointer',
-                background: activeToolTab === 'columns' ? 'var(--accent)' : 'transparent',
-                color: activeToolTab === 'columns' ? 'white' : 'var(--ink)'
+                display: 'grid',
+                gridTemplateColumns: 'repeat(5, 1fr)',
+                gap: '3px',
+                padding: '6px 8px',
+                borderBottom: '1px solid var(--line)',
+                background: 'var(--surface-subtle)',
+                flexShrink: 0
               }}
             >
-              📊 Table Columns
-            </button>
-            <button
-              aria-pressed={activeToolTab === 'headers'} onClick={() => setActiveToolTab('headers')}
-              style={{
-                flex: 1,
-                minWidth: '80px',
-                padding: '8px 4px',
-                fontSize: '11.5px',
-                fontWeight: 700,
-                borderRadius: '6px',
-                border: 'none',
-                cursor: 'pointer',
-                background: activeToolTab === 'headers' ? 'var(--accent)' : 'transparent',
-                color: activeToolTab === 'headers' ? 'white' : 'var(--ink)'
-              }}
-            >
-              📑 Page Headers
-            </button>
-            <button
-              aria-pressed={activeToolTab === 'page'} onClick={() => setActiveToolTab('page')}
-              style={{
-                flex: 1,
-                minWidth: '80px',
-                padding: '8px 4px',
-                fontSize: '11.5px',
-                fontWeight: 700,
-                borderRadius: '6px',
-                border: 'none',
-                cursor: 'pointer',
-                background: activeToolTab === 'page' ? 'var(--accent)' : 'transparent',
-                color: activeToolTab === 'page' ? 'white' : 'var(--ink)'
-              }}
-            >
-              🖼️ Page & Logo
-            </button>
-            <button
-              aria-pressed={activeToolTab === 'grouping'} onClick={() => setActiveToolTab('grouping')}
-              style={{
-                flex: 1,
-                minWidth: '80px',
-                padding: '8px 4px',
-                fontSize: '11.5px',
-                fontWeight: 700,
-                borderRadius: '6px',
-                border: 'none',
-                cursor: 'pointer',
-                background: activeToolTab === 'grouping' ? 'var(--accent)' : 'transparent',
-                color: activeToolTab === 'grouping' ? 'white' : 'var(--ink)'
-              }}
-            >
-              🗂️ Grouping
-            </button>
-            <button
-              aria-pressed={activeToolTab === 'styling'} onClick={() => setActiveToolTab('styling')}
-              style={{
-                flex: 1,
-                minWidth: '80px',
-                padding: '8px 4px',
-                fontSize: '11.5px',
-                fontWeight: 700,
-                borderRadius: '6px',
-                border: 'none',
-                cursor: 'pointer',
-                background: activeToolTab === 'styling' ? 'var(--accent)' : 'transparent',
-                color: activeToolTab === 'styling' ? 'white' : 'var(--ink)'
-              }}
-            >
-              🎨 Table Colors
-            </button>
-          </div>
-
-          {/* TAB 1: TABLE COLUMN HEADERS & LABELS (ADD / REMOVE / REORDER) */}
-          {activeToolTab === 'columns' && (
-            <div className="card" style={{ padding: '20px', marginBottom: '20px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px', flexWrap: 'wrap', gap: '8px' }}>
-                <div>
-                  <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: 'var(--accent)', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <TableProperties size={16} /> Table Columns ({activeCols.length})
-                  </h3>
-                  <p style={{ margin: '2px 0 0', fontSize: '11.5px', color: 'var(--muted)' }}>
-                    Customize the columns and headers printed in the report table.
-                  </p>
-                </div>
-                <div style={{ display: 'flex', gap: '6px' }}>
-                  {dataset?.columns?.length > 0 && (
-                    <button
-                      className="button secondary"
-                      onClick={importAllDatasetColumns}
-                      style={{ fontSize: '11.5px', padding: '5px 8px' }}
-                      title="Import all columns from uploaded Excel"
-                    >
-                      Import All
-                    </button>
-                  )}
+              {INSPECTOR_TABS.map(({ id, label, icon: Icon }) => {
+                const active = activeTab === id;
+                const badge = id === 'data' && (activeFilterCount + activeSortCount > 0)
+                  ? activeFilterCount + activeSortCount
+                  : id === 'columns'
+                    ? visibleCols.length
+                    : 0;
+                return (
                   <button
-                    className="button"
-                    onClick={addTableColumn}
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '12px', padding: '5px 10px' }}
+                    key={id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setActiveTab(id)}
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '2px',
+                      padding: '6px 2px',
+                      borderRadius: '6px',
+                      border: 'none',
+                      fontSize: '10.5px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      background: active ? 'var(--accent)' : 'transparent',
+                      color: active ? '#ffffff' : 'var(--ink)',
+                      boxShadow: 'none',
+                      position: 'relative'
+                    }}
                   >
-                    <Plus size={14} /> Add Column
+                    <Icon size={14} />
+                    <span>{label}{badge > 0 && id === 'data' ? ` (${badge})` : ''}</span>
                   </button>
-                </div>
-              </div>
+                );
+              })}
+            </div>
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', maxHeight: '560px', overflowY: 'auto', paddingRight: '4px' }}>
-                {activeCols.map((col, idx) => (
-                  <div key={col.id || idx} style={{ padding: '12px', background: 'var(--bg)', borderRadius: '8px', border: '1px solid var(--line)' }}>
-                    
-                    {/* Top Row: Column # & Move/Delete */}
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                      <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase' }}>
-                        Column #{idx + 1}
-                      </span>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                        <button 
-                          disabled={idx === 0} 
-                          onClick={() => moveTableColumn(idx, -1)} 
-                          style={{ background: 'none', border: 'none', cursor: idx === 0 ? 'default' : 'pointer', color: idx === 0 ? '#ccc' : 'var(--ink)', padding: '2px' }}
-                          title="Move Left"
-                        >
-                          <ArrowLeft size={14} />
-                        </button>
-                        <button 
-                          disabled={idx === activeCols.length - 1} 
-                          onClick={() => moveTableColumn(idx, 1)} 
-                          style={{ background: 'none', border: 'none', cursor: idx === activeCols.length - 1 ? 'default' : 'pointer', color: idx === activeCols.length - 1 ? '#ccc' : 'var(--ink)', padding: '2px' }}
-                          title="Move Right"
-                        >
-                          <ArrowRightIcon size={14} />
-                        </button>
-                        <button 
-                          onClick={() => removeTableColumn(col.id)} 
-                          style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--danger)', padding: '2px', marginLeft: '4px' }}
-                          title="Remove Column"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
+            {/* Scrollable Inspector Body */}
+            <div style={{ flex: 1, overflowY: 'auto', padding: '12px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              {/* ============ TAB 1: DATA ============ */}
+              {activeTab === 'data' && (
+                <>
+                  {/* Dropzone */}
+                  <div
+                    onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
+                    onDragLeave={(e) => { e.preventDefault(); setIsDragging(false); }}
+                    onDrop={handleDrop}
+                    onClick={() => dataFileInputRef.current?.click()}
+                    style={{
+                      padding: '14px 12px',
+                      borderRadius: '9px',
+                      border: `1.5px dashed ${isDragging ? 'var(--accent)' : 'var(--line)'}`,
+                      background: isDragging ? 'var(--accent-soft)' : 'var(--bg)',
+                      textAlign: 'center',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <UploadCloud size={22} color="var(--accent)" style={{ marginBottom: '4px' }} />
+                    <div style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--ink)' }}>
+                      {usingSampleData ? 'Drop Excel / CSV / ZIP here' : dataset.fileName}
                     </div>
-
-                    {/* Header Label Input */}
-                    <div style={{ marginBottom: '8px' }}>
-                      <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, marginBottom: '3px' }}>Header Title:</label>
-                      <input 
-                        type="text"
-                        value={col.label || ''}
-                        onChange={(e) => updateTableColumn(col.id, { label: e.target.value })}
-                        placeholder="Column Header Text..."
-                        style={{ width: '100%', fontSize: '13px', fontWeight: 700 }}
-                      />
+                    <div style={{ fontSize: '11px', color: 'var(--muted)', marginTop: '2px' }}>
+                      {usingSampleData
+                        ? 'Previewing sample dataset until you upload'
+                        : `${dataset.rows.length.toLocaleString()} rows · ${dataset.columns.length} columns (click to replace)`}
                     </div>
+                    <input
+                      ref={dataFileInputRef}
+                      type="file"
+                      accept=".xlsx,.xls,.xlsm,.csv,.tsv,.ods,.zip"
+                      style={{ display: 'none' }}
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f && onUploadWorkbookFile) onUploadWorkbookFile(f);
+                        e.target.value = '';
+                      }}
+                    />
+                  </div>
 
-                    {/* Field Binding & Alignment */}
-                    <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '8px', marginBottom: '8px' }}>
-                      <div>
-                        <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, marginBottom: '3px' }}>Data Content:</label>
-                        <select
-                          value={col.field || 'blank'}
-                          onChange={(e) => updateTableColumn(col.id, { field: e.target.value })}
-                          style={{ width: '100%', fontSize: '12px' }}
-                        >
-                          <optgroup label="Standard Fields">
-                            <option value="slNo">Serial No (1, 2, 3...)</option>
-                            <option value="blank">Blank / Signature Box</option>
-                          </optgroup>
-                          {dataset.columns?.length > 0 ? (
-                            <optgroup label="Excel Columns">
-                              {dataset.columns.map(c => <option key={c} value={c}>{c}</option>)}
-                            </optgroup>
-                          ) : (
-                            <optgroup label="Sample Columns">
-                              <option value="seatNo">Register Number</option>
-                              <option value="name">Candidate Name</option>
-                              <option value="course">Course / Subject</option>
-                              <option value="status">Status</option>
-                              <option value="Department">Department</option>
-                              <option value="Venue">Venue</option>
-                            </optgroup>
-                          )}
-                        </select>
-                      </div>
+                  {/* Quick Data Actions */}
+                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                    <button type="button" className="button secondary" onClick={() => setShowPasteModal(true)} style={{ flex: 1, padding: '5px 8px', fontSize: '11.5px', justifyContent: 'center', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                      <ClipboardPaste size={13} /> Paste Data
+                    </button>
+                    <button type="button" className="button secondary" onClick={() => downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.configUniversal)} style={{ flex: 1, padding: '5px 8px', fontSize: '11.5px', justifyContent: 'center', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                      <FileSpreadsheet size={13} /> Sample .xlsx
+                    </button>
+                    {!usingSampleData && (
+                      <button type="button" className="button danger" onClick={onClearDataset} title="Clear uploaded data" style={{ padding: '5px 8px', fontSize: '11.5px' }}>
+                        <Trash2 size={13} />
+                      </button>
+                    )}
+                  </div>
 
-                      <div>
-                        <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, marginBottom: '3px' }}>Alignment:</label>
-                        <div style={{ display: 'flex', gap: '3px' }}>
-                          {['left', 'center', 'right'].map(align => (
-                            <button
-                              key={align}
-                              type="button"
-                              onClick={() => updateTableColumn(col.id, { align })}
-                              style={{
-                                flex: 1,
-                                padding: '4px',
-                                textTransform: 'capitalize',
-                                fontSize: '11px',
-                                borderRadius: '4px',
-                                border: '1px solid var(--line)',
-                                background: col.align === align ? 'var(--accent)' : 'white',
-                                color: col.align === align ? 'white' : 'var(--ink)',
-                                cursor: 'pointer'
-                              }}
-                            >
-                              {align}
-                            </button>
-                          ))}
+                  {/* Multi-Sheet & Header Row Controls */}
+                  {workbookMeta?.sheets?.length > 0 && (
+                    <div style={cardSectionStyle}>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 90px', gap: '8px' }}>
+                        <div>
+                          <label style={labelStyle}>Worksheet</label>
+                          <select
+                            value={workbookMeta.activeSheetName}
+                            onChange={(e) => onSelectSheet?.(e.target.value)}
+                            style={inputBaseStyle}
+                          >
+                            {workbookMeta.sheets.length > 1 && (
+                              <option value="__ALL__">All Sheets Combined ({workbookMeta.sheets.length})</option>
+                            )}
+                            {workbookMeta.sheets.map((s) => (
+                              <option key={s.name} value={s.name}>
+                                {s.name} ({s.rowCount} rows)
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label style={labelStyle}>Header Row</label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={20}
+                            value={(workbookMeta.headerRowIndex || 0) + 1}
+                            onChange={(e) => onChangeHeaderRow?.(Math.max(0, (parseInt(e.target.value, 10) || 1) - 1))}
+                            style={{ ...inputBaseStyle, textAlign: 'center' }}
+                          />
                         </div>
                       </div>
                     </div>
+                  )}
 
-                    {/* Width & Bold Controls */}
+                  {/* Filters */}
+                  <div style={cardSectionStyle}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <span style={{ fontSize: '11px', color: 'var(--muted)' }}>Width:</span>
-                        <input 
-                          type="number"
-                          min="10"
-                          max="150"
-                          value={col.width || 30}
-                          onChange={(e) => updateTableColumn(col.id, { width: parseInt(e.target.value, 10) || 30 })}
-                          style={{ width: '56px', padding: '3px 6px', fontSize: '11.5px', textAlign: 'center' }}
-                        />
-                        <span style={{ fontSize: '11px', color: 'var(--muted)' }}>mm</span>
-                      </div>
-
-                      <label style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '11.5px', cursor: 'pointer' }}>
-                        <input 
-                          type="checkbox"
-                          checked={!!col.bold}
-                          onChange={(e) => updateTableColumn(col.id, { bold: e.target.checked })}
-                          style={{ accentColor: 'var(--accent)' }}
-                        />
-                        Bold Text
-                      </label>
-                    </div>
-
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* TAB 2: PAGE TITLE & INSTITUTIONAL HEADERS */}
-          {activeToolTab === 'headers' && (
-            <div className="card" style={{ padding: '20px', marginBottom: '20px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
-                <div>
-                  <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: 'var(--accent)', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <Edit3 size={16} /> Page Title & Sub-Headers ({templateConfig.headersList?.length || 0})
-                  </h3>
-                  <p style={{ margin: '2px 0 0', fontSize: '11.5px', color: 'var(--muted)' }}>
-                    Add, remove, reorder, and format institutional headers at the top of the report.
-                  </p>
-                </div>
-                <button
-                  className="button"
-                  onClick={addHeaderLine}
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '12px', padding: '5px 10px' }}
-                >
-                  <Plus size={14} /> Add Line
-                </button>
-              </div>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', maxHeight: '550px', overflowY: 'auto', paddingRight: '4px' }}>
-                {(templateConfig.headersList || []).map((h, idx) => (
-                  <div 
-                    key={h.id} 
-                    style={{ 
-                      padding: '12px', 
-                      background: 'var(--bg)', 
-                      borderRadius: '8px', 
-                      border: '1px solid var(--line)' 
-                    }}
-                  >
-                    {/* Top Row: Line Label & Move/Delete */}
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                      <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase' }}>
-                        Header #{idx + 1}
+                      <span style={{ fontSize: '12px', fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                        <Filter size={13} color="var(--accent)" /> Row Filters ({(config.filters || []).length})
                       </span>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                        <button 
-                          disabled={idx === 0} 
-                          onClick={() => moveHeaderLine(idx, -1)} 
-                          style={{ background: 'none', border: 'none', cursor: idx === 0 ? 'default' : 'pointer', color: idx === 0 ? '#ccc' : 'var(--ink)', padding: '2px' }}
-                          title="Move Up"
-                        >
-                          <ArrowUp size={14} />
-                        </button>
-                        <button 
-                          disabled={idx === templateConfig.headersList.length - 1} 
-                          onClick={() => moveHeaderLine(idx, 1)} 
-                          style={{ background: 'none', border: 'none', cursor: idx === templateConfig.headersList.length - 1 ? 'default' : 'pointer', color: idx === templateConfig.headersList.length - 1 ? '#ccc' : 'var(--ink)', padding: '2px' }}
-                          title="Move Down"
-                        >
-                          <ArrowDown size={14} />
-                        </button>
-                        <button 
-                          onClick={() => removeHeaderLine(h.id)} 
-                          style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--danger)', padding: '2px', marginLeft: '4px' }}
-                          title="Delete Line"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Text Input */}
-                    <input 
-                      type="text"
-                      value={h.text || ''}
-                      onChange={(e) => updateHeaderLine(h.id, { text: e.target.value })}
-                      placeholder="Header text..."
-                      style={{ width: '100%', fontSize: '13px', fontWeight: h.bold ? 700 : 400, fontStyle: h.italic ? 'italic' : 'normal', marginBottom: '8px' }}
-                    />
-
-                    {/* Styling Controls Toolbar */}
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
-                      
-                      {/* Font Size */}
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <span style={{ fontSize: '11px', color: 'var(--muted)' }}>Size:</span>
-                        <input 
-                          type="number"
-                          min="8"
-                          max="32"
-                          value={h.size || 11}
-                          onChange={(e) => updateHeaderLine(h.id, { size: parseFloat(e.target.value) || 11 })}
-                          style={{ width: '52px', padding: '4px 6px', fontSize: '12px', textAlign: 'center' }}
-                        />
-                        <span style={{ fontSize: '11px', color: 'var(--muted)' }}>pt</span>
-                      </div>
-
-                      {/* Color Picker */}
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <span style={{ fontSize: '11px', color: 'var(--muted)' }}>Color:</span>
-                        <input 
-                          type="color"
-                          value={h.color || '#000000'}
-                          onChange={(e) => updateHeaderLine(h.id, { color: e.target.value })}
-                          style={{ width: '28px', height: '28px', border: 'none', borderRadius: '4px', cursor: 'pointer', background: 'transparent' }}
-                        />
-                      </div>
-
-                      {/* Bold / Italic Toggles */}
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                        <button
-                          type="button"
-                          onClick={() => updateHeaderLine(h.id, { bold: !h.bold })}
-                          style={{
-                            padding: '4px 8px',
-                            borderRadius: '4px',
-                            border: '1px solid var(--line)',
-                            background: h.bold ? 'var(--accent)' : 'white',
-                            color: h.bold ? 'white' : 'var(--ink)',
-                            cursor: 'pointer'
-                          }}
-                        >
-                          <Bold size={13} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => updateHeaderLine(h.id, { italic: !h.italic })}
-                          style={{
-                            padding: '4px 8px',
-                            borderRadius: '4px',
-                            border: '1px solid var(--line)',
-                            background: h.italic ? 'var(--accent)' : 'white',
-                            color: h.italic ? 'white' : 'var(--ink)',
-                            cursor: 'pointer'
-                          }}
-                        >
-                          <Italic size={13} />
-                        </button>
-                      </div>
-
-                      {/* Alignment */}
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                        <button
-                          type="button"
-                          onClick={() => updateHeaderLine(h.id, { align: 'left' })}
-                          style={{
-                            padding: '4px 6px',
-                            borderRadius: '4px',
-                            border: '1px solid var(--line)',
-                            background: h.align === 'left' ? 'var(--accent)' : 'white',
-                            color: h.align === 'left' ? 'white' : 'var(--ink)',
-                            cursor: 'pointer'
-                          }}
-                        >
-                          <AlignLeft size={13} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => updateHeaderLine(h.id, { align: 'center' })}
-                          style={{
-                            padding: '4px 6px',
-                            borderRadius: '4px',
-                            border: '1px solid var(--line)',
-                            background: h.align === 'center' || !h.align ? 'var(--accent)' : 'white',
-                            color: h.align === 'center' || !h.align ? 'white' : 'var(--ink)',
-                            cursor: 'pointer'
-                          }}
-                        >
-                          <AlignCenter size={13} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => updateHeaderLine(h.id, { align: 'right' })}
-                          style={{
-                            padding: '4px 6px',
-                            borderRadius: '4px',
-                            border: '1px solid var(--line)',
-                            background: h.align === 'right' ? 'var(--accent)' : 'white',
-                            color: h.align === 'right' ? 'white' : 'var(--ink)',
-                            cursor: 'pointer'
-                          }}
-                        >
-                          <AlignRight size={13} />
-                        </button>
-                      </div>
-
-                    </div>
-
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* TAB 3: PAGE ORIENTATION & LOGO CONTROLS */}
-          {activeToolTab === 'page' && (
-            <div className="card" style={{ padding: '20px', marginBottom: '20px' }}>
-              <h3 style={{ margin: '0 0 16px 0', fontSize: '15px', fontWeight: 800, color: 'var(--accent)', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <Sliders size={16} /> Page Orientation & Custom Logo
-              </h3>
-
-              {/* Orientation Buttons */}
-              <div style={{ marginBottom: '18px' }}>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, marginBottom: '6px' }}>Page Orientation:</label>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-                  <button
-                    type="button"
-                    onClick={() => updateConfig({ orientation: 'portrait' })}
-                    style={{
-                      padding: '10px',
-                      borderRadius: '8px',
-                      border: templateConfig.orientation === 'portrait' || !templateConfig.orientation ? '2px solid var(--accent)' : '1px solid var(--line)',
-                      background: templateConfig.orientation === 'portrait' || !templateConfig.orientation ? 'var(--accent-soft)' : 'white',
-                      fontWeight: 700,
-                      fontSize: '13px',
-                      color: templateConfig.orientation === 'portrait' || !templateConfig.orientation ? 'var(--accent)' : 'var(--ink)',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: '6px'
-                    }}
-                  >
-                    📄 Portrait
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => updateConfig({ orientation: 'landscape' })}
-                    style={{
-                      padding: '10px',
-                      borderRadius: '8px',
-                      border: templateConfig.orientation === 'landscape' ? '2px solid var(--accent)' : '1px solid var(--line)',
-                      background: templateConfig.orientation === 'landscape' ? 'var(--accent-soft)' : 'white',
-                      fontWeight: 700,
-                      fontSize: '13px',
-                      color: templateConfig.orientation === 'landscape' ? 'var(--accent)' : 'var(--ink)',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: '6px'
-                    }}
-                  >
-                    📜 Landscape
-                  </button>
-                </div>
-              </div>
-
-              {/* Page Size */}
-              <div style={{ marginBottom: '18px' }}>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, marginBottom: '6px' }}>Page Standard Size:</label>
-                <select
-                  value={templateConfig.pageSize || 'A4'}
-                  onChange={(e) => updateConfig({ pageSize: e.target.value })}
-                  style={{ width: '100%', fontSize: '13px' }}
-                >
-                  <option value="A4">A4 (210 × 297 mm)</option>
-                  <option value="A3">A3 (297 × 420 mm)</option>
-                  <option value="Letter">US Letter (8.5 × 11 in)</option>
-                </select>
-              </div>
-
-              {/* Logo Upload & Positioning */}
-              <div style={{ padding: '14px', background: 'var(--bg)', borderRadius: '8px', border: '1px solid var(--line)' }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '13px', fontWeight: 700, marginBottom: '10px' }}>
-                  <input 
-                    type="checkbox"
-                    checked={!!templateConfig.logo?.show}
-                    onChange={(e) => updateConfig({ logo: { ...templateConfig.logo, show: e.target.checked } })}
-                    style={{ width: '16px', height: '16px', accentColor: 'var(--accent)' }}
-                  />
-                  Show Logo / Crest on Page
-                </label>
-
-                {templateConfig.logo?.show && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '10px' }}>
-                    
-                    {/* Upload button */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                      <button
-                        type="button"
-                        className="button secondary"
-                        onClick={() => fileInputRef.current?.click()}
-                        style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', padding: '6px 12px' }}
-                      >
-                        <ImageIcon size={14} /> Upload Custom Logo
-                      </button>
-                      <input 
-                        type="file" 
-                        ref={fileInputRef} 
-                        accept="image/*" 
-                        onChange={handleLogoUpload} 
-                        style={{ display: 'none' }} 
-                      />
-
-                      <button
-                        type="button"
-                        className="button secondary"
-                        onClick={() => updateConfig({ logo: { ...templateConfig.logo, src: logoBase64 } })}
-                        style={{ fontSize: '11px', padding: '6px 10px' }}
-                        title="Reset to default Crest"
-                      >
-                        Default Crest
-                      </button>
-                    </div>
-
-                    {/* Logo Position */}
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <span style={{ fontSize: '12px', fontWeight: 600 }}>Position:</span>
-                      <div style={{ display: 'flex', gap: '4px' }}>
-                        {['left', 'center', 'right', 'top'].map(pos => (
+                      <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+                        {(config.filters || []).length > 1 && (
                           <button
-                            key={pos}
                             type="button"
-                            onClick={() => updateConfig({ logo: { ...templateConfig.logo, position: pos } })}
+                            className="button secondary"
+                            onClick={() => applyConfigChange((p) => ({ ...p, filterMode: p.filterMode === 'OR' ? 'AND' : 'OR' }))}
+                            style={{ padding: '2px 7px', fontSize: '10.5px', fontWeight: 800 }}
+                          >
+                            {config.filterMode === 'OR' ? 'ANY (OR)' : 'ALL (AND)'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="button secondary"
+                          onClick={() => applyConfigChange((p) => ({
+                            ...p,
+                            filters: [
+                              ...(p.filters || []),
+                              { id: `flt_${Date.now()}`, col: activeDataset.columns[0] || '', op: 'contains', val: '', val2: '', enabled: true }
+                            ]
+                          }))}
+                          style={{ padding: '3px 8px', fontSize: '11px', display: 'inline-flex', alignItems: 'center', gap: '3px' }}
+                        >
+                          <Plus size={12} /> Add
+                        </button>
+                      </div>
+                    </div>
+
+                    {(config.filters || []).map((f) => (
+                      <div key={f.id} style={{ padding: '8px', borderRadius: '6px', background: 'var(--panel)', border: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                        <div style={{ display: 'flex', gap: '5px', alignItems: 'center' }}>
+                          <input
+                            type="checkbox"
+                            checked={f.enabled !== false}
+                            onChange={(e) => applyConfigChange((p) => ({
+                              ...p,
+                              filters: (p.filters || []).map((x) => (x.id === f.id ? { ...x, enabled: e.target.checked } : x))
+                            }))}
+                            style={{ accentColor: 'var(--accent)' }}
+                          />
+                          <select
+                            value={f.col}
+                            onChange={(e) => applyConfigChange((p) => ({
+                              ...p,
+                              filters: (p.filters || []).map((x) => (x.id === f.id ? { ...x, col: e.target.value } : x))
+                            }))}
+                            style={{ ...inputBaseStyle, flex: 1, padding: '4px 6px', fontSize: '11.5px' }}
+                          >
+                            {activeDataset.columns.map((c) => <option key={c} value={c}>{c}</option>)}
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => applyConfigChange((p) => ({ ...p, filters: (p.filters || []).filter((x) => x.id !== f.id) }))}
+                            style={{ background: 'none', border: 'none', color: 'var(--danger)', cursor: 'pointer', padding: '2px', boxShadow: 'none' }}
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                        <div style={{ display: 'flex', gap: '5px' }}>
+                          <select
+                            value={f.op}
+                            onChange={(e) => applyConfigChange((p) => ({
+                              ...p,
+                              filters: (p.filters || []).map((x) => (x.id === f.id ? { ...x, op: e.target.value } : x))
+                            }))}
+                            style={{ ...inputBaseStyle, width: '130px', padding: '4px 6px', fontSize: '11.5px' }}
+                          >
+                            {FILTER_OPS.map((op) => <option key={op.value} value={op.value}>{op.label}</option>)}
+                          </select>
+                          {f.op !== 'is_blank' && f.op !== 'not_blank' && (
+                            <input
+                              type="text"
+                              value={f.val}
+                              onChange={(e) => applyConfigChange((p) => ({
+                                ...p,
+                                filters: (p.filters || []).map((x) => (x.id === f.id ? { ...x, val: e.target.value } : x))
+                              }))}
+                              placeholder={f.op === 'between' ? 'Min' : 'Value...'}
+                              style={{ ...inputBaseStyle, flex: 1, padding: '4px 6px', fontSize: '11.5px' }}
+                            />
+                          )}
+                          {f.op === 'between' && (
+                            <input
+                              type="text"
+                              value={f.val2 || ''}
+                              onChange={(e) => applyConfigChange((p) => ({
+                                ...p,
+                                filters: (p.filters || []).map((x) => (x.id === f.id ? { ...x, val2: e.target.value } : x))
+                              }))}
+                              placeholder="Max"
+                              style={{ ...inputBaseStyle, width: '65px', padding: '4px 6px', fontSize: '11.5px' }}
+                            />
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Multi-Column Sort */}
+                  <div style={cardSectionStyle}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span style={{ fontSize: '12px', fontWeight: 800 }}>Sort Order ({(config.sortBy || []).length})</span>
+                      <button
+                        type="button"
+                        className="button secondary"
+                        onClick={() => applyConfigChange((p) => ({
+                          ...p,
+                          sortBy: [...(p.sortBy || []), { id: `srt_${Date.now()}`, col: availableFields[0] || '', dir: 'asc' }]
+                        }))}
+                        style={{ padding: '3px 8px', fontSize: '11px', display: 'inline-flex', alignItems: 'center', gap: '3px' }}
+                      >
+                        <Plus size={12} /> Add
+                      </button>
+                    </div>
+                    {(config.sortBy || []).map((s) => (
+                      <div key={s.id} style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                        <select
+                          value={s.col}
+                          onChange={(e) => applyConfigChange((p) => ({
+                            ...p,
+                            sortBy: (p.sortBy || []).map((x) => (x.id === s.id ? { ...x, col: e.target.value } : x))
+                          }))}
+                          style={{ ...inputBaseStyle, flex: 1, padding: '4px 6px', fontSize: '11.5px' }}
+                        >
+                          {availableFields.map((c) => <option key={c} value={c}>{c}</option>)}
+                        </select>
+                        <select
+                          value={s.dir}
+                          onChange={(e) => applyConfigChange((p) => ({
+                            ...p,
+                            sortBy: (p.sortBy || []).map((x) => (x.id === s.id ? { ...x, dir: e.target.value } : x))
+                          }))}
+                          style={{ ...inputBaseStyle, width: '90px', padding: '4px 6px', fontSize: '11.5px' }}
+                        >
+                          <option value="asc">Asc ↑</option>
+                          <option value="desc">Desc ↓</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => applyConfigChange((p) => ({ ...p, sortBy: (p.sortBy || []).filter((x) => x.id !== s.id) }))}
+                          style={{ background: 'none', border: 'none', color: 'var(--danger)', cursor: 'pointer', padding: '2px', boxShadow: 'none' }}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Deduplicate */}
+                  <div style={cardSectionStyle}>
+                    <label style={labelStyle}>Remove Duplicate Rows</label>
+                    <select
+                      value={config.dedupeBy || ''}
+                      onChange={(e) => applyConfigChange((p) => ({ ...p, dedupeBy: e.target.value }))}
+                      style={inputBaseStyle}
+                    >
+                      <option value="">Keep all rows</option>
+                      <option value="__ROW__">Exact duplicate full rows</option>
+                      {activeDataset.columns.map((c) => <option key={c} value={c}>Unique by: {c}</option>)}
+                    </select>
+                  </div>
+
+                  {/* Pivot / Summary Mode */}
+                  <div style={cardSectionStyle}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '12.5px', fontWeight: 800 }}>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(config.pivot?.enabled)}
+                        onChange={(e) => applyConfigChange((p) => ({
+                          ...p,
+                          pivot: {
+                            ...(p.pivot || {}),
+                            enabled: e.target.checked,
+                            groupCol: p.pivot?.groupCol || activeDataset.columns[0] || '',
+                            metrics: p.pivot?.metrics || []
+                          }
+                        }))}
+                        style={{ accentColor: 'var(--accent)' }}
+                      />
+                      Pivot / Summary Aggregation Mode
+                    </label>
+                    {config.pivot?.enabled && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                        <div>
+                          <label style={labelStyle}>Summarize By</label>
+                          <select
+                            value={config.pivot.groupCol || ''}
+                            onChange={(e) => applyConfigChange((p) => ({ ...p, pivot: { ...p.pivot, groupCol: e.target.value } }))}
+                            style={inputBaseStyle}
+                          >
+                            {activeDataset.columns.map((c) => <option key={c} value={c}>{c}</option>)}
+                          </select>
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)' }}>Metrics</span>
+                          <button
+                            type="button"
+                            className="button secondary"
+                            onClick={() => applyConfigChange((p) => ({
+                              ...p,
+                              pivot: {
+                                ...p.pivot,
+                                metrics: [...(p.pivot.metrics || []), { id: `pm_${Date.now()}`, col: activeDataset.columns[0] || '', agg: 'sum', label: '' }]
+                              }
+                            }))}
+                            style={{ padding: '2px 7px', fontSize: '11px' }}
+                          >
+                            + Metric
+                          </button>
+                        </div>
+                        {(config.pivot.metrics || []).map((m) => (
+                          <div key={m.id} style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+                            <select
+                              value={m.agg}
+                              onChange={(e) => applyConfigChange((p) => ({
+                                ...p,
+                                pivot: { ...p.pivot, metrics: p.pivot.metrics.map((x) => (x.id === m.id ? { ...x, agg: e.target.value } : x)) }
+                              }))}
+                              style={{ ...inputBaseStyle, width: '78px', padding: '4px', fontSize: '11px' }}
+                            >
+                              <option value="sum">SUM</option>
+                              <option value="avg">AVG</option>
+                              <option value="count">COUNT</option>
+                              <option value="min">MIN</option>
+                              <option value="max">MAX</option>
+                            </select>
+                            <select
+                              value={m.col}
+                              onChange={(e) => applyConfigChange((p) => ({
+                                ...p,
+                                pivot: { ...p.pivot, metrics: p.pivot.metrics.map((x) => (x.id === m.id ? { ...x, col: e.target.value } : x)) }
+                              }))}
+                              style={{ ...inputBaseStyle, flex: 1, padding: '4px', fontSize: '11px' }}
+                            >
+                              {activeDataset.columns.map((c) => <option key={c} value={c}>{c}</option>)}
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() => applyConfigChange((p) => ({ ...p, pivot: { ...p.pivot, metrics: p.pivot.metrics.filter((x) => x.id !== m.id) } }))}
+                              style={{ background: 'none', border: 'none', color: 'var(--danger)', cursor: 'pointer', padding: '2px', boxShadow: 'none' }}
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+
+              {/* ============ TAB 2: COLUMNS ============ */}
+              {activeTab === 'columns' && (
+                <>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', position: 'relative' }}>
+                    <button
+                      type="button"
+                      className="button secondary"
+                      onClick={handleSyncAllColumns}
+                      style={{ flex: 1, padding: '6px 8px', fontSize: '11.5px', justifyContent: 'center', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+                    >
+                      <RefreshCw size={12} /> Sync Excel Cols
+                    </button>
+                    <button
+                      type="button"
+                      className="button"
+                      onClick={() => setShowAddColMenu((o) => !o)}
+                      style={{ flex: 1, padding: '6px 10px', fontSize: '11.5px', justifyContent: 'center', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                    >
+                      <Plus size={13} /> Add Column <ChevronDown size={12} />
+                    </button>
+
+                    {showAddColMenu && (
+                      <div
+                        style={{
+                          position: 'absolute',
+                          top: '100%',
+                          right: 0,
+                          marginTop: '4px',
+                          width: '210px',
+                          background: 'var(--panel)',
+                          border: '1px solid var(--line)',
+                          borderRadius: '8px',
+                          boxShadow: '0 10px 28px rgba(0,0,0,0.2)',
+                          zIndex: 40,
+                          padding: '4px',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: '2px'
+                        }}
+                      >
+                        {[
+                          { kind: 'field', label: 'Excel Column' },
+                          { kind: 'formula', label: 'Calculated Formula (+,−,×,÷,%)' },
+                          { kind: 'combine', label: 'Combine Columns' },
+                          { kind: 'date_part', label: 'Date Part (Day/Month/Year)' },
+                          { kind: 'slNo', label: 'Serial No (1, 2, 3...)' },
+                          { kind: 'static', label: 'Static Text' },
+                          { kind: 'blank', label: 'Signature / Blank Box' }
+                        ].map((opt) => (
+                          <button
+                            key={opt.kind}
+                            type="button"
+                            onClick={() => addColumnByKind(opt.kind)}
                             style={{
-                              padding: '4px 8px',
-                              fontSize: '11px',
-                              textTransform: 'capitalize',
-                              borderRadius: '4px',
-                              border: '1px solid var(--line)',
-                              background: templateConfig.logo?.position === pos ? 'var(--accent)' : 'white',
-                              color: templateConfig.logo?.position === pos ? 'white' : 'var(--ink)',
-                              cursor: 'pointer'
+                              textAlign: 'left',
+                              padding: '7px 10px',
+                              borderRadius: '6px',
+                              border: 'none',
+                              background: 'transparent',
+                              color: 'var(--ink)',
+                              fontSize: '12px',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                              boxShadow: 'none'
                             }}
                           >
-                            {pos}
+                            {opt.label}
                           </button>
                         ))}
                       </div>
-                    </div>
+                    )}
+                  </div>
 
-                    {/* Logo Width */}
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <span style={{ fontSize: '12px', fontWeight: 600 }}>Size (Width):</span>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        <input 
-                          type="range"
-                          min="10"
-                          max="40"
-                          value={templateConfig.logo?.width || 18}
-                          onChange={(e) => updateConfig({ logo: { ...templateConfig.logo, width: parseInt(e.target.value, 10) } })}
-                          style={{ width: '90px' }}
-                        />
-                        <span style={{ fontSize: '11px', fontWeight: 700 }}>{templateConfig.logo?.width || 18} mm</span>
+                  {/* Column Cards */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '7px' }}>
+                    {(config.tableColumns || []).map((col, idx) => {
+                      const isExpanded = expandedColId === col.id;
+                      const isVisible = col.visible !== false;
+                      return (
+                        <div
+                          key={col.id}
+                          style={{
+                            borderRadius: '8px',
+                            border: '1px solid var(--line)',
+                            background: 'var(--bg)',
+                            opacity: isVisible ? 1 : 0.62,
+                            overflow: 'hidden'
+                          }}
+                        >
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '6px',
+                              padding: '7px 8px',
+                              cursor: 'pointer'
+                            }}
+                            onClick={() => setExpandedColId(isExpanded ? null : col.id)}
+                          >
+                            <button
+                              type="button"
+                              onClick={(e) => { e.stopPropagation(); updateColumn(col.id, { visible: !isVisible }); }}
+                              title={isVisible ? 'Hide column' : 'Show column'}
+                              style={{ background: 'none', border: 'none', color: isVisible ? 'var(--accent)' : 'var(--muted)', cursor: 'pointer', padding: '2px', boxShadow: 'none' }}
+                            >
+                              {isVisible ? <Eye size={13} /> : <EyeOff size={13} />}
+                            </button>
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                              <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {col.label || '(Untitled)'}
+                              </div>
+                              <div style={{ fontSize: '10px', color: 'var(--muted)' }}>
+                                {col.kind}{col.summary && col.summary !== 'none' ? ` · ${col.summary.toUpperCase()}` : ''}
+                              </div>
+                            </div>
+                            <button type="button" disabled={idx === 0} onClick={(e) => { e.stopPropagation(); moveColumn(idx, -1); }} style={{ background: 'none', border: 'none', color: idx === 0 ? 'var(--line)' : 'var(--muted)', cursor: idx === 0 ? 'default' : 'pointer', padding: '2px', boxShadow: 'none' }}>
+                              <ArrowUp size={12} />
+                            </button>
+                            <button type="button" disabled={idx === config.tableColumns.length - 1} onClick={(e) => { e.stopPropagation(); moveColumn(idx, 1); }} style={{ background: 'none', border: 'none', color: idx === config.tableColumns.length - 1 ? 'var(--line)' : 'var(--muted)', cursor: idx === config.tableColumns.length - 1 ? 'default' : 'pointer', padding: '2px', boxShadow: 'none' }}>
+                              <ArrowDown size={12} />
+                            </button>
+                            <button type="button" onClick={(e) => { e.stopPropagation(); duplicateColumn(col); }} title="Duplicate" style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer', padding: '2px', boxShadow: 'none' }}>
+                              <Copy size={12} />
+                            </button>
+                            <button type="button" onClick={(e) => { e.stopPropagation(); removeColumn(col.id); }} title="Remove" style={{ background: 'none', border: 'none', color: 'var(--danger)', cursor: 'pointer', padding: '2px', boxShadow: 'none' }}>
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
+
+                          {isExpanded && (
+                            <div style={{ padding: '10px', borderTop: '1px solid var(--line)', background: 'var(--panel)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                              <div>
+                                <label style={labelStyle}>Header Label</label>
+                                <input type="text" value={col.label || ''} onChange={(e) => updateColumn(col.id, { label: e.target.value })} style={{ ...inputBaseStyle, fontWeight: 700 }} />
+                              </div>
+
+                              {(col.kind === 'field' || col.kind === 'date_part') && (
+                                <div>
+                                  <label style={labelStyle}>Source Column</label>
+                                  <select value={col.field || ''} onChange={(e) => updateColumn(col.id, { field: e.target.value })} style={inputBaseStyle}>
+                                    {availableFields.map((c) => <option key={c} value={c}>{c}</option>)}
+                                  </select>
+                                </div>
+                              )}
+
+                              {col.kind === 'date_part' && (
+                                <div>
+                                  <label style={labelStyle}>Date Part</label>
+                                  <select value={col.datePart || 'formatted_date'} onChange={(e) => updateColumn(col.id, { datePart: e.target.value })} style={inputBaseStyle}>
+                                    <option value="formatted_date">DD/MM/YYYY</option>
+                                    <option value="day_of_week">Day of Week</option>
+                                    <option value="day_of_month">Day Number</option>
+                                    <option value="month">Month Name</option>
+                                    <option value="year">Year</option>
+                                  </select>
+                                </div>
+                              )}
+
+                              {col.kind === 'static' && (
+                                <div>
+                                  <label style={labelStyle}>Static Text</label>
+                                  <input type="text" value={col.staticText || ''} onChange={(e) => updateColumn(col.id, { staticText: e.target.value })} style={inputBaseStyle} />
+                                </div>
+                              )}
+
+                              {col.kind === 'combine' && (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+                                    <div>
+                                      <label style={labelStyle}>Col 1</label>
+                                      <select value={col.combineCols?.[0] || ''} onChange={(e) => {
+                                        const arr = [...(col.combineCols || [])];
+                                        arr[0] = e.target.value;
+                                        updateColumn(col.id, { combineCols: arr });
+                                      }} style={inputBaseStyle}>
+                                        {availableFields.map((c) => <option key={c} value={c}>{c}</option>)}
+                                      </select>
+                                    </div>
+                                    <div>
+                                      <label style={labelStyle}>Col 2</label>
+                                      <select value={col.combineCols?.[1] || ''} onChange={(e) => {
+                                        const arr = [...(col.combineCols || [])];
+                                        arr[1] = e.target.value;
+                                        updateColumn(col.id, { combineCols: arr });
+                                      }} style={inputBaseStyle}>
+                                        <option value="">-- None --</option>
+                                        {availableFields.map((c) => <option key={c} value={c}>{c}</option>)}
+                                      </select>
+                                    </div>
+                                  </div>
+                                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '5px' }}>
+                                    <input type="text" placeholder="Prefix" value={col.prefix || ''} onChange={(e) => updateColumn(col.id, { prefix: e.target.value })} style={inputBaseStyle} />
+                                    <input type="text" placeholder="Sep" value={col.separator ?? ' - '} onChange={(e) => updateColumn(col.id, { separator: e.target.value })} style={inputBaseStyle} />
+                                    <input type="text" placeholder="Suffix" value={col.suffix || ''} onChange={(e) => updateColumn(col.id, { suffix: e.target.value })} style={inputBaseStyle} />
+                                  </div>
+                                </div>
+                              )}
+
+                              {col.kind === 'formula' && (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 90px', gap: '6px' }}>
+                                    <select value={col.colA || ''} onChange={(e) => updateColumn(col.id, { colA: e.target.value })} style={inputBaseStyle}>
+                                      {availableFields.map((c) => <option key={c} value={c}>{c}</option>)}
+                                    </select>
+                                    <select value={col.formulaOp || 'ADD'} onChange={(e) => updateColumn(col.id, { formulaOp: e.target.value })} style={inputBaseStyle}>
+                                      <option value="ADD">+</option>
+                                      <option value="SUBTRACT">−</option>
+                                      <option value="MULTIPLY">×</option>
+                                      <option value="DIVIDE">÷</option>
+                                      <option value="PERCENT">%</option>
+                                    </select>
+                                  </div>
+                                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 80px', gap: '6px' }}>
+                                    <select value={col.colB || ''} onChange={(e) => updateColumn(col.id, { colB: e.target.value })} style={inputBaseStyle}>
+                                      <option value="">Use Constant</option>
+                                      {availableFields.map((c) => <option key={c} value={c}>{c}</option>)}
+                                    </select>
+                                    {!col.colB && (
+                                      <input type="number" placeholder="Num" value={col.constantVal ?? ''} onChange={(e) => updateColumn(col.id, { constantVal: e.target.value })} style={inputBaseStyle} />
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+
+                              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+                                <div>
+                                  <label style={labelStyle}>Format</label>
+                                  <select value={col.format || 'auto'} onChange={(e) => updateColumn(col.id, { format: e.target.value })} style={inputBaseStyle}>
+                                    {FORMAT_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                                  </select>
+                                </div>
+                                <div>
+                                  <label style={labelStyle}>Footer Total</label>
+                                  <select value={col.summary || 'none'} onChange={(e) => updateColumn(col.id, { summary: e.target.value })} style={inputBaseStyle}>
+                                    {SUMMARY_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                                  </select>
+                                </div>
+                              </div>
+
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                                <div style={{ display: 'flex', gap: '3px' }}>
+                                  {['left', 'center', 'right'].map((al) => (
+                                    <button
+                                      key={al}
+                                      type="button"
+                                      onClick={() => updateColumn(col.id, { align: al })}
+                                      style={{
+                                        padding: '4px 7px',
+                                        borderRadius: '5px',
+                                        border: '1px solid var(--line)',
+                                        background: col.align === al ? 'var(--accent)' : 'var(--bg)',
+                                        color: col.align === al ? '#fff' : 'var(--ink)',
+                                        cursor: 'pointer',
+                                        boxShadow: 'none'
+                                      }}
+                                    >
+                                      {al === 'left' ? <AlignLeft size={12} /> : al === 'center' ? <AlignCenter size={12} /> : <AlignRight size={12} />}
+                                    </button>
+                                  ))}
+                                </div>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                  <span style={{ fontSize: '11px', color: 'var(--muted)' }}>W:</span>
+                                  <input
+                                    type="number"
+                                    min={8}
+                                    max={120}
+                                    value={col.width || 25}
+                                    onChange={(e) => updateColumn(col.id, { width: parseInt(e.target.value, 10) || 25 })}
+                                    style={{ ...inputBaseStyle, width: '50px', padding: '3px 5px', textAlign: 'center' }}
+                                  />
+                                </div>
+                                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11.5px', fontWeight: 600, cursor: 'pointer' }}>
+                                  <input type="checkbox" checked={Boolean(col.bold)} onChange={(e) => updateColumn(col.id, { bold: e.target.checked })} style={{ accentColor: 'var(--accent)' }} />
+                                  Bold
+                                </label>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Conditional Highlight Rules */}
+                  <div style={cardSectionStyle}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span style={{ fontSize: '12px', fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                        <Sparkles size={13} color="var(--accent)" /> Conditional Highlights ({(config.conditionalRules || []).length})
+                      </span>
+                      <button
+                        type="button"
+                        className="button secondary"
+                        onClick={() => applyConfigChange((p) => ({
+                          ...p,
+                          conditionalRules: [
+                            ...(p.conditionalRules || []),
+                            { id: `cr_${Date.now()}`, colId: '*', op: 'equals', val: '', preset: 'red', enabled: true }
+                          ]
+                        }))}
+                        style={{ padding: '2px 8px', fontSize: '11px' }}
+                      >
+                        + Rule
+                      </button>
+                    </div>
+                    {(config.conditionalRules || []).map((rule) => (
+                      <div key={rule.id} style={{ display: 'flex', flexDirection: 'column', gap: '5px', padding: '7px', borderRadius: '6px', background: 'var(--panel)', border: '1px solid var(--line)' }}>
+                        <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+                          <select
+                            value={rule.colId}
+                            onChange={(e) => applyConfigChange((p) => ({
+                              ...p,
+                              conditionalRules: p.conditionalRules.map((x) => (x.id === rule.id ? { ...x, colId: e.target.value } : x))
+                            }))}
+                            style={{ ...inputBaseStyle, flex: 1, padding: '4px', fontSize: '11px' }}
+                          >
+                            <option value="*">Any Column</option>
+                            {(config.tableColumns || []).map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+                          </select>
+                          <select
+                            value={rule.preset}
+                            onChange={(e) => applyConfigChange((p) => ({
+                              ...p,
+                              conditionalRules: p.conditionalRules.map((x) => (x.id === rule.id ? { ...x, preset: e.target.value } : x))
+                            }))}
+                            style={{ ...inputBaseStyle, width: '92px', padding: '4px', fontSize: '11px' }}
+                          >
+                            {Object.values(CONDITIONAL_STYLE_PRESETS).map((pr) => (
+                              <option key={pr.id} value={pr.id}>{pr.label}</option>
+                            ))}
+                          </select>
+                          <button type="button" onClick={() => applyConfigChange((p) => ({ ...p, conditionalRules: p.conditionalRules.filter((x) => x.id !== rule.id) }))} style={{ background: 'none', border: 'none', color: 'var(--danger)', cursor: 'pointer', padding: '2px', boxShadow: 'none' }}>
+                            <Trash2 size={12} />
+                          </button>
+                        </div>
+                        <div style={{ display: 'flex', gap: '4px' }}>
+                          <select
+                            value={rule.op}
+                            onChange={(e) => applyConfigChange((p) => ({
+                              ...p,
+                              conditionalRules: p.conditionalRules.map((x) => (x.id === rule.id ? { ...x, op: e.target.value } : x))
+                            }))}
+                            style={{ ...inputBaseStyle, width: '90px', padding: '4px', fontSize: '11px' }}
+                          >
+                            {COND_OPS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                          </select>
+                          {rule.op !== 'is_blank' && (
+                            <input
+                              type="text"
+                              value={rule.val}
+                              onChange={(e) => applyConfigChange((p) => ({
+                                ...p,
+                                conditionalRules: p.conditionalRules.map((x) => (x.id === rule.id ? { ...x, val: e.target.value } : x))
+                              }))}
+                              placeholder="Match value (e.g. Rejected)"
+                              style={{ ...inputBaseStyle, flex: 1, padding: '4px 6px', fontSize: '11px' }}
+                            />
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+
+              {/* ============ TAB 3: STYLE & PAGE ============ */}
+              {activeTab === 'style' && (
+                <>
+                  {/* Theme Presets */}
+                  <div style={cardSectionStyle}>
+                    <label style={labelStyle}>Visual Theme Preset</label>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '7px' }}>
+                      {Object.values(REPORT_THEME_PRESETS).map((preset) => {
+                        const selected = config.tableTheme?.preset === preset.id;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => applyConfigChange((p) => ({
+                              ...p,
+                              tableTheme: { ...preset, preset: preset.id }
+                            }))}
+                            style={{
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: '6px',
+                              padding: '8px',
+                              borderRadius: '7px',
+                              border: selected ? '2px solid var(--accent)' : '1px solid var(--line)',
+                              background: 'var(--panel)',
+                              color: 'var(--ink)',
+                              cursor: 'pointer',
+                              textAlign: 'left',
+                              boxShadow: 'none'
+                            }}
+                          >
+                            <div style={{ display: 'flex', height: '14px', borderRadius: '4px', overflow: 'hidden', border: '1px solid var(--line)' }}>
+                              <span style={{ flex: 2, background: preset.headerBg }} />
+                              <span style={{ flex: 1, background: preset.accentColor }} />
+                              <span style={{ flex: 1, background: preset.zebraBg }} />
+                            </div>
+                            <span style={{ fontSize: '11px', fontWeight: 700 }}>{preset.name}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Page Setup */}
+                  <div style={cardSectionStyle}>
+                    <label style={labelStyle}>Page Setup</label>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                      <div>
+                        <span style={{ fontSize: '10.5px', color: 'var(--muted)' }}>Size</span>
+                        <select value={config.pageSize} onChange={(e) => applyConfigChange((p) => ({ ...p, pageSize: e.target.value }))} style={inputBaseStyle}>
+                          {Object.entries(PAGE_SIZES_MM).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+                        </select>
+                      </div>
+                      <div>
+                        <span style={{ fontSize: '10.5px', color: 'var(--muted)' }}>Margins</span>
+                        <select value={config.margins || 'normal'} onChange={(e) => applyConfigChange((p) => ({ ...p, margins: e.target.value }))} style={inputBaseStyle}>
+                          <option value="compact">Compact (10 mm)</option>
+                          <option value="normal">Normal (14 mm)</option>
+                          <option value="wide">Wide (18 mm)</option>
+                        </select>
                       </div>
                     </div>
 
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+                      {['portrait', 'landscape'].map((ori) => (
+                        <button
+                          key={ori}
+                          type="button"
+                          onClick={() => applyConfigChange((p) => ({ ...p, orientation: ori }))}
+                          style={{
+                            padding: '7px',
+                            borderRadius: '6px',
+                            border: config.orientation === ori ? '2px solid var(--accent)' : '1px solid var(--line)',
+                            background: config.orientation === ori ? 'var(--accent-soft)' : 'var(--panel)',
+                            color: config.orientation === ori ? 'var(--accent)' : 'var(--ink)',
+                            fontSize: '12px',
+                            fontWeight: 700,
+                            textTransform: 'capitalize',
+                            cursor: 'pointer',
+                            boxShadow: 'none'
+                          }}
+                        >
+                          {ori}
+                        </button>
+                      ))}
+                    </div>
+
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}>
+                      <input type="checkbox" checked={config.autoFitColumns !== false} onChange={(e) => applyConfigChange((p) => ({ ...p, autoFitColumns: e.target.checked }))} style={{ accentColor: 'var(--accent)' }} />
+                      Auto-fit columns to PDF page width
+                    </label>
+                  </div>
+
+                  {/* Table Appearance */}
+                  <div style={cardSectionStyle}>
+                    <label style={labelStyle}>Table Appearance</label>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                      <div>
+                        <span style={{ fontSize: '10.5px', color: 'var(--muted)' }}>Row Density</span>
+                        <select value={config.tableTheme?.density || 'normal'} onChange={(e) => applyConfigChange((p) => ({ ...p, tableTheme: { ...p.tableTheme, density: e.target.value } }))} style={inputBaseStyle}>
+                          <option value="compact">Compact</option>
+                          <option value="normal">Normal</option>
+                          <option value="spacious">Spacious</option>
+                        </select>
+                      </div>
+                      <div>
+                        <span style={{ fontSize: '10.5px', color: 'var(--muted)' }}>Borders</span>
+                        <select value={config.tableTheme?.borderStyle || 'grid'} onChange={(e) => applyConfigChange((p) => ({ ...p, tableTheme: { ...p.tableTheme, borderStyle: e.target.value } }))} style={inputBaseStyle}>
+                          <option value="grid">Full Grid</option>
+                          <option value="horizontal">Horizontal Lines</option>
+                          <option value="minimal">Minimal</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                      <div>
+                        <span style={{ fontSize: '10.5px', color: 'var(--muted)' }}>Font Size (pt)</span>
+                        <input
+                          type="number"
+                          min={6.5}
+                          max={13}
+                          step={0.5}
+                          value={config.tableTheme?.fontSize || 8.5}
+                          onChange={(e) => applyConfigChange((p) => ({ ...p, tableTheme: { ...p.tableTheme, fontSize: parseFloat(e.target.value) || 8.5 } }))}
+                          style={inputBaseStyle}
+                        />
+                      </div>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '12px', fontWeight: 600, cursor: 'pointer', paddingTop: '14px' }}>
+                        <input type="checkbox" checked={config.tableTheme?.zebra !== false} onChange={(e) => applyConfigChange((p) => ({ ...p, tableTheme: { ...p.tableTheme, zebra: e.target.checked } }))} style={{ accentColor: 'var(--accent)' }} />
+                        Zebra Stripes
+                      </label>
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '8px' }}>
+                      {[
+                        { key: 'headerBg', label: 'Header Bg' },
+                        { key: 'headerColor', label: 'Header Text' },
+                        { key: 'borderColor', label: 'Borders' },
+                        { key: 'zebraBg', label: 'Alt Row' },
+                        { key: 'accentColor', label: 'Accent' }
+                      ].map(({ key, label }) => (
+                        <label key={key} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '11.5px', fontWeight: 600, padding: '4px 6px', borderRadius: '6px', background: 'var(--panel)', border: '1px solid var(--line)' }}>
+                          <span>{label}</span>
+                          <input
+                            type="color"
+                            value={config.tableTheme?.[key] || '#0f172a'}
+                            onChange={(e) => applyConfigChange((p) => ({ ...p, tableTheme: { ...p.tableTheme, [key]: e.target.value, preset: 'custom' } }))}
+                            style={{ width: '24px', height: '20px', border: 'none', background: 'transparent', cursor: 'pointer', padding: 0 }}
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {/* ============ TAB 4: HEADER & FOOTER ============ */}
+              {activeTab === 'header' && (
+                <>
+                  {/* Logo */}
+                  <div style={cardSectionStyle}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '12.5px', fontWeight: 800 }}>
+                      <input type="checkbox" checked={Boolean(config.logo?.show)} onChange={(e) => applyConfigChange((p) => ({ ...p, logo: { ...p.logo, show: e.target.checked, src: p.logo?.src || logoBase64 } }))} style={{ accentColor: 'var(--accent)' }} />
+                      Show Logo / Crest
+                    </label>
+                    {config.logo?.show && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                        <div style={{ display: 'flex', gap: '6px' }}>
+                          <button type="button" className="button secondary" onClick={() => logoInputRef.current?.click()} style={{ flex: 1, padding: '5px 8px', fontSize: '11.5px', display: 'inline-flex', justifyContent: 'center', alignItems: 'center', gap: '4px' }}>
+                            <ImageIcon size={13} /> Upload Image
+                          </button>
+                          <button type="button" className="button secondary" onClick={() => applyConfigChange((p) => ({ ...p, logo: { ...p.logo, src: logoBase64 } }))} style={{ padding: '5px 8px', fontSize: '11px' }}>
+                            Default Crest
+                          </button>
+                          <input ref={logoInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={handleLogoUpload} />
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                          <div style={{ display: 'flex', gap: '3px' }}>
+                            {['left', 'center', 'right'].map((pos) => (
+                              <button
+                                key={pos}
+                                type="button"
+                                onClick={() => applyConfigChange((p) => ({ ...p, logo: { ...p.logo, position: pos } }))}
+                                style={{
+                                  padding: '3px 8px',
+                                  fontSize: '11px',
+                                  textTransform: 'capitalize',
+                                  borderRadius: '5px',
+                                  border: '1px solid var(--line)',
+                                  background: config.logo?.position === pos ? 'var(--accent)' : 'var(--panel)',
+                                  color: config.logo?.position === pos ? '#fff' : 'var(--ink)',
+                                  cursor: 'pointer',
+                                  boxShadow: 'none'
+                                }}
+                              >
+                                {pos}
+                              </button>
+                            ))}
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                            <input type="range" min={10} max={36} value={config.logo?.width || 16} onChange={(e) => applyConfigChange((p) => ({ ...p, logo: { ...p.logo, width: parseInt(e.target.value, 10) } }))} style={{ width: '75px' }} />
+                            <span style={{ fontSize: '10.5px', color: 'var(--muted)', fontWeight: 700 }}>{config.logo?.width || 16}mm</span>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Header Lines */}
+                  <div style={cardSectionStyle}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span style={{ fontSize: '12px', fontWeight: 800 }}>Header Lines ({(config.headersList || []).length})</span>
+                      <button
+                        type="button"
+                        className="button secondary"
+                        onClick={() => applyConfigChange((p) => ({
+                          ...p,
+                          headersList: [
+                            ...(p.headersList || []),
+                            { id: `h_${Date.now()}`, text: 'New Header Line', size: 10, bold: false, italic: false, align: 'center', color: '#334155', font: 'helvetica' }
+                          ]
+                        }))}
+                        style={{ padding: '2px 8px', fontSize: '11px' }}
+                      >
+                        + Line
+                      </button>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: '10px', color: 'var(--muted)', fontWeight: 700 }}>Insert token:</span>
+                      {TOKEN_CHIPS.map((tc) => (
+                        <button
+                          key={tc.token}
+                          type="button"
+                          onClick={() => insertTokenIntoHeader(tc.token)}
+                          style={{
+                            padding: '2px 6px',
+                            borderRadius: '4px',
+                            border: '1px solid var(--line)',
+                            background: 'var(--accent-soft)',
+                            color: 'var(--accent)',
+                            fontSize: '10px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            boxShadow: 'none'
+                          }}
+                        >
+                          +{tc.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {(config.headersList || []).map((h, idx) => (
+                      <div key={h.id} style={{ padding: '8px', borderRadius: '6px', background: 'var(--panel)', border: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <span style={{ fontSize: '10px', fontWeight: 700, color: 'var(--muted)' }}>LINE {idx + 1}</span>
+                          <div style={{ display: 'flex', gap: '2px' }}>
+                            <button type="button" disabled={idx === 0} onClick={() => applyConfigChange((p) => {
+                              const arr = [...p.headersList];
+                              [arr[idx], arr[idx - 1]] = [arr[idx - 1], arr[idx]];
+                              return { ...p, headersList: arr };
+                            })} style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer', padding: '2px', boxShadow: 'none' }}><ArrowUp size={12} /></button>
+                            <button type="button" disabled={idx === config.headersList.length - 1} onClick={() => applyConfigChange((p) => {
+                              const arr = [...p.headersList];
+                              [arr[idx], arr[idx + 1]] = [arr[idx + 1], arr[idx]];
+                              return { ...p, headersList: arr };
+                            })} style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer', padding: '2px', boxShadow: 'none' }}><ArrowDown size={12} /></button>
+                            <button type="button" onClick={() => applyConfigChange((p) => ({ ...p, headersList: p.headersList.filter((x) => x.id !== h.id) }))} style={{ background: 'none', border: 'none', color: 'var(--danger)', cursor: 'pointer', padding: '2px', boxShadow: 'none' }}><Trash2 size={12} /></button>
+                          </div>
+                        </div>
+                        <input
+                          type="text"
+                          value={h.text || ''}
+                          onFocus={() => setLastFocusedHeaderId(h.id)}
+                          onChange={(e) => applyConfigChange((p) => ({
+                            ...p,
+                            headersList: p.headersList.map((x) => (x.id === h.id ? { ...x, text: e.target.value } : x))
+                          }))}
+                          style={{ ...inputBaseStyle, fontWeight: h.bold ? 700 : 400, fontStyle: h.italic ? 'italic' : 'normal' }}
+                        />
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px', flexWrap: 'wrap' }}>
+                          <input type="number" min={7} max={28} value={h.size || 11} onChange={(e) => applyConfigChange((p) => ({ ...p, headersList: p.headersList.map((x) => (x.id === h.id ? { ...x, size: parseFloat(e.target.value) || 11 } : x)) }))} style={{ ...inputBaseStyle, width: '48px', padding: '3px 4px', textAlign: 'center', fontSize: '11px' }} />
+                          <input type="color" value={h.color || '#0f172a'} onChange={(e) => applyConfigChange((p) => ({ ...p, headersList: p.headersList.map((x) => (x.id === h.id ? { ...x, color: e.target.value } : x)) }))} style={{ width: '24px', height: '22px', border: 'none', background: 'transparent', cursor: 'pointer', padding: 0 }} />
+                          <div style={{ display: 'flex', gap: '2px' }}>
+                            <button type="button" onClick={() => applyConfigChange((p) => ({ ...p, headersList: p.headersList.map((x) => (x.id === h.id ? { ...x, bold: !x.bold } : x)) }))} style={{ padding: '3px 5px', borderRadius: '4px', border: '1px solid var(--line)', background: h.bold ? 'var(--accent)' : 'var(--bg)', color: h.bold ? '#fff' : 'var(--ink)', cursor: 'pointer', boxShadow: 'none' }}><Bold size={11} /></button>
+                            <button type="button" onClick={() => applyConfigChange((p) => ({ ...p, headersList: p.headersList.map((x) => (x.id === h.id ? { ...x, italic: !x.italic } : x)) }))} style={{ padding: '3px 5px', borderRadius: '4px', border: '1px solid var(--line)', background: h.italic ? 'var(--accent)' : 'var(--bg)', color: h.italic ? '#fff' : 'var(--ink)', cursor: 'pointer', boxShadow: 'none' }}><Italic size={11} /></button>
+                          </div>
+                          <div style={{ display: 'flex', gap: '2px' }}>
+                            {['left', 'center', 'right'].map((al) => (
+                              <button key={al} type="button" onClick={() => applyConfigChange((p) => ({ ...p, headersList: p.headersList.map((x) => (x.id === h.id ? { ...x, align: al } : x)) }))} style={{ padding: '3px 5px', borderRadius: '4px', border: '1px solid var(--line)', background: (h.align || 'center') === al ? 'var(--accent)' : 'var(--bg)', color: (h.align || 'center') === al ? '#fff' : 'var(--ink)', cursor: 'pointer', boxShadow: 'none' }}>
+                                {al === 'left' ? <AlignLeft size={11} /> : al === 'center' ? <AlignCenter size={11} /> : <AlignRight size={11} />}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}>
+                      <input type="checkbox" checked={config.showHeaderDivider !== false} onChange={(e) => applyConfigChange((p) => ({ ...p, showHeaderDivider: e.target.checked }))} style={{ accentColor: 'var(--accent)' }} />
+                      Accent divider line under header
+                    </label>
+                  </div>
+
+                  {/* KPI Cards */}
+                  <div style={cardSectionStyle}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '12.5px', fontWeight: 800 }}>
+                      <input type="checkbox" checked={Boolean(config.kpiCards?.show)} onChange={(e) => applyConfigChange((p) => ({ ...p, kpiCards: { ...(p.kpiCards || {}), show: e.target.checked } }))} style={{ accentColor: 'var(--accent)' }} />
+                      Show KPI Summary Strip
+                    </label>
+                    {config.kpiCards?.show && (
+                      <div style={{ fontSize: '11px', color: 'var(--muted)', lineHeight: 1.4 }}>
+                        Automatically displays Total Records, Group Count, and up to 2 summed numeric columns in Preview, PDF &amp; Excel.
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Footer */}
+                  <div style={cardSectionStyle}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '12.5px', fontWeight: 800 }}>
+                      <input type="checkbox" checked={config.footer?.show !== false} onChange={(e) => applyConfigChange((p) => ({ ...p, footer: { ...(p.footer || {}), show: e.target.checked } }))} style={{ accentColor: 'var(--accent)' }} />
+                      Repeating Page Footer
+                    </label>
+                    {config.footer?.show !== false && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                        <input
+                          type="text"
+                          value={config.footer?.leftText || ''}
+                          onChange={(e) => applyConfigChange((p) => ({ ...p, footer: { ...p.footer, leftText: e.target.value } }))}
+                          placeholder="Left footer note (supports {{date}}, {{group}})"
+                          style={inputBaseStyle}
+                        />
+                        <div style={{ display: 'flex', gap: '12px', fontSize: '11.5px', fontWeight: 600 }}>
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', cursor: 'pointer' }}>
+                            <input type="checkbox" checked={config.footer?.showDate !== false} onChange={(e) => applyConfigChange((p) => ({ ...p, footer: { ...p.footer, showDate: e.target.checked } }))} style={{ accentColor: 'var(--accent)' }} />
+                            Timestamp
+                          </label>
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', cursor: 'pointer' }}>
+                            <input type="checkbox" checked={config.footer?.showPageNumbers !== false} onChange={(e) => applyConfigChange((p) => ({ ...p, footer: { ...p.footer, showPageNumbers: e.target.checked } }))} style={{ accentColor: 'var(--accent)' }} />
+                            Page X of Y
+                          </label>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Signature Block */}
+                  <div style={cardSectionStyle}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '12.5px', fontWeight: 800 }}>
+                      <input type="checkbox" checked={Boolean(config.signatures?.show)} onChange={(e) => applyConfigChange((p) => ({ ...p, signatures: { ...(p.signatures || { labels: ['Prepared By', 'Verified By', 'Approved By'] }), show: e.target.checked } }))} style={{ accentColor: 'var(--accent)' }} />
+                      Show Signature Block
+                    </label>
+                    {config.signatures?.show && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                        {(config.signatures.labels || []).map((lbl, i) => (
+                          <div key={i} style={{ display: 'flex', gap: '5px' }}>
+                            <input
+                              type="text"
+                              value={lbl}
+                              onChange={(e) => applyConfigChange((p) => {
+                                const next = [...(p.signatures.labels || [])];
+                                next[i] = e.target.value;
+                                return { ...p, signatures: { ...p.signatures, labels: next } };
+                              })}
+                              style={{ ...inputBaseStyle, padding: '4px 7px', fontSize: '12px' }}
+                            />
+                            <button type="button" onClick={() => applyConfigChange((p) => ({ ...p, signatures: { ...p.signatures, labels: p.signatures.labels.filter((_, idx) => idx !== i) } }))} style={{ background: 'none', border: 'none', color: 'var(--danger)', cursor: 'pointer', padding: '2px', boxShadow: 'none' }}>
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
+                        ))}
+                        {(config.signatures.labels || []).length < 4 && (
+                          <button type="button" className="button secondary" onClick={() => applyConfigChange((p) => ({ ...p, signatures: { ...p.signatures, labels: [...(p.signatures.labels || []), 'Signature'] } }))} style={{ padding: '4px 8px', fontSize: '11px' }}>
+                            + Add Signatory
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+
+              {/* ============ TAB 5: GROUP & SPLIT ============ */}
+              {activeTab === 'group' && (
+                <>
+                  <div style={cardSectionStyle}>
+                    <div>
+                      <label style={labelStyle}>Group Records By</label>
+                      <select
+                        value={config.groupBy || 'none'}
+                        onChange={(e) => {
+                          applyConfigChange((p) => ({ ...p, groupBy: e.target.value }));
+                          setActiveGroupIndex(0);
+                        }}
+                        style={inputBaseStyle}
+                      >
+                        <option value="none">No Grouping (Single Table)</option>
+                        {availableFields.map((c) => <option key={c} value={c}>Group by: {c}</option>)}
+                      </select>
+                    </div>
+
+                    {config.groupBy && config.groupBy !== 'none' && (
+                      <>
+                        <div>
+                          <label style={labelStyle}>Group Order</label>
+                          <select value={config.groupSort || 'asc'} onChange={(e) => applyConfigChange((p) => ({ ...p, groupSort: e.target.value }))} style={inputBaseStyle}>
+                            <option value="asc">Alphabetical (A → Z)</option>
+                            <option value="desc">Reverse (Z → A)</option>
+                            <option value="count_desc">Largest Groups First</option>
+                          </select>
+                        </div>
+
+                        <label style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}>
+                          <input type="checkbox" checked={config.showGroupBanner !== false} onChange={(e) => applyConfigChange((p) => ({ ...p, showGroupBanner: e.target.checked }))} style={{ accentColor: 'var(--accent)' }} />
+                          Show Group Header Banner
+                        </label>
+
+                        <label style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}>
+                          <input type="checkbox" checked={config.pageBreakPerGroup !== false} onChange={(e) => applyConfigChange((p) => ({ ...p, pageBreakPerGroup: e.target.checked }))} style={{ accentColor: 'var(--accent)' }} />
+                          PDF: Start new page per group
+                        </label>
+                      </>
+                    )}
+                  </div>
+
+                  <div style={cardSectionStyle}>
+                    <label style={labelStyle}>Excel (.xlsx) Export Layout</label>
+                    <select
+                      value={config.excelGroupMode || 'separate_sheets'}
+                      onChange={(e) => applyConfigChange((p) => ({ ...p, excelGroupMode: e.target.value }))}
+                      style={inputBaseStyle}
+                    >
+                      <option value="separate_sheets">Separate Tab per Group (+ Overview)</option>
+                      <option value="single_sheet">Single Stacked Sheet w/ Subtotals</option>
+                      <option value="active_group">Active Group Only</option>
+                    </select>
+
+                    {config.groupBy !== 'none' && config.excelGroupMode === 'separate_sheets' && (
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}>
+                        <input type="checkbox" checked={config.includeSummarySheet !== false} onChange={(e) => applyConfigChange((p) => ({ ...p, includeSummarySheet: e.target.checked }))} style={{ accentColor: 'var(--accent)' }} />
+                        Include Overview Summary_Index tab
+                      </label>
+                    )}
+                  </div>
+
+                  <div style={cardSectionStyle}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}>
+                      <input type="checkbox" checked={config.showTotalCount !== false} onChange={(e) => applyConfigChange((p) => ({ ...p, showTotalCount: e.target.checked }))} style={{ accentColor: 'var(--accent)' }} />
+                      Show Total Record Count below table
+                    </label>
+                  </div>
+                </>
+              )}
+            </div>
+          </aside>
+        )}
+
+        {/* RIGHT LIVE CANVAS */}
+        <section style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden', background: 'var(--bg)' }}>
+          {/* Sticky Preview & Export Toolbar */}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '10px',
+              padding: '8px 16px',
+              background: 'var(--panel)',
+              borderBottom: '1px solid var(--line)',
+              flexShrink: 0,
+              flexWrap: 'wrap'
+            }}
+          >
+            {/* Left: Preview Mode, Quick Search & Group Nav */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <div style={{ display: 'inline-flex', padding: '2px', background: 'var(--bg)', border: '1px solid var(--line)', borderRadius: '7px', gap: '2px' }}>
+                <button
+                  type="button"
+                  onClick={() => setPreviewMode('paper')}
+                  style={{
+                    display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '4px 9px', borderRadius: '5px', border: 'none', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer',
+                    background: previewMode === 'paper' ? 'var(--accent)' : 'transparent',
+                    color: previewMode === 'paper' ? '#fff' : 'var(--ink)', boxShadow: 'none'
+                  }}
+                >
+                  <FileText size={12} /> Print
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewMode('grid')}
+                  style={{
+                    display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '4px 9px', borderRadius: '5px', border: 'none', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer',
+                    background: previewMode === 'grid' ? 'var(--accent)' : 'transparent',
+                    color: previewMode === 'grid' ? '#fff' : 'var(--ink)', boxShadow: 'none'
+                  }}
+                >
+                  <Table2 size={12} /> Grid
+                </button>
+              </div>
+
+              <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
+                <Search size={13} style={{ position: 'absolute', left: '8px', color: 'var(--muted)', pointerEvents: 'none' }} />
+                <input
+                  type="text"
+                  value={previewSearch}
+                  onChange={(e) => setPreviewSearch(e.target.value)}
+                  placeholder="Search preview..."
+                  style={{ ...inputBaseStyle, width: '150px', padding: '4px 22px 4px 26px', fontSize: '11.5px' }}
+                />
+                {previewSearch && (
+                  <button type="button" onClick={() => setPreviewSearch('')} style={{ position: 'absolute', right: '4px', background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer', padding: '2px', boxShadow: 'none' }}>
+                    <X size={12} />
+                  </button>
+                )}
+              </div>
+
+              {isGrouped && processedData.groupKeys.length > 0 && (
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                  <button type="button" className="button secondary" disabled={safeGroupIdx <= 0} onClick={() => setActiveGroupIndex((i) => Math.max(0, i - 1))} style={{ padding: '4px 6px' }}>
+                    <ChevronLeft size={14} />
+                  </button>
+                  <select
+                    value={safeGroupIdx}
+                    onChange={(e) => setActiveGroupIndex(parseInt(e.target.value, 10) || 0)}
+                    style={{ ...inputBaseStyle, width: 'auto', maxWidth: '190px', padding: '4px 8px', fontSize: '11.5px', fontWeight: 700 }}
+                  >
+                    {processedData.groupKeys.map((g, i) => (
+                      <option key={g} value={i}>{g} ({processedData.groups[g].length})</option>
+                    ))}
+                  </select>
+                  <button type="button" className="button secondary" disabled={safeGroupIdx >= processedData.groupKeys.length - 1} onClick={() => setActiveGroupIndex((i) => Math.min(processedData.groupKeys.length - 1, i + 1))} style={{ padding: '4px 6px' }}>
+                    <ChevronRight size={14} />
+                  </button>
+                </div>
+              )}
+
+              <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)' }}>
+                {previewRows.length.toLocaleString()} / {processedData.totalSourceRows.toLocaleString()} rows · {visibleCols.length} cols
+              </span>
+            </div>
+
+            {/* Right: Export Actions */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', position: 'relative' }}>
+              <button
+                type="button"
+                className="button"
+                disabled={isExporting}
+                onClick={handleExportXlsx}
+                style={{ padding: '6px 11px', fontSize: '12px', fontWeight: 700, background: '#107c41', borderColor: '#107c41', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+                title="Download styled Excel workbook (.xlsx) with formulas, merged headers, freeze panes & print titles"
+              >
+                <FileSpreadsheet size={14} /> Excel (.xlsx)
+              </button>
+
+              <button
+                type="button"
+                className="button"
+                disabled={isExporting}
+                onClick={() => handleExportPdf(isGrouped ? 'active' : 'all')}
+                style={{ padding: '6px 11px', fontSize: '12px', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+                title="Download formatted vector PDF"
+              >
+                <Download size={14} /> {isGrouped ? 'Page PDF' : 'PDF'}
+              </button>
+
+              {isGrouped && (
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled={isExporting}
+                  onClick={() => handleExportPdf('all')}
+                  style={{ padding: '6px 10px', fontSize: '12px', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                >
+                  <FileText size={13} /> Master PDF
+                </button>
+              )}
+
+              <button type="button" className="button secondary" onClick={handleExportCsv} style={{ padding: '6px 9px', fontSize: '12px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                CSV
+              </button>
+
+              <div style={{ position: 'relative' }}>
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled={isExporting}
+                  onClick={() => setShowZipMenu((o) => !o)}
+                  style={{ padding: '6px 9px', fontSize: '12px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                >
+                  <Archive size={13} /> ZIP <ChevronDown size={11} />
+                </button>
+                {showZipMenu && (
+                  <div style={{ position: 'absolute', right: 0, top: '100%', marginTop: '4px', width: '175px', background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: '8px', boxShadow: '0 10px 28px rgba(0,0,0,0.2)', zIndex: 40, padding: '4px', display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                    <button type="button" onClick={() => handleExportZip('pdf')} style={{ textAlign: 'left', padding: '7px 10px', border: 'none', background: 'transparent', color: 'var(--ink)', fontSize: '12px', fontWeight: 600, borderRadius: '5px', cursor: 'pointer', boxShadow: 'none' }}>Group PDFs (.zip)</button>
+                    <button type="button" onClick={() => handleExportZip('xlsx')} style={{ textAlign: 'left', padding: '7px 10px', border: 'none', background: 'transparent', color: 'var(--ink)', fontSize: '12px', fontWeight: 600, borderRadius: '5px', cursor: 'pointer', boxShadow: 'none' }}>Group Excels (.zip)</button>
+                    <button type="button" onClick={() => handleExportZip('both')} style={{ textAlign: 'left', padding: '7px 10px', border: 'none', background: 'transparent', color: 'var(--ink)', fontSize: '12px', fontWeight: 600, borderRadius: '5px', cursor: 'pointer', boxShadow: 'none' }}>PDF + Excel (.zip)</button>
                   </div>
                 )}
               </div>
 
+              <button type="button" className="button secondary" onClick={() => window.print()} title="Print" style={{ padding: '6px 9px', fontSize: '12px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                <Printer size={13} />
+              </button>
             </div>
-          )}
+          </div>
 
-          {/* TAB 4: GROUPING & TOTALS */}
-          {activeToolTab === 'grouping' && (
-            <div className="card" style={{ padding: '20px', marginBottom: '20px' }}>
-              <h3 style={{ margin: '0 0 16px 0', fontSize: '15px', fontWeight: 800, color: 'var(--accent)', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <Layers size={16} /> Grouping & Page Break Rules
-              </h3>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, marginBottom: '6px' }}>Group Records By Column:</label>
-                  <select
-                    value={templateConfig.groupBy || 'none'}
-                    onChange={(e) => {
-                      updateConfig({ groupBy: e.target.value });
-                      setActivePreviewIndex(0);
-                    }}
-                    style={{ width: '100%', fontSize: '13px' }}
-                  >
-                    <option value="none">No Grouping (Single Continuous Table)</option>
-                    {dataset.columns?.length > 0 ? (
-                      dataset.columns.map(c => <option key={c} value={c}>Group by: {c}</option>)
-                    ) : (
-                      <>
-                        <option value="Department">Group by: Department</option>
-                        <option value="Venue">Group by: Venue</option>
-                      </>
-                    )}
-                  </select>
-                  <p style={{ margin: '4px 0 0', fontSize: '11.5px', color: 'var(--muted)' }}>
-                    When grouping is enabled, separate pages and sub-files are generated for each unique group value.
-                  </p>
-                </div>
-
-                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '13px', fontWeight: 600 }}>
-                  <input 
-                    type="checkbox"
-                    checked={!!templateConfig.showTotalCount}
-                    onChange={(e) => updateConfig({ showTotalCount: e.target.checked })}
-                    style={{ width: '16px', height: '16px', accentColor: 'var(--accent)' }}
-                  />
-                  Show Total Record Count Footer
-                </label>
+          {/* Scrollable Live Preview Area */}
+          <div style={{ flex: 1, overflow: 'auto', padding: previewMode === 'paper' ? '22px' : '16px' }}>
+            {usingSampleData && (
+              <div style={{ maxWidth: `${paperMaxWidth}px`, margin: '0 auto 12px', padding: '7px 12px', borderRadius: '8px', background: 'var(--accent-soft)', border: '1px solid var(--line)', fontSize: '12px', color: 'var(--ink)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <span>Previewing <strong>sample data</strong>. Upload an Excel, CSV, TSV, or ZIP file to build your real report.</span>
+                <button type="button" className="button" onClick={() => dataFileInputRef.current?.click()} style={{ padding: '4px 10px', fontSize: '11.5px' }}>
+                  <UploadCloud size={12} /> Upload File
+                </button>
               </div>
-            </div>
-          )}
+            )}
 
-          {/* TAB 5: TABLE STYLING & COLORS */}
-          {activeToolTab === 'styling' && (
-            <div className="card" style={{ padding: '20px', marginBottom: '20px' }}>
-              <h3 style={{ margin: '0 0 16px 0', fontSize: '15px', fontWeight: 800, color: 'var(--accent)', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <Sliders size={16} /> Table Colors & Font Size
-              </h3>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                
-                {/* Table Header Color */}
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <span style={{ fontSize: '12px', fontWeight: 600 }}>Table Header Background:</span>
-                  <input 
-                    type="color"
-                    value={templateConfig.tableTheme?.headerBg || '#f1f5f9'}
-                    onChange={(e) => updateConfig({ tableTheme: { ...templateConfig.tableTheme, headerBg: e.target.value } })}
-                    style={{ width: '32px', height: '32px', border: 'none', borderRadius: '4px', cursor: 'pointer' }}
-                  />
-                </div>
-
-                {/* Table Header Text Color */}
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <span style={{ fontSize: '12px', fontWeight: 600 }}>Table Header Text Color:</span>
-                  <input 
-                    type="color"
-                    value={templateConfig.tableTheme?.headerColor || '#000000'}
-                    onChange={(e) => updateConfig({ tableTheme: { ...templateConfig.tableTheme, headerColor: e.target.value } })}
-                    style={{ width: '32px', height: '32px', border: 'none', borderRadius: '4px', cursor: 'pointer' }}
-                  />
-                </div>
-
-                {/* Table Border Color */}
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <span style={{ fontSize: '12px', fontWeight: 600 }}>Table Border Color:</span>
-                  <input 
-                    type="color"
-                    value={templateConfig.tableTheme?.borderColor || '#64748b'}
-                    onChange={(e) => updateConfig({ tableTheme: { ...templateConfig.tableTheme, borderColor: e.target.value } })}
-                    style={{ width: '32px', height: '32px', border: 'none', borderRadius: '4px', cursor: 'pointer' }}
-                  />
-                </div>
-
-                {/* Table Font Size */}
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <span style={{ fontSize: '12px', fontWeight: 600 }}>Table Content Font Size:</span>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <input 
-                      type="number"
-                      min="7"
-                      max="14"
-                      step="0.5"
-                      value={templateConfig.tableTheme?.fontSize || 8.5}
-                      onChange={(e) => updateConfig({ tableTheme: { ...templateConfig.tableTheme, fontSize: parseFloat(e.target.value) || 8.5 } })}
-                      style={{ width: '56px', padding: '4px 6px', fontSize: '12px', textAlign: 'center' }}
+            {previewMode === 'paper' ? (
+              <div
+                className="print-container"
+                style={{
+                  background: '#ffffff',
+                  color: '#0f172a',
+                  maxWidth: `${paperMaxWidth}px`,
+                  minHeight: '680px',
+                  margin: '0 auto',
+                  padding: config.margins === 'compact' ? '24px 26px' : config.margins === 'wide' ? '44px 48px' : '32px 38px',
+                  borderRadius: '6px',
+                  boxShadow: '0 8px 30px rgba(15, 23, 42, 0.12)',
+                  border: '1px solid #e2e8f0',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '14px'
+                }}
+              >
+                {/* Paper Header Block */}
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    flexDirection: config.logo?.show && config.logo?.position === 'left'
+                      ? 'row'
+                      : config.logo?.show && config.logo?.position === 'right'
+                        ? 'row-reverse'
+                        : 'column',
+                    gap: '14px',
+                    paddingBottom: config.showHeaderDivider !== false ? '10px' : '0',
+                    borderBottom: config.showHeaderDivider !== false ? `2px solid ${config.tableTheme?.accentColor || '#0284c7'}` : 'none'
+                  }}
+                >
+                  {config.logo?.show && config.logo?.src && (
+                    <img
+                      src={config.logo.src}
+                      alt="Report logo"
+                      style={{ height: `${(config.logo.width || 16) * 3}px`, width: `${(config.logo.width || 16) * 3}px`, objectFit: 'contain', flexShrink: 0 }}
                     />
-                    <span style={{ fontSize: '11px', color: 'var(--muted)' }}>pt</span>
+                  )}
+                  <div style={{ flex: 1, width: '100%' }}>
+                    {(config.headersList || []).map((h, i) => (
+                      <div
+                        key={h.id || i}
+                        style={{
+                          fontSize: `${h.size || 11}pt`,
+                          fontWeight: h.bold ? 800 : 400,
+                          fontStyle: h.italic ? 'italic' : 'normal',
+                          color: h.color || '#0f172a',
+                          textAlign: h.align || 'center',
+                          lineHeight: 1.32,
+                          marginBottom: '2px'
+                        }}
+                      >
+                        {resolveTokens(h.text || '', tokenCtx)}
+                      </div>
+                    ))}
                   </div>
                 </div>
 
-              </div>
-            </div>
-          )}
-
-        </div>
-
-        {/* RIGHT COLUMN: Live WYSIWYG A4 Preview and Export Toolbar */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          
-          {/* Multi-Format Export Toolbar */}
-          <div className="card" style={{ padding: '16px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
-            
-            {/* Page Navigator when Grouping */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <button 
-                className="button secondary"
-                disabled={activePreviewIndex <= 0}
-                onClick={() => setActivePreviewIndex(p => Math.max(0, p - 1))}
-                style={{ padding: '7px 12px', fontSize: '12.5px' }}
-              >
-                <ChevronLeft size={16} /> Prev
-              </button>
-              <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--ink)' }}>
-                Page {activePreviewIndex + 1} of {Math.max(1, processedData.totalCount)}
-              </span>
-              <button 
-                className="button secondary"
-                disabled={activePreviewIndex >= (processedData.totalCount - 1)}
-                onClick={() => setActivePreviewIndex(p => Math.min(processedData.totalCount - 1, p + 1))}
-                style={{ padding: '7px 12px', fontSize: '12.5px' }}
-              >
-                Next <ChevronRight size={16} />
-              </button>
-            </div>
-
-            {/* Export Buttons */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-              
-              <button 
-                className="button secondary"
-                onClick={handleDownloadSinglePdf}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', padding: '7px 9px' }}
-                title="Download active page vector PDF"
-              >
-                <Download size={14} /> Page PDF
-              </button>
-
-              <button 
-                className="button secondary"
-                onClick={handleDownloadConsolidatedPdf}
-                disabled={isProcessing}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', padding: '7px 9px' }}
-                title="Download consolidated all-pages vector PDF"
-              >
-                <FileText size={14} /> Master PDF
-              </button>
-
-              <button 
-                className="button"
-                onClick={handleExportExcel}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', padding: '7px 10px', background: '#107c41', borderColor: '#107c41' }}
-                title="Download formatted Excel Spreadsheet (.xlsx) with header rows and custom columns"
-              >
-                <FileSpreadsheet size={15} /> Excel
-              </button>
-
-              <button 
-                className="button secondary"
-                onClick={handleExportCsv}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', padding: '7px 9px' }}
-                title="Export clean CSV data"
-              >
-                <Download size={14} /> CSV
-              </button>
-
-              <button 
-                className="button secondary"
-                onClick={handleDownloadZip}
-                disabled={isProcessing}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', padding: '7px 9px' }}
-                title="Download group-wise split PDFs in ZIP"
-              >
-                <Archive size={14} /> ZIP
-              </button>
-
-              <button 
-                className="button secondary"
-                onClick={() => window.print()}
-                title="Direct Print A4"
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', padding: '7px 9px' }}
-              >
-                <Printer size={14} /> Print
-              </button>
-
-            </div>
-
-          </div>
-
-          {/* Rendered Live Paper Display (Adapts to Portrait or Landscape) */}
-          <div 
-            className="card print-container" 
-            style={{ 
-              padding: templateConfig.orientation === 'landscape' ? '32px 40px' : '40px 48px', 
-              background: 'white', 
-              border: '1px solid var(--line)', 
-              borderRadius: '8px', 
-              boxShadow: '0 8px 30px rgba(0,0,0,0.08)', 
-              minHeight: '750px',
-              maxWidth: templateConfig.orientation === 'landscape' ? '1123px' : '794px',
-              margin: '0 auto',
-              width: '100%',
-              transition: 'all 0.3s ease'
-            }}
-          >
-            
-            {/* DYNAMIC HEADER RENDERING ON LIVE PAPER */}
-            <div style={{ textAlign: 'center', marginBottom: '20px', position: 'relative' }}>
-              
-              {/* Optional Logo */}
-              {templateConfig.logo?.show && templateConfig.logo?.src && (
-                <div style={{
-                  display: 'flex',
-                  justifyContent: templateConfig.logo.position === 'left' ? 'flex-start' : templateConfig.logo.position === 'right' ? 'flex-end' : 'center',
-                  marginBottom: '10px'
-                }}>
-                  <img 
-                    src={templateConfig.logo.src} 
-                    alt="Logo" 
-                    style={{ height: `${(templateConfig.logo.width || 18) * 3}px`, objectFit: 'contain' }} 
-                  />
-                </div>
-              )}
-
-              {/* Dynamic Headers List */}
-              {(templateConfig.headersList || []).map((h, idx) => (
-                <div 
-                  key={h.id || idx}
-                  style={{
-                    fontSize: `${h.size || 11}pt`,
-                    fontWeight: h.bold ? 800 : 400,
-                    fontStyle: h.italic ? 'italic' : 'normal',
-                    color: h.color || '#000000',
-                    textAlign: h.align || 'center',
-                    marginBottom: '4px',
-                    lineHeight: '1.3'
-                  }}
-                >
-                  {h.text}
-                </div>
-              ))}
-
-              {/* Optional Group Title Banner */}
-              {templateConfig.groupBy && templateConfig.groupBy !== 'none' && (
-                <div style={{ 
-                  marginTop: '12px', 
-                  padding: '6px 12px', 
-                  background: 'var(--accent-soft)', 
-                  color: 'var(--accent)', 
-                  fontWeight: 800, 
-                  borderRadius: '6px', 
-                  fontSize: '13px',
-                  display: 'inline-block'
-                }}>
-                  {templateConfig.groupBy}: {effectiveGroupKey}
-                </div>
-              )}
-
-            </div>
-
-            {/* LIVE CUSTOM TABULAR REPORT TABLE */}
-            <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: `${templateConfig.tableTheme?.fontSize || 8.5}pt` }}>
-                <thead>
-                  <tr style={{ background: templateConfig.tableTheme?.headerBg || '#f1f5f9', color: templateConfig.tableTheme?.headerColor || '#000000', borderTop: '1.5px solid #000', borderBottom: '1.5px solid #000' }}>
-                    {activeCols.map(c => (
-                      <th 
-                        key={c.id} 
-                        style={{ 
-                          border: `1px solid ${templateConfig.tableTheme?.borderColor || '#64748b'}`, 
-                          padding: '8px 6px', 
-                          textAlign: c.align || 'left', 
-                          fontWeight: 700 
+                {/* KPI Summary Cards */}
+                {kpiItems.length > 0 && (
+                  <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.min(4, kpiItems.length)}, minmax(0, 1fr))`, gap: '10px' }}>
+                    {kpiItems.map((k) => (
+                      <div
+                        key={k.id}
+                        style={{
+                          padding: '9px 12px',
+                          background: '#f8fafc',
+                          border: '1px solid #cbd5e1',
+                          borderLeft: `3.5px solid ${config.tableTheme?.accentColor || '#0284c7'}`,
+                          borderRadius: '5px'
                         }}
                       >
-                        {c.label}
-                      </th>
+                        <div style={{ fontSize: '9.5px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.03em' }}>{k.label}</div>
+                        <div style={{ fontSize: '16px', fontWeight: 800, color: '#0f172a', marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>{k.formatted}</div>
+                      </div>
                     ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {currentPreviewRows.slice(0, 40).map((row, idx) => (
-                    <tr key={idx} style={{ borderBottom: `1px solid ${templateConfig.tableTheme?.borderColor || '#64748b'}` }}>
-                      {activeCols.map(col => {
-                        let content;
-                        if (col.field === 'slNo') content = idx + 1;
-                        else if (col.field === 'blank') content = '';
-                        else if (col.field === 'seatNo') content = row[columnMappings.seatNo] || row['seatNo'] || row['Register Number'] || row['Register No'] || '';
-                        else if (col.field === 'name') content = row[columnMappings.name] || row['name'] || row['Candidate Name'] || '';
-                        else content = row[col.field] !== undefined ? row[col.field] : (row[col.label] || '');
+                  </div>
+                )}
 
-                        return (
-                          <td 
-                            key={col.id} 
-                            style={{ 
-                              border: `1px solid ${templateConfig.tableTheme?.borderColor || '#64748b'}`, 
-                              padding: '6px 8px', 
-                              textAlign: col.align || 'left', 
-                              fontWeight: col.bold ? 700 : 400 
+                {/* Group Banner */}
+                {isGrouped && config.showGroupBanner !== false && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      padding: '6px 12px',
+                      background: '#f1f5f9',
+                      borderLeft: `4px solid ${config.tableTheme?.accentColor || '#0284c7'}`,
+                      borderRadius: '4px',
+                      fontSize: '12px',
+                      fontWeight: 800,
+                      color: '#0f172a'
+                    }}
+                  >
+                    <span>{processedData.groupCol}: {activeGroupKey}</span>
+                    <span style={{ fontWeight: 600, fontSize: '11px', color: '#475569' }}>{previewRows.length} record{previewRows.length === 1 ? '' : 's'}</span>
+                  </div>
+                )}
+
+                {/* Data Table */}
+                <div style={{ overflowX: 'auto' }}>
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: `${config.tableTheme?.fontSize || 8.5}pt`, fontVariantNumeric: 'tabular-nums' }}>
+                    <thead>
+                      <tr style={{ background: config.tableTheme?.headerBg || '#0f172a', color: config.tableTheme?.headerColor || '#ffffff' }}>
+                        {visibleCols.map((col) => (
+                          <th
+                            key={col.id}
+                            style={{
+                              padding: densityObj.previewPadding,
+                              textAlign: 'center',
+                              fontWeight: 700,
+                              border: config.tableTheme?.borderStyle === 'minimal' ? 'none' : `1px solid ${config.tableTheme?.borderColor || '#cbd5e1'}`,
+                              whiteSpace: 'nowrap'
                             }}
                           >
-                            {content}
-                          </td>
+                            {col.label}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {previewRows.slice(0, PREVIEW_ROW_CAP).map((row, rIdx) => {
+                        const zebraBg = config.tableTheme?.zebra !== false && rIdx % 2 === 1 ? (config.tableTheme?.zebraBg || '#f8fafc') : '#ffffff';
+                        return (
+                          <tr key={rIdx} style={{ background: zebraBg }}>
+                            {visibleCols.map((col) => {
+                              const res = resolveCellValue(row, col, rIdx);
+                              const hit = evaluateConditionalRules(res, col, config.conditionalRules);
+                              const bStyle = config.tableTheme?.borderStyle || 'grid';
+                              return (
+                                <td
+                                  key={col.id}
+                                  style={{
+                                    padding: densityObj.previewPadding,
+                                    textAlign: col.align || 'left',
+                                    fontWeight: hit?.bold || col.bold ? 700 : 400,
+                                    background: hit?.bg || undefined,
+                                    color: hit?.color || '#0f172a',
+                                    border: bStyle === 'grid' ? `1px solid ${config.tableTheme?.borderColor || '#cbd5e1'}` : 'none',
+                                    borderBottom: bStyle === 'horizontal' ? `1px solid ${config.tableTheme?.borderColor || '#cbd5e1'}` : (bStyle === 'grid' ? `1px solid ${config.tableTheme?.borderColor || '#cbd5e1'}` : 'none')
+                                  }}
+                                >
+                                  {res.formatted}
+                                </td>
+                              );
+                            })}
+                          </tr>
                         );
                       })}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
 
-              {/* Optional Record Count Footer */}
-              {templateConfig.showTotalCount && (
-                <div style={{ marginTop: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11.5px', color: 'var(--muted)', fontWeight: 600 }}>
-                  <span>
-                    {currentPreviewRows.length > 40 ? `⚡ Showing preview of 40 of ${currentPreviewRows.length} records. (Full ${currentPreviewRows.length} records included in PDF/Excel export)` : ''}
-                  </span>
-                  <span>
-                    Total Records: {currentPreviewRows.length} {templateConfig.groupBy !== 'none' ? `(in this group)` : ''}
-                  </span>
+                      {summaryRow.hasSummaryRow && (
+                        <tr style={{ background: '#e2e8f0', fontWeight: 800, borderTop: '2px solid #64748b', borderBottom: '2px solid #64748b' }}>
+                          {summaryRow.cells.map((cell, i) => (
+                            <td
+                              key={visibleCols[i].id}
+                              style={{
+                                padding: densityObj.previewPadding,
+                                textAlign: cell.agg === 'label' ? 'left' : (visibleCols[i].align || 'right'),
+                                color: '#0f172a',
+                                border: config.tableTheme?.borderStyle === 'grid' ? '1px solid #94a3b8' : 'none'
+                              }}
+                            >
+                              {cell.formatted}
+                            </td>
+                          ))}
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
                 </div>
-              )}
-            </div>
 
+                {/* Record Count */}
+                {config.showTotalCount !== false && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11px', color: '#475569', fontWeight: 600 }}>
+                    <span>
+                      {previewRows.length > PREVIEW_ROW_CAP
+                        ? `Showing first ${PREVIEW_ROW_CAP} of ${previewRows.length.toLocaleString()} rows in preview — all ${previewRows.length.toLocaleString()} rows are included in PDF/Excel exports.`
+                        : ''}
+                    </span>
+                    <span>Total Records: {previewRows.length.toLocaleString()}{isGrouped ? ` (${activeGroupKey})` : ''}</span>
+                  </div>
+                )}
+
+                {/* Signatures */}
+                {config.signatures?.show && (config.signatures.labels || []).length > 0 && (
+                  <div style={{ display: 'grid', gridTemplateColumns: `repeat(${config.signatures.labels.length}, 1fr)`, gap: '28px', marginTop: '32px', paddingTop: '12px' }}>
+                    {config.signatures.labels.map((lbl, idx) => (
+                      <div key={idx} style={{ textAlign: 'center', borderTop: '1px solid #64748b', paddingTop: '6px', fontSize: '11px', fontWeight: 700, color: '#334155' }}>
+                        {lbl}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Footer */}
+                {config.footer?.show !== false && (
+                  <div style={{ marginTop: 'auto', paddingTop: '10px', borderTop: '1px solid #cbd5e1', display: 'flex', justifyContent: 'space-between', fontSize: '10px', color: '#64748b' }}>
+                    <span>{resolveTokens(config.footer?.leftText || '', tokenCtx)}</span>
+                    <span>{config.footer?.showDate !== false ? `Generated: ${tokenCtx.date} ${tokenCtx.time}` : ''}</span>
+                    <span>{config.footer?.showPageNumbers !== false ? `Page ${safeGroupIdx + 1} of ${processedData.groupKeys.length}` : ''}</span>
+                  </div>
+                )}
+              </div>
+            ) : (
+              /* Full-width Data Grid View */
+              <div className="card" style={{ padding: 0, overflow: 'hidden', border: '1px solid var(--line)' }}>
+                <div style={{ overflow: 'auto', maxHeight: 'calc(100vh - 220px)' }}>
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12.5px', fontVariantNumeric: 'tabular-nums' }}>
+                    <thead>
+                      <tr style={{ position: 'sticky', top: 0, zIndex: 2, background: config.tableTheme?.headerBg || '#0f172a', color: config.tableTheme?.headerColor || '#ffffff' }}>
+                        {visibleCols.map((col) => (
+                          <th key={col.id} style={{ padding: '9px 10px', textAlign: 'center', fontWeight: 700, whiteSpace: 'nowrap', borderRight: '1px solid rgba(255,255,255,0.12)' }}>
+                            {col.label}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {previewRows.slice(0, 200).map((row, rIdx) => (
+                        <tr key={rIdx} style={{ borderBottom: '1px solid var(--line)', background: rIdx % 2 === 1 ? 'var(--surface-subtle)' : 'var(--panel)' }}>
+                          {visibleCols.map((col) => {
+                            const res = resolveCellValue(row, col, rIdx);
+                            const hit = evaluateConditionalRules(res, col, config.conditionalRules);
+                            return (
+                              <td
+                                key={col.id}
+                                style={{
+                                  padding: '7px 10px',
+                                  textAlign: col.align || 'left',
+                                  fontWeight: hit?.bold || col.bold ? 700 : 400,
+                                  background: hit?.bg || undefined,
+                                  color: hit?.color || 'var(--ink)',
+                                  borderRight: '1px solid var(--line)'
+                                }}
+                              >
+                                {res.formatted}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      ))}
+                      {summaryRow.hasSummaryRow && (
+                        <tr style={{ position: 'sticky', bottom: 0, background: 'var(--accent-soft)', fontWeight: 800, borderTop: '2px solid var(--accent)' }}>
+                          {summaryRow.cells.map((cell, i) => (
+                            <td key={visibleCols[i].id} style={{ padding: '8px 10px', textAlign: cell.agg === 'label' ? 'left' : (visibleCols[i].align || 'right'), color: 'var(--ink)' }}>
+                              {cell.formatted}
+                            </td>
+                          ))}
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+                {previewRows.length > 200 && (
+                  <div style={{ padding: '8px 14px', fontSize: '11.5px', color: 'var(--muted)', borderTop: '1px solid var(--line)', background: 'var(--surface-subtle)' }}>
+                    Showing top 200 of {previewRows.length.toLocaleString()} rows in grid preview. All rows are exported to Excel, PDF &amp; CSV.
+                  </div>
+                )}
+              </div>
+            )}
           </div>
-
-        </div>
-
+        </section>
       </div>
 
+      {/* Paste TSV / CSV Modal */}
+      {showPasteModal && (
+        <div
+          style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.55)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px' }}
+          onClick={() => setShowPasteModal(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{ background: 'var(--panel)', color: 'var(--ink)', border: '1px solid var(--line)', borderRadius: '12px', maxWidth: '720px', width: '100%', padding: '22px', boxShadow: '0 20px 50px rgba(0,0,0,0.3)' }}
+          >
+            <h3 style={{ margin: '0 0 6px', fontSize: '17px', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <LayoutTemplate size={18} color="var(--accent)" /> Paste Tabular Data (TSV / CSV)
+            </h3>
+            <p style={{ margin: '0 0 12px', fontSize: '12.5px', color: 'var(--muted)' }}>
+              Copy cells directly from Excel or Google Sheets and paste below (include the header row).
+            </p>
+            <textarea
+              rows={11}
+              value={pastedText}
+              onChange={(e) => setPastedText(e.target.value)}
+              placeholder={'Name\tDepartment\tAmount\nAarav\tOperations\t12000'}
+              style={{ ...inputBaseStyle, fontFamily: 'monospace', fontSize: '12px', resize: 'vertical', marginBottom: '14px' }}
+            />
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+              <button type="button" className="button secondary" onClick={() => setShowPasteModal(false)}>Cancel</button>
+              <button type="button" className="button" onClick={handlePasteSubmit}>Load Data</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
