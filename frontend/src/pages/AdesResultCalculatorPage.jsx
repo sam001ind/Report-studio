@@ -48,6 +48,8 @@ import {
   buildAdesModerationTemplateSpec,
   EXCEL_IMPORT_TEMPLATES
 } from "../utils/excelTemplateBuilder";
+import SimulationPdfReportControls from "../components/SimulationPdfReportControls";
+import { generateOfficialCourseStatisticsPdf } from "../utils/adesCourseReportPdf";
 
 export const ADES_OUTPUT_HEADERS = [
   "Faculty",
@@ -1962,8 +1964,13 @@ export default function AdesResultCalculatorPage() {
           totalStudents: 0,
           heldCount: 0,
           heldbackCount: 0,
+          heldMissingCount: 0,
           absentCount: 0,
           malpracticeCount: 0,
+          eseMax: 0,
+          eseMin: null,
+          overallMax: 0,
+          overallMin: null,
           rawEsePassCount: 0,       // 30% ESE Rule Pass Count
           rawOverallPassCount: 0,   // 35% Overall Course Rule Pass Count
           rawPassCount: 0,          // Combined (Both 30% ESE & 35% Overall Met)
@@ -1983,10 +1990,20 @@ export default function AdesResultCalculatorPage() {
       item.isEligible = item.hasEseTh || (item.isPrOnly && allowPrOnlyModeration);
       item.totalStudents++;
 
+      const rawEseMaxVal = parseNumber(rec.raw?.["ESE - Max"]);
+      if (rawEseMaxVal !== null && rawEseMaxVal > item.eseMax) item.eseMax = rawEseMaxVal;
+      const rawEseMinVal = parseNumber(rec.raw?.["ESE - Min"]);
+      if (rawEseMinVal !== null && (item.eseMin === null || rawEseMinVal > item.eseMin)) item.eseMin = rawEseMinVal;
+      const rawOverallMaxVal = parseNumber(rec.raw?.["Overall Maximum"]);
+      if (rawOverallMaxVal !== null && rawOverallMaxVal > item.overallMax) item.overallMax = rawOverallMaxVal;
+      const rawOverallMinVal = parseNumber(rec.raw?.["Overall Minimum"]);
+      if (rawOverallMinVal !== null && (item.overallMin === null || rawOverallMinVal > item.overallMin)) item.overallMin = rawOverallMinVal;
+
       // Heldback + missing marks → strictly excluded (cannot calculate)
       if (rec.is_heldback && rec.is_held) {
         item.heldbackCount = (item.heldbackCount || 0) + 1;
         item.heldCount = (item.heldCount || 0) + 1;
+        item.heldMissingCount = (item.heldMissingCount || 0) + 1;
         return;
       }
 
@@ -1999,6 +2016,7 @@ export default function AdesResultCalculatorPage() {
       // Held (Missing Component) records are strictly excluded from pass calculations at all moderation levels
       if (rec.is_held) {
         item.heldCount = (item.heldCount || 0) + 1;
+        item.heldMissingCount = (item.heldMissingCount || 0) + 1;
         return;
       }
 
@@ -4107,6 +4125,27 @@ export default function AdesResultCalculatorPage() {
     XLSX.utils.book_append_sheet(wb, ws, "Course_Pass_Simulation");
     XLSX.writeFile(wb, "course_wise_pass_simulation.xlsx");
     setStatus("Generated & downloaded Course-Wise Pass Simulation Report (+0 to +10 Moderation) with 30% ESE and 35% Aggregate checks.", "success");
+  };
+
+  // Export Official Course-Wise Pass Simulation PDF (+1 to +10 Moderation)
+  const handleExportSimulationPdf = () => {
+    const exportSource = filteredSimulationCourses.length > 0 ? filteredSimulationCourses : courseSimulationData;
+    if (!exportSource || exportSource.length === 0) {
+      setStatus("No simulation data available to export PDF.", "warning");
+      return;
+    }
+    try {
+      const result = generateOfficialCourseStatisticsPdf(exportSource, {
+        layout: "per-course"
+      });
+      setStatus(
+        `Downloaded ${result.fileName} (${result.rowCount} course${result.rowCount === 1 ? "" : "s"}, ${result.pageCount} page${result.pageCount === 1 ? "" : "s"}).`,
+        "success"
+      );
+    } catch (err) {
+      console.error("Simulation PDF export error:", err);
+      setStatus(`Failed to export Course PDF: ${err.message}`, "error");
+    }
   };
 
   // Export Student-Wise Semester Results Report (.xlsx) - Supports active live filtered view or all students
@@ -6943,6 +6982,27 @@ export default function AdesResultCalculatorPage() {
                     )}
                   </div>
 
+                  {/* Export Simulation PDF Button */}
+                  <button
+                    type="button"
+                    onClick={handleExportSimulationPdf}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "6px",
+                      fontSize: "12.5px",
+                      padding: "6px 14px",
+                      background: "#6366f1",
+                      color: "white",
+                      border: "none",
+                      borderRadius: "6px",
+                      fontWeight: 600,
+                      cursor: "pointer"
+                    }}
+                  >
+                    <FileText size={14} /> Download Course PDF (.pdf)
+                  </button>
+
                   {/* Export Simulation Excel Button */}
                   <button 
                     type="button"
@@ -6965,6 +7025,13 @@ export default function AdesResultCalculatorPage() {
                   </button>
                 </div>
               </div>
+
+              {/* Official Course-Wise & Subject-Wise PDF Report Controls */}
+              <SimulationPdfReportControls
+                courses={filteredSimulationCourses}
+                allCourses={courseSimulationData}
+                onStatus={(text, type) => setStatus(text, type)}
+              />
 
               {/* Dual Pass Condition Verification Banner */}
               <div style={{ background: "rgba(59, 130, 246, 0.08)", border: "1px solid rgba(59, 130, 246, 0.25)", borderRadius: "8px", padding: "10px 14px", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "10px", fontSize: "11.5px" }}>

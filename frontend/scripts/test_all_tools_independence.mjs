@@ -7585,6 +7585,93 @@ await test('ADES Supplementary Calculator 3-sheet complete student & course brea
   assert.equal(sumWs.E2.v, '2024000000000014');
 });
 
+await test('ADES Pass Simulation official Course-Wise & Subject-Wise report row formatting and grouping', async () => {
+  const {
+    buildOfficialCourseReportRows,
+    groupCoursesBySubject,
+    inferOfficialExamTitle
+  } = await import('../src/utils/adesSimulationHelpers.js');
+
+  const simCourses = [
+    {
+      normCode: 'ku3dscbtc202',
+      courseCode: 'KU3DSCBTC202',
+      courseName: 'Genetics',
+      faculty: 'Faculty of Science',
+      program: 'BSc Biotechnology',
+      eseMax: 65,
+      eseMin: 20,
+      overallMax: 100,
+      overallMin: 35,
+      totalStudents: 40,
+      rawPassCount: 22,
+      absentCount: 2,
+      malpracticeCount: 1,
+      heldCount: 2,
+      heldbackCount: 1,
+      heldMissingCount: 1,
+      passCountAtMod: [22, 24, 25, 27, 28, 30, 31, 32, 33, 34, 35]
+    },
+    {
+      normCode: 'ku3vacbtc101',
+      courseCode: 'KU3VACBTC101',
+      courseName: 'Biotechnology in Sustainable Development',
+      faculty: 'Faculty of Science',
+      program: 'BSc Biotechnology',
+      eseMax: 50,
+      eseMin: 15,
+      overallMax: 75,
+      overallMin: 27,
+      totalStudents: 38,
+      rawPassCount: 28,
+      absentCount: 1,
+      malpracticeCount: 0,
+      heldCount: 0,
+      heldbackCount: 0,
+      heldMissingCount: 0,
+      passCountAtMod: [28, 29, 30, 31, 32, 33, 33, 34, 35, 35, 36]
+    },
+    {
+      normCode: 'ku3mdceng201',
+      courseCode: 'KU3MDCENG201',
+      courseName: 'Kerala Knowledge Systems',
+      faculty: 'Faculty of Language and Literature',
+      program: 'BA English',
+      eseMax: 50,
+      eseMin: 15,
+      overallMax: 75,
+      overallMin: 27,
+      totalStudents: 50,
+      rawPassCount: 40,
+      absentCount: 3,
+      malpracticeCount: 0,
+      heldCount: 0,
+      heldbackCount: 0,
+      heldMissingCount: 0,
+      passCountAtMod: [40, 41, 42, 43, 44, 45, 45, 46, 46, 47, 47]
+    }
+  ];
+
+  // Verify official row formatting (ESE Max/Min, Tot. Mark, Heldback/Held remarks)
+  const formattedRows = buildOfficialCourseReportRows(simCourses, { includeHeldRemarks: true });
+  assert.equal(formattedRows.length, 3);
+  assert.ok(formattedRows[0].courseNameCell.includes('ESE Max Mark - 65: Min Mark - 20.00'));
+  assert.ok(formattedRows[0].courseNameCell.includes('Tot. Mark 100: Min Mark - 35.00'));
+  assert.equal(formattedRows[0].remarks, 'Heldback: 1, Held: 1');
+  assert.equal(formattedRows[0].cells.length, 17);
+
+  // Verify exam title inference from course codes
+  const title = inferOfficialExamTitle(simCourses, 'ALL');
+  assert.ok(title.includes('III'), `Expected Roman semester III in title: ${title}`);
+
+  // Verify Subject-Wise grouping (BTC = 2 courses, ENG = 1 course)
+  const groups = groupCoursesBySubject(simCourses);
+  const btcGroup = groups.find((g) => g.subjectCode === 'BTC');
+  const engGroup = groups.find((g) => g.subjectCode === 'ENG');
+  assert.ok(btcGroup && btcGroup.courses.length === 2);
+  assert.ok(engGroup && engGroup.courses.length === 1);
+});
+
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);
 
 
