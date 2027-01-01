@@ -14,7 +14,7 @@
   --accent: #0d6e8a;
   --accent-strong: #095268;
   --accent-secondary: #2563eb;
-  --accent-glow: #0ea5e9;
+  --accent-glow: #0b6fa4;
   --accent-soft: rgba(13, 110, 138, 0.1);
   --danger: #dc2626;
   --danger-ink: #b91c1c;
@@ -113,42 +113,6 @@ body {
   background: linear-gradient(135deg, var(--accent) 0%, var(--accent-secondary) 100%);
   color: #ffffff;
   box-shadow: 0 6px 16px -4px rgba(13, 110, 138, 0.45);
-}
-
-.og-tool-card {
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  padding: 20px;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  min-height: 200px;
-  cursor: pointer;
-  position: relative;
-  overflow: hidden;
-  box-shadow: var(--shadow-sm);
-  transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1),
-              box-shadow 0.18s cubic-bezier(0.16, 1, 0.3, 1),
-              border-color 0.18s ease,
-              background-color 0.18s ease;
-  will-change: transform;
-}
-
-.og-tool-card:hover {
-  transform: translateY(-3px);
-  box-shadow: var(--shadow-hover);
-  border-color: var(--card-accent, var(--accent));
-}
-
-.og-tool-card:hover .og-card-arrow {
-  transform: translateX(3px);
-  opacity: 1;
-}
-
-.og-card-arrow {
-  opacity: 0.45;
-  transition: transform 0.18s ease, opacity 0.18s ease;
 }
 
 .og-auth-mesh {

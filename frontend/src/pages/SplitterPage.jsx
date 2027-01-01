@@ -324,9 +324,9 @@ const SplitterPage = () => {
           {/* Splitting Method Toggle */}
           <div className="form-group">
             <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--muted)', marginBottom: '6px', display: 'block' }}>Split Method</label>
-            <div style={{ display: 'flex', gap: '10px' }}>
+            <div data-tool-tabs style={{ display: 'flex', gap: '10px' }}>
               <button 
-                onClick={() => setSplitMethod('rows')}
+                aria-pressed={splitMethod === 'rows'} onClick={() => setSplitMethod('rows')}
                 style={{
                   flex: 1,
                   padding: '10px',
@@ -342,7 +342,7 @@ const SplitterPage = () => {
                 By Row Count
               </button>
               <button 
-                onClick={() => setSplitMethod('column')}
+                aria-pressed={splitMethod === 'column'} onClick={() => setSplitMethod('column')}
                 style={{
                   flex: 1,
                   padding: '10px',

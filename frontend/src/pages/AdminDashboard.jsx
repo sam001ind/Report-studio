@@ -726,7 +726,7 @@ const AdminDashboard = () => {
         </div>
       )}
 
-      <div className="ui-tabs" role="tablist" aria-label="Admin sections">
+      <div data-tool-tabs className="ui-tabs" role="tablist" aria-label="Admin sections">
         <button type="button" role="tab" className="ui-tab" aria-selected={activeTab === 'staff'} onClick={() => setActiveTab('staff')}>
           <Users size={15} /> Staff &amp; Access <span className="ui-tab__count">{summaryStats.total}</span>
         </button>

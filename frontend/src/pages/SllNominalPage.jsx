@@ -1,6 +1,6 @@
-import { useState, useMemo, useEffect } from 'react';
-import ThemeToggle from '../components/ThemeToggle';
-import { Link } from 'react-router-dom';
+import { useState, useMemo, useEffect, useDeferredValue } from 'react';
+import ToolTopBar from '../components/ToolTopBar';
+import ActionMenu from '../components/ActionMenu';
 import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -71,6 +71,7 @@ const SllNominalPage = () => {
   // UI Navigation & Filters
   const [activeGroupKey, setActiveGroupKey] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [showConfig, setShowConfig] = useState(false);
 
   const setStatus = (msg, type = 'normal') => {
@@ -385,8 +386,8 @@ const SllNominalPage = () => {
     if (!effectiveGroupKey || !processedGroups[effectiveGroupKey]) return [];
     let list = processedGroups[effectiveGroupKey].candidates;
 
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
+    if (deferredSearchQuery.trim()) {
+      const q = deferredSearchQuery.toLowerCase();
       list = list.filter(c => 
         c.seatNo.toLowerCase().includes(q) ||
         c.studentName.toLowerCase().includes(q) ||
@@ -394,7 +395,7 @@ const SllNominalPage = () => {
       );
     }
     return list;
-  }, [effectiveGroupKey, processedGroups, searchQuery]);
+  }, [effectiveGroupKey, processedGroups, deferredSearchQuery]);
 
   // Core PDF Generator for a single Programme + Venue combination
   const generateGroupPdfDocument = (targetKey) => {
@@ -961,98 +962,41 @@ const SllNominalPage = () => {
   };
 
   return (
-    <div style={{ maxWidth: '1440px', margin: '0 auto', padding: '24px 20px 80px', fontFamily: 'var(--font-family)' }}>
-      
-      {/* Top Navbar & Actions Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap', gap: '16px' }}>
-        <div>
-          <Link to="/" className="og-back-btn" style={{ marginBottom: '8px' }}>
-            ← Portal
-          </Link>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-            <div style={{ background: 'var(--accent)', color: 'white', padding: '10px', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <Building2 size={24} />
-            </div>
-            <div>
-              <h1 style={{ margin: 0, fontSize: '24px', fontWeight: 800 }}>Venue-Wise Nominal Roll</h1>
-              <p style={{ margin: '4px 0 0 0', color: 'var(--muted)', fontSize: '13.5px' }}>
-                Compile nominal roll lists grouped by unique combinations of Programme + Venue with multi-subject merging.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-          {groupKeys.length > 0 && (
-            <>
-              <button
-                className="button"
-                onClick={exportAllGroupsZip}
-                disabled={isProcessing}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13px', padding: '9px 16px' }}
-              >
-                <Archive size={15} /> Download Complete Report (.zip)
-              </button>
-
-              <button
-                className="button secondary"
-                onClick={exportIndividualPdfsZip}
-                disabled={isProcessing}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13px', padding: '9px 16px' }}
-              >
-                <Archive size={15} /> Individual PDFs (.zip)
-              </button>
-
-              <button
-                className="button secondary"
-                onClick={exportConsolidatedPdf}
-                disabled={isProcessing}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13px', padding: '9px 16px' }}
-              >
-                <FileText size={15} /> Consolidated Master PDF
-              </button>
-
-              <button
-                className="button secondary"
-                onClick={exportMasterExcel}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13px', padding: '9px 16px' }}
-              >
-                <FileSpreadsheet size={15} /> Master Excel (.xlsx)
-              </button>
-
-              <button
-                className="button secondary"
-                onClick={() => setShowConfig(!showConfig)}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13px', padding: '9px 14px' }}
-              >
-                <Sliders size={15} /> {showConfig ? 'Hide Settings' : 'Settings'}
-              </button>
-
-              <button
-                className="button secondary"
-                onClick={handleReset}
-                title="Clear and Upload New File"
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13px', padding: '9px 14px' }}
-              >
-                <RotateCcw size={15} /> Reset
-              </button>
-            </>
-          )}
-
-          <span style={{ 
-            fontSize: '12px', 
-            fontWeight: 600, 
-            padding: '5px 12px', 
-            borderRadius: '20px', 
-            background: statusType === 'success' ? 'var(--success-soft)' : statusType === 'error' ? 'var(--danger-soft)' : 'var(--panel)',
-            color: statusType === 'success' ? 'var(--success-ink)' : statusType === 'error' ? 'var(--danger-ink)' : 'var(--muted)',
-            border: '1px solid var(--line)'
-          }}>
-            {statusMsg}
-          </span>
-          <ThemeToggle compact />
-        </div>
-      </div>
+    <div style={{ minHeight: '100vh', background: 'var(--bg)', color: 'var(--ink)' }}>
+      <ToolTopBar
+        title="Venue-Wise Nominal Roll"
+        subtitle="Nominal roll lists grouped by Programme + Venue, with multi-subject merging."
+        icon={Building2}
+        maxWidth="1440px"
+        actions={
+          <>
+            <span className={`og-status-pill is-${statusType}`} title={statusMsg}>{statusMsg}</span>
+            {groupKeys.length > 0 && (
+              <>
+                <ActionMenu
+                  label="Download"
+                  icon={Download}
+                  primary
+                  disabled={isProcessing}
+                  items={[
+                    { label: 'Complete report', hint: 'ZIP with every venue', icon: Archive, onSelect: exportAllGroupsZip },
+                    { label: 'Individual PDFs', hint: 'One PDF per programme and venue (ZIP)', icon: Archive, onSelect: exportIndividualPdfsZip },
+                    { label: 'Consolidated master PDF', icon: FileText, onSelect: exportConsolidatedPdf },
+                    { label: 'Master Excel', hint: '.xlsx', icon: FileSpreadsheet, onSelect: exportMasterExcel }
+                  ]}
+                />
+                <button type="button" className="secondary og-head-btn" aria-pressed={showConfig} onClick={() => setShowConfig(!showConfig)}>
+                  <Sliders size={14} /> {showConfig ? 'Hide Settings' : 'Settings'}
+                </button>
+                <button type="button" className="secondary og-head-btn" onClick={handleReset} title="Clear and upload a new file">
+                  <RotateCcw size={14} /> Reset
+                </button>
+              </>
+            )}
+          </>
+        }
+      />
+      <div className="og-page-wrap" style={{ maxWidth: '1440px' }}>
 
       {/* Upload Zone (Shown When No Data Loaded or in Settings) */}
       {groupKeys.length === 0 && (
@@ -1388,16 +1332,6 @@ const SllNominalPage = () => {
 
                 <button
                   className="button secondary"
-                  onClick={exportIndividualPdfsZip}
-                  disabled={isProcessing}
-                  title="Download all Programme + Venue combinations as individual PDFs inside a ZIP"
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13px', padding: '7px 14px' }}
-                >
-                  <Archive size={15} /> Individual PDFs (.zip)
-                </button>
-
-                <button
-                  className="button secondary"
                   onClick={() => window.print()}
                   title="Direct Print A4 from browser"
                   style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13px', padding: '7px 14px' }}
@@ -1405,14 +1339,6 @@ const SllNominalPage = () => {
                   <Printer size={15} /> Print A4
                 </button>
 
-                <button
-                  className="button"
-                  onClick={exportAllGroupsZip}
-                  disabled={isProcessing}
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13px', padding: '7px 16px' }}
-                >
-                  <Archive size={15} /> Download Complete Report (.zip)
-                </button>
               </div>
             </div>
 
@@ -1534,6 +1460,7 @@ const SllNominalPage = () => {
         </div>
       )}
 
+      </div>
     </div>
   );
 };

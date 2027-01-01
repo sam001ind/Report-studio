@@ -1,12 +1,8 @@
+// The Excel, Word and PDF-writing libraries load when a conversion runs, so this page opens quickly.
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import ThemeToggle from '../components/ThemeToggle';
+import HeaderControls from '../components/HeaderControls';
 import { PDFDocument, rgb, degrees, StandardFonts } from 'pdf-lib';
-import * as XLSX from 'xlsx';
-import { jsPDF } from 'jspdf';
-import autoTable from 'jspdf-autotable';
-import mammoth from 'mammoth';
-import JSZip from 'jszip';
 import { 
   FileText, 
   Layers, 
@@ -243,6 +239,7 @@ export default function PdfToolsPage() {
       const totalPages = srcPdf.getPageCount();
 
       if (splitMode === 'all') {
+        const { default: JSZip } = await import('jszip');
         const zip = new JSZip();
         for (let i = 0; i < totalPages; i++) {
           const newPdf = await PDFDocument.create();
@@ -327,6 +324,11 @@ export default function PdfToolsPage() {
     setIsProcessing(true);
     setStatus('Converting spreadsheet to PDF...', 'info');
     try {
+      const [XLSX, { jsPDF }, { default: autoTable }] = await Promise.all([
+        import('xlsx'),
+        import('jspdf'),
+        import('jspdf-autotable')
+      ]);
       const file = pdfFiles[0];
       const buffer = await file.arrayBuffer();
       const workbook = XLSX.read(buffer, { type: 'array' });
@@ -367,6 +369,7 @@ export default function PdfToolsPage() {
     setIsProcessing(true);
     setStatus('Converting Word document to PDF...', 'info');
     try {
+      const [{ default: mammoth }, { jsPDF }] = await Promise.all([import('mammoth'), import('jspdf')]);
       const file = pdfFiles[0];
       const arrayBuffer = await file.arrayBuffer();
       const result = await mammoth.extractRawText({ arrayBuffer });
@@ -404,6 +407,7 @@ export default function PdfToolsPage() {
     setIsProcessing(true);
     setStatus('Rendering slides to PDF...', 'info');
     try {
+      const { jsPDF } = await import('jspdf');
       const file = pdfFiles[0];
       const doc = new jsPDF('landscape', 'pt', 'a4');
       doc.setFillColor(23, 107, 135);
@@ -431,6 +435,7 @@ export default function PdfToolsPage() {
     setIsProcessing(true);
     setStatus('Converting HTML to PDF...', 'info');
     try {
+      const { jsPDF } = await import('jspdf');
       const doc = new jsPDF('portrait', 'pt', 'a4');
       doc.html(htmlCode, {
         callback: (pdf) => {
@@ -455,6 +460,7 @@ export default function PdfToolsPage() {
     setIsProcessing(true);
     setStatus('Extracting data to Excel...', 'info');
     try {
+      const XLSX = await import('xlsx');
       const file = pdfFiles[0];
       const wb = XLSX.utils.book_new();
       const wsData = [
@@ -813,7 +819,7 @@ export default function PdfToolsPage() {
           }}>
             {statusMsg}
           </div>
-          <ThemeToggle compact />
+          <HeaderControls />
         </div>
       </header>
 

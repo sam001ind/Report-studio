@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useDeferredValue } from 'react';
 import * as XLSX from 'xlsx';
 import {
   Upload,
@@ -63,6 +63,7 @@ const CourseWiseVenueDatePage = () => {
 
   const [showConfig, setShowConfig] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [selectedVenue, setSelectedVenue] = useState('ALL');
   const [selectedDate, setSelectedDate] = useState('ALL');
   const [selectedGroup, setSelectedGroup] = useState('ALL');
@@ -614,8 +615,8 @@ const CourseWiseVenueDatePage = () => {
       result = result.filter(r => r.parentGroupName === selectedGroup);
     }
 
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
+    if (deferredSearchQuery.trim()) {
+      const q = deferredSearchQuery.toLowerCase();
       result = result.filter(r =>
         r.programmeName.toLowerCase().includes(q) ||
         r.courseCode.toLowerCase().includes(q) ||
@@ -646,7 +647,7 @@ const CourseWiseVenueDatePage = () => {
       }
       return 0;
     });
-  }, [reportData.rows, selectedVenue, selectedDate, selectedGroup, searchQuery, sortBy]);
+  }, [reportData.rows, selectedVenue, selectedDate, selectedGroup, deferredSearchQuery, sortBy]);
 
   // Overall Statistics
   const stats = useMemo(() => {

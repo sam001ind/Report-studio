@@ -1,10 +1,9 @@
-import { useState, useMemo, useCallback, useRef } from 'react';
-import ThemeToggle from '../components/ThemeToggle';
+import { useState, useMemo, useCallback, useRef, useDeferredValue } from 'react';
+import ToolTopBar from '../components/ToolTopBar';
+import ActionMenu from '../components/ActionMenu';
 import useEscapeKey from '../utils/useEscapeKey';
-import { Link } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import { 
-  ArrowLeft, 
   Upload, 
   Download, 
   FileSpreadsheet, 
@@ -774,22 +773,26 @@ export default function AdmissionRowWisePage() {
   const [fallbackInstCode, setFallbackInstCode] = useState('');
   const [fallbackInstName, setFallbackInstName] = useState('');
   const [uniqueInstSearchQuery, setUniqueInstSearchQuery] = useState('');
+  const deferredUniqueInstSearchQuery = useDeferredValue(uniqueInstSearchQuery);
   const [uniqueInstPage, setUniqueInstPage] = useState(1);
   const [uniqueInstPageSize, setUniqueInstPageSize] = useState(50);
 
   // Unique 3-Column Course Master Report (ParentGroupName, CourseCode, CourseName)
   const [uniqueThreeColSearchQuery, setUniqueThreeColSearchQuery] = useState('');
+  const deferredUniqueThreeColSearchQuery = useDeferredValue(uniqueThreeColSearchQuery);
   const [uniqueThreeColPage, setUniqueThreeColPage] = useState(1);
   const [uniqueThreeColPageSize, setUniqueThreeColPageSize] = useState(50);
 
   // Unique 4-Column Course Master Report (ParentGroupName, ImmediateParentGroupName, CourseCode, CourseName)
   const [uniquePureCourseSearchQuery, setUniquePureCourseSearchQuery] = useState('');
+  const deferredUniquePureCourseSearchQuery = useDeferredValue(uniquePureCourseSearchQuery);
   const [uniquePureCoursePage, setUniquePureCoursePage] = useState(1);
   const [uniquePureCoursePageSize, setUniquePureCoursePageSize] = useState(50);
 
   // Active View Tab: 'rowwise' | 'uniqueThreeCol' | 'uniquePureCourses' | 'uniqueCourses' | 'uniqueInstitutes'
   const [activeViewTab, setActiveViewTab] = useState('rowwise');
   const [uniqueSearchQuery, setUniqueSearchQuery] = useState('');
+  const deferredUniqueSearchQuery = useDeferredValue(uniqueSearchQuery);
   const [uniquePage, setUniquePage] = useState(1);
   const [uniquePageSize, setUniquePageSize] = useState(50);
 
@@ -801,6 +804,7 @@ export default function AdmissionRowWisePage() {
 
   // Interactive View
   const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [slotFilter, setSlotFilter] = useState('ALL');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
@@ -1000,8 +1004,8 @@ export default function AdmissionRowWisePage() {
       list = list.filter(r => r.CourseSlot === sNum);
     }
 
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase().trim();
+    if (deferredSearchQuery.trim()) {
+      const q = deferredSearchQuery.toLowerCase().trim();
       list = list.filter(row => {
         return Object.values(row).some(val => 
           val !== null && val !== undefined && String(val).toLowerCase().includes(q)
@@ -1010,7 +1014,7 @@ export default function AdmissionRowWisePage() {
     }
 
     return list;
-  }, [transformResult, slotFilter, searchQuery]);
+  }, [transformResult, slotFilter, deferredSearchQuery]);
 
   const totalPages = Math.max(1, Math.ceil(filteredItems.length / pageSize));
   const safePage = Math.min(Math.max(1, page), totalPages);
@@ -1101,14 +1105,14 @@ export default function AdmissionRowWisePage() {
   }, [uniqueCoursesList]);
 
   const filteredUniqueItems = useMemo(() => {
-    if (!uniqueSearchQuery.trim()) return uniqueCoursesList;
-    const q = uniqueSearchQuery.toLowerCase().trim();
+    if (!deferredUniqueSearchQuery.trim()) return uniqueCoursesList;
+    const q = deferredUniqueSearchQuery.toLowerCase().trim();
     return uniqueCoursesList.filter(row => {
       return Object.values(row).some(val => 
         val !== null && val !== undefined && String(val).toLowerCase().includes(q)
       );
     });
-  }, [uniqueCoursesList, uniqueSearchQuery]);
+  }, [uniqueCoursesList, deferredUniqueSearchQuery]);
 
   const totalUniquePages = Math.max(1, Math.ceil(filteredUniqueItems.length / uniquePageSize));
   const safeUniquePage = Math.min(Math.max(1, uniquePage), totalUniquePages);
@@ -1220,14 +1224,14 @@ export default function AdmissionRowWisePage() {
   }, [uniqueInstituteCoursesList]);
 
   const filteredUniqueInstItems = useMemo(() => {
-    if (!uniqueInstSearchQuery.trim()) return uniqueInstituteCoursesList;
-    const q = uniqueInstSearchQuery.toLowerCase().trim();
+    if (!deferredUniqueInstSearchQuery.trim()) return uniqueInstituteCoursesList;
+    const q = deferredUniqueInstSearchQuery.toLowerCase().trim();
     return uniqueInstituteCoursesList.filter(row => {
       return Object.values(row).some(val => 
         val !== null && val !== undefined && String(val).toLowerCase().includes(q)
       );
     });
-  }, [uniqueInstituteCoursesList, uniqueInstSearchQuery]);
+  }, [uniqueInstituteCoursesList, deferredUniqueInstSearchQuery]);
 
   const totalUniqueInstPages = Math.max(1, Math.ceil(filteredUniqueInstItems.length / uniqueInstPageSize));
   const safeUniqueInstPage = Math.min(Math.max(1, uniqueInstPage), totalUniqueInstPages);
@@ -1328,14 +1332,14 @@ export default function AdmissionRowWisePage() {
   }, [transformResult]);
 
   const filteredUniquePureCourseItems = useMemo(() => {
-    if (!uniquePureCourseSearchQuery.trim()) return uniquePureCoursesList;
-    const q = uniquePureCourseSearchQuery.toLowerCase().trim();
+    if (!deferredUniquePureCourseSearchQuery.trim()) return uniquePureCoursesList;
+    const q = deferredUniquePureCourseSearchQuery.toLowerCase().trim();
     return uniquePureCoursesList.filter(row => {
       return Object.values(row).some(val => 
         val !== null && val !== undefined && String(val).toLowerCase().includes(q)
       );
     });
-  }, [uniquePureCoursesList, uniquePureCourseSearchQuery]);
+  }, [uniquePureCoursesList, deferredUniquePureCourseSearchQuery]);
 
   const totalUniquePureCoursePages = Math.max(1, Math.ceil(filteredUniquePureCourseItems.length / uniquePureCoursePageSize));
   const safeUniquePureCoursePage = Math.min(Math.max(1, uniquePureCoursePage), totalUniquePureCoursePages);
@@ -1430,14 +1434,14 @@ export default function AdmissionRowWisePage() {
   }, [transformResult]);
 
   const filteredUniqueThreeColItems = useMemo(() => {
-    if (!uniqueThreeColSearchQuery.trim()) return uniqueThreeColCoursesList;
-    const q = uniqueThreeColSearchQuery.toLowerCase().trim();
+    if (!deferredUniqueThreeColSearchQuery.trim()) return uniqueThreeColCoursesList;
+    const q = deferredUniqueThreeColSearchQuery.toLowerCase().trim();
     return uniqueThreeColCoursesList.filter(row => {
       return Object.values(row).some(val => 
         val !== null && val !== undefined && String(val).toLowerCase().includes(q)
       );
     });
-  }, [uniqueThreeColCoursesList, uniqueThreeColSearchQuery]);
+  }, [uniqueThreeColCoursesList, deferredUniqueThreeColSearchQuery]);
 
   const totalUniqueThreeColPages = Math.max(1, Math.ceil(filteredUniqueThreeColItems.length / uniqueThreeColPageSize));
   const safeUniqueThreeColPage = Math.min(Math.max(1, uniqueThreeColPage), totalUniqueThreeColPages);
@@ -1522,342 +1526,75 @@ export default function AdmissionRowWisePage() {
   };
 
   return (
-    <div style={{ minHeight: '100vh', background: 'var(--bg)', color: 'var(--ink)', padding: '24px 32px', fontFamily: 'var(--font-family)' }}>
-      <div style={{ maxWidth: '1440px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '20px' }}>
-        
-        {/* Top Breadcrumb & Actions Bar */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-            <Link to="/" className="og-back-btn">
-              <ArrowLeft size={14} /> Portal
-            </Link>
-            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11px', fontWeight: 700, padding: '3px 8px', borderRadius: '12px', background: 'var(--accent-soft)', color: 'var(--accent-glow, var(--accent))' }}>
-              <Database size={12} /> Row-Wise Reshaper
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-            <ThemeToggle compact />
-            {transformResult && transformResult.transformedRows.length > 0 && (
-              <>
-                <button 
-                  type="button" 
-                  onClick={handleExportExcel}
-                  style={{ 
-                    display: 'inline-flex', 
-                    alignItems: 'center', 
-                    gap: '6px', 
-                    fontSize: '12.5px', 
-                    padding: '7px 14px', 
-                    background: 'var(--panel)', 
-                    color: 'var(--ink)', 
-                    border: '1px solid var(--line)', 
-                    borderRadius: '6px', 
-                    fontWeight: 700, 
-                    cursor: 'pointer' 
-                  }}
-                >
-                  <Download size={14} /> Row-Wise Excel ({transformResult.transformedRows.length.toLocaleString()})
-                </button>
-
-                <button 
-                  type="button" 
-                  onClick={handleExportUniqueCoursesExcel}
-                  style={{ 
-                    display: 'inline-flex', 
-                    alignItems: 'center', 
-                    gap: '6px', 
-                    fontSize: '12.5px', 
-                    padding: '7px 14px', 
-                    background: '#10b981', 
-                    color: 'white', 
-                    border: 'none', 
-                    borderRadius: '6px', 
-                    fontWeight: 700, 
-                    cursor: 'pointer' 
-                  }}
-                >
-                  <GraduationCap size={14} /> Unique Report Excel ({uniqueCoursesList.length.toLocaleString()})
-                </button>
-
-                <button 
-                  type="button" 
-                  onClick={handleExportUniqueInstituteCoursesExcel}
-                  style={{ 
-                    display: 'inline-flex', 
-                    alignItems: 'center', 
-                    gap: '6px', 
-                    fontSize: '12.5px', 
-                    padding: '7px 14px', 
-                    background: '#8b5cf6', 
-                    color: 'white', 
-                    border: 'none', 
-                    borderRadius: '6px', 
-                    fontWeight: 700, 
-                    cursor: 'pointer' 
-                  }}
-                >
-                  <Building2 size={14} /> Institute Report Excel ({uniqueInstituteCoursesList.length.toLocaleString()})
-                </button>
-
-                <button 
-                  type="button" 
-                  onClick={handleExportUniqueThreeColCoursesExcel}
-                  style={{ 
-                    display: 'inline-flex', 
-                    alignItems: 'center', 
-                    gap: '6px', 
-                    fontSize: '12.5px', 
-                    padding: '7px 14px', 
-                    background: '#d97706', 
-                    color: 'white', 
-                    border: 'none', 
-                    borderRadius: '6px', 
-                    fontWeight: 700, 
-                    cursor: 'pointer' 
-                  }}
-                >
-                  <BookOpen size={14} /> 3-Col Master Excel ({uniqueThreeColCoursesList.length.toLocaleString()})
-                </button>
-
-                <button 
-                  type="button" 
-                  onClick={handleExportUniquePureCoursesExcel}
-                  style={{ 
-                    display: 'inline-flex', 
-                    alignItems: 'center', 
-                    gap: '6px', 
-                    fontSize: '12.5px', 
-                    padding: '7px 14px', 
-                    background: '#f59e0b', 
-                    color: 'white', 
-                    border: 'none', 
-                    borderRadius: '6px', 
-                    fontWeight: 700, 
-                    cursor: 'pointer' 
-                  }}
-                >
-                  <BookOpen size={14} /> 4-Col Master Excel ({uniquePureCoursesList.length.toLocaleString()})
-                </button>
-              </>
-            )}
-
-            <button 
-              type="button" 
-              className="secondary" 
-              onClick={() => setShowHelpModal(true)}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', padding: '6px 12px' }}
-            >
-              <HelpCircle size={14} /> Extraction Logic & Guide
-            </button>
-
-            {rawRows.length > 0 && (
-              <button 
-                type="button" 
-                className="secondary" 
-                onClick={handleReset}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', padding: '6px 12px' }}
-              >
-                <RotateCcw size={14} /> Reset Data
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Hero Section */}
-        <div className="card" style={{ padding: '24px', background: 'linear-gradient(135deg, rgba(23,107,135,0.06) 0%, rgba(92,187,212,0.03) 100%)', border: '1px solid var(--line)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px' }}>
-            <div style={{ flex: 1, minWidth: '300px' }}>
-              <h1 style={{ fontSize: '24px', fontWeight: 800, margin: '0 0 6px 0', color: 'var(--ink)', letterSpacing: '-0.02em' }}>
-                Admission report maker - Row Wise
-              </h1>
-              <p style={{ margin: 0, fontSize: '13.5px', color: 'var(--muted)', lineHeight: '1.5' }}>
-                Unpivot wide-format admission spreadsheets with multiple course attributes (e.g. <code>CourseCode1..N</code>, <code>CourseName1..N</code>, <code>ParentGroupName1..N</code>) into normalized, row-by-row student-course records, plus generate unique <strong>ParentGroupName - CourseCode - CourseName (3 Col)</strong>, 4-column <strong>Course Master</strong>, <strong>Program - Courses</strong>, and <strong>Institute - Courses</strong> Reports.
-              </p>
-            </div>
-
-            <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
-              {transformResult && transformResult.transformedRows.length > 0 ? (
-                <>
-                  <button 
-                    type="button"
-                    onClick={handleExportUniqueThreeColCoursesExcel}
-                    style={{ 
-                      display: 'inline-flex', 
-                      alignItems: 'center', 
-                      gap: '8px', 
-                      padding: '11px 18px', 
-                      fontSize: '13.5px', 
-                      fontWeight: 700,
-                      background: '#d97706',
-                      color: 'white',
-                      border: 'none',
-                      borderRadius: '6px',
-                      cursor: 'pointer',
-                      boxShadow: '0 2px 8px rgba(217, 119, 6, 0.25)'
-                    }}
-                  >
-                    <BookOpen size={16} /> Download 3-Col Master (.xlsx)
-                  </button>
-
-                  <button 
-                    type="button"
-                    onClick={handleExportUniquePureCoursesExcel}
-                    style={{ 
-                      display: 'inline-flex', 
-                      alignItems: 'center', 
-                      gap: '8px', 
-                      padding: '11px 18px', 
-                      fontSize: '13.5px', 
-                      fontWeight: 700,
-                      background: '#f59e0b',
-                      color: 'white',
-                      border: 'none',
-                      borderRadius: '6px',
-                      cursor: 'pointer',
-                      boxShadow: '0 2px 8px rgba(245, 158, 11, 0.25)'
-                    }}
-                  >
-                    <BookOpen size={16} /> 4-Col Master (.xlsx)
-                  </button>
-
-                  <button 
-                    type="button"
-                    onClick={handleExportUniqueInstituteCoursesExcel}
-                    style={{ 
-                      display: 'inline-flex', 
-                      alignItems: 'center', 
-                      gap: '8px', 
-                      padding: '11px 18px', 
-                      fontSize: '13.5px', 
-                      fontWeight: 700,
-                      background: '#8b5cf6',
-                      color: 'white',
-                      border: 'none',
-                      borderRadius: '6px',
-                      cursor: 'pointer',
-                      boxShadow: '0 2px 8px rgba(139, 92, 246, 0.25)'
-                    }}
-                  >
-                    <Building2 size={16} /> Institute Courses (.xlsx)
-                  </button>
-
-                  <button 
-                    type="button"
-                    onClick={handleExportUniqueCoursesExcel}
-                    style={{ 
-                      display: 'inline-flex', 
-                      alignItems: 'center', 
-                      gap: '8px', 
-                      padding: '11px 18px', 
-                      fontSize: '13.5px', 
-                      fontWeight: 700,
-                      background: '#10b981',
-                      color: 'white',
-                      border: 'none',
-                      borderRadius: '6px',
-                      cursor: 'pointer',
-                      boxShadow: '0 2px 8px rgba(16, 185, 129, 0.25)'
-                    }}
-                  >
-                    <GraduationCap size={16} /> Program Courses (.xlsx)
-                  </button>
-
-                  <button 
-                    type="button"
-                    onClick={handleExportExcel}
-                    style={{ 
-                      display: 'inline-flex', 
-                      alignItems: 'center', 
-                      gap: '8px', 
-                      padding: '11px 18px', 
-                      fontSize: '13.5px', 
-                      fontWeight: 700,
-                      background: 'var(--panel)',
-                      color: 'var(--ink)',
-                      border: '1px solid var(--line)',
-                      borderRadius: '6px',
-                      cursor: 'pointer'
-                    }}
-                  >
-                    <Download size={16} /> Row-Wise Excel (.xlsx)
-                  </button>
-
-                  <button 
-                    type="button"
-                    className="secondary"
-                    onClick={
+    <div style={{ minHeight: '100vh', background: 'var(--bg)', color: 'var(--ink)' }}>
+      <ToolTopBar
+        title="Admission Report Maker - Row Wise"
+        subtitle="Turns wide admission sheets (CourseCode1..N, CourseName1..N, ParentGroupName1..N) into one row per student course, plus unique course, program and institute reports."
+        icon={Database}
+        maxWidth="1440px"
+        actions={
+          <>
+            {transformResult && transformResult.transformedRows.length > 0 ? (
+              <ActionMenu
+                label="Download"
+                icon={Download}
+                primary
+                items={[
+                  { heading: 'Excel reports' },
+                  { label: 'Row-wise allocations', hint: `${transformResult.transformedRows.length.toLocaleString()} rows`, icon: FileSpreadsheet, onSelect: handleExportExcel },
+                  { label: 'Course master (3 columns)', hint: `${uniqueThreeColCoursesList.length.toLocaleString()} unique`, icon: BookOpen, onSelect: handleExportUniqueThreeColCoursesExcel },
+                  { label: 'Course master (4 columns)', hint: `${uniquePureCoursesList.length.toLocaleString()} unique`, icon: BookOpen, onSelect: handleExportUniquePureCoursesExcel },
+                  { label: 'Program courses', hint: `${uniqueCoursesList.length.toLocaleString()} unique`, icon: GraduationCap, onSelect: handleExportUniqueCoursesExcel },
+                  { label: 'Institute courses', hint: `${uniqueInstituteCoursesList.length.toLocaleString()} combinations`, icon: Building2, onSelect: handleExportUniqueInstituteCoursesExcel },
+                  { heading: 'CSV' },
+                  {
+                    label: 'Open tab as CSV',
+                    icon: FileText,
+                    onSelect:
                       activeViewTab === 'uniqueThreeCol'
                         ? handleExportUniqueThreeColCoursesCsv
                         : activeViewTab === 'uniquePureCourses'
                           ? handleExportUniquePureCoursesCsv
-                          : activeViewTab === 'uniqueInstitutes' 
-                            ? handleExportUniqueInstituteCoursesCsv 
-                            : activeViewTab === 'uniqueCourses' 
-                              ? handleExportUniqueCoursesCsv 
+                          : activeViewTab === 'uniqueInstitutes'
+                            ? handleExportUniqueInstituteCoursesCsv
+                            : activeViewTab === 'uniqueCourses'
+                              ? handleExportUniqueCoursesCsv
                               : handleExportCsv
-                    }
-                    style={{ 
-                      display: 'inline-flex', 
-                      alignItems: 'center', 
-                      gap: '6px', 
-                      padding: '11px 16px', 
-                      fontSize: '13.5px', 
-                      fontWeight: 600 
-                    }}
-                  >
-                    <FileText size={16} /> Export CSV
-                  </button>
-                </>
-              ) : (
-                <button 
-                  type="button"
-                  onClick={handleLoadSample}
-                  style={{ 
-                    display: 'inline-flex', 
-                    alignItems: 'center', 
-                    gap: '6px', 
-                    padding: '9px 16px', 
-                    fontSize: '13px', 
-                    fontWeight: 600,
-                    background: 'var(--panel)',
-                    color: 'var(--accent)',
-                    border: '1px solid var(--accent)',
-                    borderRadius: '6px',
-                    cursor: 'pointer'
-                  }}
-                >
-                  <Sparkles size={15} /> Load Sample FYIMP Data
-                </button>
-              )}
-              <button
-                onClick={() => downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.admissionRowWise)}
-                title="Download guided Excel template with 3 sample rows and Instructions_Guide"
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  padding: '9px 14px',
-                  fontSize: '13px',
-                  fontWeight: 600,
-                  background: 'var(--panel)',
-                  color: 'var(--ink)',
-                  border: '1px solid var(--line)',
-                  borderRadius: '6px',
-                  cursor: 'pointer'
-                }}
-              >
-                <FileSpreadsheet size={15} color="var(--accent)" /> Template (.xlsx)
+                  }
+                ]}
+              />
+            ) : (
+              <button type="button" className="secondary og-head-btn" onClick={handleLoadSample}>
+                <Sparkles size={14} /> Sample Data
               </button>
-            </div>
-          </div>
-        </div>
+            )}
+            <button
+              type="button"
+              className="secondary og-head-btn"
+              onClick={() => downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.admissionRowWise)}
+              title="Download guided Excel template with 3 sample rows and Instructions_Guide"
+            >
+              <FileSpreadsheet size={14} /> Template
+            </button>
+            <button type="button" className="secondary og-head-btn" onClick={() => setShowHelpModal(true)} title="Extraction logic and guide">
+              <HelpCircle size={14} /> Guide
+            </button>
+            {rawRows.length > 0 && (
+              <button type="button" className="secondary og-head-btn" onClick={handleReset} title="Clear the loaded file">
+                <RotateCcw size={14} /> Reset
+              </button>
+            )}
+          </>
+        }
+      />
+      <div className="og-page-wrap" style={{ maxWidth: '1440px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
 
         {/* Upload & Configuration Deck */}
-        <div style={{ display: 'grid', gridTemplateColumns: rawRows.length > 0 ? '1fr 1.2fr' : '1fr', gap: '16px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: rawRows.length > 0 ? 'repeat(auto-fit, minmax(min(100%, 420px), 1fr))' : '1fr', gap: '16px' }}>
           
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', minWidth: 0 }}>
           {/* File Upload Dropzone */}
-          <div className="card" style={{ padding: '20px' }}>
+          <div className="card" style={{ padding: '18px', margin: 0 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
               <h3 style={{ margin: 0, fontSize: '14px', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <Upload size={16} color="var(--accent)" /> 1. Upload Wide Admission File
@@ -1935,7 +1672,61 @@ export default function AdmissionRowWisePage() {
               <div style={{ marginTop: '14px', padding: '12px 14px', borderRadius: '6px', background: 'var(--panel)', border: '1px solid var(--line)', fontSize: '12px', color: 'var(--muted)', display: 'flex', alignItems: 'center', gap: '10px' }}>
                 <FileSpreadsheet size={18} color="var(--accent)" style={{ flexShrink: 0 }} />
                 <div>
-                  <strong>How to download:</strong> Upload your wide Excel/CSV/ZIP file above, or click <strong>"Load Sample FYIMP Data"</strong> in the top header. The <strong>Download Reshaped Excel (.xlsx)</strong> and <strong>Unique Courses Report (.xlsx)</strong> buttons will activate immediately.
+                  <strong>How to download:</strong> Upload your wide Excel/CSV/ZIP file above, or click <strong>"Sample Data"</strong> at the top. Every report then appears under <strong>Download</strong> in the header.
+                </div>
+              </div>
+            )}
+          </div>
+
+            {/* KPI Summary Metrics Cards */}
+            {transformResult && (
+              <div className="og-stats-tight" style={{ display: 'grid', '--stat-min': '130px' }}>
+                <div className="card" style={{ padding: '16px 20px', borderLeft: '4px solid var(--accent)' }}>
+                  <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', marginBottom: '4px' }}>Input Students</div>
+                  <div style={{ fontSize: '24px', fontWeight: 800, color: 'var(--ink)' }}>{transformResult.inputRowCount.toLocaleString()}</div>
+                  <div style={{ fontSize: '11.5px', color: 'var(--muted)' }}>Wide applicant rows</div>
+                </div>
+
+                <div className="card" style={{ padding: '16px 20px', borderLeft: '4px solid #10b981' }}>
+                  <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', marginBottom: '4px' }}>Reshaped Records</div>
+                  <div style={{ fontSize: '24px', fontWeight: 800, color: '#059669' }}>{transformResult.outputRowCount.toLocaleString()}</div>
+                  <div style={{ fontSize: '11.5px', color: 'var(--muted)' }}>Normalized student-course rows</div>
+                </div>
+
+                <div className="card" style={{ padding: '16px 20px', borderLeft: '4px solid #d97706', background: 'rgba(217,119,6,0.02)' }}>
+                  <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', marginBottom: '4px' }}>Course Master (3-Col)</div>
+                  <div style={{ fontSize: '24px', fontWeight: 800, color: 'var(--warning-ink)' }}>{uniqueThreeColCoursesList.length.toLocaleString()}</div>
+                  <div style={{ fontSize: '11.5px', color: 'var(--muted)' }}>ParentGroup & Course (Unique)</div>
+                </div>
+
+                <div className="card" style={{ padding: '16px 20px', borderLeft: '4px solid #f59e0b', background: 'rgba(245,158,11,0.02)' }}>
+                  <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', marginBottom: '4px' }}>Course Master (4-Col)</div>
+                  <div style={{ fontSize: '24px', fontWeight: 800, color: '#d97706' }}>{uniquePureCoursesList.length.toLocaleString()}</div>
+                  <div style={{ fontSize: '11.5px', color: 'var(--muted)' }}>ParentGroup & Course combinations</div>
+                </div>
+
+                <div className="card" style={{ padding: '16px 20px', borderLeft: '4px solid #059669', background: 'rgba(16,185,129,0.02)' }}>
+                  <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', marginBottom: '4px' }}>Unique Program Courses</div>
+                  <div style={{ fontSize: '24px', fontWeight: 800, color: '#059669' }}>{uniqueCoursesList.length.toLocaleString()}</div>
+                  <div style={{ fontSize: '11.5px', color: 'var(--muted)' }}>Program-Term Master Combinations</div>
+                </div>
+
+                <div className="card" style={{ padding: '16px 20px', borderLeft: '4px solid #8b5cf6', background: 'rgba(139,92,246,0.02)' }}>
+                  <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', marginBottom: '4px' }}>Institute Courses</div>
+                  <div style={{ fontSize: '24px', fontWeight: 800, color: '#7c3aed' }}>{uniqueInstituteCoursesList.length.toLocaleString()}</div>
+                  <div style={{ fontSize: '11.5px', color: 'var(--muted)' }}>Unique College-Course Pairs ({uniqueInstitutesCount} Inst)</div>
+                </div>
+
+                <div className="card" style={{ padding: '16px 20px', borderLeft: '4px solid #3b82f6' }}>
+                  <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', marginBottom: '4px' }}>Unique Programs</div>
+                  <div style={{ fontSize: '24px', fontWeight: 800, color: '#2563eb' }}>{uniqueProgramsCount}</div>
+                  <div style={{ fontSize: '11.5px', color: 'var(--muted)' }}>Distinct academic streams</div>
+                </div>
+
+                <div className="card" style={{ padding: '16px 20px', borderLeft: '4px solid var(--muted)' }}>
+                  <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', marginBottom: '4px' }}>Empty Slots Omitted</div>
+                  <div style={{ fontSize: '24px', fontWeight: 800, color: 'var(--muted)' }}>{transformResult.omittedSlotCount.toLocaleString()}</div>
+                  <div style={{ fontSize: '11.5px', color: 'var(--muted)' }}>Blanks skipped automatically</div>
                 </div>
               </div>
             )}
@@ -1943,7 +1734,7 @@ export default function AdmissionRowWisePage() {
 
           {/* Configuration & Detected Columns Panel */}
           {rawRows.length > 0 && transformResult && (
-            <div className="card" style={{ padding: '20px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '14px' }}>
+            <div className="card" style={{ padding: '18px', margin: 0, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '12px' }}>
               <div>
                 <h3 style={{ margin: '0 0 12px 0', fontSize: '14px', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <Sliders size={16} color="var(--accent)" /> 2. Reshape Settings & Schema Detection
@@ -2149,52 +1940,6 @@ export default function AdmissionRowWisePage() {
                   )}
                 </div>
 
-                {/* Direct Download Actions Box */}
-                <div style={{ marginTop: '16px', background: 'var(--bg)', border: '1px solid var(--line)', borderRadius: '8px', padding: '14px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
-                    <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--ink)' }}>📥 Download Available Reports:</span>
-                    <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)' }}>
-                      <strong style={{ color: 'var(--accent)' }}>{transformResult.outputRowCount.toLocaleString()}</strong> Rows | <strong style={{ color: '#d97706' }}>{uniqueThreeColCoursesList.length.toLocaleString()}</strong> 3-Col Master | <strong style={{ color: '#f59e0b' }}>{uniquePureCoursesList.length.toLocaleString()}</strong> 4-Col Master | <strong style={{ color: '#10b981' }}>{uniqueCoursesList.length.toLocaleString()}</strong> Prog Courses | <strong style={{ color: '#8b5cf6' }}>{uniqueInstituteCoursesList.length.toLocaleString()}</strong> Inst Courses
-                    </span>
-                  </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '8px' }}>
-                    <button 
-                      type="button"
-                      onClick={handleExportExcel}
-                      style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '6px', padding: '9px 10px', fontSize: '12px', fontWeight: 700, background: 'var(--panel)', color: 'var(--ink)', border: '1px solid var(--line)', borderRadius: '6px', cursor: 'pointer' }}
-                    >
-                      <Download size={14} /> Row-Wise (.xlsx)
-                    </button>
-                    <button 
-                      type="button"
-                      onClick={handleExportUniqueThreeColCoursesExcel}
-                      style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '6px', padding: '9px 10px', fontSize: '12px', fontWeight: 700, background: '#d97706', color: 'white', border: 'none', borderRadius: '6px', cursor: 'pointer' }}
-                    >
-                      <BookOpen size={14} /> 3-Col Master (.xlsx)
-                    </button>
-                    <button 
-                      type="button"
-                      onClick={handleExportUniquePureCoursesExcel}
-                      style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '6px', padding: '9px 10px', fontSize: '12px', fontWeight: 700, background: '#f59e0b', color: 'white', border: 'none', borderRadius: '6px', cursor: 'pointer' }}
-                    >
-                      <BookOpen size={14} /> 4-Col Master (.xlsx)
-                    </button>
-                    <button 
-                      type="button"
-                      onClick={handleExportUniqueCoursesExcel}
-                      style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '6px', padding: '9px 10px', fontSize: '12px', fontWeight: 700, background: '#10b981', color: 'white', border: 'none', borderRadius: '6px', cursor: 'pointer' }}
-                    >
-                      <GraduationCap size={14} /> Prog Report (.xlsx)
-                    </button>
-                    <button 
-                      type="button"
-                      onClick={handleExportUniqueInstituteCoursesExcel}
-                      style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '6px', padding: '9px 10px', fontSize: '12px', fontWeight: 700, background: '#8b5cf6', color: 'white', border: 'none', borderRadius: '6px', cursor: 'pointer' }}
-                    >
-                      <Building2 size={14} /> Inst Report (.xlsx)
-                    </button>
-                  </div>
-                </div>
               </div>
 
               {/* Status Banner */}
@@ -2228,70 +1973,17 @@ export default function AdmissionRowWisePage() {
           )}
         </div>
 
-        {/* KPI Summary Metrics Cards */}
-        {transformResult && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '14px' }}>
-            <div className="card" style={{ padding: '16px 20px', borderLeft: '4px solid var(--accent)' }}>
-              <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', marginBottom: '4px' }}>Input Students</div>
-              <div style={{ fontSize: '24px', fontWeight: 800, color: 'var(--ink)' }}>{transformResult.inputRowCount.toLocaleString()}</div>
-              <div style={{ fontSize: '11.5px', color: 'var(--muted)' }}>Wide applicant rows</div>
-            </div>
-
-            <div className="card" style={{ padding: '16px 20px', borderLeft: '4px solid #10b981' }}>
-              <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', marginBottom: '4px' }}>Reshaped Records</div>
-              <div style={{ fontSize: '24px', fontWeight: 800, color: '#059669' }}>{transformResult.outputRowCount.toLocaleString()}</div>
-              <div style={{ fontSize: '11.5px', color: 'var(--muted)' }}>Normalized student-course rows</div>
-            </div>
-
-            <div className="card" style={{ padding: '16px 20px', borderLeft: '4px solid #d97706', background: 'rgba(217,119,6,0.02)' }}>
-              <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', marginBottom: '4px' }}>Course Master (3-Col)</div>
-              <div style={{ fontSize: '24px', fontWeight: 800, color: 'var(--warning-ink)' }}>{uniqueThreeColCoursesList.length.toLocaleString()}</div>
-              <div style={{ fontSize: '11.5px', color: 'var(--muted)' }}>ParentGroup & Course (Unique)</div>
-            </div>
-
-            <div className="card" style={{ padding: '16px 20px', borderLeft: '4px solid #f59e0b', background: 'rgba(245,158,11,0.02)' }}>
-              <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', marginBottom: '4px' }}>Course Master (4-Col)</div>
-              <div style={{ fontSize: '24px', fontWeight: 800, color: '#d97706' }}>{uniquePureCoursesList.length.toLocaleString()}</div>
-              <div style={{ fontSize: '11.5px', color: 'var(--muted)' }}>ParentGroup & Course combinations</div>
-            </div>
-
-            <div className="card" style={{ padding: '16px 20px', borderLeft: '4px solid #059669', background: 'rgba(16,185,129,0.02)' }}>
-              <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', marginBottom: '4px' }}>Unique Program Courses</div>
-              <div style={{ fontSize: '24px', fontWeight: 800, color: '#059669' }}>{uniqueCoursesList.length.toLocaleString()}</div>
-              <div style={{ fontSize: '11.5px', color: 'var(--muted)' }}>Program-Term Master Combinations</div>
-            </div>
-
-            <div className="card" style={{ padding: '16px 20px', borderLeft: '4px solid #8b5cf6', background: 'rgba(139,92,246,0.02)' }}>
-              <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', marginBottom: '4px' }}>Institute Courses</div>
-              <div style={{ fontSize: '24px', fontWeight: 800, color: '#7c3aed' }}>{uniqueInstituteCoursesList.length.toLocaleString()}</div>
-              <div style={{ fontSize: '11.5px', color: 'var(--muted)' }}>Unique College-Course Pairs ({uniqueInstitutesCount} Inst)</div>
-            </div>
-
-            <div className="card" style={{ padding: '16px 20px', borderLeft: '4px solid #3b82f6' }}>
-              <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', marginBottom: '4px' }}>Unique Programs</div>
-              <div style={{ fontSize: '24px', fontWeight: 800, color: '#2563eb' }}>{uniqueProgramsCount}</div>
-              <div style={{ fontSize: '11.5px', color: 'var(--muted)' }}>Distinct academic streams</div>
-            </div>
-
-            <div className="card" style={{ padding: '16px 20px', borderLeft: '4px solid var(--muted)' }}>
-              <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', marginBottom: '4px' }}>Empty Slots Omitted</div>
-              <div style={{ fontSize: '24px', fontWeight: 800, color: 'var(--muted)' }}>{transformResult.omittedSlotCount.toLocaleString()}</div>
-              <div style={{ fontSize: '11.5px', color: 'var(--muted)' }}>Blanks skipped automatically</div>
-            </div>
-          </div>
-        )}
-
         {/* Results Deck with Interactive Search, Export & Paginated Grid */}
         {transformResult && transformResult.transformedRows.length > 0 && (
           <div className="card" style={{ padding: '0', overflow: 'hidden' }}>
             
             {/* View Switcher Tabs */}
-            <div style={{ display: 'flex', borderBottom: '1px solid var(--line)', background: 'var(--bg)', overflowX: 'auto' }}>
+            <div data-tool-tabs style={{ display: 'flex', borderBottom: '1px solid var(--line)', background: 'var(--bg)', overflowX: 'auto' }}>
               <button
                 type="button"
-                onClick={() => setActiveViewTab('rowwise')}
+                aria-pressed={activeViewTab === 'rowwise'} onClick={() => setActiveViewTab('rowwise')}
                 style={{
-                  padding: '12px 20px',
+                  padding: '11px 13px',
                   fontSize: '13px',
                   fontWeight: 700,
                   background: activeViewTab === 'rowwise' ? 'var(--panel)' : 'transparent',
@@ -2301,7 +1993,7 @@ export default function AdmissionRowWisePage() {
                   cursor: 'pointer',
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '8px',
+                  gap: '6px',
                   whiteSpace: 'nowrap'
                 }}
               >
@@ -2314,9 +2006,9 @@ export default function AdmissionRowWisePage() {
 
               <button
                 type="button"
-                onClick={() => setActiveViewTab('uniqueThreeCol')}
+                aria-pressed={activeViewTab === 'uniqueThreeCol'} onClick={() => setActiveViewTab('uniqueThreeCol')}
                 style={{
-                  padding: '12px 20px',
+                  padding: '11px 13px',
                   fontSize: '13px',
                   fontWeight: 700,
                   background: activeViewTab === 'uniqueThreeCol' ? 'var(--panel)' : 'transparent',
@@ -2326,7 +2018,7 @@ export default function AdmissionRowWisePage() {
                   cursor: 'pointer',
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '8px',
+                  gap: '6px',
                   whiteSpace: 'nowrap'
                 }}
               >
@@ -2339,9 +2031,9 @@ export default function AdmissionRowWisePage() {
 
               <button
                 type="button"
-                onClick={() => setActiveViewTab('uniquePureCourses')}
+                aria-pressed={activeViewTab === 'uniquePureCourses'} onClick={() => setActiveViewTab('uniquePureCourses')}
                 style={{
-                  padding: '12px 20px',
+                  padding: '11px 13px',
                   fontSize: '13px',
                   fontWeight: 700,
                   background: activeViewTab === 'uniquePureCourses' ? 'var(--panel)' : 'transparent',
@@ -2351,7 +2043,7 @@ export default function AdmissionRowWisePage() {
                   cursor: 'pointer',
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '8px',
+                  gap: '6px',
                   whiteSpace: 'nowrap'
                 }}
               >
@@ -2364,9 +2056,9 @@ export default function AdmissionRowWisePage() {
 
               <button
                 type="button"
-                onClick={() => setActiveViewTab('uniqueCourses')}
+                aria-pressed={activeViewTab === 'uniqueCourses'} onClick={() => setActiveViewTab('uniqueCourses')}
                 style={{
-                  padding: '12px 20px',
+                  padding: '11px 13px',
                   fontSize: '13px',
                   fontWeight: 700,
                   background: activeViewTab === 'uniqueCourses' ? 'var(--panel)' : 'transparent',
@@ -2376,7 +2068,7 @@ export default function AdmissionRowWisePage() {
                   cursor: 'pointer',
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '8px',
+                  gap: '6px',
                   whiteSpace: 'nowrap'
                 }}
               >
@@ -2389,9 +2081,9 @@ export default function AdmissionRowWisePage() {
 
               <button
                 type="button"
-                onClick={() => setActiveViewTab('uniqueInstitutes')}
+                aria-pressed={activeViewTab === 'uniqueInstitutes'} onClick={() => setActiveViewTab('uniqueInstitutes')}
                 style={{
-                  padding: '12px 20px',
+                  padding: '11px 13px',
                   fontSize: '13px',
                   fontWeight: 700,
                   background: activeViewTab === 'uniqueInstitutes' ? 'var(--panel)' : 'transparent',
@@ -2401,7 +2093,7 @@ export default function AdmissionRowWisePage() {
                   cursor: 'pointer',
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '8px',
+                  gap: '6px',
                   whiteSpace: 'nowrap'
                 }}
               >

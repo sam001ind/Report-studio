@@ -1,9 +1,9 @@
 import { useState, useMemo, useRef, useEffect, useCallback } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
-import ThemeToggle from '../components/ThemeToggle';
+import { useSearchParams } from 'react-router-dom';
+import ToolTopBar from '../components/ToolTopBar';
+import ActionMenu from '../components/ActionMenu';
 import * as XLSX from 'xlsx';
 import {
-  ArrowLeft,
   Search,
   Plus,
   Trash2,
@@ -2085,70 +2085,46 @@ export default function MasterLookupDefinitionPage() {
       {/* Hidden File Input */}
       <input
         type="file"
+        data-no-drop
         ref={fileInputRef}
         onChange={handleFileUpload}
         accept=".xlsx,.xls,.csv"
         style={{ display: 'none' }}
       />
 
-      {/* Top Header Command Bar */}
-      <header className="og-glass-nav" style={{
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        padding: '12px 24px',
-        borderBottom: '1px solid var(--line)',
-        position: 'sticky',
-        top: 0,
-        zIndex: 50,
-        flexWrap: 'wrap',
-        gap: '12px'
-      }}>
-        {/* Left: Branding & Breadcrumbs */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-          <Link to="/" className="og-back-btn">
-            <ArrowLeft size={14} /> Portal
-          </Link>
-          <div style={{ height: '18px', width: '1px', background: 'var(--line)' }} />
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span style={{
-                padding: '4px',
-                borderRadius: '6px',
-                background: 'var(--accent-soft)',
-                color: 'var(--accent)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center'
-              }}>
-                <Database size={16} />
-              </span>
-              <h1 style={{ fontSize: '17px', fontWeight: 800, margin: 0, letterSpacing: '-0.2px' }}>
-                Programme &amp; College Master Definitions
-              </h1>
-              <span style={{
-                fontSize: '11px',
-                fontWeight: 700,
-                padding: '2px 8px',
-                borderRadius: '12px',
-                background: 'var(--accent-soft)',
-                color: 'var(--accent)',
-                border: '1px solid var(--line)'
-              }}>
-                {totalEntriesCount} Masters Loaded
-              </span>
-            </div>
-            <p style={{ margin: '2px 0 0 0', fontSize: '11.5px', color: 'var(--muted)' }}>
-              Canonical master reference directory for Kannur University admission codes, workflow IDs, campuses, and reservation quotas.
-            </p>
-          </div>
-        </div>
+      <ToolTopBar
+        title="Programme & College Master Definitions"
+        subtitle="Master reference for Kannur University admission codes, workflow IDs, campuses, and reservation quotas."
+        icon={Database}
+        badge={`${totalEntriesCount} Masters Loaded`}
+        maxWidth="1440px"
+        actions={
+          <>
+            <button type="button" className="primary og-head-btn" onClick={() => fileInputRef.current?.click()} disabled={isProcessing}>
+              <Upload size={14} /> Upload Spreadsheet
+            </button>
+            <button type="button" className="secondary og-head-btn" onClick={handleExportAllToExcel}>
+              <Download size={14} /> Export All
+            </button>
+            <ActionMenu
+              label="More"
+              items={[
+                { label: 'Side-by-side template', hint: 'Blank Excel to fill in', icon: FileSpreadsheet, onSelect: handleDownloadSideBySideTemplate },
+                { label: 'Guide', icon: HelpCircle, onSelect: () => setShowGuideModal(true) },
+                { label: 'Reset to defaults', hint: 'Asks before changing anything', icon: RotateCcw, danger: true, onSelect: () => setShowResetConfirmModal(true) }
+              ]}
+            />
+          </>
+        }
+      />
 
-        {/* Right: Actions & Tools */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-          {/* View Mode Toggle: Dual Split vs Tabbed */}
-          <div style={{
-            display: 'inline-flex',
+      {/* Main Content Body */}
+      <main style={{ maxWidth: '1440px', width: '100%', margin: '0 auto', padding: '20px 24px', flex: 1, display: 'flex', flexDirection: 'column', gap: '16px', boxSizing: 'border-box' }}>
+        {/* Every master, one click away */}
+          <div data-tool-tabs style={{
+            display: 'flex',
+            width: 'fit-content',
+            maxWidth: '100%',
             background: 'var(--bg)',
             border: '1px solid var(--line)',
             borderRadius: '6px',
@@ -2156,7 +2132,7 @@ export default function MasterLookupDefinitionPage() {
             gap: '2px'
           }}>
             <button
-              onClick={() => setViewMode('split')}
+              aria-pressed={viewMode === 'split'} onClick={() => setViewMode('split')}
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -2174,7 +2150,7 @@ export default function MasterLookupDefinitionPage() {
               <Columns2 size={13} /> Side-by-Side View
             </button>
             <button
-              onClick={() => setViewMode('email_directory')}
+              aria-pressed={viewMode === 'email_directory'} onClick={() => setViewMode('email_directory')}
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -2192,7 +2168,7 @@ export default function MasterLookupDefinitionPage() {
               <Mail size={13} /> College Email Directory ({emailDirectory.length})
             </button>
             <button
-              onClick={() => setViewMode('user_details')}
+              aria-pressed={viewMode === 'user_details'} onClick={() => setViewMode('user_details')}
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -2210,7 +2186,7 @@ export default function MasterLookupDefinitionPage() {
               <UserCheck size={13} /> User Details ({userDetails.length})
             </button>
             <button
-              onClick={() => setViewMode('subject_codes')}
+              aria-pressed={viewMode === 'subject_codes'} onClick={() => setViewMode('subject_codes')}
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -2228,7 +2204,7 @@ export default function MasterLookupDefinitionPage() {
               <Tag size={13} /> Subject Identification ({subjectList.length})
             </button>
             <button
-              onClick={() => setViewMode('fyugp_rules')}
+              aria-pressed={viewMode === 'fyugp_rules'} onClick={() => setViewMode('fyugp_rules')}
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -2246,7 +2222,7 @@ export default function MasterLookupDefinitionPage() {
               <SlidersHorizontal size={13} /> FYUGP / FYIMP / SLL Rules
             </button>
             <button
-              onClick={() => setViewMode('tabbed')}
+              aria-pressed={viewMode === 'tabbed'} onClick={() => setViewMode('tabbed')}
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -2265,107 +2241,6 @@ export default function MasterLookupDefinitionPage() {
             </button>
           </div>
 
-          <button
-            onClick={() => fileInputRef.current?.click()}
-            disabled={isProcessing}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '6px 12px',
-              borderRadius: '6px',
-              background: 'var(--accent)',
-              color: '#fff',
-              fontSize: '12px',
-              fontWeight: 600,
-              border: 'none',
-              cursor: 'pointer'
-            }}
-          >
-            <Upload size={14} /> Upload Spreadsheet
-          </button>
-
-          <button
-            onClick={handleDownloadSideBySideTemplate}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '6px 12px',
-              borderRadius: '6px',
-              background: 'var(--panel)',
-              color: 'var(--ink)',
-              fontSize: '12px',
-              fontWeight: 600,
-              border: '1px solid var(--line)',
-              cursor: 'pointer'
-            }}
-          >
-            <FileSpreadsheet size={14} color="var(--accent)" /> Side-by-Side Template
-          </button>
-
-          <button
-            onClick={handleExportAllToExcel}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '6px 12px',
-              borderRadius: '6px',
-              background: 'var(--panel)',
-              color: 'var(--ink)',
-              fontSize: '12px',
-              fontWeight: 600,
-              border: '1px solid var(--line)',
-              cursor: 'pointer'
-            }}
-          >
-            <Download size={14} color="var(--accent)" /> Export All (.xlsx)
-          </button>
-
-          <button
-            onClick={() => setShowResetConfirmModal(true)}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '6px 10px',
-              borderRadius: '6px',
-              background: 'var(--panel)',
-              color: 'var(--ink)',
-              fontSize: '12px',
-              fontWeight: 600,
-              border: '1px solid var(--line)',
-              cursor: 'pointer'
-            }}
-          >
-            <RotateCcw size={13} color="#d97706" /> Reset Defaults
-          </button>
-
-          <button
-            onClick={() => setShowGuideModal(true)}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '6px 10px',
-              borderRadius: '6px',
-              background: 'var(--panel)',
-              color: 'var(--ink)',
-              fontSize: '12px',
-              fontWeight: 600,
-              border: '1px solid var(--line)',
-              cursor: 'pointer'
-            }}
-          >
-            <HelpCircle size={14} color="#0284c7" /> Guide
-          </button>
-          <ThemeToggle compact />
-        </div>
-      </header>
-
-      {/* Main Content Body */}
-      <main style={{ maxWidth: '1440px', width: '100%', margin: '0 auto', padding: '20px 24px', flex: 1, display: 'flex', flexDirection: 'column', gap: '16px', boxSizing: 'border-box' }}>
         {/* Status Alert Banner */}
         {statusAlert && (
           <div style={{
@@ -2394,11 +2269,7 @@ export default function MasterLookupDefinitionPage() {
         )}
 
         {/* Hero Interactive Stat Overview Cards */}
-        <div style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
-          gap: '14px'
-        }}>
+        <div className="og-stats-tight" style={{ display: 'grid', '--stat-min': '160px' }}>
           {/* Card 1: Programmes */}
           <div
             onClick={() => { setViewMode('split'); handleTabChange('program'); }}
@@ -2892,7 +2763,7 @@ export default function MasterLookupDefinitionPage() {
                     style={{ width: '100%', padding: '6px 8px 6px 26px', fontSize: '12px', border: '1px solid var(--line)', borderRadius: '4px', background: 'var(--bg)', color: 'var(--ink)', boxSizing: 'border-box' }}
                   />
                   {progSearch && (
-                    <button onClick={() => setProgSearch('')} style={{ position: 'absolute', right: '6px', top: '50%', transform: 'translateY(-50%)', background: 'transparent', border: 'none', cursor: 'pointer' }}>
+                    <button onClick={() => setProgSearch('')} style={{ position: 'absolute', right: '6px', top: '50%', transform: 'translateY(-50%)', background: 'transparent', color: 'var(--ink)', border: 'none', cursor: 'pointer' }}>
                       <X size={12} />
                     </button>
                   )}
@@ -3101,7 +2972,7 @@ export default function MasterLookupDefinitionPage() {
                     style={{ width: '100%', padding: '6px 8px 6px 26px', fontSize: '12px', border: '1px solid var(--line)', borderRadius: '4px', background: 'var(--bg)', color: 'var(--ink)' }}
                   />
                   {clgSearch && (
-                    <button onClick={() => setClgSearch('')} style={{ position: 'absolute', right: '6px', top: '50%', transform: 'translateY(-50%)', background: 'transparent', border: 'none', cursor: 'pointer' }}>
+                    <button onClick={() => setClgSearch('')} style={{ position: 'absolute', right: '6px', top: '50%', transform: 'translateY(-50%)', background: 'transparent', color: 'var(--ink)', border: 'none', cursor: 'pointer' }}>
                       <X size={12} />
                     </button>
                   )}
@@ -4111,6 +3982,7 @@ export default function MasterLookupDefinitionPage() {
             <input
               ref={subjectFileInputRef}
               type="file"
+              data-no-drop
               accept=".xlsx,.xls,.csv"
               onChange={handleImportSubjectsFile}
               style={{ display: 'none' }}
@@ -4443,7 +4315,7 @@ export default function MasterLookupDefinitionPage() {
             flexDirection: 'column'
           }}>
             {/* Tab Ribbon */}
-            <div style={{
+            <div data-tool-tabs style={{
               display: 'flex',
               gap: '4px',
               padding: '10px 16px 0 16px',
@@ -4459,7 +4331,7 @@ export default function MasterLookupDefinitionPage() {
                 return (
                   <button
                     key={tab.key}
-                    onClick={() => handleTabChange(tab.key)}
+                    aria-pressed={isActive} onClick={() => handleTabChange(tab.key)}
                     style={{
                       display: 'flex',
                       alignItems: 'center',
@@ -4527,7 +4399,7 @@ export default function MasterLookupDefinitionPage() {
                     style={{ width: '100%', padding: '6px 8px 6px 26px', fontSize: '12px', border: '1px solid var(--line)', borderRadius: '4px', background: 'var(--bg)', color: 'var(--ink)' }}
                   />
                   {searchQuery && (
-                    <button onClick={() => setSearchQuery('')} style={{ position: 'absolute', right: '6px', top: '50%', transform: 'translateY(-50%)', background: 'transparent', border: 'none', cursor: 'pointer' }}>
+                    <button onClick={() => setSearchQuery('')} style={{ position: 'absolute', right: '6px', top: '50%', transform: 'translateY(-50%)', background: 'transparent', color: 'var(--ink)', border: 'none', cursor: 'pointer' }}>
                       <X size={12} />
                     </button>
                   )}
@@ -4712,7 +4584,7 @@ export default function MasterLookupDefinitionPage() {
                 <span style={{ fontWeight: 600, color: 'var(--accent)' }}>{selectedRowKeys.size} item(s) selected</span>
                 <div style={{ display: 'flex', gap: '6px' }}>
                   <button onClick={handleBulkDelete} style={{ padding: '4px 10px', fontSize: '11.5px', background: '#dc2626', color: '#fff', border: 'none', borderRadius: '4px' }}>Delete Selected</button>
-                  <button onClick={() => setSelectedRowKeys(new Set())} style={{ padding: '4px 8px', fontSize: '11.5px', background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: '4px' }}>Clear</button>
+                  <button onClick={() => setSelectedRowKeys(new Set())} style={{ padding: '4px 8px', fontSize: '11.5px', background: 'var(--panel)', color: 'var(--ink)', border: '1px solid var(--line)', borderRadius: '4px' }}>Clear</button>
                 </div>
               </div>
             )}

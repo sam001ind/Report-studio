@@ -1,10 +1,8 @@
-import { useState, useMemo, useEffect } from 'react';
-import { Link } from 'react-router-dom';
-import ThemeToggle from '../components/ThemeToggle';
+import { useState, useMemo, useEffect, useDeferredValue } from 'react';
+import ToolTopBar from '../components/ToolTopBar';
 import * as XLSX from 'xlsx';
 import JSZip from 'jszip';
 import { 
-  ArrowLeft, 
   Upload, 
   Download, 
   FileSpreadsheet, 
@@ -203,6 +201,7 @@ export default function CourseMasterImportPage() {
   const [selectedSubjectFilter, setSelectedSubjectFilter] = useState('ALL');
   const [selectedGroupFilter, setSelectedGroupFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [isProcessing, setIsProcessing] = useState(false);
   const [statusMsg, setStatusMsg] = useState('Ready');
   const [statusType, setStatusType] = useState('info');
@@ -1475,8 +1474,8 @@ export default function CourseMasterImportPage() {
     }
 
     // 1. Apply global search query
-    if (searchQuery) {
-      const q = searchQuery.toLowerCase();
+    if (deferredSearchQuery) {
+      const q = deferredSearchQuery.toLowerCase();
       generated = generated.filter(r => 
         Object.values(r).some(val => String(val || '').toLowerCase().includes(q))
       );
@@ -1520,7 +1519,7 @@ export default function CourseMasterImportPage() {
 
     return generated;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rawRows, headerMap, groupConfigs, useDuplication, activeView, selectedSubjectFilter, selectedGroupFilter, searchQuery, groupHierarchy, columnFilters, sortConfig]);
+  }, [rawRows, headerMap, groupConfigs, useDuplication, activeView, selectedSubjectFilter, selectedGroupFilter, deferredSearchQuery, groupHierarchy, columnFilters, sortConfig]);
 
   const pagedRows = useMemo(() => {
     const start = page * pageSize;
@@ -1655,49 +1654,31 @@ export default function CourseMasterImportPage() {
       )}
 
       {/* Top Header Bar */}
-      <header className="og-glass-nav" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 24px', borderBottom: '1px solid var(--line)', zIndex: 20 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-          <Link to="/" className="og-back-btn">
-            <ArrowLeft size={14} /> Portal
-          </Link>
-          <div style={{ height: '18px', width: '1px', background: 'var(--line)' }} />
-          <h2 style={{ fontSize: '16px', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <BookOpen size={18} color="var(--accent)" /> Course & Group Master Engine
-            <span style={{ fontSize: '11px', background: 'var(--accent-soft)', color: 'var(--accent)', padding: '2px 8px', borderRadius: '12px', fontWeight: 700 }}>
-              {useDuplication ? '✨ Duplication Active' : '📄 Single Mode'}
-            </span>
-          </h2>
-        </div>
+      <ToolTopBar
+        title="Course & Group Master Engine"
+        subtitle="Turns a course master sheet into ready-to-import course and group files."
+        icon={BookOpen}
+        badge={useDuplication ? 'Duplication on' : 'Single mode'}
+        maxWidth={null}
+        actions={
+          <>
+            <span className={`og-status-pill is-${statusType}`} title={statusMsg}>{statusMsg}</span>
 
-        {/* Global Status Pill & Export Button */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <div style={{
-            padding: '4px 12px',
-            borderRadius: '16px',
-            fontSize: '12px',
-            fontWeight: 600,
-            background: statusType === 'success' ? 'var(--accent-soft)' : statusType === 'error' ? 'var(--danger)' : 'var(--bg)',
-            color: statusType === 'success' ? 'var(--accent)' : statusType === 'error' ? 'white' : 'var(--muted)',
-            border: '1px solid var(--line)'
-          }}>
-            {statusMsg}
-          </div>
-
-          <button 
-            type="button" 
-            disabled={!rawRows.length || isProcessing}
-            onClick={executeExport}
-            style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 16px', fontSize: '12px' }}
-          >
-            <Download size={14} /> 
-            {exportMode === 'zip_bundle' ? '📦 Download Master Bundle ZIP' : 
-             exportMode === 'zip_courses' ? 'Download Course ZIP' : 
-             exportMode === 'zip_groups' ? 'Download Group ZIP' : 
-             exportMode === 'combined_groups' ? 'Download Group Master XLSX' : 'Export Combined XLSX'}
-          </button>
-          <ThemeToggle compact />
-        </div>
-      </header>
+            <button 
+              type="button" 
+              disabled={!rawRows.length || isProcessing}
+              onClick={executeExport}
+              className="primary og-head-btn"
+            >
+              <Download size={14} /> 
+              {exportMode === 'zip_bundle' ? 'Download Master Bundle ZIP' : 
+               exportMode === 'zip_courses' ? 'Download Course ZIP' : 
+               exportMode === 'zip_groups' ? 'Download Group ZIP' : 
+               exportMode === 'combined_groups' ? 'Download Group Master XLSX' : 'Export Combined XLSX'}
+            </button>
+          </>
+        }
+      />
 
       {/* Main Workspace Layout */}
       <div style={{ display: 'flex', flex: 1, overflow: 'hidden', padding: '16px 24px', gap: '16px' }}>
@@ -1850,7 +1831,7 @@ export default function CourseMasterImportPage() {
                 type="button" 
                 className="secondary" 
                 onClick={() => setShowAddGroupInput(!showAddGroupInput)}
-                style={{ padding: '2px 6px', fontSize: '10.5px', display: 'flex', alignItems: 'center', gap: '4px' }}
+                style={{ padding: '2px 6px', fontSize: '10.5px', display: 'flex', alignItems: 'center', gap: '4px', whiteSpace: 'nowrap', flexShrink: 0 }}
               >
                 <Plus size={11} /> Add Group
               </button>
@@ -2297,10 +2278,10 @@ export default function CourseMasterImportPage() {
           
           {/* Top View Selector Tab Bar */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 16px', background: 'var(--panel)', borderBottom: '1px solid var(--line)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <div data-tool-tabs style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <button 
                 type="button" 
-                onClick={() => { setActiveView('course_master'); setPage(0); }}
+                aria-pressed={activeView === 'course_master'} onClick={() => { setActiveView('course_master'); setPage(0); }}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -2320,7 +2301,7 @@ export default function CourseMasterImportPage() {
 
               <button 
                 type="button" 
-                onClick={() => { setActiveView('group_master'); setPage(0); }}
+                aria-pressed={activeView === 'group_master'} onClick={() => { setActiveView('group_master'); setPage(0); }}
                 style={{
                   display: 'flex',
                   alignItems: 'center',

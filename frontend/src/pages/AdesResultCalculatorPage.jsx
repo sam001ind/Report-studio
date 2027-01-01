@@ -1,7 +1,7 @@
-import { useState, useEffect, useMemo, useRef, Fragment } from "react";
+import { useState, useEffect, useMemo, useRef, Fragment, useDeferredValue } from "react";
 import { Link } from "react-router-dom";
 import * as XLSX from "xlsx";
-import ThemeToggle from "../components/ThemeToggle";
+import HeaderControls from "../components/HeaderControls";
 import { 
   ArrowLeft, 
   Upload, 
@@ -319,11 +319,14 @@ export default function AdesResultCalculatorPage() {
   const [allowPrOnlyModeration, setAllowPrOnlyModeration] = useState(false); // Moderation on solely ESE-PR courses toggle (default: false)
   const [activeTab, setActiveTab] = useState("results"); // "results" | "students" | "moderation" | "simulation"
   const [moderationSearch, setModerationSearch] = useState("");
+  const deferredModerationSearch = useDeferredValue(moderationSearch);
   const [modSortConfig, setModSortConfig] = useState({ column: "rawFailed", direction: "desc" });
   const [modFilterType, setModFilterType] = useState("ALL"); // "ALL" | "TH" | "PR_ONLY"
   const [modFilterStatus, setModFilterStatus] = useState("ALL"); // "ALL" | "FAILED" | "NEAR_PASS" | "ACTIVE_MOD" | "RESCUED"
   const [simSearchQuery, setSimSearchQuery] = useState("");
+  const deferredSimSearchQuery = useDeferredValue(simSearchQuery);
   const [studentSearchQuery, setStudentSearchQuery] = useState("");
+  const deferredStudentSearchQuery = useDeferredValue(studentSearchQuery);
   const [studentFilterStatus, setStudentFilterStatus] = useState("ALL"); // "ALL" | "PASS" | "FAIL" | "RESCUED"
   const [studentProgramFilter, setStudentProgramFilter] = useState("ALL");
   const [studentCourseFilter, setStudentCourseFilter] = useState("ALL");
@@ -359,6 +362,7 @@ export default function AdesResultCalculatorPage() {
   const [comparisonFilterStatus, setComparisonFilterStatus] = useState("ALL"); // "ALL" | "MISMATCH" | "MOD_DIFF" | "EXACT_MATCH" | "PASSED_HERE_FAILED_PUB" | "FAILED_HERE_PASSED_PUB" | "HELD_MISMATCH" | "NOT_IN_DATA"
   const [comparisonCollegeFilter, setComparisonCollegeFilter] = useState("ALL");
   const [comparisonSearch, setComparisonSearch] = useState("");
+  const deferredComparisonSearch = useDeferredValue(comparisonSearch);
   const [comparisonPage, setComparisonPage] = useState(0);
   const comparisonPageSize = 50;
   const rowsPerPage = comparisonPageSize;
@@ -366,12 +370,14 @@ export default function AdesResultCalculatorPage() {
 
   // Table Filters & Pagination
   const [searchQuery, setSearchQuery] = useState("");
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [selectedFacultyFilter, setSelectedFacultyFilter] = useState("ALL");
   const [selectedCollegeFilter, setSelectedCollegeFilter] = useState("ALL");
   const [selectedProgramFilter, setSelectedProgramFilter] = useState("ALL");
   const [selectedCourseFilter, setSelectedCourseFilter] = useState("ALL");
   const [selectedResultFilter, setSelectedResultFilter] = useState("ALL");
   const [columnFilters, setColumnFilters] = useState({});
+  const deferredColumnFilters = useDeferredValue(columnFilters);
   const [sortConfig, setSortConfig] = useState({ column: null, direction: null });
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(50);
@@ -2066,15 +2072,15 @@ export default function AdesResultCalculatorPage() {
 
   // Filtered Course Simulation Data (based on simSearchQuery)
   const filteredSimulationCourses = useMemo(() => {
-    if (!simSearchQuery.trim()) return courseSimulationData;
-    const q = simSearchQuery.toLowerCase().trim();
+    if (!deferredSimSearchQuery.trim()) return courseSimulationData;
+    const q = deferredSimSearchQuery.toLowerCase().trim();
     return courseSimulationData.filter(c => 
       c.courseCode.toLowerCase().includes(q) ||
       c.courseName.toLowerCase().includes(q) ||
       c.faculty.toLowerCase().includes(q) ||
       c.program.toLowerCase().includes(q)
     );
-  }, [courseSimulationData, simSearchQuery]);
+  }, [courseSimulationData, deferredSimSearchQuery]);
 
   // Course Moderation Manager enriched dataset
   const moderationCoursesList = useMemo(() => {
@@ -2161,8 +2167,8 @@ export default function AdesResultCalculatorPage() {
     }
 
     // Search query
-    if (moderationSearch.trim()) {
-      const q = moderationSearch.toLowerCase().trim();
+    if (deferredModerationSearch.trim()) {
+      const q = deferredModerationSearch.toLowerCase().trim();
       list = list.filter(c => 
         (c.courseCode && c.courseCode.toLowerCase().includes(q)) ||
         (c.courseName && c.courseName.toLowerCase().includes(q)) ||
@@ -2218,7 +2224,7 @@ export default function AdesResultCalculatorPage() {
     }
 
     return list;
-  }, [moderationCoursesList, modFilterType, modFilterStatus, moderationSearch, modSortConfig]);
+  }, [moderationCoursesList, modFilterType, modFilterStatus, deferredModerationSearch, modSortConfig]);
 
   // Handler for sorting moderation columns
   const handleModSort = (column) => {
@@ -2512,8 +2518,8 @@ export default function AdesResultCalculatorPage() {
     }
 
     // 4. Search query
-    if (studentSearchQuery.trim()) {
-      const q = studentSearchQuery.toLowerCase().trim();
+    if (deferredStudentSearchQuery.trim()) {
+      const q = deferredStudentSearchQuery.toLowerCase().trim();
       list = list.filter(st => 
         st.prn.toLowerCase().includes(q) ||
         st.seatNumber.toLowerCase().includes(q) ||
@@ -2528,7 +2534,7 @@ export default function AdesResultCalculatorPage() {
     }
 
     return list;
-  }, [studentSemesterData, studentCollegeFilter, studentProgramFilter, studentCourseFilter, studentSearchQuery]);
+  }, [studentSemesterData, studentCollegeFilter, studentProgramFilter, studentCourseFilter, deferredStudentSearchQuery]);
 
   // Consolidated / Global Overall Student Metrics (Unfiltered, for sidebar)
   const consolidatedStudentMetrics = useMemo(() => {
@@ -3138,8 +3144,8 @@ export default function AdesResultCalculatorPage() {
       list = list.filter(r => !!r.calcIsHeldback);
     }
 
-    if (comparisonSearch.trim()) {
-      const q = comparisonSearch.toLowerCase().trim();
+    if (deferredComparisonSearch.trim()) {
+      const q = deferredComparisonSearch.toLowerCase().trim();
       list = list.filter(r => 
         (r.prn && r.prn.toLowerCase().includes(q)) ||
         (r.seat && r.seat.toLowerCase().includes(q)) ||
@@ -3150,7 +3156,7 @@ export default function AdesResultCalculatorPage() {
     }
 
     return list;
-  }, [comparisonRecords, comparisonCollegeFilter, comparisonFilterStatus, comparisonSearch]);
+  }, [comparisonRecords, comparisonCollegeFilter, comparisonFilterStatus, deferredComparisonSearch]);
 
   const handleExportComparisonExcel = (recordsToExport = filteredComparisonRecords, customFilename = null) => {
     if (!recordsToExport || recordsToExport.length === 0) {
@@ -4363,10 +4369,10 @@ export default function AdesResultCalculatorPage() {
     const hasProgFilter = selectedProgramFilter !== "ALL";
     const hasCourseFilter = selectedCourseFilter !== "ALL";
     const hasFacultyFilter = selectedFacultyFilter !== "ALL";
-    const hasSearch = !!searchQuery;
-    const q = hasSearch ? searchQuery.toLowerCase().trim() : "";
+    const hasSearch = !!deferredSearchQuery;
+    const q = hasSearch ? deferredSearchQuery.toLowerCase().trim() : "";
     const cleanedCourseFilter = hasCourseFilter ? cleanCourseCode(selectedCourseFilter) : "";
-    const activeFilterEntries = Object.entries(columnFilters);
+    const activeFilterEntries = Object.entries(deferredColumnFilters);
     const hasColFilters = activeFilterEntries.length > 0;
 
     // Single-pass filter — avoids 6× full array traversals
@@ -4396,7 +4402,7 @@ export default function AdesResultCalculatorPage() {
       result.push(r);
     }
     return result;
-  }, [processedRows, selectedFacultyFilter, selectedCollegeFilter, selectedProgramFilter, selectedCourseFilter, searchQuery, columnFilters]);
+  }, [processedRows, selectedFacultyFilter, selectedCollegeFilter, selectedProgramFilter, selectedCourseFilter, deferredSearchQuery, deferredColumnFilters]);
 
   // Unique Lists for Dropdown Filters (Cascading & Contextual)
   const uniqueFaculties = useMemo(() => {
@@ -4918,9 +4924,6 @@ export default function AdesResultCalculatorPage() {
                 <h2 style={{ fontSize: "15px", fontWeight: 700, margin: 0, color: "var(--ink)", letterSpacing: "-0.2px" }}>
                   ADES Result Calculator
                 </h2>
-                <span style={{ fontSize: "10.5px", background: "var(--accent-soft)", color: "var(--accent)", padding: "2px 8px", borderRadius: "10px", fontWeight: 600 }}>
-                  Regular Event
-                </span>
               </div>
             </div>
 
@@ -4995,7 +4998,7 @@ export default function AdesResultCalculatorPage() {
                 <Download size={14} /> Export 31-Col XLSX ({filteredRows.length !== processedRows.length ? `${filteredRows.length}/${processedRows.length}` : `${filteredRows.length}`})
               </button>
             )}
-            <ThemeToggle compact />
+            <HeaderControls />
           </div>
         </header>
       )}
@@ -5013,10 +5016,10 @@ export default function AdesResultCalculatorPage() {
         flexWrap: "wrap"
       }}>
         {/* Segmented Tab Pill Navigation */}
-        <div style={{ display: "flex", background: "var(--bg)", padding: "3px", borderRadius: "10px", border: "1px solid var(--line)", gap: "3px", overflowX: "auto" }}>
+        <div data-tool-tabs style={{ display: "flex", background: "var(--bg)", padding: "3px", borderRadius: "10px", border: "1px solid var(--line)", gap: "3px", overflowX: "auto" }}>
           <button
             type="button"
-            onClick={() => setActiveTab("results")}
+            aria-pressed={activeTab === "results"} onClick={() => setActiveTab("results")}
             style={{
               display: "flex",
               alignItems: "center",
@@ -5037,7 +5040,7 @@ export default function AdesResultCalculatorPage() {
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab("students")}
+            aria-pressed={activeTab === "students"} onClick={() => setActiveTab("students")}
             style={{
               display: "flex",
               alignItems: "center",
@@ -5058,7 +5061,7 @@ export default function AdesResultCalculatorPage() {
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab("simulation")}
+            aria-pressed={activeTab === "simulation"} onClick={() => setActiveTab("simulation")}
             style={{
               display: "flex",
               alignItems: "center",
@@ -5079,7 +5082,7 @@ export default function AdesResultCalculatorPage() {
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab("moderation")}
+            aria-pressed={activeTab === "moderation"} onClick={() => setActiveTab("moderation")}
             style={{
               display: "flex",
               alignItems: "center",
@@ -5100,7 +5103,7 @@ export default function AdesResultCalculatorPage() {
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab("comparison")}
+            aria-pressed={activeTab === "comparison"} onClick={() => setActiveTab("comparison")}
             style={{
               display: "flex",
               alignItems: "center",
@@ -5248,7 +5251,7 @@ export default function AdesResultCalculatorPage() {
                 style={{ position: "absolute", top: 0, left: 0, width: "100%", height: "100%", opacity: 0, cursor: "pointer" }}
               />
               <FileSpreadsheet size={32} color="var(--accent)" style={{ margin: "0 auto 8px", opacity: 0.8 }} />
-              <div style={{ fontSize: "13px", fontWeight: 600, color: "var(--ink)" }}>
+              <div style={{ fontSize: "13px", fontWeight: 600, color: "var(--ink)", overflowWrap: "anywhere" }}>
                 {sourceFile ? sourceFile : "Upload ADES Marks Excel"}
               </div>
               <div style={{ fontSize: "11px", color: "var(--muted)", marginTop: "4px" }}>
@@ -7801,7 +7804,7 @@ export default function AdesResultCalculatorPage() {
                           type="button" 
                           disabled={comparisonPage === 0} 
                           onClick={() => setComparisonPage(p => Math.max(0, p - 1))}
-                          style={{ padding: "4px 8px", fontSize: "11px", borderRadius: "4px", border: "1px solid var(--line)", background: "var(--panel)", cursor: comparisonPage === 0 ? "not-allowed" : "pointer", opacity: comparisonPage === 0 ? 0.5 : 1 }}
+                          style={{ padding: "4px 8px", fontSize: "11px", borderRadius: "4px", border: "1px solid var(--line)", background: "var(--panel)", color: "var(--ink)", cursor: comparisonPage === 0 ? "not-allowed" : "pointer", opacity: comparisonPage === 0 ? 0.5 : 1 }}
                         >
                           Previous
                         </button>
@@ -7810,7 +7813,7 @@ export default function AdesResultCalculatorPage() {
                           type="button" 
                           disabled={(comparisonPage + 1) * rowsPerPage >= filteredComparisonRecords.length} 
                           onClick={() => setComparisonPage(p => p + 1)}
-                          style={{ padding: "4px 8px", fontSize: "11px", borderRadius: "4px", border: "1px solid var(--line)", background: "var(--panel)", cursor: (comparisonPage + 1) * rowsPerPage >= filteredComparisonRecords.length ? "not-allowed" : "pointer", opacity: (comparisonPage + 1) * rowsPerPage >= filteredComparisonRecords.length ? 0.5 : 1 }}
+                          style={{ padding: "4px 8px", fontSize: "11px", borderRadius: "4px", border: "1px solid var(--line)", background: "var(--panel)", color: "var(--ink)", cursor: (comparisonPage + 1) * rowsPerPage >= filteredComparisonRecords.length ? "not-allowed" : "pointer", opacity: (comparisonPage + 1) * rowsPerPage >= filteredComparisonRecords.length ? 0.5 : 1 }}
                         >
                           Next
                         </button>
@@ -7957,7 +7960,7 @@ export default function AdesResultCalculatorPage() {
                       <select 
                         value={selectedCollegeFilter} 
                         onChange={(e) => { setSelectedCollegeFilter(e.target.value); setPage(0); }}
-                        style={{ padding: "4px 8px", fontSize: "11.5px", borderRadius: "6px", border: "1px solid var(--line)", background: "var(--bg)", maxWidth: "200px" }}
+                        style={{ padding: "4px 8px", fontSize: "11.5px", borderRadius: "6px", border: "1px solid var(--line)", background: "var(--bg)", maxWidth: "150px" }}
                         title="Filter by College"
                       >
                         <option value="ALL">All Colleges ({uniqueColleges.length})</option>
@@ -7974,7 +7977,7 @@ export default function AdesResultCalculatorPage() {
                           setSelectedCourseFilter("ALL");
                           setPage(0); 
                         }}
-                        style={{ padding: "4px 8px", fontSize: "11.5px", borderRadius: "6px", border: "1px solid var(--line)", background: "var(--bg)", maxWidth: "220px" }}
+                        style={{ padding: "4px 8px", fontSize: "11.5px", borderRadius: "6px", border: "1px solid var(--line)", background: "var(--bg)", maxWidth: "170px" }}
                         title="Filter by Programme"
                       >
                         <option value="ALL">All Programs ({uniquePrograms.length})</option>
@@ -7987,7 +7990,7 @@ export default function AdesResultCalculatorPage() {
                       <select 
                         value={selectedCourseFilter} 
                         onChange={(e) => { setSelectedCourseFilter(e.target.value); setPage(0); }}
-                        style={{ padding: "4px 8px", fontSize: "11.5px", borderRadius: "6px", border: "1px solid var(--line)", background: "var(--bg)", maxWidth: "260px" }}
+                        style={{ padding: "4px 8px", fontSize: "11.5px", borderRadius: "6px", border: "1px solid var(--line)", background: "var(--bg)", maxWidth: "200px" }}
                         title="Filter by Course"
                       >
                         <option value="ALL">All Courses ({uniqueCourses.length})</option>
@@ -8198,15 +8201,6 @@ export default function AdesResultCalculatorPage() {
 
                     </div>
 
-                    <button 
-                      type="button" 
-                      onClick={() => handleExportExcel(filteredRows)}
-                      style={{ display: "flex", alignItems: "center", gap: "4px", padding: "4px 9px", fontSize: "11px", borderRadius: "5px", border: "1px solid var(--accent)", background: "var(--accent-soft)", color: "var(--accent)", cursor: "pointer", fontWeight: 600 }}
-                      title={filteredRows.length !== processedRows.length ? `Export current filtered view (${filteredRows.length} rows) to 31-Col ADES XLSX` : "Export all rows to 31-Col ADES XLSX"}
-                    >
-                      <Download size={12} /> Export Current View ({filteredRows.length})
-                    </button>
-
                     <span style={{ fontSize: "11.5px", color: "var(--muted)", whiteSpace: "nowrap" }}>
                       Showing {filteredRows.length > 0 ? page * (pageSize === "ALL" ? filteredRows.length : pageSize) + 1 : 0} - {pageSize === "ALL" ? filteredRows.length : Math.min((page + 1) * pageSize, filteredRows.length)} of {filteredRows.length} rows
                     </span>
@@ -8218,7 +8212,7 @@ export default function AdesResultCalculatorPage() {
                           type="button" 
                           disabled={page === 0}
                           onClick={() => setPage(p => Math.max(0, p - 1))}
-                          style={{ padding: "3px 8px", fontSize: "11px", borderRadius: "4px", border: "1px solid var(--line)", background: "var(--bg)", cursor: page === 0 ? "not-allowed" : "pointer", opacity: page === 0 ? 0.5 : 1 }}
+                          style={{ padding: "3px 8px", fontSize: "11px", borderRadius: "4px", border: "1px solid var(--line)", background: "var(--bg)", color: "var(--ink)", cursor: page === 0 ? "not-allowed" : "pointer", opacity: page === 0 ? 0.5 : 1 }}
                         >
                           Prev
                         </button>
@@ -8226,7 +8220,7 @@ export default function AdesResultCalculatorPage() {
                           type="button" 
                           disabled={(page + 1) * pageSize >= filteredRows.length}
                           onClick={() => setPage(p => p + 1)}
-                          style={{ padding: "3px 8px", fontSize: "11px", borderRadius: "4px", border: "1px solid var(--line)", background: "var(--bg)", cursor: (page + 1) * pageSize >= filteredRows.length ? "not-allowed" : "pointer", opacity: (page + 1) * pageSize >= filteredRows.length ? 0.5 : 1 }}
+                          style={{ padding: "3px 8px", fontSize: "11px", borderRadius: "4px", border: "1px solid var(--line)", background: "var(--bg)", color: "var(--ink)", cursor: (page + 1) * pageSize >= filteredRows.length ? "not-allowed" : "pointer", opacity: (page + 1) * pageSize >= filteredRows.length ? 0.5 : 1 }}
                         >
                           Next
                         </button>
@@ -8276,7 +8270,7 @@ export default function AdesResultCalculatorPage() {
                           setVisibleColumns(new Set(ADES_OUTPUT_HEADERS));
                           setColumnPreset("ALL");
                         }}
-                        style={{ flex: 1, padding: "3px 6px", fontSize: "10.5px", background: "var(--bg)", border: "1px solid var(--line)", borderRadius: "4px", cursor: "pointer", fontWeight: 600 }}
+                        style={{ flex: 1, padding: "3px 6px", fontSize: "10.5px", background: "var(--bg)", color: "var(--ink)", border: "1px solid var(--line)", borderRadius: "4px", cursor: "pointer", fontWeight: 600 }}
                       >
                         Select All
                       </button>
@@ -8290,7 +8284,7 @@ export default function AdesResultCalculatorPage() {
                             "ESE Pass", "Course Pass/Fail", "Moderation Marks"
                           ]));
                         }}
-                        style={{ flex: 1, padding: "3px 6px", fontSize: "10.5px", background: "var(--bg)", border: "1px solid var(--line)", borderRadius: "4px", cursor: "pointer", fontWeight: 600 }}
+                        style={{ flex: 1, padding: "3px 6px", fontSize: "10.5px", background: "var(--bg)", color: "var(--ink)", border: "1px solid var(--line)", borderRadius: "4px", cursor: "pointer", fontWeight: 600 }}
                       >
                         Essential
                       </button>
@@ -8305,7 +8299,7 @@ export default function AdesResultCalculatorPage() {
                             "Course Overall Marks ", "ESE Pass", "Course Pass/Fail", "Moderation Marks"
                           ]));
                         }}
-                        style={{ flex: 1, padding: "3px 6px", fontSize: "10.5px", background: "var(--bg)", border: "1px solid var(--line)", borderRadius: "4px", cursor: "pointer", fontWeight: 600 }}
+                        style={{ flex: 1, padding: "3px 6px", fontSize: "10.5px", background: "var(--bg)", color: "var(--ink)", border: "1px solid var(--line)", borderRadius: "4px", cursor: "pointer", fontWeight: 600 }}
                       >
                         Scores
                       </button>
@@ -8421,9 +8415,11 @@ export default function AdesResultCalculatorPage() {
                     {pagedRows.length === 0 ? (
                       <tr>
                         <td colSpan={displayedHeaders.length + 1} style={{ padding: "40px", textAlign: "center", color: "var(--muted)" }}>
+                          <div className="og-empty-cell">
                           {processedRows.length === 0 
                             ? "Upload an ADES Marks Excel sheet (.xlsx, .xls) to view calculated student course results and apply moderation." 
                             : "No student records match the active search or column filters."}
+                          </div>
                         </td>
                       </tr>
                     ) : (

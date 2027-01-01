@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useDeferredValue } from 'react';
 import * as XLSX from 'xlsx';
 import { CalendarRange } from 'lucide-react';
 import ToolTopBar from '../components/ToolTopBar';
@@ -14,7 +14,6 @@ import {
   FileSpreadsheet, 
   Archive, 
   Printer, 
-  CheckCircle2, 
   Search, 
   Calendar, 
   BookOpen, 
@@ -124,6 +123,7 @@ const QpStatementPage = () => {
   // UI Navigation & Filters
   const [activeGroupKey, setActiveGroupKey] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [showConfig, setShowConfig] = useState(false);
 
   const setStatus = (msg, type = 'normal') => {
@@ -407,16 +407,16 @@ const QpStatementPage = () => {
   const currentTabItems = useMemo(() => {
     if (!effectiveGroupKey || !processedGroups[effectiveGroupKey]) return [];
     const items = processedGroups[effectiveGroupKey].items;
-    if (!searchQuery.trim()) return items;
+    if (!deferredSearchQuery.trim()) return items;
 
-    const q = searchQuery.toLowerCase();
+    const q = deferredSearchQuery.toLowerCase();
     return items.filter(it => 
       it.formattedDate.toLowerCase().includes(q) ||
       it.courseCode.toLowerCase().includes(q) ||
       it.courseName.toLowerCase().includes(q) ||
       String(it.studentCount).includes(q)
     );
-  }, [effectiveGroupKey, processedGroups, searchQuery]);
+  }, [effectiveGroupKey, processedGroups, deferredSearchQuery]);
 
   // Helper to format course display text e.g. "KU3MDCARS202. - Kerala Culture in Arabic Narratives."
   const formatCourseDisplay = (courseCode, courseName) => {
@@ -711,21 +711,7 @@ const QpStatementPage = () => {
         icon={CalendarRange}
         maxWidth="1440px"
         actions={
-          <div style={{
-            padding: '5px 12px',
-            borderRadius: '999px',
-            fontSize: '12px',
-            fontWeight: 600,
-            background: statusType === 'error' ? 'var(--danger-soft)' : statusType === 'success' ? 'var(--accent-soft)' : 'var(--surface-subtle)',
-            color: statusType === 'error' ? 'var(--danger-ink)' : statusType === 'success' ? 'var(--accent-glow, var(--accent))' : 'var(--muted)',
-            border: '1px solid var(--line)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px'
-          }}>
-            {statusType === 'success' && <CheckCircle2 size={14} />}
-            {statusMsg}
-          </div>
+          <span className={`og-status-pill is-${statusType}`} title={statusMsg}>{statusMsg}</span>
         }
       />
       <div className="og-page-wrap" style={{ maxWidth: '1440px' }}>

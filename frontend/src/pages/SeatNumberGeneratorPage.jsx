@@ -557,7 +557,7 @@ const SeatNumberGeneratorPage = () => {
               </button>
             </div>
           </div>
-          <div className="ui-tabs" role="tablist">
+          <div data-tool-tabs className="ui-tabs" role="tablist">
             {TABS.map((t) => (
               <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className="ui-tab" onClick={() => setTab(t.id)}>
                 {t.label} {result && <span className="ui-tab__count">{num(result[t.field].length)}</span>}

@@ -1,7 +1,6 @@
-import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import { useState, useMemo, useEffect, useRef, useCallback, useDeferredValue } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  ArrowLeft,
   UploadCloud,
   Download,
   FileSpreadsheet,
@@ -35,7 +34,8 @@ import {
 } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import { useAuth } from '../context/AuthContext';
-import ThemeToggle from '../components/ThemeToggle';
+import ToolTopBar from '../components/ToolTopBar';
+import ActionMenu from '../components/ActionMenu';
 import useEscapeKey from '../utils/useEscapeKey';
 import { loadSavedLookups } from '../data/admissionLookups';
 import {
@@ -431,6 +431,7 @@ const StudentCourseAggregatorPage = () => {
   const [viewMode, setViewMode] = useState('cards'); // 'cards' | 'table'
   const [sortBy, setSortBy] = useState('terms_desc'); // 'terms_desc' | 'prn' | 'courses_desc'
   const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [filterSemester, setFilterSemester] = useState('ALL');
   const [filterTerm, setFilterTerm] = useState('ALL');
   const [filterSourceFile, setFilterSourceFile] = useState('ALL');
@@ -1799,7 +1800,7 @@ const StudentCourseAggregatorPage = () => {
   }, [allStudents, subjectCodeMap, collegeNameMap, rulesConfig, prnPermissionsMap, enabledStreamIds]);
 
   const filteredStudents = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = deferredSearchQuery.trim().toLowerCase();
     const list = allStudents.filter((st) => {
       if (filterSemester !== 'ALL' && !st.termsBreakdown.some((tb) => tb.semesterBadge === filterSemester)) {
         return false;
@@ -1910,7 +1911,7 @@ const StudentCourseAggregatorPage = () => {
       });
     }
     return list;
-  }, [allStudents, fyugpAuditMap, filterSemester, filterTerm, filterProgrammeTag, filterTransfer, filterCollege, filterEligibility, filterMajorSubject, filterMinorSubject, multiTermOnly, multiSeatOnly, searchQuery, sortBy, rulesConfig.baseRules]);
+  }, [allStudents, fyugpAuditMap, filterSemester, filterTerm, filterProgrammeTag, filterTransfer, filterCollege, filterEligibility, filterMajorSubject, filterMinorSubject, multiTermOnly, multiSeatOnly, deferredSearchQuery, sortBy, rulesConfig.baseRules]);
 
   const selectedStudent = useMemo(
     () => (selectedStudentKey ? allStudents.find((s) => s.studentKey === selectedStudentKey) || null : null),
@@ -2493,65 +2494,37 @@ const StudentCourseAggregatorPage = () => {
 
   return (
     <div style={styles.page}>
-      {/* Top Sticky Bar */}
-      <header className="og-glass-nav" style={{ ...styles.header, backgroundColor: 'var(--glass-nav)' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-          <button type="button" className="og-back-btn" onClick={() => navigate('/')}>
-            <ArrowLeft size={14} /> Portal
-          </button>
-          <div style={{
-            width: '38px',
-            height: '38px',
-            borderRadius: '10px',
-            backgroundColor: 'var(--accent-soft)',
-            color: 'var(--accent-glow, var(--accent))',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center'
-          }}>
-            <GraduationCap size={20} />
-          </div>
-          <div>
-            <h1 style={{ margin: 0, fontSize: '18px', fontWeight: 800, letterSpacing: '-0.02em' }}>
-              Student Course Selection &amp; Mark Aggregator
-            </h1>
-            <p style={{ margin: '2px 0 0 0', fontSize: '12px', color: 'var(--muted)' }}>
-              {diskVaultAvailable
-                ? 'Auto-synced to Encrypted Mac Disk Vault + Browser IndexedDB (Supabase Disconnected) • Indexed by PRN & Seat Number'
-                : 'Stored locally in Encrypted IndexedDB Vault & portable .rsbackup.json.gz snapshots (Supabase Disconnected) • Indexed by PRN & Seat Number'}
-            </p>
-          </div>
-        </div>
+      <input
+        ref={backupFileInputRef}
+        type="file"
+        data-no-drop
+        accept=".gz,.json,.rsbackup"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) handleLoadBackupFile(f);
+        }}
+        style={{ display: 'none' }}
+      />
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-          <input
-            ref={backupFileInputRef}
-            type="file"
-            accept=".gz,.json,.rsbackup"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) handleLoadBackupFile(f);
-            }}
-            style={{ display: 'none' }}
-          />
-
+      <ToolTopBar
+        title="Student Course Selection & Mark Aggregator"
+        subtitle={
           <span
             style={{
               display: 'inline-flex',
               alignItems: 'center',
               gap: '7px',
-              padding: '5px 10px',
+              padding: '2px 9px',
               borderRadius: '999px',
-              fontSize: '11.5px',
+              fontSize: '11px',
               fontWeight: 700,
               backgroundColor: storagePillInfo.bg,
               color: storagePillInfo.tone,
               fontVariantNumeric: storagePillInfo.isActiveProgress ? 'tabular-nums' : undefined
             }}
-            title={
-              storagePillInfo.title ||
-              'All student course records in this module are stored locally in AES-256 encrypted local vault (Supabase disconnected)'
-            }
+            title={storagePillInfo.title || (diskVaultAvailable
+          ? 'Auto-synced to Encrypted Mac Disk Vault + Browser IndexedDB (Supabase Disconnected) • Indexed by PRN & Seat Number'
+          : 'Stored locally in Encrypted IndexedDB Vault & portable .rsbackup.json.gz snapshots (Supabase Disconnected) • Indexed by PRN & Seat Number')}
           >
             <HardDrive size={12} />
             <span>{storagePillInfo.label}</span>
@@ -2590,113 +2563,64 @@ const StudentCourseAggregatorPage = () => {
               </span>
             )}
           </span>
+        }
+        icon={GraduationCap}
+        maxWidth={null}
+        actions={
+          <>
+            <ActionMenu
+              label="Add Data"
+              icon={Plus}
+              primary={allStudents.length === 0}
+              items={[
+                { label: showDropzone ? 'Hide uploader' : 'Upload files', hint: 'Excel, CSV or ZIP, many at once', icon: UploadCloud, onSelect: () => setShowDropzone((prev) => !prev) },
+                { label: 'Bulk paste or quick add', hint: 'Paste rows from Excel, or add one entry', icon: Plus, onSelect: () => setBulkAddOpen(true) },
+                { heading: 'Templates' },
+                { label: 'Full template', hint: '20 columns with sample rows', icon: FileSpreadsheet, onSelect: () => downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.studentCourseSelections) },
+                { label: 'Course selection template', hint: 'For courses chosen before marks are available', icon: FileSpreadsheet, onSelect: () => downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.courseSelectionOnly) },
+                { heading: 'Backup' },
+                { label: 'Load backup', hint: '.rsbackup.json.gz', icon: HardDrive, onSelect: () => backupFileInputRef.current?.click() },
+                rawEntries.length > 0 && { label: 'Save backup', hint: `${rawEntries.length.toLocaleString()} entries`, icon: Download, onSelect: handleDownloadLocalBackupFile }
+              ]}
+            />
 
-          <button
-            type="button"
-            style={styles.btn}
-            onClick={() => backupFileInputRef.current?.click()}
-            title="Load a previously exported .rsbackup.json.gz local backup snapshot (~1s load)"
-          >
-            <HardDrive size={14} /> Load Backup
-          </button>
+            <ActionMenu
+              label="Rules"
+              icon={SlidersHorizontal}
+              title={`Active profile: ${rulesConfig?.universityName || 'Kannur University'} — ${rulesConfig?.schemeName || ''}`}
+              items={[
+                { label: 'Programme rules', hint: rulesConfig?.universityName || 'Kannur University', icon: SlidersHorizontal, onSelect: () => setRulesModalOpen(true) },
+                { label: `PRN permissions (${prnPermissions.length})`, hint: 'University exemptions for restricted papers', icon: ShieldCheck, onSelect: () => openPermissionModalForStudent() }
+              ]}
+            />
 
-          {rawEntries.length > 0 && (
-            <button
-              type="button"
-              style={styles.btn}
-              onClick={handleDownloadLocalBackupFile}
-              title={`Save ${rawEntries.length.toLocaleString()} entries as a compact local backup file (.rsbackup.json.gz) + IndexedDB`}
-            >
-              <Download size={14} /> Save Backup
-            </button>
-          )}
+            {allStudents.length > 0 && (
+              <button
+                type="button"
+                className="secondary og-head-btn"
+                onClick={() => setReportsModalOpen(true)}
+                title="Download targeted FYUGP reports (Missing KKS, Multidisciplinary Degree, Double Major, College Transfers, etc.)"
+              >
+                <FileSpreadsheet size={14} /> FYUGP Reports
+              </button>
+            )}
 
-          <button
-            type="button"
-            style={styles.btn}
-            onClick={() => downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.studentCourseSelections)}
-            title="Download sample 20-column template with 3 sample rows & column guide"
-          >
-            <FileSpreadsheet size={14} /> Template (.xlsx)
-          </button>
-
-          <button
-            type="button"
-            style={styles.btn}
-            onClick={() => downloadGuidedExcelTemplate(EXCEL_IMPORT_TEMPLATES.courseSelectionOnly)}
-            title="Small template to upload the courses students selected (e.g. Semester 6), before marks are available"
-          >
-            <FileSpreadsheet size={14} /> Course Selection Template
-          </button>
-
-          <button
-            type="button"
-            style={styles.btn}
-            onClick={() => setBulkAddOpen(true)}
-            title="Paste multiple rows directly from Excel or add an individual student course entry"
-          >
-            <Plus size={14} /> Bulk Paste / Quick Add
-          </button>
-
-          <button
-            type="button"
-            style={styles.btn}
-            onClick={() => setShowDropzone((prev) => !prev)}
-          >
-            <UploadCloud size={14} /> {showDropzone ? 'Hide Uploader' : 'Bulk Upload Files'}
-          </button>
-
-          <button
-            type="button"
-            style={{ ...styles.btn, borderColor: '#0d9488', color: 'var(--teal-ink)', backgroundColor: 'var(--teal-soft)' }}
-            onClick={() => setRulesModalOpen(true)}
-            title={`Active Profile: ${rulesConfig?.universityName || 'Kannur University'} — ${rulesConfig?.schemeName || ''}`}
-          >
-            <SlidersHorizontal size={14} /> Rules: {rulesConfig?.universityName || 'Kannur University'}
-          </button>
-
-          <button
-            type="button"
-            style={{
-              ...styles.btn,
-              borderColor: prnPermissions.length > 0 ? 'var(--success)' : 'var(--rose-ink)',
-              color: prnPermissions.length > 0 ? 'var(--success-ink)' : 'var(--rose-ink)',
-              backgroundColor: prnPermissions.length > 0 ? 'var(--success-soft)' : 'var(--rose-soft)'
-            }}
-            onClick={() => openPermissionModalForStudent()}
-            title="Manage PRN-level University permissions/exemptions for restricted programme-paper combinations (stored encrypted locally)"
-          >
-            <ShieldCheck size={14} /> PRN Permissions ({prnPermissions.length})
-          </button>
-
-          {allStudents.length > 0 && (
-            <button
-              type="button"
-              style={{ ...styles.btn, borderColor: 'var(--accent)', color: 'var(--info-ink)', backgroundColor: 'var(--info-soft)' }}
-              onClick={() => setReportsModalOpen(true)}
-              title="Download targeted FYUGP reports (Missing KKS, Multidisciplinary Degree, Double Major, College Transfers, etc.)"
-            >
-              <FileSpreadsheet size={14} /> FYUGP Reports
-            </button>
-          )}
-
-          {filteredStudents.length > 0 && (
-            <button
-              type="button"
-              disabled={Boolean(isExporting)}
-              style={{ ...styles.primaryBtn, opacity: isExporting ? 0.65 : 1 }}
-              onClick={() => handleExportWorkbook()}
-            >
-              <Download size={14} />{' '}
-              {isExporting === 'workbook'
-                ? 'Exporting...'
-                : `Export Excel (${filteredStudents.length.toLocaleString()})`}
-            </button>
-          )}
-
-          <ThemeToggle />
-        </div>
-      </header>
+            {filteredStudents.length > 0 && (
+              <button
+                type="button"
+                className="primary og-head-btn"
+                disabled={Boolean(isExporting)}
+                onClick={() => handleExportWorkbook()}
+              >
+                <Download size={14} />{' '}
+                {isExporting === 'workbook'
+                  ? 'Exporting...'
+                  : `Export Excel (${filteredStudents.length.toLocaleString()})`}
+              </button>
+            )}
+          </>
+        }
+      />
 
       <main style={styles.main}>
         {/* Scientific / Truncated ID or Abnormal Clustering Diagnostic Banner */}
@@ -3497,11 +3421,11 @@ const StudentCourseAggregatorPage = () => {
           <section style={{ ...styles.card, padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '11px' }}>
             {/* Row 1: One-Click Transfer & Stream Lens Pills */}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+              <div data-tool-tabs style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
                 {[
                   { key: 'ALL', label: `All (${allStudents.length.toLocaleString()})`, activeColor: 'var(--accent)' },
                   { key: 'college_transfer', label: `College Transfers (${transferStats.collegeTransfers.toLocaleString()})`, activeColor: '#d97706' },
-                  { key: 'programme_change', label: `Programme Changes (${transferStats.programmeChanges.toLocaleString()})`, activecolor: 'var(--rose-ink)' },
+                  { key: 'programme_change', label: `Programme Changes (${transferStats.programmeChanges.toLocaleString()})`, activeColor: '#be123c' },
                   { key: 'any_transfer', label: `Any Transfer (${transferStats.anyTransfer.toLocaleString()})`, activeColor: '#7c3aed' }
                 ].map((tab) => {
                   const active = filterTransfer === tab.key;
@@ -5376,10 +5300,10 @@ const StudentCourseAggregatorPage = () => {
               </button>
             </div>
 
-            <div style={{ padding: '10px 20px', borderBottom: '1px solid var(--line)', display: 'flex', gap: '8px' }}>
+            <div data-tool-tabs style={{ padding: '10px 20px', borderBottom: '1px solid var(--line)', display: 'flex', gap: '8px' }}>
               <button
                 type="button"
-                onClick={() => setBulkAddTab('paste')}
+                aria-pressed={bulkAddTab === 'paste'} onClick={() => setBulkAddTab('paste')}
                 style={{
                   ...styles.btn,
                   backgroundColor: bulkAddTab === 'paste' ? 'var(--accent)' : 'var(--bg)',
@@ -5391,7 +5315,7 @@ const StudentCourseAggregatorPage = () => {
               </button>
               <button
                 type="button"
-                onClick={() => setBulkAddTab('single')}
+                aria-pressed={bulkAddTab === 'single'} onClick={() => setBulkAddTab('single')}
                 style={{
                   ...styles.btn,
                   backgroundColor: bulkAddTab === 'single' ? 'var(--accent)' : 'var(--bg)',
@@ -7650,18 +7574,18 @@ const StudentCourseAggregatorPage = () => {
 
             <div style={{ padding: '16px 20px', overflowY: 'auto', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: '14px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-                <div style={{ display: 'flex', gap: '6px' }}>
+                <div data-tool-tabs style={{ display: 'flex', gap: '6px' }}>
                   <button
                     type="button"
                     style={permMode === 'single' ? styles.primaryBtn : styles.btn}
-                    onClick={() => setPermMode('single')}
+                    aria-pressed={permMode === 'single'} onClick={() => setPermMode('single')}
                   >
                     <Plus size={13} /> Single PRN
                   </button>
                   <button
                     type="button"
                     style={permMode === 'bulk' ? styles.primaryBtn : styles.btn}
-                    onClick={() => setPermMode('bulk')}
+                    aria-pressed={permMode === 'bulk'} onClick={() => setPermMode('bulk')}
                   >
                     <Layers size={13} /> Bulk Paste PRNs
                   </button>

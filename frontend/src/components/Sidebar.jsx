@@ -9,6 +9,7 @@ import {
   PanelLeftOpen
 } from 'lucide-react';
 import ThemeToggle from './ThemeToggle';
+import { ToolSwitcherButton } from './ToolSwitcher';
 
 const Sidebar = ({ activePage, setActivePage, stats }) => {
   const [isOpen, setIsOpen] = useState(true);
@@ -112,7 +113,8 @@ const Sidebar = ({ activePage, setActivePage, stats }) => {
       </section>
 
       <div style={{ marginTop: '14px', paddingTop: '14px', borderTop: '1px solid var(--line)' }}>
-        <div style={{ display: 'flex', justifyContent: 'center' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
+          <ToolSwitcherButton compact={!isOpen} />
           <ThemeToggle
             compact={!isOpen}
             style={{ width: isOpen ? '100%' : 'auto', justifyContent: 'center' }}
@@ -197,7 +199,7 @@ const styles = {
   navBtnActive: {
     backgroundColor: 'var(--accent-soft)',
     color: 'var(--accent-glow, var(--accent))',
-    borderColor: 'var(--line)',
+    border: '1px solid var(--line)',
     fontWeight: 700
   },
   panel: {

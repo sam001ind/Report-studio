@@ -1,7 +1,8 @@
-import { useState, useMemo, useRef, useEffect } from 'react';
+import { useState, useMemo, useRef, useEffect, useDeferredValue } from 'react';
 import { supabase } from '../supabaseClient';
 import { useAuth } from '../context/AuthContext';
 import ToolTopBar from '../components/ToolTopBar';
+import ActionMenu from '../components/ActionMenu';
 import useEscapeKey from '../utils/useEscapeKey';
 import {
   fetchCollegeEmailsFromSupabase,
@@ -98,6 +99,7 @@ export default function ConfisectionExamReportPage() {
   const [activeTab, setActiveTab] = useState('qp_email_dispatch'); // 'qp_email_dispatch' | 'consolidated' | 'venue_email' | 'press_print' | 'venue_packing' | 'course_summary' | 'raw'
   const [bufferRule, setBufferRule] = useState('plus1'); // 'none' | 'plus1' | 'plus2' | 'five_percent'
   const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [selectedDate, setSelectedDate] = useState('ALL');
   const [selectedVenue, setSelectedVenue] = useState('ALL');
   const [selectedSession, setSelectedSession] = useState('ALL'); // 'ALL' | 'FN' | 'AN'
@@ -592,7 +594,7 @@ export default function ConfisectionExamReportPage() {
 
   // Active filtered records
   const currentFilteredRows = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = deferredSearchQuery.trim().toLowerCase();
 
     const applyCommonFilter = (item) => {
       if (selectedDate !== 'ALL' && item.examDate !== selectedDate) return false;
@@ -673,7 +675,7 @@ export default function ConfisectionExamReportPage() {
     }
 
     return [];
-  }, [activeTab, qpEmailDispatchRows, consolidatedRows, venueEmailSummaryRows, pressPrintOrderRows, courseSummaryRows, rawRows, searchQuery, selectedDate, selectedSession, selectedVenue]);
+  }, [activeTab, qpEmailDispatchRows, consolidatedRows, venueEmailSummaryRows, pressPrintOrderRows, courseSummaryRows, rawRows, deferredSearchQuery, selectedDate, selectedSession, selectedVenue]);
 
   // Paginated view
   const paginatedRows = useMemo(() => {
@@ -966,60 +968,29 @@ export default function ConfisectionExamReportPage() {
             <button
               type="button"
               onClick={() => setShowEmailDirectoryModal(true)}
-              className="secondary"
-              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '7px 12px', fontSize: '12.5px' }}
+              className="secondary og-head-btn"
               title="Manage official college emails"
             >
-              <Mail size={14} color="var(--accent)" /> Email Directory ({emailDirectory.length})
+              <Mail size={14} /> Emails ({emailDirectory.length})
             </button>
-
-            <button
-              type="button"
-              onClick={() => setShowGuideModal(true)}
-              className="secondary"
-              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '7px 12px', fontSize: '12.5px' }}
-            >
+            <button type="button" onClick={handleDownloadTemplate} className="secondary og-head-btn" title="Download the Excel template">
+              <FileSpreadsheet size={14} /> Template
+            </button>
+            <button type="button" onClick={() => setShowGuideModal(true)} className="secondary og-head-btn">
               <HelpCircle size={14} /> Guide
             </button>
-
-            <button
-              type="button"
-              onClick={handleDownloadTemplate}
-              className="secondary"
-              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '7px 12px', fontSize: '12.5px' }}
-            >
-              <FileSpreadsheet size={14} /> Template (.xlsx)
-            </button>
-
-          {consolidatedRows.length > 0 && (
-            <>
-              <button
-                type="button"
-                onClick={handleExportQpEmailReportOnly}
-                className="secondary"
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 14px', fontSize: '13px', color: '#059669', borderColor: 'rgba(5, 150, 105, 0.3)' }}
-                title="Export QP Email Dispatch Report (.xlsx)"
-              >
-                <Download size={15} /> Export QP Dispatch (.xlsx)
-              </button>
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="secondary"
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 14px', fontSize: '13px' }}
-              >
-                <Printer size={15} /> Print View
-              </button>
-              <button
-                type="button"
-                onClick={handleExportExcel}
-                className="primary"
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '7px 14px', fontSize: '12.5px', background: '#e11d48', borderColor: '#e11d48' }}
-              >
-                <Download size={14} /> Export All Sheets (.xlsx)
-              </button>
-            </>
-          )}
+            {consolidatedRows.length > 0 && (
+              <ActionMenu
+                label="Download"
+                icon={Download}
+                primary
+                items={[
+                  { label: 'All sheets', hint: 'Excel workbook', icon: FileSpreadsheet, onSelect: handleExportExcel },
+                  { label: 'QP dispatch report only', hint: 'Excel workbook', icon: Mail, onSelect: handleExportQpEmailReportOnly },
+                  { label: 'Print this view', icon: Printer, onSelect: () => window.print() }
+                ]}
+              />
+            )}
           </>
         }
       />
@@ -1173,12 +1144,7 @@ export default function ConfisectionExamReportPage() {
       </div>
 
       {/* KPI Stat Cards */}
-      <div style={{
-        display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-        gap: '14px',
-        marginBottom: '20px'
-      }}>
+      <div className="og-stats-tight" style={{ display: 'grid', marginBottom: '16px', '--stat-min': '170px' }}>
         {/* Candidates */}
         <div className="card" style={{ padding: '16px 20px', margin: 0, borderLeft: '4px solid var(--accent)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
@@ -1269,21 +1235,21 @@ export default function ConfisectionExamReportPage() {
       {/* Main Container with Tabs & Data View */}
       <div className="card" style={{ padding: 0, overflow: 'hidden', borderRadius: '12px' }}>
         {/* Tab Navigation */}
-        <div style={{ 
+        <div data-tool-tabs style={{ 
           display: 'flex', 
           borderBottom: '1px solid var(--line)', 
           background: 'var(--bg)', 
-          padding: '4px 16px 0', 
+          padding: '4px 8px 0', 
           overflowX: 'auto',
-          gap: '6px'
+          gap: '2px'
         }}>
           {/* 1. QP Email Dispatch Report */}
           <button
             type="button"
-            onClick={() => { setActiveTab('qp_email_dispatch'); setCurrentPage(0); }}
+            aria-pressed={activeTab === 'qp_email_dispatch'} onClick={() => { setActiveTab('qp_email_dispatch'); setCurrentPage(0); }}
             style={{
-              padding: '10px 16px',
-              fontSize: '13px',
+              padding: '9px 7px',
+              fontSize: '12px',
               fontWeight: 700,
               background: activeTab === 'qp_email_dispatch' ? 'var(--panel)' : 'transparent',
               color: activeTab === 'qp_email_dispatch' ? '#059669' : 'var(--muted)',
@@ -1293,14 +1259,14 @@ export default function ConfisectionExamReportPage() {
               cursor: 'pointer',
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '8px',
+              gap: '5px',
               whiteSpace: 'nowrap'
             }}
           >
-            <Send size={16} color={activeTab === 'qp_email_dispatch' ? '#059669' : 'var(--muted)'} />
+            <Send size={13} color={activeTab === 'qp_email_dispatch' ? '#059669' : 'var(--muted)'} />
             QP Email Dispatch Report
             <span style={{ 
-              padding: '2px 7px', 
+              padding: '1px 6px', 
               borderRadius: '10px', 
               fontSize: '11px', 
               fontWeight: 700,
@@ -1314,10 +1280,10 @@ export default function ConfisectionExamReportPage() {
           {/* 2. Master Schedule */}
           <button
             type="button"
-            onClick={() => { setActiveTab('consolidated'); setCurrentPage(0); }}
+            aria-pressed={activeTab === 'consolidated'} onClick={() => { setActiveTab('consolidated'); setCurrentPage(0); }}
             style={{
-              padding: '10px 16px',
-              fontSize: '13px',
+              padding: '9px 7px',
+              fontSize: '12px',
               fontWeight: 700,
               background: activeTab === 'consolidated' ? 'var(--panel)' : 'transparent',
               color: activeTab === 'consolidated' ? 'var(--accent)' : 'var(--muted)',
@@ -1327,14 +1293,14 @@ export default function ConfisectionExamReportPage() {
               cursor: 'pointer',
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '8px',
+              gap: '5px',
               whiteSpace: 'nowrap'
             }}
           >
-            <PackageCheck size={16} />
+            <PackageCheck size={13} />
             Consolidated Master Schedule
             <span style={{ 
-              padding: '2px 7px', 
+              padding: '1px 6px', 
               borderRadius: '10px', 
               fontSize: '11px', 
               fontWeight: 700,
@@ -1348,10 +1314,10 @@ export default function ConfisectionExamReportPage() {
           {/* 2. Venue College Email Dispatch */}
           <button
             type="button"
-            onClick={() => { setActiveTab('venue_email'); setCurrentPage(0); }}
+            aria-pressed={activeTab === 'venue_email'} onClick={() => { setActiveTab('venue_email'); setCurrentPage(0); }}
             style={{
-              padding: '10px 16px',
-              fontSize: '13px',
+              padding: '9px 7px',
+              fontSize: '12px',
               fontWeight: 700,
               background: activeTab === 'venue_email' ? 'var(--panel)' : 'transparent',
               color: activeTab === 'venue_email' ? '#059669' : 'var(--muted)',
@@ -1361,14 +1327,14 @@ export default function ConfisectionExamReportPage() {
               cursor: 'pointer',
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '8px',
+              gap: '5px',
               whiteSpace: 'nowrap'
             }}
           >
-            <Mail size={16} color={activeTab === 'venue_email' ? '#059669' : 'var(--muted)'} />
+            <Mail size={13} color={activeTab === 'venue_email' ? '#059669' : 'var(--muted)'} />
             College Email Dispatch
             <span style={{ 
-              padding: '2px 7px', 
+              padding: '1px 6px', 
               borderRadius: '10px', 
               fontSize: '11px', 
               fontWeight: 700,
@@ -1382,10 +1348,10 @@ export default function ConfisectionExamReportPage() {
           {/* 3. Daily Press Print Order */}
           <button
             type="button"
-            onClick={() => { setActiveTab('press_print'); setCurrentPage(0); }}
+            aria-pressed={activeTab === 'press_print'} onClick={() => { setActiveTab('press_print'); setCurrentPage(0); }}
             style={{
-              padding: '10px 16px',
-              fontSize: '13px',
+              padding: '9px 7px',
+              fontSize: '12px',
               fontWeight: 700,
               background: activeTab === 'press_print' ? 'var(--panel)' : 'transparent',
               color: activeTab === 'press_print' ? '#e11d48' : 'var(--muted)',
@@ -1395,14 +1361,14 @@ export default function ConfisectionExamReportPage() {
               cursor: 'pointer',
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '8px',
+              gap: '5px',
               whiteSpace: 'nowrap'
             }}
           >
-            <Printer size={16} color={activeTab === 'press_print' ? '#e11d48' : 'var(--muted)'} />
+            <Printer size={13} color={activeTab === 'press_print' ? '#e11d48' : 'var(--muted)'} />
             Daily Press Print Order
             <span style={{ 
-              padding: '2px 7px', 
+              padding: '1px 6px', 
               borderRadius: '10px', 
               fontSize: '11px', 
               fontWeight: 700,
@@ -1416,10 +1382,10 @@ export default function ConfisectionExamReportPage() {
           {/* 4. Venue Packing Slips */}
           <button
             type="button"
-            onClick={() => { setActiveTab('venue_packing'); setCurrentPage(0); }}
+            aria-pressed={activeTab === 'venue_packing'} onClick={() => { setActiveTab('venue_packing'); setCurrentPage(0); }}
             style={{
-              padding: '10px 16px',
-              fontSize: '13px',
+              padding: '9px 7px',
+              fontSize: '12px',
               fontWeight: 700,
               background: activeTab === 'venue_packing' ? 'var(--panel)' : 'transparent',
               color: activeTab === 'venue_packing' ? '#7c3aed' : 'var(--muted)',
@@ -1429,14 +1395,14 @@ export default function ConfisectionExamReportPage() {
               cursor: 'pointer',
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '8px',
+              gap: '5px',
               whiteSpace: 'nowrap'
             }}
           >
-            <ClipboardList size={16} color={activeTab === 'venue_packing' ? '#7c3aed' : 'var(--muted)'} />
+            <ClipboardList size={13} color={activeTab === 'venue_packing' ? '#7c3aed' : 'var(--muted)'} />
             Venue Packing Slips &amp; Checklist
             <span style={{ 
-              padding: '2px 7px', 
+              padding: '1px 6px', 
               borderRadius: '10px', 
               fontSize: '11px', 
               fontWeight: 700,
@@ -1450,10 +1416,10 @@ export default function ConfisectionExamReportPage() {
           {/* 5. Course Master Summary */}
           <button
             type="button"
-            onClick={() => { setActiveTab('course_summary'); setCurrentPage(0); }}
+            aria-pressed={activeTab === 'course_summary'} onClick={() => { setActiveTab('course_summary'); setCurrentPage(0); }}
             style={{
-              padding: '10px 16px',
-              fontSize: '13px',
+              padding: '9px 7px',
+              fontSize: '12px',
               fontWeight: 700,
               background: activeTab === 'course_summary' ? 'var(--panel)' : 'transparent',
               color: activeTab === 'course_summary' ? '#d97706' : 'var(--muted)',
@@ -1463,14 +1429,14 @@ export default function ConfisectionExamReportPage() {
               cursor: 'pointer',
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '8px',
+              gap: '5px',
               whiteSpace: 'nowrap'
             }}
           >
-            <BookOpen size={16} color={activeTab === 'course_summary' ? '#d97706' : 'var(--muted)'} />
+            <BookOpen size={13} color={activeTab === 'course_summary' ? '#d97706' : 'var(--muted)'} />
             Course Master Summary
             <span style={{ 
-              padding: '2px 7px', 
+              padding: '1px 6px', 
               borderRadius: '10px', 
               fontSize: '11px', 
               fontWeight: 700,
@@ -1484,10 +1450,10 @@ export default function ConfisectionExamReportPage() {
           {/* 6. Raw Source Rows */}
           <button
             type="button"
-            onClick={() => { setActiveTab('raw'); setCurrentPage(0); }}
+            aria-pressed={activeTab === 'raw'} onClick={() => { setActiveTab('raw'); setCurrentPage(0); }}
             style={{
-              padding: '10px 16px',
-              fontSize: '13px',
+              padding: '9px 7px',
+              fontSize: '12px',
               fontWeight: 700,
               background: activeTab === 'raw' ? 'var(--panel)' : 'transparent',
               color: activeTab === 'raw' ? 'var(--accent)' : 'var(--muted)',
@@ -1497,14 +1463,14 @@ export default function ConfisectionExamReportPage() {
               cursor: 'pointer',
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '8px',
+              gap: '5px',
               whiteSpace: 'nowrap'
             }}
           >
-            <FileSpreadsheet size={16} />
+            <FileSpreadsheet size={13} />
             Raw Source Rows
             <span style={{ 
-              padding: '2px 7px', 
+              padding: '1px 6px', 
               borderRadius: '10px', 
               fontSize: '11px', 
               fontWeight: 700,

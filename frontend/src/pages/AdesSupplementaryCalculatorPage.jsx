@@ -1,7 +1,7 @@
-import { useState, useEffect, useMemo, useRef, Fragment } from "react";
+import { useState, useEffect, useMemo, useRef, Fragment, useDeferredValue } from "react";
 import { Link } from "react-router-dom";
 import * as XLSX from "xlsx";
-import ThemeToggle from "../components/ThemeToggle";
+import HeaderControls from "../components/HeaderControls";
 import { 
   ArrowLeft, 
   Upload, 
@@ -379,11 +379,14 @@ export default function AdesSupplementaryCalculatorPage() {
   const [allowPrOnlyModeration, setAllowPrOnlyModeration] = useState(false); // Moderation on solely ESE-PR courses toggle (default: false)
   const [activeTab, setActiveTab] = useState("results"); // "results" | "students" | "moderation" | "simulation"
   const [moderationSearch, setModerationSearch] = useState("");
+  const deferredModerationSearch = useDeferredValue(moderationSearch);
   const [modSortConfig, setModSortConfig] = useState({ column: "rawFailed", direction: "desc" });
   const [modFilterType, setModFilterType] = useState("ALL"); // "ALL" | "TH" | "PR_ONLY"
   const [modFilterStatus, setModFilterStatus] = useState("ALL"); // "ALL" | "FAILED" | "NEAR_PASS" | "ACTIVE_MOD" | "RESCUED"
   const [simSearchQuery, setSimSearchQuery] = useState("");
+  const deferredSimSearchQuery = useDeferredValue(simSearchQuery);
   const [studentSearchQuery, setStudentSearchQuery] = useState("");
+  const deferredStudentSearchQuery = useDeferredValue(studentSearchQuery);
   const [studentFilterStatus, setStudentFilterStatus] = useState("ALL"); // "ALL" | "PASS" | "FAIL" | "RESCUED"
   const [studentProgramFilter, setStudentProgramFilter] = useState("ALL");
   const [studentCourseFilter, setStudentCourseFilter] = useState("ALL");
@@ -431,6 +434,7 @@ export default function AdesSupplementaryCalculatorPage() {
   const [comparisonFilterStatus, setComparisonFilterStatus] = useState("ALL"); // "ALL" | "MISMATCH" | "MOD_DIFF" | "EXACT_MATCH" | "PASSED_HERE_FAILED_PUB" | "FAILED_HERE_PASSED_PUB" | "HELD_MISMATCH" | "NOT_IN_DATA"
   const [comparisonCollegeFilter, setComparisonCollegeFilter] = useState("ALL");
   const [comparisonSearch, setComparisonSearch] = useState("");
+  const deferredComparisonSearch = useDeferredValue(comparisonSearch);
   const [comparisonPage, setComparisonPage] = useState(0);
   const comparisonPageSize = 50;
   const rowsPerPage = comparisonPageSize;
@@ -438,12 +442,14 @@ export default function AdesSupplementaryCalculatorPage() {
 
   // Table Filters & Pagination
   const [searchQuery, setSearchQuery] = useState("");
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [selectedFacultyFilter, setSelectedFacultyFilter] = useState("ALL");
   const [selectedCollegeFilter, setSelectedCollegeFilter] = useState("ALL");
   const [selectedProgramFilter, setSelectedProgramFilter] = useState("ALL");
   const [selectedCourseFilter, setSelectedCourseFilter] = useState("ALL");
   const [selectedResultFilter, setSelectedResultFilter] = useState("ALL");
   const [columnFilters, setColumnFilters] = useState({});
+  const deferredColumnFilters = useDeferredValue(columnFilters);
   const [sortConfig, setSortConfig] = useState({ column: null, direction: null });
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(50);
@@ -3555,15 +3561,15 @@ export default function AdesSupplementaryCalculatorPage() {
 
   // Filtered Course Simulation Data (based on simSearchQuery)
   const filteredSimulationCourses = useMemo(() => {
-    if (!simSearchQuery.trim()) return courseSimulationData;
-    const q = simSearchQuery.toLowerCase().trim();
+    if (!deferredSimSearchQuery.trim()) return courseSimulationData;
+    const q = deferredSimSearchQuery.toLowerCase().trim();
     return courseSimulationData.filter(c => 
       c.courseCode.toLowerCase().includes(q) ||
       c.courseName.toLowerCase().includes(q) ||
       c.faculty.toLowerCase().includes(q) ||
       c.program.toLowerCase().includes(q)
     );
-  }, [courseSimulationData, simSearchQuery]);
+  }, [courseSimulationData, deferredSimSearchQuery]);
 
   // Course Moderation Manager enriched dataset
   const moderationCoursesList = useMemo(() => {
@@ -3650,8 +3656,8 @@ export default function AdesSupplementaryCalculatorPage() {
     }
 
     // Search query
-    if (moderationSearch.trim()) {
-      const q = moderationSearch.toLowerCase().trim();
+    if (deferredModerationSearch.trim()) {
+      const q = deferredModerationSearch.toLowerCase().trim();
       list = list.filter(c => 
         (c.courseCode && c.courseCode.toLowerCase().includes(q)) ||
         (c.courseName && c.courseName.toLowerCase().includes(q)) ||
@@ -3707,7 +3713,7 @@ export default function AdesSupplementaryCalculatorPage() {
     }
 
     return list;
-  }, [moderationCoursesList, modFilterType, modFilterStatus, moderationSearch, modSortConfig]);
+  }, [moderationCoursesList, modFilterType, modFilterStatus, deferredModerationSearch, modSortConfig]);
 
   // Handler for sorting moderation columns
   const handleModSort = (column) => {
@@ -4140,8 +4146,8 @@ export default function AdesSupplementaryCalculatorPage() {
     }
 
     // 4. Search query
-    if (studentSearchQuery.trim()) {
-      const q = studentSearchQuery.toLowerCase().trim();
+    if (deferredStudentSearchQuery.trim()) {
+      const q = deferredStudentSearchQuery.toLowerCase().trim();
       list = list.filter(st => 
         st.prn.toLowerCase().includes(q) ||
         st.seatNumber.toLowerCase().includes(q) ||
@@ -4156,7 +4162,7 @@ export default function AdesSupplementaryCalculatorPage() {
     }
 
     return list;
-  }, [studentSemesterData, studentCollegeFilter, studentProgramFilter, studentCourseFilter, studentSearchQuery]);
+  }, [studentSemesterData, studentCollegeFilter, studentProgramFilter, studentCourseFilter, deferredStudentSearchQuery]);
 
   // Student Metrics calculated directly from the active scoped filters (for main student view)
   const studentMetrics = useMemo(() => {
@@ -4783,8 +4789,8 @@ export default function AdesSupplementaryCalculatorPage() {
       list = list.filter(r => !!r.calcIsHeldback);
     }
 
-    if (comparisonSearch.trim()) {
-      const q = comparisonSearch.toLowerCase().trim();
+    if (deferredComparisonSearch.trim()) {
+      const q = deferredComparisonSearch.toLowerCase().trim();
       list = list.filter(r => 
         (r.prn && r.prn.toLowerCase().includes(q)) ||
         (r.seat && r.seat.toLowerCase().includes(q)) ||
@@ -4795,7 +4801,7 @@ export default function AdesSupplementaryCalculatorPage() {
     }
 
     return list;
-  }, [comparisonRecords, comparisonCollegeFilter, comparisonFilterStatus, comparisonSearch]);
+  }, [comparisonRecords, comparisonCollegeFilter, comparisonFilterStatus, deferredComparisonSearch]);
 
   const handleExportComparisonExcel = (recordsToExport = filteredComparisonRecords, customFilename = null) => {
     if (!recordsToExport || recordsToExport.length === 0) {
@@ -6320,10 +6326,10 @@ export default function AdesSupplementaryCalculatorPage() {
     const hasProgFilter = selectedProgramFilter !== "ALL";
     const hasCourseFilter = selectedCourseFilter !== "ALL";
     const hasFacultyFilter = selectedFacultyFilter !== "ALL";
-    const hasSearch = !!searchQuery;
-    const q = hasSearch ? searchQuery.toLowerCase().trim() : "";
+    const hasSearch = !!deferredSearchQuery;
+    const q = hasSearch ? deferredSearchQuery.toLowerCase().trim() : "";
     const cleanedCourseFilter = hasCourseFilter ? cleanCourseCode(selectedCourseFilter) : "";
-    const activeFilterEntries = Object.entries(columnFilters);
+    const activeFilterEntries = Object.entries(deferredColumnFilters);
     const hasColFilters = activeFilterEntries.length > 0;
 
     // Single-pass filter — avoids 6× full array traversals
@@ -6353,7 +6359,7 @@ export default function AdesSupplementaryCalculatorPage() {
       result.push(r);
     }
     return result;
-  }, [processedRows, selectedFacultyFilter, selectedCollegeFilter, selectedProgramFilter, selectedCourseFilter, searchQuery, columnFilters]);
+  }, [processedRows, selectedFacultyFilter, selectedCollegeFilter, selectedProgramFilter, selectedCourseFilter, deferredSearchQuery, deferredColumnFilters]);
 
   // Unique Lists for Dropdown Filters (Cascading & Contextual)
   const uniqueFaculties = useMemo(() => {
@@ -6860,7 +6866,7 @@ export default function AdesSupplementaryCalculatorPage() {
             >
               <HelpCircle size={13} /> Guide
             </button>
-            <ThemeToggle compact />
+            <HeaderControls />
           </div>
         </header>
       )}
@@ -6878,10 +6884,10 @@ export default function AdesSupplementaryCalculatorPage() {
         flexWrap: "wrap"
       }}>
         {/* Segmented Tab Pill Navigation */}
-        <div style={{ display: "flex", background: "var(--bg)", padding: "2px", borderRadius: "9px", border: "1px solid var(--line)", gap: "2px", overflowX: "auto" }}>
+        <div data-tool-tabs style={{ display: "flex", background: "var(--bg)", padding: "2px", borderRadius: "9px", border: "1px solid var(--line)", gap: "2px", overflowX: "auto" }}>
           <button
             type="button"
-            onClick={() => setActiveTab("results")}
+            aria-pressed={activeTab === "results"} onClick={() => setActiveTab("results")}
             style={{
               display: "flex",
               alignItems: "center",
@@ -6901,7 +6907,7 @@ export default function AdesSupplementaryCalculatorPage() {
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab("students")}
+            aria-pressed={activeTab === "students"} onClick={() => setActiveTab("students")}
             style={{
               display: "flex",
               alignItems: "center",
@@ -6921,7 +6927,7 @@ export default function AdesSupplementaryCalculatorPage() {
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab("simulation")}
+            aria-pressed={activeTab === "simulation"} onClick={() => setActiveTab("simulation")}
             style={{
               display: "flex",
               alignItems: "center",
@@ -6941,7 +6947,7 @@ export default function AdesSupplementaryCalculatorPage() {
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab("moderation")}
+            aria-pressed={activeTab === "moderation"} onClick={() => setActiveTab("moderation")}
             style={{
               display: "flex",
               alignItems: "center",
@@ -6961,7 +6967,7 @@ export default function AdesSupplementaryCalculatorPage() {
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab("comparison")}
+            aria-pressed={activeTab === "comparison"} onClick={() => setActiveTab("comparison")}
             style={{
               display: "flex",
               alignItems: "center",
@@ -7358,7 +7364,7 @@ export default function AdesSupplementaryCalculatorPage() {
             <button
               type="button"
               onClick={() => toggleSidebarSection("baseline")}
-              style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", padding: "9px 11px", background: "transparent", border: "none", cursor: "pointer", textAlign: "left" }}
+              style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", padding: "9px 11px", background: "transparent", color: "var(--ink)", border: "none", cursor: "pointer", textAlign: "left" }}
             >
               <span style={{ fontSize: "12px", fontWeight: 700, color: previousReports.length > 0 ? "#6366f1" : "var(--ink)", display: "flex", alignItems: "center", gap: "6px" }}>
                 <Layers size={13} color={previousReports.length > 0 ? "#6366f1" : "var(--muted)"} /> Earlier Event ADES
@@ -7571,7 +7577,7 @@ export default function AdesSupplementaryCalculatorPage() {
             <button
               type="button"
               onClick={() => toggleSidebarSection("gazette")}
-              style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", padding: "9px 11px", background: "transparent", border: "none", cursor: "pointer", textAlign: "left" }}
+              style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", padding: "9px 11px", background: "transparent", color: "var(--ink)", border: "none", cursor: "pointer", textAlign: "left" }}
             >
               <span style={{ fontSize: "12px", fontWeight: 700, color: gazetteReports.length > 0 ? "#10b981" : "var(--ink)", display: "flex", alignItems: "center", gap: "6px" }}>
                 <FileCheck size={13} color={gazetteReports.length > 0 ? "#10b981" : "var(--muted)"} /> Result Gazette
@@ -7747,7 +7753,7 @@ export default function AdesSupplementaryCalculatorPage() {
             <button
               type="button"
               onClick={() => toggleSidebarSection("absent")}
-              style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", padding: "9px 11px", background: "transparent", border: "none", cursor: "pointer", textAlign: "left" }}
+              style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", padding: "9px 11px", background: "transparent", color: "var(--ink)", border: "none", cursor: "pointer", textAlign: "left" }}
             >
               <span style={{ fontSize: "12px", fontWeight: 700, color: absentList.length > 0 ? "#ef4444" : "var(--ink)", display: "flex", alignItems: "center", gap: "6px" }}>
                 <UserX size={13} color={absentList.length > 0 ? "#ef4444" : "var(--muted)"} /> Absent Mark Entry
@@ -7863,7 +7869,7 @@ export default function AdesSupplementaryCalculatorPage() {
             <button
               type="button"
               onClick={() => toggleSidebarSection("malpractice")}
-              style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", padding: "9px 11px", background: "transparent", border: "none", cursor: "pointer", textAlign: "left" }}
+              style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", padding: "9px 11px", background: "transparent", color: "var(--ink)", border: "none", cursor: "pointer", textAlign: "left" }}
             >
               <span style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "12px", fontWeight: 700, color: malpracticeList.length > 0 ? "var(--warning-ink)" : "var(--ink)" }}>
                 <ShieldAlert size={13} color={malpracticeList.length > 0 ? "#d97706" : "var(--muted)"} /> Malpractice Entry
@@ -7979,7 +7985,7 @@ export default function AdesSupplementaryCalculatorPage() {
             <button
               type="button"
               onClick={() => toggleSidebarSection("heldback")}
-              style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", padding: "9px 11px", background: "transparent", border: "none", cursor: "pointer", textAlign: "left" }}
+              style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", padding: "9px 11px", background: "transparent", color: "var(--ink)", border: "none", cursor: "pointer", textAlign: "left" }}
             >
               <span style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "12px", fontWeight: 700, color: heldbackList.length > 0 ? "#c026d3" : "var(--ink)" }}>
                 <Lock size={13} color={heldbackList.length > 0 ? "#c026d3" : "var(--muted)"} /> Heldback Entry
@@ -10280,7 +10286,7 @@ export default function AdesSupplementaryCalculatorPage() {
                           type="button" 
                           disabled={comparisonPage === 0} 
                           onClick={() => setComparisonPage(p => Math.max(0, p - 1))}
-                          style={{ padding: "4px 8px", fontSize: "11px", borderRadius: "4px", border: "1px solid var(--line)", background: "var(--panel)", cursor: comparisonPage === 0 ? "not-allowed" : "pointer", opacity: comparisonPage === 0 ? 0.5 : 1 }}
+                          style={{ padding: "4px 8px", fontSize: "11px", borderRadius: "4px", border: "1px solid var(--line)", background: "var(--panel)", color: "var(--ink)", cursor: comparisonPage === 0 ? "not-allowed" : "pointer", opacity: comparisonPage === 0 ? 0.5 : 1 }}
                         >
                           Previous
                         </button>
@@ -10289,7 +10295,7 @@ export default function AdesSupplementaryCalculatorPage() {
                           type="button" 
                           disabled={(comparisonPage + 1) * rowsPerPage >= filteredComparisonRecords.length} 
                           onClick={() => setComparisonPage(p => p + 1)}
-                          style={{ padding: "4px 8px", fontSize: "11px", borderRadius: "4px", border: "1px solid var(--line)", background: "var(--panel)", cursor: (comparisonPage + 1) * rowsPerPage >= filteredComparisonRecords.length ? "not-allowed" : "pointer", opacity: (comparisonPage + 1) * rowsPerPage >= filteredComparisonRecords.length ? 0.5 : 1 }}
+                          style={{ padding: "4px 8px", fontSize: "11px", borderRadius: "4px", border: "1px solid var(--line)", background: "var(--panel)", color: "var(--ink)", cursor: (comparisonPage + 1) * rowsPerPage >= filteredComparisonRecords.length ? "not-allowed" : "pointer", opacity: (comparisonPage + 1) * rowsPerPage >= filteredComparisonRecords.length ? 0.5 : 1 }}
                         >
                           Next
                         </button>
@@ -10436,7 +10442,7 @@ export default function AdesSupplementaryCalculatorPage() {
                       <select 
                         value={selectedCollegeFilter} 
                         onChange={(e) => { setSelectedCollegeFilter(e.target.value); setPage(0); }}
-                        style={{ padding: "4px 8px", fontSize: "11.5px", borderRadius: "6px", border: "1px solid var(--line)", background: "var(--bg)", maxWidth: "200px" }}
+                        style={{ padding: "4px 8px", fontSize: "11.5px", borderRadius: "6px", border: "1px solid var(--line)", background: "var(--bg)", maxWidth: "150px" }}
                         title="Filter by College"
                       >
                         <option value="ALL">All Colleges ({uniqueColleges.length})</option>
@@ -10453,7 +10459,7 @@ export default function AdesSupplementaryCalculatorPage() {
                           setSelectedCourseFilter("ALL");
                           setPage(0); 
                         }}
-                        style={{ padding: "4px 8px", fontSize: "11.5px", borderRadius: "6px", border: "1px solid var(--line)", background: "var(--bg)", maxWidth: "220px" }}
+                        style={{ padding: "4px 8px", fontSize: "11.5px", borderRadius: "6px", border: "1px solid var(--line)", background: "var(--bg)", maxWidth: "170px" }}
                         title="Filter by Programme"
                       >
                         <option value="ALL">All Programs ({uniquePrograms.length})</option>
@@ -10466,7 +10472,7 @@ export default function AdesSupplementaryCalculatorPage() {
                       <select 
                         value={selectedCourseFilter} 
                         onChange={(e) => { setSelectedCourseFilter(e.target.value); setPage(0); }}
-                        style={{ padding: "4px 8px", fontSize: "11.5px", borderRadius: "6px", border: "1px solid var(--line)", background: "var(--bg)", maxWidth: "260px" }}
+                        style={{ padding: "4px 8px", fontSize: "11.5px", borderRadius: "6px", border: "1px solid var(--line)", background: "var(--bg)", maxWidth: "200px" }}
                         title="Filter by Course"
                       >
                         <option value="ALL">All Courses ({uniqueCourses.length})</option>
@@ -10662,7 +10668,7 @@ export default function AdesSupplementaryCalculatorPage() {
                           type="button" 
                           disabled={page === 0}
                           onClick={() => setPage(p => Math.max(0, p - 1))}
-                          style={{ padding: "3px 8px", fontSize: "11px", borderRadius: "4px", border: "1px solid var(--line)", background: "var(--bg)", cursor: page === 0 ? "not-allowed" : "pointer", opacity: page === 0 ? 0.5 : 1 }}
+                          style={{ padding: "3px 8px", fontSize: "11px", borderRadius: "4px", border: "1px solid var(--line)", background: "var(--bg)", color: "var(--ink)", cursor: page === 0 ? "not-allowed" : "pointer", opacity: page === 0 ? 0.5 : 1 }}
                         >
                           Prev
                         </button>
@@ -10670,7 +10676,7 @@ export default function AdesSupplementaryCalculatorPage() {
                           type="button" 
                           disabled={(page + 1) * pageSize >= filteredRows.length}
                           onClick={() => setPage(p => p + 1)}
-                          style={{ padding: "3px 8px", fontSize: "11px", borderRadius: "4px", border: "1px solid var(--line)", background: "var(--bg)", cursor: (page + 1) * pageSize >= filteredRows.length ? "not-allowed" : "pointer", opacity: (page + 1) * pageSize >= filteredRows.length ? 0.5 : 1 }}
+                          style={{ padding: "3px 8px", fontSize: "11px", borderRadius: "4px", border: "1px solid var(--line)", background: "var(--bg)", color: "var(--ink)", cursor: (page + 1) * pageSize >= filteredRows.length ? "not-allowed" : "pointer", opacity: (page + 1) * pageSize >= filteredRows.length ? 0.5 : 1 }}
                         >
                           Next
                         </button>
@@ -10720,7 +10726,7 @@ export default function AdesSupplementaryCalculatorPage() {
                           setVisibleColumns(new Set(ADES_OUTPUT_HEADERS));
                           setColumnPreset("ALL");
                         }}
-                        style={{ flex: 1, padding: "3px 6px", fontSize: "10.5px", background: "var(--bg)", border: "1px solid var(--line)", borderRadius: "4px", cursor: "pointer", fontWeight: 600 }}
+                        style={{ flex: 1, padding: "3px 6px", fontSize: "10.5px", background: "var(--bg)", color: "var(--ink)", border: "1px solid var(--line)", borderRadius: "4px", cursor: "pointer", fontWeight: 600 }}
                       >
                         Select All
                       </button>
@@ -10734,7 +10740,7 @@ export default function AdesSupplementaryCalculatorPage() {
                             "ESE Pass", "Course Pass/Fail", "Moderation Marks"
                           ]));
                         }}
-                        style={{ flex: 1, padding: "3px 6px", fontSize: "10.5px", background: "var(--bg)", border: "1px solid var(--line)", borderRadius: "4px", cursor: "pointer", fontWeight: 600 }}
+                        style={{ flex: 1, padding: "3px 6px", fontSize: "10.5px", background: "var(--bg)", color: "var(--ink)", border: "1px solid var(--line)", borderRadius: "4px", cursor: "pointer", fontWeight: 600 }}
                       >
                         Essential
                       </button>
@@ -10749,7 +10755,7 @@ export default function AdesSupplementaryCalculatorPage() {
                             "Course Overall Marks ", "ESE Pass", "Course Pass/Fail", "Moderation Marks"
                           ]));
                         }}
-                        style={{ flex: 1, padding: "3px 6px", fontSize: "10.5px", background: "var(--bg)", border: "1px solid var(--line)", borderRadius: "4px", cursor: "pointer", fontWeight: 600 }}
+                        style={{ flex: 1, padding: "3px 6px", fontSize: "10.5px", background: "var(--bg)", color: "var(--ink)", border: "1px solid var(--line)", borderRadius: "4px", cursor: "pointer", fontWeight: 600 }}
                       >
                         Scores
                       </button>
@@ -10866,9 +10872,11 @@ export default function AdesSupplementaryCalculatorPage() {
                     {pagedRows.length === 0 ? (
                       <tr>
                         <td colSpan={displayedHeaders.length + 1} style={{ padding: "40px", textAlign: "center", color: "var(--muted)" }}>
+                          <div className="og-empty-cell">
                           {processedRows.length === 0 
                             ? "Upload an ADES Marks Excel sheet (.xlsx, .xls) to view calculated student course results and apply moderation." 
                             : "No student records match the active search or column filters."}
+                          </div>
                         </td>
                       </tr>
                     ) : (

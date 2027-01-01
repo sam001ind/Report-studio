@@ -10,37 +10,42 @@ import { ThemeProvider } from './context/ThemeContext';
 import { ToolCatalogProvider } from './context/ToolCatalogContext';
 import { startSupabaseKeepAlive } from './utils/supabaseKeepAlive';
 import { enforceFrameProtection } from './utils/securityGuard';
-import { isToolAllowedForUser } from './data/toolCatalog';
+import ToolSwitcher from './components/ToolSwitcher';
+import { TOOL_CATALOG, isToolAllowedForUser } from './data/toolCatalog';
+import { TOOL_PAGE_LOADERS } from './utils/toolPages';
+import { installFileDrop } from './utils/fileDrop';
+import { installPageShortcuts } from './utils/pageShortcuts';
+import { rememberRecentTool } from './utils/toolNav';
 import { installActivityCapture, logActivity, setCurrentTool } from './utils/activityLog';
 
-// Code-split heavy tool pages on demand to keep initial load lightweight and buttery smooth
-const StudioLayout = lazy(() => import('./pages/StudioLayout'));
-const SchedulerPage = lazy(() => import('./pages/SchedulerPage'));
-const RevaluationPage = lazy(() => import('./pages/RevaluationPage'));
-const SplitterPage = lazy(() => import('./pages/SplitterPage'));
-const MergerPage = lazy(() => import('./pages/MergerPage'));
-const SllNominalPage = lazy(() => import('./pages/SllNominalPage'));
-const QpStatementPage = lazy(() => import('./pages/QpStatementPage'));
-const QpLabelPage = lazy(() => import('./pages/QpLabelPage'));
-const DataComparisonPage = lazy(() => import('./pages/DataComparisonPage'));
-const UrlShortenerPage = lazy(() => import('./pages/UrlShortenerPage'));
-const ImageToolsPage = lazy(() => import('./pages/ImageToolsPage'));
-const PdfToolsPage = lazy(() => import('./pages/PdfToolsPage'));
-const AdmissionImportPage = lazy(() => import('./pages/AdmissionImportPage'));
-const AdmissionRowWisePage = lazy(() => import('./pages/AdmissionRowWisePage'));
-const CourseMasterImportPage = lazy(() => import('./pages/CourseMasterImportPage'));
-const AffiliatedProgrammePage = lazy(() => import('./pages/AffiliatedProgrammePage'));
-const AdesResultCalculatorPage = lazy(() => import('./pages/AdesResultCalculatorPage'));
-const AdesSupplementaryCalculatorPage = lazy(() => import('./pages/AdesSupplementaryCalculatorPage'));
-const AdesPassSimulationPage = lazy(() => import('./pages/AdesPassSimulationPage'));
-const PaymentReconciliationPage = lazy(() => import('./pages/PaymentReconciliationPage'));
-const CourseWiseVenueDatePage = lazy(() => import('./pages/CourseWiseVenueDatePage'));
+// Each tool page is a separate download; see utils/toolPages.js
+const StudioLayout = lazy(TOOL_PAGE_LOADERS.studio);
+const SchedulerPage = lazy(TOOL_PAGE_LOADERS.scheduler);
+const RevaluationPage = lazy(TOOL_PAGE_LOADERS.revaluation);
+const SplitterPage = lazy(TOOL_PAGE_LOADERS.splitter);
+const MergerPage = lazy(TOOL_PAGE_LOADERS.merger);
+const SllNominalPage = lazy(TOOL_PAGE_LOADERS['sll-nominal']);
+const QpStatementPage = lazy(TOOL_PAGE_LOADERS['qp-statement']);
+const QpLabelPage = lazy(TOOL_PAGE_LOADERS['qp-label']);
+const DataComparisonPage = lazy(TOOL_PAGE_LOADERS.compare);
+const UrlShortenerPage = lazy(TOOL_PAGE_LOADERS.shortener);
+const ImageToolsPage = lazy(TOOL_PAGE_LOADERS['image-tools']);
+const PdfToolsPage = lazy(TOOL_PAGE_LOADERS['pdf-tools']);
+const AdmissionImportPage = lazy(TOOL_PAGE_LOADERS['admission-import']);
+const AdmissionRowWisePage = lazy(TOOL_PAGE_LOADERS['admission-row-wise']);
+const CourseMasterImportPage = lazy(TOOL_PAGE_LOADERS['course-master-import']);
+const AffiliatedProgrammePage = lazy(TOOL_PAGE_LOADERS['affiliated-programs']);
+const AdesResultCalculatorPage = lazy(TOOL_PAGE_LOADERS['ades-result-calculator']);
+const AdesSupplementaryCalculatorPage = lazy(TOOL_PAGE_LOADERS['ades-supplementary-calculator']);
+const AdesPassSimulationPage = lazy(TOOL_PAGE_LOADERS['ades-pass-simulation']);
+const PaymentReconciliationPage = lazy(TOOL_PAGE_LOADERS['payment-reconciler']);
+const CourseWiseVenueDatePage = lazy(TOOL_PAGE_LOADERS['course-wise-venue-date']);
+const MasterLookupDefinitionPage = lazy(TOOL_PAGE_LOADERS['master-definitions']);
+const ConfisectionExamReportPage = lazy(TOOL_PAGE_LOADERS['confisection-exam-report']);
+const StudentCourseAggregatorPage = lazy(TOOL_PAGE_LOADERS['student-course-aggregator']);
+const SeatNumberGeneratorPage = lazy(TOOL_PAGE_LOADERS['seat-number-generator']);
+const DatabaseDumpExtractorPage = lazy(TOOL_PAGE_LOADERS['dump-extractor']);
 const VenueDateCourseEmailPage = lazy(() => import('./pages/VenueDateCourseEmailPage'));
-const MasterLookupDefinitionPage = lazy(() => import('./pages/MasterLookupDefinitionPage'));
-const ConfisectionExamReportPage = lazy(() => import('./pages/ConfisectionExamReportPage'));
-const StudentCourseAggregatorPage = lazy(() => import('./pages/StudentCourseAggregatorPage'));
-const SeatNumberGeneratorPage = lazy(() => import('./pages/SeatNumberGeneratorPage'));
-const DatabaseDumpExtractorPage = lazy(() => import('./pages/DatabaseDumpExtractorPage'));
 const UrlRedirectHandler = lazy(() => import('./pages/UrlRedirectHandler'));
 const AuthPage = lazy(() => import('./pages/AuthPage'));
 const AdminDashboard = lazy(() => import('./pages/AdminDashboard'));
@@ -117,8 +122,14 @@ const ToolActivityTracker = ({ toolKey, denied }) => {
       return undefined;
     }
     setCurrentTool(toolKey);
+    const tool = TOOL_CATALOG.find((t) => t.key === toolKey);
+    if (tool) rememberRecentTool(tool.key);
+    document.title = tool ? `${tool.title} · OpsGrid` : 'Admin · OpsGrid';
     if (!duplicate) logActivity('tool_open', { category: 'navigation', toolKey, target: location.pathname });
-    return () => setCurrentTool(null);
+    return () => {
+      setCurrentTool(null);
+      document.title = 'OpsGrid Workbench';
+    };
     // Only once per tool visit, not on every query-string change
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [toolKey, denied, accessKnown]);
@@ -288,6 +299,8 @@ function App() {
   useEffect(() => {
     enforceFrameProtection();
     installActivityCapture();
+    installFileDrop();
+    installPageShortcuts();
     const isElectron = !!(window.electronAPI?.isDesktop || /Electron/i.test(navigator.userAgent));
     const isMac = (window.electronAPI?.platform === 'darwin') || /Mac/i.test(navigator.userAgent) || /Mac/i.test(navigator.platform);
     if (isElectron && isMac) {
@@ -306,6 +319,7 @@ function App() {
         <IdleWarningBanner />
         <FeedbackHost />
         <Router>
+          <ToolSwitcher />
           <Suspense fallback={<LoadingFallback />}>
             <Routes>
               <Route path="/" element={

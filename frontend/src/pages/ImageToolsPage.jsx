@@ -1,6 +1,6 @@
 import { useState, useRef } from 'react';
 import { Link } from 'react-router-dom';
-import ThemeToggle from '../components/ThemeToggle';
+import HeaderControls from '../components/HeaderControls';
 import { 
   Sparkles, 
   Image as ImageIcon, 
@@ -559,7 +559,7 @@ export default function ImageToolsPage() {
           >
             <Download size={14} /> Download Image
           </button>
-          <ThemeToggle compact />
+          <HeaderControls />
         </div>
       </header>
 

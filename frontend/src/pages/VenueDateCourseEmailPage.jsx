@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback, useEffect } from 'react';
+import { useState, useMemo, useCallback, useEffect, useDeferredValue } from 'react';
 import { supabase } from '../supabaseClient';
 import { useAuth } from '../context/AuthContext';
 import ToolTopBar from '../components/ToolTopBar';
@@ -365,6 +365,7 @@ const VenueDateCourseEmailPage = () => {
 
   // Filters & Search
   const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [selectedDate, setSelectedDate] = useState('ALL');
   const [selectedVenue, setSelectedVenue] = useState('ALL');
   const [emailFilter, setEmailFilter] = useState('ALL'); // 'ALL' | 'HAS_EMAIL' | 'MISSING_EMAIL'
@@ -658,8 +659,8 @@ const VenueDateCourseEmailPage = () => {
       if (emailFilter === 'HAS_EMAIL' && (!item.email || !item.email.includes('@'))) return false;
       if (emailFilter === 'MISSING_EMAIL' && item.email && item.email.includes('@')) return false;
 
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase().trim();
+      if (deferredSearchQuery.trim()) {
+        const q = deferredSearchQuery.toLowerCase().trim();
         return (
           item.examDate.toLowerCase().includes(q) ||
           item.venueCode.toLowerCase().includes(q) ||
@@ -671,7 +672,7 @@ const VenueDateCourseEmailPage = () => {
       }
       return true;
     });
-  }, [reportData.items, selectedDate, selectedVenue, emailFilter, searchQuery]);
+  }, [reportData.items, selectedDate, selectedVenue, emailFilter, deferredSearchQuery]);
 
   // Grouped by Venue for Tab 2
   const groupedByVenue = useMemo(() => {
@@ -1172,10 +1173,10 @@ const VenueDateCourseEmailPage = () => {
           
           {/* View Mode Tabs & Quick Copy Bar */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--line)', padding: '0 16px', flexWrap: 'wrap', gap: '12px' }}>
-            <div style={{ display: 'flex', gap: '4px' }}>
+            <div data-tool-tabs style={{ display: 'flex', gap: '4px' }}>
               <button
                 type="button"
-                onClick={() => setActiveTab('all')}
+                aria-pressed={activeTab === 'all'} onClick={() => setActiveTab('all')}
                 style={{
                   padding: '12px 18px',
                   fontSize: '13px',
@@ -1195,7 +1196,7 @@ const VenueDateCourseEmailPage = () => {
 
               <button
                 type="button"
-                onClick={() => setActiveTab('byVenue')}
+                aria-pressed={activeTab === 'byVenue'} onClick={() => setActiveTab('byVenue')}
                 style={{
                   padding: '12px 18px',
                   fontSize: '13px',
@@ -1215,7 +1216,7 @@ const VenueDateCourseEmailPage = () => {
 
               <button
                 type="button"
-                onClick={() => setActiveTab('byDate')}
+                aria-pressed={activeTab === 'byDate'} onClick={() => setActiveTab('byDate')}
                 style={{
                   padding: '12px 18px',
                   fontSize: '13px',

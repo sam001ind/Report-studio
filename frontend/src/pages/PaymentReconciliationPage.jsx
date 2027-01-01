@@ -1,6 +1,6 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useDeferredValue } from 'react';
 import { Link } from 'react-router-dom';
-import ThemeToggle from '../components/ThemeToggle';
+import HeaderControls from '../components/HeaderControls';
 import * as XLSX from 'xlsx';
 import {
   isSuccessStatus,
@@ -343,6 +343,7 @@ export default function PaymentReconciliationPage() {
   const [purposeFilter, setPurposeFilter] = useState('ALL');
   const [gatewaySourceFilter, setGatewaySourceFilter] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [, setIsProcessing] = useState(false);
   const [statusMsg, setStatusMsg] = useState('Ready for upload. Drop your UPS Report and Gateway (ATOM / SBI ePay) files.');
   const [statusType, setStatusType] = useState('info'); // 'info' | 'success' | 'warning' | 'error'
@@ -611,8 +612,8 @@ export default function PaymentReconciliationPage() {
       }
 
       // Search Query
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase().trim();
+      if (deferredSearchQuery.trim()) {
+        const q = deferredSearchQuery.toLowerCase().trim();
         const refMatch = r.refNo.toLowerCase().includes(q);
         const prnMatch = r.prn.toLowerCase().includes(q);
         const nameMatch = r.studentName.toLowerCase().includes(q);
@@ -623,7 +624,7 @@ export default function PaymentReconciliationPage() {
 
       return true;
     });
-  }, [reconciledRecords, statusFilter, purposeFilter, gatewaySourceFilter, searchQuery]);
+  }, [reconciledRecords, statusFilter, purposeFilter, gatewaySourceFilter, deferredSearchQuery]);
 
   // Paginated Rows
   const paginatedRows = useMemo(() => {
@@ -878,7 +879,7 @@ export default function PaymentReconciliationPage() {
             <RotateCcw size={14} />
             <span>Reset</span>
           </button>
-          <ThemeToggle compact />
+          <HeaderControls />
         </div>
       </header>
 
@@ -1236,21 +1237,21 @@ export default function PaymentReconciliationPage() {
               </button>
               <button
                 type="button"
-                style={{ ...styles.quickExportBtn, borderColor: '#7c3aed', color: 'var(--purple-ink)' }}
+                style={{ ...styles.quickExportBtn, background: 'var(--panel)', border: '1px solid #7c3aed', color: 'var(--purple-ink)' }}
                 onClick={handleDownloadAtomTicketFormat}
                 title="Download Excel formatted for raising ATOM / NTT DATA Reconciliation Tickets (includes Recon Status RNS & RS details)"
               >
                 <FileSpreadsheet size={13} />
-                <span>Atom Reconciliation Ticket Format ({kpiSummary.atomTicketCount || 0})</span>
+                <span>Atom Ticket Format ({kpiSummary.atomTicketCount || 0})</span>
               </button>
               <button
                 type="button"
-                style={{ ...styles.quickExportBtn, borderColor: '#2563eb', color: 'var(--info-ink)' }}
+                style={{ ...styles.quickExportBtn, background: 'var(--panel)', border: '1px solid #2563eb', color: 'var(--info-ink)' }}
                 onClick={handleDownloadEpayTicketFormat}
                 title="Download Excel formatted for raising SBI ePay Reconciliation Tickets (Merchant Order No, ATRN, CIN, Gateway Trace)"
               >
                 <FileSpreadsheet size={13} />
-                <span>ePay Reconciliation Ticket Format ({kpiSummary.epayTicketCount || 0})</span>
+                <span>ePay Ticket Format ({kpiSummary.epayTicketCount || 0})</span>
               </button>
               <button
                 type="button"
@@ -2509,7 +2510,7 @@ const styles = {
   },
   kpiGrid: {
     display: 'grid',
-    gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(165px, 1fr))',
     gap: '12px'
   },
   kpiCard: {

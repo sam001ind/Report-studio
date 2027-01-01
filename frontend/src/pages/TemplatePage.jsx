@@ -636,9 +636,9 @@ const TemplatePage = ({ dataset = { columns: [], rows: [] }, initialTemplate }) 
         <div>
           
           {/* Sub-Tab Navigation Bar */}
-          <div style={{ display: 'flex', background: 'var(--panel)', borderRadius: '8px', padding: '4px', marginBottom: '16px', gap: '4px', border: '1px solid var(--line)', flexWrap: 'wrap' }}>
+          <div data-tool-tabs style={{ display: 'flex', background: 'var(--panel)', borderRadius: '8px', padding: '4px', marginBottom: '16px', gap: '4px', border: '1px solid var(--line)', flexWrap: 'wrap' }}>
             <button
-              onClick={() => setActiveToolTab('columns')}
+              aria-pressed={activeToolTab === 'columns'} onClick={() => setActiveToolTab('columns')}
               style={{
                 flex: 1,
                 minWidth: '80px',
@@ -655,7 +655,7 @@ const TemplatePage = ({ dataset = { columns: [], rows: [] }, initialTemplate }) 
               📊 Table Columns
             </button>
             <button
-              onClick={() => setActiveToolTab('headers')}
+              aria-pressed={activeToolTab === 'headers'} onClick={() => setActiveToolTab('headers')}
               style={{
                 flex: 1,
                 minWidth: '80px',
@@ -672,7 +672,7 @@ const TemplatePage = ({ dataset = { columns: [], rows: [] }, initialTemplate }) 
               📑 Page Headers
             </button>
             <button
-              onClick={() => setActiveToolTab('page')}
+              aria-pressed={activeToolTab === 'page'} onClick={() => setActiveToolTab('page')}
               style={{
                 flex: 1,
                 minWidth: '80px',
@@ -689,7 +689,7 @@ const TemplatePage = ({ dataset = { columns: [], rows: [] }, initialTemplate }) 
               🖼️ Page & Logo
             </button>
             <button
-              onClick={() => setActiveToolTab('grouping')}
+              aria-pressed={activeToolTab === 'grouping'} onClick={() => setActiveToolTab('grouping')}
               style={{
                 flex: 1,
                 minWidth: '80px',
@@ -706,7 +706,7 @@ const TemplatePage = ({ dataset = { columns: [], rows: [] }, initialTemplate }) 
               🗂️ Grouping
             </button>
             <button
-              onClick={() => setActiveToolTab('styling')}
+              aria-pressed={activeToolTab === 'styling'} onClick={() => setActiveToolTab('styling')}
               style={{
                 flex: 1,
                 minWidth: '80px',
@@ -1383,12 +1383,12 @@ const TemplatePage = ({ dataset = { columns: [], rows: [] }, initialTemplate }) 
             </div>
 
             {/* Export Buttons */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
               
               <button 
                 className="button secondary"
                 onClick={handleDownloadSinglePdf}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', padding: '7px 12px' }}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', padding: '7px 9px' }}
                 title="Download active page vector PDF"
               >
                 <Download size={14} /> Page PDF
@@ -1398,7 +1398,7 @@ const TemplatePage = ({ dataset = { columns: [], rows: [] }, initialTemplate }) 
                 className="button secondary"
                 onClick={handleDownloadConsolidatedPdf}
                 disabled={isProcessing}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', padding: '7px 12px' }}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', padding: '7px 9px' }}
                 title="Download consolidated all-pages vector PDF"
               >
                 <FileText size={14} /> Master PDF
@@ -1407,16 +1407,16 @@ const TemplatePage = ({ dataset = { columns: [], rows: [] }, initialTemplate }) 
               <button 
                 className="button"
                 onClick={handleExportExcel}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', padding: '7px 14px', background: '#107c41', borderColor: '#107c41' }}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', padding: '7px 10px', background: '#107c41', borderColor: '#107c41' }}
                 title="Download formatted Excel Spreadsheet (.xlsx) with header rows and custom columns"
               >
-                <FileSpreadsheet size={15} /> Export Excel (.xlsx)
+                <FileSpreadsheet size={15} /> Excel
               </button>
 
               <button 
                 className="button secondary"
                 onClick={handleExportCsv}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', padding: '7px 12px' }}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', padding: '7px 9px' }}
                 title="Export clean CSV data"
               >
                 <Download size={14} /> CSV
@@ -1426,7 +1426,7 @@ const TemplatePage = ({ dataset = { columns: [], rows: [] }, initialTemplate }) 
                 className="button secondary"
                 onClick={handleDownloadZip}
                 disabled={isProcessing}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', padding: '7px 12px' }}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', padding: '7px 9px' }}
                 title="Download group-wise split PDFs in ZIP"
               >
                 <Archive size={14} /> ZIP
@@ -1436,7 +1436,7 @@ const TemplatePage = ({ dataset = { columns: [], rows: [] }, initialTemplate }) 
                 className="button secondary"
                 onClick={() => window.print()}
                 title="Direct Print A4"
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', padding: '7px 12px' }}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', padding: '7px 9px' }}
               >
                 <Printer size={14} /> Print
               </button>

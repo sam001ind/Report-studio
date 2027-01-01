@@ -1,6 +1,6 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useDeferredValue } from 'react';
 import { Link } from 'react-router-dom';
-import ThemeToggle from '../components/ThemeToggle';
+import HeaderControls from '../components/HeaderControls';
 import * as XLSX from 'xlsx';
 import { 
   ArrowLeft, 
@@ -69,6 +69,7 @@ export default function AffiliatedProgrammePage() {
   const [statusMsg, setStatusMsg] = useState('Ready');
   const [statusType, setStatusType] = useState('info');
   const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [selectedCollegeFilter, setSelectedCollegeFilter] = useState('ALL');
   const [selectedProgramFilter, setSelectedProgramFilter] = useState('ALL');
   const [selectedYearFilter, setSelectedYearFilter] = useState('ALL');
@@ -657,8 +658,8 @@ export default function AffiliatedProgrammePage() {
     }
 
     // 2. Global Search Query
-    if (searchQuery) {
-      const q = searchQuery.toLowerCase().trim();
+    if (deferredSearchQuery) {
+      const q = deferredSearchQuery.toLowerCase().trim();
       result = result.filter(r => 
         Object.values(r).some(val => String(val || '').toLowerCase().includes(q))
       );
@@ -699,7 +700,7 @@ export default function AffiliatedProgrammePage() {
     }
 
     return result;
-  }, [currentDataset, activeTab, selectedCollegeFilter, selectedProgramFilter, selectedYearFilter, selectedSemesterFilter, searchQuery, columnFilters, sortConfig]);
+  }, [currentDataset, activeTab, selectedCollegeFilter, selectedProgramFilter, selectedYearFilter, selectedSemesterFilter, deferredSearchQuery, columnFilters, sortConfig]);
 
   const pagedRows = useMemo(() => {
     const start = page * pageSize;
@@ -900,7 +901,7 @@ export default function AffiliatedProgrammePage() {
               </button>
             </div>
           )}
-          <ThemeToggle compact />
+          <HeaderControls />
         </div>
       </header>
 
@@ -1065,10 +1066,10 @@ export default function AffiliatedProgrammePage() {
           
           {/* Top Report Type Tabs Switcher */}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 16px', background: 'var(--panel)', borderBottom: '1px solid var(--line)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <div data-tool-tabs style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <button
                 type="button"
-                onClick={() => { setActiveTab('deduplicated'); setPage(0); }}
+                aria-pressed={activeTab === 'deduplicated'} onClick={() => { setActiveTab('deduplicated'); setPage(0); }}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -1095,7 +1096,7 @@ export default function AffiliatedProgrammePage() {
 
               <button
                 type="button"
-                onClick={() => { setActiveTab('all_rows'); setPage(0); }}
+                aria-pressed={activeTab === 'all_rows'} onClick={() => { setActiveTab('all_rows'); setPage(0); }}
                 style={{
                   display: 'flex',
                   alignItems: 'center',

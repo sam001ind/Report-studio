@@ -1,6 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Link } from 'react-router-dom';
-import ThemeToggle from '../components/ThemeToggle';
+import ToolTopBar from '../components/ToolTopBar';
 import * as XLSX from 'xlsx';
 import { 
   Link as LinkIcon, 
@@ -351,30 +350,17 @@ const UrlShortenerPage = () => {
   }, [historyList, searchHistory]);
 
   return (
-    <div style={{ maxWidth: '1280px', margin: '0 auto', padding: '24px 20px 80px', fontFamily: 'var(--font-family)' }}>
-      
-      {/* Top Breadcrumb & Title */}
-      <div style={{ marginBottom: '24px' }}>
-          <Link to="/" className="og-back-btn" style={{ marginBottom: '10px' }}>
-            ← Portal
-          </Link>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '16px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-            <div style={{ background: 'var(--accent)', color: 'white', padding: '10px', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <LinkIcon size={24} />
-            </div>
-            <div>
-              <h1 style={{ margin: 0, fontSize: '24px', fontWeight: 800 }}>URL Shortener &amp; QR Studio</h1>
-              <p style={{ margin: '4px 0 0 0', color: 'var(--muted)', fontSize: '14px' }}>
-                Generate instant short links, custom aliases, high-resolution QR codes, and batch-shorten Excel rosters.
-              </p>
-            </div>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-          <ThemeToggle compact />
-          <div style={{ display: 'flex', gap: '8px', background: 'var(--surface-subtle)', padding: '4px', borderRadius: '10px', border: '1px solid var(--line)' }}>
+    <div style={{ minHeight: '100vh', background: 'var(--bg)', color: 'var(--ink)' }}>
+      <ToolTopBar
+        title="URL Shortener & QR Studio"
+        subtitle="Short links, custom aliases, high-resolution QR codes, and batch shortening for Excel rosters."
+        icon={LinkIcon}
+        maxWidth="1280px"
+      />
+      <div className="og-page-wrap" style={{ maxWidth: '1280px' }}>
+          <div data-tool-tabs style={{ display: 'flex', width: 'fit-content', maxWidth: '100%', marginBottom: '18px', gap: '8px', background: 'var(--surface-subtle)', padding: '4px', borderRadius: '10px', border: '1px solid var(--line)' }}>
             <button
-              onClick={() => setActiveTab('single')}
+              aria-pressed={activeTab === 'single'} onClick={() => setActiveTab('single')}
               style={{
                 padding: '8px 16px',
                 fontSize: '13px',
@@ -393,7 +379,7 @@ const UrlShortenerPage = () => {
               <Sparkles size={15} /> Single Shortener
             </button>
             <button
-              onClick={() => setActiveTab('bulk')}
+              aria-pressed={activeTab === 'bulk'} onClick={() => setActiveTab('bulk')}
               style={{
                 padding: '8px 16px',
                 fontSize: '13px',
@@ -412,7 +398,7 @@ const UrlShortenerPage = () => {
               <FileSpreadsheet size={15} /> Bulk Excel Shortener
             </button>
             <button
-              onClick={() => setActiveTab('history')}
+              aria-pressed={activeTab === 'history'} onClick={() => setActiveTab('history')}
               style={{
                 padding: '8px 16px',
                 fontSize: '13px',
@@ -431,9 +417,6 @@ const UrlShortenerPage = () => {
               <History size={15} /> History ({historyList.length})
             </button>
           </div>
-          </div>
-        </div>
-      </div>
 
       {/* TAB 1: SINGLE URL SHORTENER */}
       {activeTab === 'single' && (
@@ -883,6 +866,7 @@ const UrlShortenerPage = () => {
         </div>
       )}
 
+      </div>
     </div>
   );
 };

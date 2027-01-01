@@ -1372,6 +1372,7 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
       <input
         ref={importInputRef}
         type="file"
+        data-no-drop
         accept=".json,application/json"
         onChange={(e) => handleImportJson(e.target.files?.[0])}
         style={{ display: 'none' }}
@@ -1634,7 +1635,7 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
       )}
 
       {/* Sub-tabs */}
-      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', borderBottom: '1px solid var(--line)', paddingBottom: '10px' }}>
+      <div data-tool-tabs style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', borderBottom: '1px solid var(--line)', paddingBottom: '10px' }}>
         {TABS.map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.key;
@@ -1642,7 +1643,7 @@ const FyugpRulesEditor = ({ onSaved, onClose }) => {
             <button
               key={tab.key}
               type="button"
-              onClick={() => setActiveTab(tab.key)}
+              aria-pressed={active} onClick={() => setActiveTab(tab.key)}
               style={{
                 ...editorStyles.btn,
                 padding: '6px 12px',

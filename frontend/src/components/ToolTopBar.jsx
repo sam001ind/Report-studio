@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
-import ThemeToggle from './ThemeToggle';
+import HeaderControls from './HeaderControls';
 
 const ToolTopBar = ({
   title,
@@ -132,7 +132,7 @@ const ToolTopBar = ({
           }}
         >
           {actions}
-          <ThemeToggle compact={compact} />
+          <HeaderControls compact={compact} />
         </div>
       </div>
     </header>

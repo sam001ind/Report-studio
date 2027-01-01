@@ -298,9 +298,9 @@ const SchedulerPage = () => {
       <div className="og-page-wrap" style={{ maxWidth: '1400px' }}>
 
       {/* Mode Selector Toggle */}
-      <div style={{ display: 'flex', gap: '12px', marginBottom: '24px' }}>
+      <div data-tool-tabs style={{ display: 'flex', gap: '12px', marginBottom: '24px' }}>
         <button
-          onClick={() => handleModeSwitch('course')}
+          aria-pressed={creatorMode === 'course'} onClick={() => handleModeSwitch('course')}
           style={{
             padding: '10px 20px',
             borderRadius: '8px',
@@ -314,7 +314,7 @@ const SchedulerPage = () => {
           Course-Based Creator (PRN Conflicts)
         </button>
         <button
-          onClick={() => handleModeSwitch('group')}
+          aria-pressed={creatorMode === 'group'} onClick={() => handleModeSwitch('group')}
           style={{
             padding: '10px 20px',
             borderRadius: '8px',

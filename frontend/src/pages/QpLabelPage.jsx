@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useDeferredValue } from 'react';
 import * as XLSX from 'xlsx';
 import { TableProperties } from 'lucide-react';
 import ToolTopBar from '../components/ToolTopBar';
@@ -13,7 +13,6 @@ import {
   FileSpreadsheet, 
   Archive, 
   Printer, 
-  CheckCircle2, 
   Search, 
   Calendar, 
   BookOpen, 
@@ -65,6 +64,7 @@ const QpLabelPage = () => {
   const [activeVenueKey, setActiveVenueKey] = useState('');
   const [activeLabelIndexInVenue, setActiveLabelIndexInVenue] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearchQuery = useDeferredValue(searchQuery);
 
   const setStatus = (msg, type = 'normal') => {
     setStatusMsg(msg);
@@ -384,8 +384,8 @@ const QpLabelPage = () => {
   // Filtered labels in active venue based on search
   const displayVenueLabels = useMemo(() => {
     if (!currentVenueLabels.length) return [];
-    if (!searchQuery.trim()) return currentVenueLabels;
-    const q = searchQuery.toLowerCase();
+    if (!deferredSearchQuery.trim()) return currentVenueLabels;
+    const q = deferredSearchQuery.toLowerCase();
     return currentVenueLabels.filter(item => 
       item.courseCode.toLowerCase().includes(q) ||
       item.courseName.toLowerCase().includes(q) ||
@@ -393,7 +393,7 @@ const QpLabelPage = () => {
       item.day.toLowerCase().includes(q) ||
       String(item.studentCount).includes(q)
     );
-  }, [currentVenueLabels, searchQuery]);
+  }, [currentVenueLabels, deferredSearchQuery]);
 
   // Active Label data
   const activeLabelData = displayVenueLabels[activeLabelIndexInVenue] || currentVenueLabels[0] || null;
@@ -691,21 +691,7 @@ const QpLabelPage = () => {
         icon={TableProperties}
         maxWidth="1440px"
         actions={
-          <div style={{
-            padding: '5px 12px',
-            borderRadius: '999px',
-            fontSize: '12px',
-            fontWeight: 600,
-            background: statusType === 'error' ? 'var(--danger-soft)' : statusType === 'success' ? 'var(--accent-soft)' : 'var(--surface-subtle)',
-            color: statusType === 'error' ? 'var(--danger-ink)' : statusType === 'success' ? 'var(--accent-glow, var(--accent))' : 'var(--muted)',
-            border: '1px solid var(--line)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px'
-          }}>
-            {statusType === 'success' && <CheckCircle2 size={14} />}
-            {statusMsg}
-          </div>
+          <span className={`og-status-pill is-${statusType}`} title={statusMsg}>{statusMsg}</span>
         }
       />
       <div className="og-page-wrap" style={{ maxWidth: '1440px' }}>

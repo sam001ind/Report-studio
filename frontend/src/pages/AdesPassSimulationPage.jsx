@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import { useState, useMemo, useEffect, useRef, useCallback, useDeferredValue } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import JSZip from 'jszip';
@@ -21,6 +21,7 @@ import {
   PauseCircle
 } from 'lucide-react';
 import ToolTopBar from '../components/ToolTopBar';
+import ActionMenu from '../components/ActionMenu';
 import {
   parseSheetWithHeaderScan,
   buildSimulationRecordsFromRows,
@@ -73,6 +74,7 @@ const AdesPassSimulationPage = () => {
   const [compareLevelA, setCompareLevelA] = useState(0);
   const [compareLevelB, setCompareLevelB] = useState(5);
   const [simSearchQuery, setSimSearchQuery] = useState('');
+  const deferredSimSearchQuery = useDeferredValue(simSearchQuery);
   const [programFilter, setProgramFilter] = useState('ALL');
   const [reportExamTitle, setReportExamTitle] = useState('');
   const [reportLayout, setReportLayout] = useState('per-course');
@@ -379,8 +381,8 @@ const AdesPassSimulationPage = () => {
     if (programFilter !== 'ALL') {
       list = list.filter((c) => c.program === programFilter);
     }
-    if (simSearchQuery.trim()) {
-      const q = simSearchQuery.toLowerCase().trim();
+    if (deferredSimSearchQuery.trim()) {
+      const q = deferredSimSearchQuery.toLowerCase().trim();
       list = list.filter(
         (c) =>
           c.courseCode.toLowerCase().includes(q) ||
@@ -390,7 +392,7 @@ const AdesPassSimulationPage = () => {
       );
     }
     return list;
-  }, [courseSimulationData, programFilter, simSearchQuery]);
+  }, [courseSimulationData, programFilter, deferredSimSearchQuery]);
 
   const simTotals = useMemo(
     () => computeSimulationTotals(filteredSimulationCourses),
@@ -541,66 +543,17 @@ const AdesPassSimulationPage = () => {
               <Calculator size={14} color="var(--accent)" /> Full ADES Calculator
             </Link>
             {courseSimulationData.length > 0 && (
-              <>
-                <button
-                  type="button"
-                  onClick={handleExportOfficialCoursePdf}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                    fontSize: '12.5px',
-                    padding: '7px 13px',
-                    background: '#6366f1',
-                    color: 'white',
-                    border: 'none',
-                    borderRadius: '8px',
-                    fontWeight: 700,
-                    cursor: 'pointer'
-                  }}
-                >
-                  <FileText size={14} /> Official Report (.pdf)
-                </button>
-                <button
-                  type="button"
-                  onClick={handleExportSimulationExcel}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                  gap: '6px',
-                  fontSize: '12.5px',
-                  padding: '8px 14px',
-                  background: activeTab === 'course' ? '#10b981' : 'transparent',
-                  color: activeTab === 'course' ? 'white' : '#059669',
-                  border: activeTab === 'course' ? 'none' : '1px solid #10b981',
-                  borderRadius: '6px',
-                  fontWeight: 700,
-                  cursor: 'pointer'
-                }}
-              >
-                <Download size={14} /> Download Course Excel (.xlsx)
-              </button>
-              <button
-                type="button"
-                onClick={handleExportStudentSimulationExcel}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  fontSize: '12.5px',
-                  padding: '8px 14px',
-                  background: activeTab === 'student' ? '#0ea5e9' : 'transparent',
-                  color: activeTab === 'student' ? 'white' : 'var(--info-ink)',
-                  border: activeTab === 'student' ? 'none' : '1px solid #0ea5e9',
-                  borderRadius: '6px',
-                  fontWeight: 700,
-                  cursor: 'pointer'
-                }}
-              >
-                <Download size={14} /> Download Student Excel (.xlsx)
-              </button>
-            </>
-          )}
+              <ActionMenu
+                label="Download"
+                icon={Download}
+                primary
+                items={[
+                  { label: 'Official report', hint: 'PDF', icon: FileText, onSelect: handleExportOfficialCoursePdf },
+                  { label: 'Course-wise simulation', hint: 'Excel workbook', icon: FileSpreadsheet, onSelect: handleExportSimulationExcel },
+                  { label: 'Student-wise simulation', hint: 'Excel workbook', icon: FileSpreadsheet, onSelect: handleExportStudentSimulationExcel }
+                ]}
+              />
+            )}
           </>
         }
       />
@@ -725,10 +678,15 @@ const AdesPassSimulationPage = () => {
         )}
 
         {/* Exception Sheets Upload Grid (Absent / Malpractice / Heldback) */}
-        <div style={{ marginTop: '14px', paddingTop: '14px', borderTop: '1px solid var(--line)' }}>
-          <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--ink)', marginBottom: '8px' }}>
-            Optional Exception Sheets (Applied &amp; Included in Pass Simulation &amp; Excel Export)
-          </div>
+        <details
+          key={courseSimulationData.length > 0 ? 'loaded' : 'empty'}
+          open={courseSimulationData.length === 0}
+          className="og-fold"
+        >
+          <summary>
+            Optional exception sheets: absent ({absentList.length}), malpractice ({malpracticeList.length}), heldback ({heldbackList.length})
+            <span>Applied to the simulation and the Excel export</span>
+          </summary>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '10px' }}>
             {/* Absent Mark Entry */}
             <div style={{ background: 'rgba(239, 68, 68, 0.05)', border: '1px solid rgba(239, 68, 68, 0.25)', borderRadius: '8px', padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -853,7 +811,7 @@ const AdesPassSimulationPage = () => {
               </div>
             </div>
           </div>
-        </div>
+        </details>
 
         {statusMsg && (
           <div
@@ -890,10 +848,10 @@ const AdesPassSimulationPage = () => {
       {courseSimulationData.length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
           {/* Primary Tabs: Course-Wise Simulation vs Student-Wise Simulation */}
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', borderBottom: '2px solid var(--line)', paddingBottom: '10px' }}>
+          <div data-tool-tabs style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', borderBottom: '2px solid var(--line)', paddingBottom: '10px' }}>
             <button
               type="button"
-              onClick={() => setActiveTab('course')}
+              aria-pressed={activeTab === 'course'} onClick={() => setActiveTab('course')}
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -917,7 +875,7 @@ const AdesPassSimulationPage = () => {
 
             <button
               type="button"
-              onClick={() => setActiveTab('student')}
+              aria-pressed={activeTab === 'student'} onClick={() => setActiveTab('student')}
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',

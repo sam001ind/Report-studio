@@ -392,17 +392,17 @@ const CategoryManagerModal = ({ isOpen, onClose, initialTab = 'categories' }) =>
 
         {/* Navigation Tabs & Cloud Status */}
         <div style={styles.tabRow}>
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          <div data-tool-tabs style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
             <button
               type="button"
-              onClick={() => setActiveTab('categories')}
+              aria-pressed={activeTab === 'categories'} onClick={() => setActiveTab('categories')}
               style={styles.tabBtn(activeTab === 'categories')}
             >
               <Tags size={14} /> Categories ({customCategories.length})
             </button>
             <button
               type="button"
-              onClick={() => setActiveTab('tools')}
+              aria-pressed={activeTab === 'tools'} onClick={() => setActiveTab('tools')}
               style={styles.tabBtn(activeTab === 'tools')}
             >
               <Layers size={14} /> Assign Tools ({tools.length})

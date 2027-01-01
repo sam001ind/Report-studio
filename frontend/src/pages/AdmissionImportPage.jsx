@@ -1,10 +1,8 @@
-import { useState, useMemo } from 'react';
-import { Link } from 'react-router-dom';
-import ThemeToggle from '../components/ThemeToggle';
+import { useState, useMemo, useDeferredValue } from 'react';
+import ToolTopBar from '../components/ToolTopBar';
 import * as XLSX from 'xlsx';
 import JSZip from 'jszip';
 import { 
-  ArrowLeft, 
   Upload, 
   Download, 
   FileSpreadsheet, 
@@ -435,6 +433,7 @@ export default function AdmissionImportPage() {
   const [statusType, setStatusType] = useState('info');
   const [isProcessing, setIsProcessing] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [filterMode, setFilterMode] = useState('all'); // 'all' | 'warnings' | 'ready'
   const [page, setPage] = useState(0);
   const pageSize = 50;
@@ -1398,8 +1397,8 @@ export default function AdmissionImportPage() {
     return normalizedRows.filter((row) => {
       if (filterMode === 'warnings' && (!row._warnings || !row._warnings.length)) return false;
       if (filterMode === 'ready' && row._warnings && row._warnings.length) return false;
-      if (searchQuery) {
-        const q = searchQuery.toLowerCase();
+      if (deferredSearchQuery) {
+        const q = deferredSearchQuery.toLowerCase();
         return (
           String(row.Name || '').toLowerCase().includes(q) ||
           String(row.username || '').toLowerCase().includes(q) ||
@@ -1410,7 +1409,7 @@ export default function AdmissionImportPage() {
       }
       return true;
     });
-  }, [normalizedRows, filterMode, searchQuery]);
+  }, [normalizedRows, filterMode, deferredSearchQuery]);
 
   const pagedRows = useMemo(() => {
     const start = page * pageSize;
@@ -1420,76 +1419,35 @@ export default function AdmissionImportPage() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', width: '100%', overflow: 'hidden', background: 'var(--bg)', color: 'var(--ink)' }}>
       {/* Top Header Bar */}
-      <header className="og-glass-nav" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 24px', borderBottom: '1px solid var(--line)', zIndex: 20 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-          <Link to="/" className="og-back-btn">
-            <ArrowLeft size={14} /> Portal
-          </Link>
-          <div style={{ height: '18px', width: '1px', background: 'var(--line)' }} />
-          <h2 style={{ fontSize: '16px', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Database size={18} color="var(--accent)" /> Admission Import & Transformation Engine
-            <span style={{ fontSize: '11px', background: 'var(--accent-soft)', color: 'var(--accent)', padding: '2px 8px', borderRadius: '12px', fontWeight: 700 }}>FYUGP & FYIMP v1.1</span>
-          </h2>
-        </div>
+      <ToolTopBar
+        title="Admission Import & Transformation Engine"
+        subtitle="Cleans raw allotment files into the standard admission import sheet (FYUGP & FYIMP, v1.1)."
+        icon={Database}
+        maxWidth={null}
+        actions={
+          <>
+            <span className={`og-status-pill is-${statusType}`} title={statusMsg}>{statusMsg}</span>
 
-        {/* Global Status Pill & Export Button */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <div style={{
-            padding: '4px 12px',
-            borderRadius: '16px',
-            fontSize: '12px',
-            fontWeight: 600,
-            background: statusType === 'success' ? 'var(--accent-soft)' : statusType === 'error' ? 'var(--danger)' : 'var(--bg)',
-            color: statusType === 'success' ? 'var(--accent)' : statusType === 'error' ? 'white' : 'var(--muted)',
-            border: '1px solid var(--line)'
-          }}>
-            {statusMsg}
-          </div>
+            <button
+              type="button"
+              className="secondary og-head-btn"
+              onClick={() => setIsLookupModalOpen(true)}
+              title="Define and manage ID mappings for 9 masters: Category, Caste, Religion, Country, State, Qualification, Stream and more"
+            >
+              <SlidersHorizontal size={14} /> Manage IDs
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setIsLookupModalOpen(true)}
-            title="Define and manage ID mappings for Category, Caste, Religion, Country, State, Qualification, and Stream"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '6px 14px',
-              fontSize: '12px',
-              fontWeight: 600,
-              background: 'var(--panel)',
-              color: 'var(--ink)',
-              border: '1px solid var(--line)',
-              borderRadius: '6px',
-              cursor: 'pointer'
-            }}
-          >
-            <SlidersHorizontal size={14} color="var(--accent)" />
-            <span>Define / Manage IDs</span>
-            <span style={{
-              fontSize: '10px',
-              background: 'var(--accent-soft)',
-              color: 'var(--accent)',
-              padding: '1px 6px',
-              borderRadius: '10px',
-              marginLeft: '2px',
-              fontWeight: 700
-            }}>
-              9 Master Entities
-            </span>
-          </button>
-
-          <button 
-            type="button" 
-            disabled={!normalizedRows.length || isProcessing}
-            onClick={exportStandardXlsx}
-            style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 16px', fontSize: '12px' }}
-          >
-            <Download size={14} /> Export {TARGET_COLUMNS.length}-Col Master XLSX
-          </button>
-          <ThemeToggle compact />
-        </div>
-      </header>
+            <button 
+              type="button" 
+              disabled={!normalizedRows.length || isProcessing}
+              onClick={exportStandardXlsx}
+              className="primary og-head-btn"
+            >
+              <Download size={14} /> Export {TARGET_COLUMNS.length}-Col Master XLSX
+            </button>
+          </>
+        }
+      />
 
       {/* Main Container */}
       <div style={{ display: 'flex', flex: 1, overflow: 'hidden', padding: '16px 24px', gap: '16px' }}>
@@ -1846,6 +1804,7 @@ export default function AdmissionImportPage() {
                                 onChange={(e) => updateCell(rowId, col, e.target.value)} 
                                 style={{ 
                                   width: '100%', 
+                                  minWidth: `${Math.min(40, String(row[col] ?? '').length + 2)}ch`,
                                   border: 'none', 
                                   background: 'transparent', 
                                   fontSize: '11.5px', 

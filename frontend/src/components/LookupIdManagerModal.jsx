@@ -819,7 +819,7 @@ export default function LookupIdManagerModal({
         )}
 
         {/* 9 Tabs Navigation Bar */}
-        <div
+        <div data-tool-tabs
           style={{
             display: 'flex',
             gap: '6px',
@@ -838,7 +838,7 @@ export default function LookupIdManagerModal({
               <button
                 key={tab.key}
                 type="button"
-                onClick={() => handleTabChange(tab.key)}
+                aria-pressed={isActive} onClick={() => handleTabChange(tab.key)}
                 style={{
                   display: 'flex',
                   alignItems: 'center',

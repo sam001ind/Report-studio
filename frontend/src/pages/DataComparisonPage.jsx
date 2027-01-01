@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback } from 'react';
+import { useState, useMemo, useCallback, useDeferredValue, useEffect } from 'react';
 import * as XLSX from 'xlsx';
 import ToolTopBar from '../components/ToolTopBar';
 import useEscapeKey from '../utils/useEscapeKey';
@@ -169,6 +169,11 @@ const DataComparisonPage = () => {
   // Navigation Stepper: 1: Upload, 2: Rules & Mapping, 3: Analytics & Results, 4: Export
   const [currentStep, setCurrentStep] = useState(1);
 
+  // Each step starts at its top, not where the last one was scrolled to.
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [currentStep]);
+
   // Dataset A (Left / Reference) Files List
   const [datasetAFiles, setDatasetAFiles] = useState([]);
   const [isDragOverA, setIsDragOverA] = useState(false);
@@ -336,6 +341,7 @@ const DataComparisonPage = () => {
   // UI Filter, Search & Pagination States
   const [activeResultTab, setActiveResultTab] = useState('all'); // 'all' | 'exact' | 'partial' | 'discrepancy' | 'unmatched_a' | 'unmatched_b' | 'duplicates'
   const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [inspectModalItem, setInspectModalItem] = useState(null);
   useEscapeKey(Boolean(inspectModalItem), () => setInspectModalItem(null));
   const [resultPage, setResultPage] = useState(1);
@@ -1156,9 +1162,9 @@ const DataComparisonPage = () => {
       ];
     }
 
-    if (!searchQuery.trim()) return list;
+    if (!deferredSearchQuery.trim()) return list;
 
-    const q = searchQuery.toLowerCase().trim();
+    const q = deferredSearchQuery.toLowerCase().trim();
     return list.filter(item => {
       if (item.key && String(item.key).toLowerCase().includes(q)) return true;
       if (item.status && String(item.status).toLowerCase().includes(q)) return true;
@@ -1174,7 +1180,7 @@ const DataComparisonPage = () => {
       }
       return false;
     });
-  }, [comparisonResults, activeResultTab, searchQuery]);
+  }, [comparisonResults, activeResultTab, deferredSearchQuery]);
 
   // Server/Client-side Table Pagination (Critical for 200k+ rows)
   const totalResultCount = filteredResultItems.length;
@@ -1713,7 +1719,7 @@ const DataComparisonPage = () => {
       <div className="og-page-wrap" style={{ maxWidth: '1440px' }}>
 
       {/* 4-Step Interactive Stepper Header */}
-      <div className="card" style={{ padding: '16px 20px', marginBottom: '24px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+      <div data-tool-tabs className="card" style={{ padding: '10px 12px', marginBottom: '18px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
         {[
           { step: 1, title: '1. Upload Datasets', icon: Upload },
           { step: 2, title: '2. Rules & Mapping', icon: Settings2 },
@@ -1727,6 +1733,8 @@ const DataComparisonPage = () => {
           return (
             <button
               key={item.step}
+              type="button"
+              aria-current={isActive ? 'step' : undefined}
               onClick={() => {
                 if (item.step === 2 && (!datasetA.rows.length || !datasetB.rows.length)) {
                   alert("Upload both datasets in Step 1 first.");
@@ -2545,7 +2553,7 @@ const DataComparisonPage = () => {
           <div className="card" style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
             
             {/* Filter Tabs */}
-            <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '4px' }}>
+            <div data-tool-tabs style={{ display: 'flex', gap: '8px' }}>
               {[
                 { id: 'all', label: 'All Records', count: comparisonResults.totalProcessed - comparisonResults.totalDuplicates },
                 { id: 'exact', label: 'Exact Matches (100%)', count: comparisonResults.exactMatches.length, color: '#10b981' },
@@ -2557,6 +2565,8 @@ const DataComparisonPage = () => {
               ].map(tab => (
                 <button
                   key={tab.id}
+                  type="button"
+                  aria-pressed={activeResultTab === tab.id}
                   onClick={() => handleTabSwitch(tab.id)}
                   style={{
                     padding: '8px 14px',
@@ -3255,7 +3265,7 @@ const DataComparisonPage = () => {
               </div>
               <button 
                 onClick={() => setInspectModalItem(null)}
-                style={{ background: 'var(--bg)', border: '1px solid var(--line)', borderRadius: '50%', width: '32px', height: '32px', cursor: 'pointer', fontSize: '16px', fontWeight: 700 }}
+                style={{ background: 'var(--bg)', color: 'var(--ink)', border: '1px solid var(--line)', borderRadius: '50%', width: '32px', height: '32px', cursor: 'pointer', fontSize: '16px', fontWeight: 700 }}
               >
                 ✕
               </button>

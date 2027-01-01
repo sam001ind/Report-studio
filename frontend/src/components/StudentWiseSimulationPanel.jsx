@@ -157,10 +157,10 @@ const StudentWiseSimulationPanel = ({
     <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
       {/* Sub-view Switcher & Side-by-Side Comparison Controls */}
       <div style={{ background: 'var(--panel)', padding: '12px 14px', borderRadius: '8px', border: '1px solid var(--line)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
-        <div style={{ display: 'inline-flex', background: 'var(--bg)', padding: '3px', borderRadius: '8px', border: '1px solid var(--line)' }}>
+        <div data-tool-tabs style={{ display: 'inline-flex', background: 'var(--bg)', padding: '3px', borderRadius: '8px', border: '1px solid var(--line)' }}>
           <button
             type="button"
-            onClick={() => { setViewMode('comparison'); setCurrentPage(1); }}
+            aria-pressed={viewMode === 'comparison'} onClick={() => { setViewMode('comparison'); setCurrentPage(1); }}
             style={{
               padding: '6px 12px',
               borderRadius: '6px',
@@ -176,7 +176,7 @@ const StudentWiseSimulationPanel = ({
           </button>
           <button
             type="button"
-            onClick={() => { setViewMode('summary'); setCurrentPage(1); }}
+            aria-pressed={viewMode === 'summary'} onClick={() => { setViewMode('summary'); setCurrentPage(1); }}
             style={{
               padding: '6px 12px',
               borderRadius: '6px',

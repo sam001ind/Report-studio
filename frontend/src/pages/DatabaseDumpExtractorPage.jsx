@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useDeferredValue } from 'react';
 import * as XLSX from 'xlsx';
 import ToolTopBar from '../components/ToolTopBar';
 import { 
@@ -31,6 +31,7 @@ const DatabaseDumpExtractorPage = () => {
   const [tablesData, setTablesData] = useState({});
   const [activeTable, setActiveTable] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const [copiedCmd, setCopiedCmd] = useState(false);
   const [dobFormat, setDobFormat] = useState('yy-mm-dd'); // 'yy-mm-dd' | 'yyyy-mm-dd' | 'dd/mm/yyyy' | 'raw'
 
@@ -264,13 +265,13 @@ const DatabaseDumpExtractorPage = () => {
   // Filtered rows for active table
   const filteredRows = useMemo(() => {
     if (!currentTableData.rows || currentTableData.rows.length === 0) return [];
-    if (!searchQuery.trim()) return currentTableData.rows;
+    if (!deferredSearchQuery.trim()) return currentTableData.rows;
 
-    const q = searchQuery.toLowerCase().trim();
+    const q = deferredSearchQuery.toLowerCase().trim();
     return currentTableData.rows.filter(row => {
       return row.some(cell => cell && String(cell).toLowerCase().includes(q));
     });
-  }, [currentTableData.rows, searchQuery]);
+  }, [currentTableData.rows, deferredSearchQuery]);
 
   // Export current table or all tables to XLSX
   const exportToExcel = (exportAll = true) => {

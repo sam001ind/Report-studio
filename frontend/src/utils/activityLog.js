@@ -225,6 +225,7 @@ export const installActivityCapture = () => {
     'change',
     (e) => {
       const el = e.target;
+      if (!e.isTrusted) return; // fired by fileDrop.js; the drop listener below records it
       if (!activeUser || !el || el.tagName !== 'INPUT' || el.type !== 'file' || !el.files?.length) return;
       const files = describeFiles(el.files);
       logActivity('file_upload', {
