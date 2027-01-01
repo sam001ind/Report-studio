@@ -50,6 +50,7 @@ import {
   buildAdesModerationTemplateSpec,
   EXCEL_IMPORT_TEMPLATES
 } from "../utils/excelTemplateBuilder";
+import { buildStudentBreakdownWorkbook } from "../utils/adesSupplementaryExportHelpers";
 
 export const ADES_OUTPUT_HEADERS = [
   "Faculty",
@@ -6261,7 +6262,7 @@ export default function AdesSupplementaryCalculatorPage() {
     setStatus("Generated & downloaded Course-Wise Pass Simulation Report (+0 to +10 Moderation) with 30% ESE and 35% Aggregate checks.", "success");
   };
 
-  // Export Student-Wise Semester Results Report (.xlsx) - Supports active live filtered view or all students
+  // Export Complete Student & Course-by-Course Breakdown Report (3-Sheet .xlsx)
   const handleExportStudentSemesterExcel = (studentsToExport = filteredStudents, customFilename = null) => {
     if (!studentsToExport || studentsToExport.length === 0) {
       setStatus("No student records available to export for the current filter/view.", "warning");
@@ -6269,9 +6270,12 @@ export default function AdesSupplementaryCalculatorPage() {
     }
 
     const isFiltered = studentsToExport.length !== studentSemesterData.length;
-    let defaultName = "student_semester_results.xlsx";
+    let defaultName = "student_complete_breakdown.xlsx";
     if (isFiltered) {
-      const parts = ["student_semester_results"];
+      const parts = ["student_breakdown"];
+      if (studentSearchQuery.trim()) {
+        parts.push(studentSearchQuery.trim().replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 18));
+      }
       if (studentCollegeFilter !== "ALL") {
         parts.push(studentCollegeFilter.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 16));
       }
@@ -6290,157 +6294,22 @@ export default function AdesSupplementaryCalculatorPage() {
     const filename = customFilename || defaultName;
 
     setIsProcessing(true);
-    setStatus("Generating Student Semester Excel export...", "info");
+    setStatus("Generating 3-sheet Student & Course Breakdown Excel export...", "info");
 
     try {
-      const headers = [
-        "Faculty",
-        "College",
-        "Program Term Name",
-        "Seat Number",
-        "PRN",
-        "Papers Attempted",
-        "Improvement Papers",
-        "Supplementary Papers",
-        "Papers Passed",
-        "Papers Failed",
-        "Heldback / Missing Papers",
-        "Raw Semester Result (0 Mod)",
-        "Final Semester Result",
-        "Semester Rescued via Moderation",
-        "Regular Event Mod (Gazette)",
-        "Supplementary Event Mod",
-        "Our Mod Total (Regular + Supp)",
-        "Failed Courses List",
-        "All Attempted Courses Breakdown"
-      ];
-
-      // Dynamic summary stats based on the exported subset
-      let totalAttempted = 0;
-      let totalImpPapers = 0;
-      let totalSuppPapers = 0;
-      let totalPassed = 0;
-      let totalFailed = 0;
-      let totalRawPass = 0;
-      let totalFinalPass = 0;
-      let totalRescued = 0;
-      let totalHeld = 0;
-      let totalHeldback = 0;
-
       const isGazetteUploaded = (historicalGazetteMap && historicalGazetteMap.size > 0) || (gazetteReports && gazetteReports.length > 0);
-      const rows = studentsToExport.map(st => {
-        totalAttempted += st.totalCourses;
-        totalImpPapers += (st.improvementCourses || 0);
-        totalSuppPapers += (st.supplementaryCourses || 0);
-        totalPassed += st.finalPassedCourses;
-        totalFailed += st.finalFailedCourses;
-        if (st.isHeldback) totalHeldback++;
-        if (st.isHeld) totalHeld++;
-        if (st.rawSemesterPass) totalRawPass++;
-        if (st.finalSemesterPass) totalFinalPass++;
-        if (st.isRescuedSemester) totalRescued++;
-
-        const failedCurrent = st.courses.filter(c => c.coursePass === "Fail").map(c => `${c.courseCode} (${c.courseName})`);
-        const allPending = [...failedCurrent, ...(st.pendingGazetteBacklogs || []).map(b => `${b} (Pending Gazette Backlog)`)];
-        const failedList = allPending.join("; ");
-        const coursesSummary = st.courses.map(c => {
-          const typeTag = (c.isImprovement || c.attemptType === "IMPROVEMENT") ? "[IMP]" : "[SUPP]";
-          return `${c.courseCode} ${typeTag}: ${c.coursePass}${c.modMarks > 0 ? ` (+${c.modMarks} Mod)` : ''}`;
-        }).join("; ");
-        const heldInfo = st.isHeldback 
-          ? `Heldback (${st.heldbackReason || "Term-level"})`
-          : st.heldCourses > 0 
-            ? `${st.heldCourses} Missing Component`
-            : "0";
-
-        return [
-          st.faculty,
-          st.college || "-",
-          st.program,
-          st.seatNumber,
-          st.prn,
-          st.totalCourses,
-          st.improvementCourses || 0,
-          st.supplementaryCourses || 0,
-          st.finalPassedCourses,
-          st.finalFailedCourses,
-          heldInfo,
-          st.rawSemesterResult || "",
-          st.semesterResult || "",
-          st.isRescuedSemester ? "Yes (Rescued)" : isGazetteUploaded ? "No" : "",
-          st.regularModerationMarks || 0,
-          st.eventModerationMarks || 0,
-          st.totalModerationMarks || 0,
-          failedList || "None (All Passed)",
-          coursesSummary
-        ];
+      const { wb, studentCount, courseRowCount } = buildStudentBreakdownWorkbook(studentsToExport, {
+        isGazetteUploaded,
+        activeFilters: {
+          search: studentSearchQuery,
+          college: studentCollegeFilter,
+          program: studentProgramFilter,
+          course: studentCourseFilter,
+          status: studentFilterStatus
+        }
       });
 
-      const expCount = studentsToExport.length;
-      const rawPct = ((totalRawPass / expCount) * 100).toFixed(1);
-      const finalPct = ((totalFinalPass / expCount) * 100).toFixed(1);
-      const resPct = ((totalRescued / expCount) * 100).toFixed(1);
-      const failCount = expCount - totalFinalPass - totalHeld;
-      const failPct = ((failCount / expCount) * 100).toFixed(1);
-
-      // Summary / Total Row
-      const summaryRow = [
-        `TOTAL EXPORTED STUDENTS: ${expCount}`,
-        "-",
-        "-",
-        "-",
-        "-",
-        totalAttempted,
-        totalImpPapers,
-        totalSuppPapers,
-        totalPassed,
-        totalFailed,
-        `${totalHeld} Held (${totalHeldback} Heldback)`,
-        isGazetteUploaded ? `${totalRawPass} Passed (${rawPct}%)` : "-",
-        isGazetteUploaded ? `${totalFinalPass} Passed (${finalPct}%)` : "-",
-        isGazetteUploaded ? `+${totalRescued} Rescued (${resPct}%)` : "-",
-        "-",
-        "-",
-        "-",
-        isGazetteUploaded ? `${failCount} Failed (${failPct}%)` : "-",
-        "-"
-      ];
-
-      const aoa = [headers, ...rows, summaryRow];
-      const wb = XLSX.utils.book_new();
-      const ws = XLSX.utils.aoa_to_sheet(aoa);
-
-      ws["!autofilter"] = {
-        ref: XLSX.utils.encode_range({
-          s: { r: 0, c: 0 },
-          e: { r: aoa.length - 2, c: headers.length - 1 }
-        })
-      };
-
-      ws["!cols"] = [
-        { wch: 24 }, // Faculty
-        { wch: 26 }, // College
-        { wch: 28 }, // Program
-        { wch: 16 }, // Seat Number
-        { wch: 18 }, // PRN
-        { wch: 16 }, // Papers Attempted
-        { wch: 18 }, // Improvement Papers
-        { wch: 20 }, // Supplementary Papers
-        { wch: 14 }, // Papers Passed
-        { wch: 14 }, // Papers Failed
-        { wch: 24 }, // Heldback / Missing Papers
-        { wch: 24 }, // Raw Semester Result
-        { wch: 24 }, // Final Semester Result
-        { wch: 22 }, // Semester Rescued
-        { wch: 20 }, // Regular Event Mod (Gazette)
-        { wch: 20 }, // Supplementary Event Mod
-        { wch: 22 }, // Our Mod Total (Regular + Supp)
-        { wch: 40 }, // Failed Courses List
-        { wch: 65 }  // All Attempted Courses Breakdown
-      ];
-
-      XLSX.utils.book_append_sheet(wb, ws, "Student_Semester_Results");
-      const out = XLSX.write(wb, { bookType: "xlsx", type: "array" });
+      const out = XLSX.write(wb, { bookType: "xlsx", type: "array", compression: true });
       const blob = new Blob([out], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -6451,10 +6320,13 @@ export default function AdesSupplementaryCalculatorPage() {
       document.body.removeChild(a);
       setTimeout(() => URL.revokeObjectURL(url), 1000);
 
-      setStatus(`Successfully exported ${studentsToExport.length} student record(s) [${isFiltered ? 'Filtered Live View' : 'All Students'}] to ${filename}!`, "success");
+      setStatus(
+        `Exported ${studentCount} student(s) & ${courseRowCount} course row(s) [${isFiltered ? 'Filtered Live View' : 'All Students'}] across 3 sheets (Complete_Breakdown_View, Course_Breakdown_Flat, Student_Semester_Results) to ${filename}!`,
+        "success"
+      );
     } catch (err) {
       console.error("Export Student Semester Error:", err);
-      setStatus("Failed to export Student Semester summary: " + err.message, "error");
+      setStatus("Failed to export Student Semester breakdown: " + err.message, "error");
     } finally {
       setIsProcessing(false);
     }
@@ -8503,9 +8375,9 @@ export default function AdesSupplementaryCalculatorPage() {
                     type="button"
                     onClick={() => handleExportStudentSemesterExcel(filteredStudents)}
                     style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "12px", padding: "7px 14px", background: "var(--accent)", color: "white", border: "none", borderRadius: "6px", cursor: "pointer", fontWeight: 600 }}
-                    title={filteredStudents.length !== studentSemesterData.length ? `Export current filtered view (${filteredStudents.length} students)` : "Export all student semester results"}
+                    title={filteredStudents.length !== studentSemesterData.length ? `Export current filtered view (${filteredStudents.length} students) across 3 sheets: Complete_Breakdown_View, Course_Breakdown_Flat, Student_Semester_Results` : "Export all students with complete course-by-course breakdown across 3 Excel sheets"}
                   >
-                    <Download size={14} /> Export Current View ({filteredStudents.length} Students)
+                    <Download size={14} /> Export Complete Breakdown ({filteredStudents.length} Students)
                   </button>
                   {filteredStudents.length !== studentSemesterData.length && (
                     <button 
@@ -8725,6 +8597,17 @@ export default function AdesSupplementaryCalculatorPage() {
                       style={{ display: "flex", alignItems: "center", gap: "4px", padding: "5px 9px", fontSize: "11px", color: "var(--danger)", background: "var(--danger-soft)", border: "none", borderRadius: "5px", cursor: "pointer", fontWeight: 600 }}
                     >
                       <RefreshCw size={11} /> Reset Filters
+                    </button>
+                  )}
+
+                  {filteredStudents.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => handleExportStudentSemesterExcel(filteredStudents)}
+                      style={{ display: "flex", alignItems: "center", gap: "5px", padding: "5px 10px", fontSize: "11px", color: "white", background: "var(--accent)", border: "none", borderRadius: "5px", cursor: "pointer", fontWeight: 600 }}
+                      title="Download 3-sheet Excel with visual Complete_Breakdown_View, filterable Course_Breakdown_Flat, and Student_Semester_Results"
+                    >
+                      <Download size={11} /> Export Excel ({filteredStudents.length})
                     </button>
                   )}
                 </div>

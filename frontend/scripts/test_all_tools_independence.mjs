@@ -7319,6 +7319,272 @@ await test('Excel Sheet Merger streaming engine: strict sci-notation, XLSX+CSV m
   }
 });
 
+await test('ADES Supplementary Calculator 3-sheet complete student & course breakdown Excel export', async () => {
+  const { buildStudentBreakdownWorkbook } = await import('../src/utils/adesSupplementaryExportHelpers.js');
+
+  const sampleStudents = [
+    {
+      key: 'ST24BTCR902',
+      seatNumber: 'ST24BTCR902',
+      prn: '2024000000000014',
+      faculty: 'Faculty of Science',
+      college: 'St. Thomas College',
+      program: 'Bachelor of Science in Biotechnology(with Credits)-Regular-FYUGP-2024-Biotechnology-BSc Year II SEMESTER III',
+      totalCourses: 3,
+      improvementCourses: 0,
+      supplementaryCourses: 3,
+      finalPassedCourses: 2,
+      finalFailedCourses: 1,
+      heldCourses: 0,
+      totalModerationMarks: 0,
+      eventModerationMarks: 0,
+      regularModerationMarks: 0,
+      rawSemesterResult: '',
+      semesterResult: '',
+      isHeld: false,
+      isHeldback: false,
+      isRescuedSemester: false,
+      finalSemesterPass: false,
+      rawSemesterPass: false,
+      courses: [
+        {
+          courseCode: 'KU3VACBTC101',
+          courseName: 'Biotechnology in Sustainable Development',
+          attemptType: 'SUPPLEMENTARY',
+          isImprovement: false,
+          eseThObtained: 7,
+          eseThMax: 50,
+          ceThObtained: 16,
+          ceThMax: 25,
+          esePrObtained: '',
+          esePrMax: 0,
+          cePrObtained: '',
+          cePrMax: 0,
+          ceOverall: 16,
+          ceMax: 25,
+          eseOverall: 7,
+          eseMin: 15,
+          courseOverall: 23,
+          overallMin: 27,
+          esePass: 'Fail',
+          overallPass: 'Fail',
+          modMarks: 0,
+          coursePass: 'Fail',
+          carriedForwardComponents: ['CE-TH']
+        },
+        {
+          courseCode: 'KU3DSCBTC202',
+          courseName: 'Genetics',
+          attemptType: 'SUPPLEMENTARY',
+          isImprovement: false,
+          eseThObtained: 14,
+          eseThMax: 50,
+          ceThObtained: 16,
+          ceThMax: 25,
+          esePrObtained: 7,
+          esePrMax: 15,
+          cePrObtained: 10,
+          cePrMax: 10,
+          ceOverall: 26,
+          ceMax: 35,
+          eseOverall: 21,
+          eseMin: 20,
+          courseOverall: 47,
+          overallMin: 35,
+          esePass: 'Pass',
+          overallPass: 'Pass',
+          modMarks: 0,
+          coursePass: 'Pass',
+          carriedForwardComponents: ['CE-TH', 'CE-PR']
+        },
+        {
+          courseCode: 'KU3MDCENG201',
+          courseName: 'Kerala Knowledge Systems',
+          attemptType: 'SUPPLEMENTARY',
+          isImprovement: false,
+          eseThObtained: 15,
+          eseThMax: 50,
+          ceThObtained: 19,
+          ceThMax: 25,
+          esePrObtained: '',
+          esePrMax: 0,
+          cePrObtained: '',
+          cePrMax: 0,
+          ceOverall: 19,
+          ceMax: 25,
+          eseOverall: 15,
+          eseMin: 15,
+          courseOverall: 34,
+          overallMin: 27,
+          esePass: 'Pass',
+          overallPass: 'Pass',
+          modMarks: 0,
+          coursePass: 'Pass',
+          carriedForwardComponents: ['CE-TH']
+        }
+      ]
+    },
+    {
+      key: 'ST24BTCR904',
+      seatNumber: 'ST24BTCR904',
+      prn: '2024000000000013',
+      faculty: 'Faculty of Science',
+      college: 'St. Thomas College',
+      program: 'Bachelor of Science in Biotechnology(with Credits)-Regular-FYUGP-2024-Biotechnology-BSc Year II SEMESTER III',
+      totalCourses: 1,
+      improvementCourses: 0,
+      supplementaryCourses: 1,
+      finalPassedCourses: 0,
+      finalFailedCourses: 1,
+      heldCourses: 0,
+      totalModerationMarks: 0,
+      eventModerationMarks: 0,
+      regularModerationMarks: 0,
+      rawSemesterResult: '',
+      semesterResult: '',
+      isHeld: false,
+      isHeldback: false,
+      isRescuedSemester: false,
+      finalSemesterPass: false,
+      rawSemesterPass: false,
+      courses: [
+        {
+          courseCode: 'KU3DSCBTC202',
+          courseName: 'Genetics',
+          attemptType: 'SUPPLEMENTARY',
+          isImprovement: false,
+          eseThObtained: 13,
+          eseThMax: 50,
+          ceThObtained: 4,
+          ceThMax: 25,
+          esePrObtained: 8,
+          esePrMax: 15,
+          cePrObtained: 7,
+          cePrMax: 10,
+          ceOverall: 11,
+          ceMax: 35,
+          eseOverall: 21,
+          eseMin: 20,
+          courseOverall: 32,
+          overallMin: 35,
+          esePass: 'Pass',
+          overallPass: 'Fail',
+          modMarks: 0,
+          coursePass: 'Fail',
+          carriedForwardComponents: ['CE-TH', 'CE-PR']
+        }
+      ]
+    },
+    {
+      key: 'ST24BTCR999',
+      seatNumber: 'ST24BTCR999',
+      prn: '2024012600099999',
+      faculty: 'Faculty of Science',
+      college: 'St. Thomas College',
+      program: 'BSc Biotechnology',
+      totalCourses: 1,
+      improvementCourses: 1,
+      supplementaryCourses: 0,
+      finalPassedCourses: 1,
+      finalFailedCourses: 0,
+      heldCourses: 0,
+      totalModerationMarks: 2,
+      eventModerationMarks: 2,
+      regularModerationMarks: 0,
+      rawSemesterResult: 'Fail',
+      semesterResult: 'Pass (Rescued) (Heldback)',
+      isHeld: false,
+      isHeldback: true,
+      heldbackReason: 'APC Pending',
+      isRescuedSemester: true,
+      finalSemesterPass: true,
+      rawSemesterPass: false,
+      courses: [
+        {
+          courseCode: 'KU3DSCBTC202',
+          courseName: 'Genetics',
+          attemptType: 'IMPROVEMENT',
+          isImprovement: true,
+          eseThObtained: 18,
+          eseThMax: 50,
+          ceThObtained: 15,
+          ceThMax: 25,
+          esePrObtained: '',
+          esePrMax: 0,
+          cePrObtained: '',
+          cePrMax: 0,
+          ceOverall: 15,
+          ceMax: 25,
+          eseOverall: 18,
+          eseMin: 20,
+          courseOverall: 33,
+          overallMin: 35,
+          esePass: 'Pass',
+          overallPass: 'Pass',
+          modMarks: 2,
+          isModeratedPass: true,
+          rawPass: false,
+          isHeldback: true,
+          coursePass: 'Pass',
+          carriedForwardComponents: ['CE-TH']
+        }
+      ]
+    }
+  ];
+
+  const { wb, studentCount, courseRowCount } = buildStudentBreakdownWorkbook(sampleStudents, {
+    isGazetteUploaded: false,
+    activeFilters: {
+      search: 'KU3DSCBTC202',
+      college: 'ALL',
+      program: 'ALL',
+      course: 'ALL',
+      status: 'ALL'
+    }
+  });
+
+  assert.equal(studentCount, 3);
+  assert.equal(courseRowCount, 5);
+  assert.deepEqual(wb.SheetNames, [
+    'Complete_Breakdown_View',
+    'Course_Breakdown_Flat',
+    'Student_Semester_Results'
+  ]);
+
+  const bytes = XLSX.write(wb, { bookType: 'xlsx', type: 'array', compression: true });
+  const rtWb = XLSX.read(bytes, { type: 'array', cellNF: true });
+
+  // Sheet 1: Visual mirror with active filter metadata
+  const viewAoa = XLSX.utils.sheet_to_json(rtWb.Sheets.Complete_Breakdown_View, { header: 1 });
+  assert.ok(String(viewAoa[2][1]).includes('Search: "KU3DSCBTC202"'));
+  assert.ok(viewAoa.some((row) => String(row[0] || '').includes('COURSE-BY-COURSE BREAKDOWN FOR ST24BTCR902')));
+  assert.ok(viewAoa.some((row) => row[0] === 'KU3DSCBTC202' && row[3] === '14 / 50' && row[4] === '16 / 25 CF' && row[5] === '7 / 15' && row[6] === '10 / 10 CF' && row[7] === '26 / 35 CF' && row[8] === '21 / 20' && row[9] === '47 / 35' && row[13] === 'Pass'));
+
+  // Sheet 2: Flat filterable table with exact screenshot values & text-formatted 16-digit PRN
+  const flatWs = rtWb.Sheets.Course_Breakdown_Flat;
+  assert.ok(flatWs['!autofilter'] && flatWs['!autofilter'].ref);
+  assert.equal(flatWs.B2.t, 's');
+  assert.equal(flatWs.B2.z, '@');
+  assert.equal(flatWs.B2.v, '2024000000000014');
+  const flatRows = XLSX.utils.sheet_to_json(flatWs);
+  assert.equal(flatRows.length, 5);
+  assert.equal(flatRows[0]['ESE-TH'], '7 / 50');
+  assert.equal(flatRows[0]['CE-TH'], '16 / 25 CF');
+  assert.equal(flatRows[0]['Course Result'], 'Fail');
+  assert.equal(flatRows[1]['ESE-TH'], '14 / 50');
+  assert.equal(flatRows[1]['CE Total'], '26 / 35 CF');
+  assert.equal(flatRows[1]['Overall (Marks / Min)'], '47 / 35');
+  assert.equal(flatRows[1]['Course Result'], 'Pass');
+  assert.equal(flatRows[4]['Course Result'], 'Pass (Mod +2) (Heldback)');
+
+  // Sheet 3: Backward-compatible summary with text-formatted PRN & AutoFilter
+  const sumWs = rtWb.Sheets.Student_Semester_Results;
+  assert.ok(sumWs['!autofilter'] && sumWs['!autofilter'].ref);
+  assert.equal(sumWs.E2.t, 's');
+  assert.equal(sumWs.E2.z, '@');
+  assert.equal(sumWs.E2.v, '2024000000000014');
+});
+
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);
 
 
