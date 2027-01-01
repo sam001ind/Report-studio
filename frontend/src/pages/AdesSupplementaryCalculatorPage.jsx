@@ -17,7 +17,6 @@ import {
   HelpCircle, 
   Layers, 
   Calculator, 
-  BookOpen, 
   ArrowUp, 
   ArrowDown, 
   ArrowUpDown, 
@@ -26,7 +25,6 @@ import {
   Sliders, 
   FileUp, 
   FileDown, 
-  Zap, 
   TrendingUp, 
   Users, 
   ChevronDown, 
@@ -454,11 +452,32 @@ export default function AdesSupplementaryCalculatorPage() {
 
   // View Options & Sidebar Customization
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [showSimPdfOptions, setShowSimPdfOptions] = useState(false);
+  const [dismissGazetteNotice, setDismissGazetteNotice] = useState(false);
+  const [showStatusBanner, setShowStatusBanner] = useState(false);
+  const [sidebarSections, setSidebarSections] = useState({
+    baseline: false,
+    gazette: false,
+    absent: false,
+    malpractice: false,
+    heldback: false
+  });
   const [tableDensity, setTableDensity] = useState("normal"); // "compact" | "normal" | "comfortable"
   const [columnPreset, setColumnPreset] = useState("ALL"); // "ALL" | "ESSENTIAL" | "SCORES" | "CUSTOM"
   const [visibleColumns, setVisibleColumns] = useState(() => new Set(ADES_OUTPUT_HEADERS));
   const [showColumnPicker, setShowColumnPicker] = useState(false);
   const [isTableMaximized, setIsTableMaximized] = useState(false);
+
+  const toggleSidebarSection = (key) => {
+    setSidebarSections(prev => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const openSidebarAt = (key) => {
+    setIsSidebarCollapsed(false);
+    if (key) {
+      setSidebarSections(prev => ({ ...prev, [key]: true }));
+    }
+  };
 
   // Dynamic Column List based on user selected preset or custom picker
   const displayedHeaders = useMemo(() => {
@@ -506,6 +525,7 @@ export default function AdesSupplementaryCalculatorPage() {
   const setStatus = (msg, type = "info") => {
     setStatusMsg(msg);
     setStatusType(type);
+    setShowStatusBanner(Boolean(msg && msg !== "Ready"));
   };
 
 
@@ -4138,123 +4158,6 @@ export default function AdesSupplementaryCalculatorPage() {
     return list;
   }, [studentSemesterData, studentCollegeFilter, studentProgramFilter, studentCourseFilter, studentSearchQuery]);
 
-  // Consolidated / Global Overall Student Metrics (Unfiltered, for sidebar)
-  const consolidatedStudentMetrics = useMemo(() => {
-    const isGazetteUploaded = (historicalGazetteMap && historicalGazetteMap.size > 0) || (gazetteReports && gazetteReports.length > 0);
-    const total = studentSemesterData.length;
-    if (total === 0) {
-      return {
-        isGazetteUploaded,
-        totalStudents: 0,
-        rawPassedStudents: 0,
-        rawPassedPct: "0.0",
-        finalPassedStudents: 0,
-        finalPassedPct: "0.0",
-        failedStudents: 0,
-        failedPct: "0.0",
-        heldStudents: 0,
-        heldPct: "0.0",
-        heldbackStudents: 0,
-        heldbackPct: "0.0",
-        heldMissingStudents: 0,
-        heldMissingPct: "0.0",
-        pendingBacklogStudents: 0,
-        pendingBacklogPct: "0.0",
-        rescuedStudents: 0,
-        rescuedPct: "0.0",
-        absentStudents: 0,
-        absentPct: "0.0",
-        malpracticeStudents: 0,
-        malpracticePct: "0.0",
-        improvementStudents: 0,
-        supplementaryStudents: 0,
-        totalPapersAttempted: 0,
-        totalImprovementPapers: 0,
-        totalSupplementaryPapers: 0,
-        avgPapersPerStudent: "0.0"
-      };
-    }
-
-    let rawPassedStudents = 0;
-    let finalPassedStudents = 0;
-    let rescuedStudents = 0;
-    let absentStudents = 0;
-    let malpracticeStudents = 0;
-    let heldStudents = 0;
-    let heldbackStudents = 0;
-    let heldMissingStudents = 0;
-    let pendingBacklogStudents = 0;
-    let improvementStudents = 0;
-    let supplementaryStudents = 0;
-    let totalPapersAttempted = 0;
-    let totalImprovementPapers = 0;
-    let totalSupplementaryPapers = 0;
-
-    studentSemesterData.forEach(st => {
-      totalPapersAttempted += st.totalCourses;
-      totalImprovementPapers += (st.improvementCourses || 0);
-      totalSupplementaryPapers += (st.supplementaryCourses || 0);
-      if ((st.improvementCourses || 0) > 0) improvementStudents++;
-      if ((st.supplementaryCourses || 0) > 0) supplementaryStudents++;
-
-      if ((st.pendingGazetteBacklogs || []).length > 0) {
-        pendingBacklogStudents++;
-      }
-      if (st.isHeldback) {
-        heldbackStudents++;
-        if (st.isHeld) {
-          heldStudents++;
-        } else if (isGazetteUploaded) {
-          if (st.rawSemesterPass) rawPassedStudents++;
-          if (st.finalSemesterPass) finalPassedStudents++;
-          if (st.isRescuedSemester) rescuedStudents++;
-        }
-      } else if (st.isHeld) {
-        heldMissingStudents++;
-        heldStudents++;
-      } else if (isGazetteUploaded) {
-        if (st.rawSemesterPass) rawPassedStudents++;
-        if (st.finalSemesterPass) finalPassedStudents++;
-        if (st.isRescuedSemester) rescuedStudents++;
-      }
-      if ((st.absentCourses || 0) > 0) absentStudents++;
-      if ((st.malpracticeCourses || 0) > 0) malpracticeStudents++;
-    });
-
-    const failedStudents = isGazetteUploaded ? (total - finalPassedStudents - heldStudents) : 0;
-
-    return {
-      isGazetteUploaded,
-      totalStudents: total,
-      rawPassedStudents: isGazetteUploaded ? rawPassedStudents : 0,
-      rawPassedPct: total > 0 && isGazetteUploaded ? ((rawPassedStudents / total) * 100).toFixed(1) : "0.0",
-      finalPassedStudents: isGazetteUploaded ? finalPassedStudents : 0,
-      finalPassedPct: total > 0 && isGazetteUploaded ? ((finalPassedStudents / total) * 100).toFixed(1) : "0.0",
-      failedStudents,
-      failedPct: total > 0 && isGazetteUploaded ? ((failedStudents / total) * 100).toFixed(1) : "0.0",
-      heldStudents,
-      heldPct: total > 0 ? ((heldStudents / total) * 100).toFixed(1) : "0.0",
-      heldbackStudents,
-      heldbackPct: total > 0 ? ((heldbackStudents / total) * 100).toFixed(1) : "0.0",
-      heldMissingStudents,
-      heldMissingPct: total > 0 ? ((heldMissingStudents / total) * 100).toFixed(1) : "0.0",
-      pendingBacklogStudents,
-      pendingBacklogPct: total > 0 ? ((pendingBacklogStudents / total) * 100).toFixed(1) : "0.0",
-      rescuedStudents: isGazetteUploaded ? rescuedStudents : 0,
-      rescuedPct: total > 0 && isGazetteUploaded ? ((rescuedStudents / total) * 100).toFixed(1) : "0.0",
-      absentStudents,
-      absentPct: total > 0 ? ((absentStudents / total) * 100).toFixed(1) : "0.0",
-      malpracticeStudents,
-      malpracticePct: total > 0 ? ((malpracticeStudents / total) * 100).toFixed(1) : "0.0",
-      improvementStudents,
-      supplementaryStudents,
-      totalPapersAttempted,
-      totalImprovementPapers,
-      totalSupplementaryPapers,
-      avgPapersPerStudent: total > 0 ? (totalPapersAttempted / total).toFixed(1) : "0.0"
-    };
-  }, [studentSemesterData, historicalGazetteMap, gazetteReports]);
-
   // Student Metrics calculated directly from the active scoped filters (for main student view)
   const studentMetrics = useMemo(() => {
     const isGazetteUploaded = (historicalGazetteMap && historicalGazetteMap.size > 0) || (gazetteReports && gazetteReports.length > 0);
@@ -5230,6 +5133,7 @@ export default function AdesSupplementaryCalculatorPage() {
         const baseGrouped = buildGroupedRecordsFromRows(rows, hMap, absentRecordsMap, malpracticeRecordsMap, heldbackRecordsMap, historicalRecordsMap, improvementScoringMode);
         setGroupedRecords(baseGrouped);
         setPage(0);
+        setIsSidebarCollapsed(true);
 
         const headerInfo = matchedHeaders.length > 0 ? " (Detected Headers: " + matchedHeaders.join(", ") + " on Row " + (headerRowIdx + 1) + ")" : "";
         setStatus("Successfully loaded " + baseGrouped.length + " courses from \"" + bestSheet + "\"!" + headerInfo, "success");
@@ -5293,6 +5197,7 @@ export default function AdesSupplementaryCalculatorPage() {
     setHeaderMap({});
     setRawRows([]);
     setPage(0);
+    setIsSidebarCollapsed(false);
     if (sourceFileInputRef.current) {
       sourceFileInputRef.current.value = "";
     }
@@ -6525,116 +6430,6 @@ export default function AdesSupplementaryCalculatorPage() {
     return Array.from(courseMap.values()).sort((a, b) => a.code.localeCompare(b.code));
   }, [processedRows, selectedFacultyFilter, selectedCollegeFilter, selectedProgramFilter]);
 
-  // Consolidated / Global Overall Course Metrics (Unfiltered, for sidebar)
-  const consolidatedCourseMetrics = useMemo(() => {
-    const total = processedRows.length;
-    if (total === 0) return { 
-      total: 0, 
-      uniqueStudents: 0, 
-      rawPassed: 0, 
-      rawPassPct: "0.0",
-      moderatedPassed: 0, 
-      moderatedPct: "0.0",
-      totalPassed: 0, 
-      passPct: "0.0", 
-      failed: 0, 
-      failedPct: "0.0",
-      heldCount: 0, 
-      heldPct: "0.0",
-      heldbackCount: 0, 
-      missingCompCount: 0, 
-      eseFailed: 0, 
-      overallFailed: 0, 
-      absentCount: 0, 
-      absentPct: "0.0",
-      malpracticeCount: 0,
-      malpracticePct: "0.0"
-    };
-
-    const prnSet = new Set();
-    let rawPassed = 0;
-    let moderatedPassed = 0;
-    let totalPassed = 0;
-    let failed = 0;
-    let heldCount = 0;
-    let heldbackCount = 0;
-    let missingCompCount = 0;
-    let eseFailed = 0;
-    let overallFailed = 0;
-    let absentCount = 0;
-    let malpracticeCount = 0;
-
-    const coursePassKey = "Course Pass/Fail";
-    const esePassKey = "ESE Pass";
-    const overallPassKey = "Overall pass";
-
-    processedRows.forEach(r => {
-      if (r["PRN"]) prnSet.add(r["PRN"]);
-      
-      if (r._isHeldback) {
-        heldbackCount++;
-        heldCount++;
-        return;
-      }
-
-      if (r._isHeld) {
-        missingCompCount++;
-        heldCount++;
-        return;
-      }
-
-      if (r._isMalpractice) {
-        malpracticeCount++;
-      } else if (r._isAbsent) {
-        absentCount++;
-      }
-
-      if (r._rawPass) {
-        rawPassed++;
-      }
-      if (r._isModeratedPass) {
-        moderatedPassed++;
-      }
-
-      if (r[coursePassKey] === "Pass") {
-        totalPassed++;
-      } else {
-        failed++;
-        if (r[esePassKey] === "Fail") eseFailed++;
-        if (r[overallPassKey] === "Fail") overallFailed++;
-      }
-    });
-
-    const evaluatedTotal = total - heldCount;
-    const passPct = evaluatedTotal > 0 ? ((totalPassed / evaluatedTotal) * 100).toFixed(1) : "0.0";
-    const rawPassPct = evaluatedTotal > 0 ? ((rawPassed / evaluatedTotal) * 100).toFixed(1) : "0.0";
-    const failedPct = evaluatedTotal > 0 ? ((failed / evaluatedTotal) * 100).toFixed(1) : "0.0";
-    const heldPct = total > 0 ? ((heldCount / total) * 100).toFixed(1) : "0.0";
-
-    return {
-      total,
-      uniqueStudents: prnSet.size,
-      rawPassed,
-      rawPassPct,
-      moderatedPassed,
-      moderatedPct: evaluatedTotal > 0 ? ((moderatedPassed / evaluatedTotal) * 100).toFixed(1) : "0.0",
-      totalPassed,
-      failed,
-      failedPct,
-      heldCount,
-      heldPct,
-      heldbackCount,
-      missingCompCount,
-      passPct,
-      eseFailed,
-      overallFailed,
-      absentCount,
-      absentPct: total > 0 ? ((absentCount / total) * 100).toFixed(1) : "0.0",
-      malpracticeCount,
-      malpracticePct: total > 0 ? ((malpracticeCount / total) * 100).toFixed(1) : "0.0"
-    };
-  }, [processedRows]);
-
   // Statistics Metrics (calculated from active scoped filters, for Course Results view)
   const metrics = useMemo(() => {
     const total = scopedCourseRows.length;
@@ -6928,148 +6723,170 @@ export default function AdesSupplementaryCalculatorPage() {
   }, [processedRows, filteredRows]);
 
   const coursePassKey = "Course Pass/Fail";
+  const loadedInputsCount =
+    (sourceFile ? 1 : 0) +
+    (previousReports.length > 0 ? 1 : 0) +
+    (gazetteReports.length > 0 ? 1 : 0) +
+    (absentList.length > 0 ? 1 : 0) +
+    (malpracticeList.length > 0 ? 1 : 0) +
+    (heldbackList.length > 0 ? 1 : 0);
+  const allFilteredStudentsExpanded =
+    filteredStudents.length > 0 &&
+    filteredStudents.every((st) => Boolean(expandedStudents[st.key]));
+  const handleToggleExpandAllStudents = () => {
+    if (allFilteredStudentsExpanded) {
+      setExpandedStudents({});
+    } else {
+      const next = {};
+      filteredStudents.forEach((st) => {
+        next[st.key] = true;
+      });
+      setExpandedStudents(next);
+    }
+  };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100vh", width: "100%", overflow: "hidden", background: "var(--bg)", color: "var(--ink)" }}>
       
-      {/* Top Application Bar */}
+      {/* Slim Top Application Bar */}
       {!isTableMaximized && (
         <header className="app-top-header" style={{ 
           display: "flex", 
           justifyContent: "space-between", 
           alignItems: "center", 
-          padding: "10px 24px", 
+          padding: "7px 18px", 
           borderBottom: "1px solid var(--line)", 
           flexShrink: 0,
-          gap: "12px",
+          gap: "10px",
           flexWrap: "wrap"
         }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "14px", flexWrap: "wrap" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
             <Link to="/" className="og-back-btn">
               <ArrowLeft size={14} /> Portal
             </Link>
-            <div style={{ height: "20px", width: "1px", background: "var(--line)" }} />
-            <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+            <div style={{ height: "18px", width: "1px", background: "var(--line)" }} />
+            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
               <div style={{ 
-                width: "32px", 
-                height: "32px", 
-                borderRadius: "8px", 
+                width: "28px", 
+                height: "28px", 
+                borderRadius: "7px", 
                 background: "rgba(99, 102, 241, 0.12)", 
                 display: "flex", 
                 alignItems: "center", 
                 justifyContent: "center",
                 flexShrink: 0 
               }}>
-                <Calculator size={18} color="#6366f1" />
+                <Calculator size={16} color="#6366f1" />
               </div>
-              <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                <h2 style={{ fontSize: "15px", fontWeight: 700, margin: 0, color: "var(--ink)", letterSpacing: "-0.2px" }}>
-                  ADES Supplementary / Improvement Calculator
-                </h2>
-                <span style={{ fontSize: "10.5px", background: "rgba(99, 102, 241, 0.15)", color: "#6366f1", padding: "2px 8px", borderRadius: "10px", fontWeight: 700 }}>
-                  Multi-Event Baseline
-                </span>
-              </div>
+              <h2 style={{ fontSize: "14.5px", fontWeight: 700, margin: 0, color: "var(--ink)", letterSpacing: "-0.2px" }}>
+                ADES Supplementary Calculator
+              </h2>
             </div>
 
-            {/* Mode Switcher Pill */}
-            <div style={{ display: "flex", gap: "3px", background: "var(--bg)", padding: "3px", borderRadius: "9px", border: "1px solid var(--line)" }}>
+            {/* Compact Mode Switcher Pill */}
+            <div style={{ display: "flex", gap: "2px", background: "var(--bg)", padding: "2px", borderRadius: "8px", border: "1px solid var(--line)" }}>
               <Link 
                 to="/ades-result-calculator"
                 style={{
                   display: "flex",
                   alignItems: "center",
-                  gap: "5px",
-                  padding: "3px 9px",
-                  fontSize: "11.5px",
+                  padding: "3px 8px",
+                  fontSize: "11px",
                   fontWeight: 600,
                   color: "var(--muted)",
                   borderRadius: "6px",
                   textDecoration: "none"
                 }}
               >
-                🎓 Regular Event
+                Regular
               </Link>
               <span
                 style={{
                   display: "flex",
                   alignItems: "center",
-                  gap: "5px",
-                  padding: "3px 9px",
-                  fontSize: "11.5px",
+                  padding: "3px 8px",
+                  fontSize: "11px",
                   fontWeight: 700,
                   background: "#6366f1",
                   color: "white",
-                  borderRadius: "6px",
-                  boxShadow: "0 1px 3px rgba(99, 102, 241, 0.3)"
+                  borderRadius: "6px"
                 }}
               >
-                🔄 Supplementary &amp; Improvement
+                Supp / Imp
               </span>
             </div>
           </div>
 
-          <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+            <button
+              type="button"
+              onClick={() => setIsSidebarCollapsed(c => !c)}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "6px",
+                padding: "5px 10px",
+                fontSize: "12px",
+                fontWeight: 600,
+                background: isSidebarCollapsed ? "var(--accent-soft)" : "var(--bg)",
+                color: isSidebarCollapsed ? "var(--accent)" : "var(--ink)",
+                border: `1px solid ${isSidebarCollapsed ? "var(--accent)" : "var(--line)"}`,
+                borderRadius: "7px",
+                cursor: "pointer"
+              }}
+              title={sourceFile ? `Active source: ${sourceFile}. Click to manage uploaded files.` : "Toggle Files & Inputs drawer"}
+            >
+              {isSidebarCollapsed ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}
+              <span>Files &amp; Inputs</span>
+              {loadedInputsCount > 0 && (
+                <span style={{
+                  fontSize: "10.5px",
+                  fontWeight: 700,
+                  padding: "0 6px",
+                  borderRadius: "999px",
+                  background: isSidebarCollapsed ? "var(--accent)" : "var(--accent-soft)",
+                  color: isSidebarCollapsed ? "white" : "var(--accent)"
+                }}>
+                  {loadedInputsCount}
+                </span>
+              )}
+            </button>
+
             <button 
               type="button" 
               className="secondary" 
               onClick={() => setShowHelpModal(true)}
-              style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "12px", padding: "6px 12px", borderRadius: "8px" }}
+              style={{ display: "inline-flex", alignItems: "center", gap: "5px", fontSize: "12px", padding: "5px 10px", borderRadius: "7px" }}
             >
-              <HelpCircle size={14} /> Guide
+              <HelpCircle size={13} /> Guide
             </button>
-
-            {processedRows.length > 0 && (
-              <button 
-                type="button" 
-                onClick={() => handleExportExcel(filteredRows)}
-                disabled={isProcessing}
-                style={{ 
-                  display: "flex", 
-                  alignItems: "center", 
-                  gap: "6px", 
-                  padding: "6px 14px", 
-                  fontSize: "12.5px", 
-                  background: "var(--accent)", 
-                  color: "white", 
-                  border: "none", 
-                  borderRadius: "8px", 
-                  fontWeight: 600, 
-                  cursor: "pointer",
-                  boxShadow: "0 2px 6px rgba(0,0,0,0.08)"
-                }}
-                title={filteredRows.length !== processedRows.length ? `Export current filtered view (${filteredRows.length} rows)` : "Export all 31-column ADES results"}
-              >
-                <Download size={14} /> Export 31-Col XLSX ({filteredRows.length !== processedRows.length ? `${filteredRows.length}/${processedRows.length}` : `${filteredRows.length}`})
-              </button>
-            )}
             <ThemeToggle compact />
           </div>
         </header>
       )}
 
-      {/* Sub-Header: Segmented Tab Bar & Secondary Export Actions */}
+      {/* Sub-Header: Segmented Tab Bar & Single Contextual Action Group */}
       <div style={{ 
         display: "flex", 
         justifyContent: "space-between", 
         alignItems: "center", 
-        padding: "8px 24px", 
+        padding: "6px 18px", 
         background: "var(--panel)", 
         borderBottom: "1px solid var(--line)", 
         flexShrink: 0,
-        gap: "12px",
+        gap: "10px",
         flexWrap: "wrap"
       }}>
         {/* Segmented Tab Pill Navigation */}
-        <div style={{ display: "flex", background: "var(--bg)", padding: "3px", borderRadius: "10px", border: "1px solid var(--line)", gap: "3px", overflowX: "auto" }}>
+        <div style={{ display: "flex", background: "var(--bg)", padding: "2px", borderRadius: "9px", border: "1px solid var(--line)", gap: "2px", overflowX: "auto" }}>
           <button
             type="button"
             onClick={() => setActiveTab("results")}
             style={{
               display: "flex",
               alignItems: "center",
-              gap: "6px",
-              padding: "5px 12px",
+              gap: "5px",
+              padding: "5px 11px",
               fontSize: "12px",
               fontWeight: 600,
               borderRadius: "7px",
@@ -7077,11 +6894,10 @@ export default function AdesSupplementaryCalculatorPage() {
               cursor: "pointer",
               background: activeTab === "results" ? "var(--accent)" : "transparent",
               color: activeTab === "results" ? "white" : "var(--muted)",
-              transition: "all 0.15s ease",
-              boxShadow: activeTab === "results" ? "0 1px 3px rgba(0,0,0,0.12)" : "none"
+              whiteSpace: "nowrap"
             }}
           >
-            <Table size={13} /> Course Results (31 Cols)
+            <Table size={13} /> Course Results
           </button>
           <button
             type="button"
@@ -7089,8 +6905,8 @@ export default function AdesSupplementaryCalculatorPage() {
             style={{
               display: "flex",
               alignItems: "center",
-              gap: "6px",
-              padding: "5px 12px",
+              gap: "5px",
+              padding: "5px 11px",
               fontSize: "12px",
               fontWeight: 600,
               borderRadius: "7px",
@@ -7098,11 +6914,10 @@ export default function AdesSupplementaryCalculatorPage() {
               cursor: "pointer",
               background: activeTab === "students" ? "var(--accent)" : "transparent",
               color: activeTab === "students" ? "white" : "var(--muted)",
-              transition: "all 0.15s ease",
-              boxShadow: activeTab === "students" ? "0 1px 3px rgba(0,0,0,0.12)" : "none"
+              whiteSpace: "nowrap"
             }}
           >
-            <Users size={13} /> Student Results ({studentMetrics.totalStudents})
+            <Users size={13} /> Student Breakdown ({studentMetrics.totalStudents})
           </button>
           <button
             type="button"
@@ -7110,8 +6925,8 @@ export default function AdesSupplementaryCalculatorPage() {
             style={{
               display: "flex",
               alignItems: "center",
-              gap: "6px",
-              padding: "5px 12px",
+              gap: "5px",
+              padding: "5px 11px",
               fontSize: "12px",
               fontWeight: 600,
               borderRadius: "7px",
@@ -7119,11 +6934,10 @@ export default function AdesSupplementaryCalculatorPage() {
               cursor: "pointer",
               background: activeTab === "simulation" ? "var(--accent)" : "transparent",
               color: activeTab === "simulation" ? "white" : "var(--muted)",
-              transition: "all 0.15s ease",
-              boxShadow: activeTab === "simulation" ? "0 1px 3px rgba(0,0,0,0.12)" : "none"
+              whiteSpace: "nowrap"
             }}
           >
-            <TrendingUp size={13} /> Pass Simulation (+0..+10)
+            <TrendingUp size={13} /> Pass Simulation
           </button>
           <button
             type="button"
@@ -7131,8 +6945,8 @@ export default function AdesSupplementaryCalculatorPage() {
             style={{
               display: "flex",
               alignItems: "center",
-              gap: "6px",
-              padding: "5px 12px",
+              gap: "5px",
+              padding: "5px 11px",
               fontSize: "12px",
               fontWeight: 600,
               borderRadius: "7px",
@@ -7140,11 +6954,10 @@ export default function AdesSupplementaryCalculatorPage() {
               cursor: "pointer",
               background: activeTab === "moderation" ? "var(--accent)" : "transparent",
               color: activeTab === "moderation" ? "white" : "var(--muted)",
-              transition: "all 0.15s ease",
-              boxShadow: activeTab === "moderation" ? "0 1px 3px rgba(0,0,0,0.12)" : "none"
+              whiteSpace: "nowrap"
             }}
           >
-            <Sliders size={13} /> Moderation Matrix ({Object.values(courseModerationMap).filter(v => v > 0).length})
+            <Sliders size={13} /> Moderation ({Object.values(courseModerationMap).filter(v => v > 0).length})
           </button>
           <button
             type="button"
@@ -7152,8 +6965,8 @@ export default function AdesSupplementaryCalculatorPage() {
             style={{
               display: "flex",
               alignItems: "center",
-              gap: "6px",
-              padding: "5px 12px",
+              gap: "5px",
+              padding: "5px 11px",
               fontSize: "12px",
               fontWeight: 600,
               borderRadius: "7px",
@@ -7161,129 +6974,259 @@ export default function AdesSupplementaryCalculatorPage() {
               cursor: "pointer",
               background: activeTab === "comparison" ? "var(--accent)" : "transparent",
               color: activeTab === "comparison" ? "white" : "var(--muted)",
-              transition: "all 0.15s ease",
-              boxShadow: activeTab === "comparison" ? "0 1px 3px rgba(0,0,0,0.12)" : "none"
+              whiteSpace: "nowrap"
             }}
           >
-            <Scale size={13} /> Reconciliation {comparisonRecords.length > 0 ? `(${comparisonRecords.length})` : ""}
+            <Scale size={13} /> Reconciliation{comparisonRecords.length > 0 ? ` (${comparisonRecords.length})` : ""}
           </button>
         </div>
 
-        {/* Action Export Buttons for active tab context */}
-        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+        {/* Single Contextual Action Group for Active Tab */}
+        <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+          {activeTab === "results" && processedRows.length > 0 && (
+            <>
+              <button
+                type="button"
+                onClick={() => handleExportExcel(filteredRows)}
+                disabled={isProcessing}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "5px",
+                  padding: "5px 11px",
+                  fontSize: "12px",
+                  background: "var(--accent)",
+                  color: "white",
+                  border: "none",
+                  borderRadius: "7px",
+                  fontWeight: 600,
+                  cursor: "pointer"
+                }}
+                title={filteredRows.length !== processedRows.length ? `Export filtered view (${filteredRows.length} rows) to 31-Col ADES XLSX` : "Export all 31-column ADES results"}
+              >
+                <Download size={13} /> Export 31-Col XLSX ({filteredRows.length !== processedRows.length ? `${filteredRows.length}/${processedRows.length}` : processedRows.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsTableMaximized(v => !v);
+                  if (!isTableMaximized) setIsSidebarCollapsed(true);
+                }}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "5px",
+                  padding: "5px 10px",
+                  fontSize: "11.5px",
+                  fontWeight: 600,
+                  borderRadius: "7px",
+                  border: `1px solid ${isTableMaximized ? "var(--accent)" : "var(--line)"}`,
+                  background: isTableMaximized ? "var(--accent-soft)" : "var(--bg)",
+                  color: isTableMaximized ? "var(--accent)" : "var(--ink)",
+                  cursor: "pointer"
+                }}
+                title={isTableMaximized ? "Restore top bar" : "Focus Mode: maximize workspace height"}
+              >
+                {isTableMaximized ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+                <span>{isTableMaximized ? "Restore" : "Focus"}</span>
+              </button>
+            </>
+          )}
+
+          {activeTab === "students" && processedRows.length > 0 && (
+            <>
+              <button
+                type="button"
+                onClick={() => handleExportStudentSemesterExcel(filteredStudents)}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "5px",
+                  padding: "5px 11px",
+                  fontSize: "12px",
+                  background: "var(--accent)",
+                  color: "white",
+                  border: "none",
+                  borderRadius: "7px",
+                  fontWeight: 600,
+                  cursor: "pointer"
+                }}
+                title="Export 3-sheet workbook: Complete_Breakdown_View, Course_Breakdown_Flat, and Student_Semester_Results"
+              >
+                <Download size={13} /> Export Breakdown (.xlsx) ({filteredStudents.length})
+              </button>
+              {filteredStudents.length !== studentSemesterData.length && (
+                <button
+                  type="button"
+                  onClick={() => handleExportStudentSemesterExcel(studentSemesterData, "student_semester_results_all.xlsx")}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "5px",
+                    padding: "5px 10px",
+                    fontSize: "11.5px",
+                    background: "var(--bg)",
+                    color: "var(--ink)",
+                    border: "1px solid var(--line)",
+                    borderRadius: "7px",
+                    fontWeight: 600,
+                    cursor: "pointer"
+                  }}
+                  title="Export all student records without filters"
+                >
+                  All ({studentSemesterData.length})
+                </button>
+              )}
+            </>
+          )}
+
+          {activeTab === "simulation" && processedRows.length > 0 && (
+            <>
+              <button
+                type="button"
+                onClick={handleExportSimulationPdf}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "5px",
+                  padding: "5px 11px",
+                  fontSize: "12px",
+                  background: "#6366f1",
+                  color: "white",
+                  border: "none",
+                  borderRadius: "7px",
+                  fontWeight: 600,
+                  cursor: "pointer"
+                }}
+                title="Download Kannur University Official Course-Wise PDF"
+              >
+                <FileText size={13} /> Course PDF
+              </button>
+              <button
+                type="button"
+                onClick={handleExportSimulationExcel}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "5px",
+                  padding: "5px 11px",
+                  fontSize: "12px",
+                  background: "#10b981",
+                  color: "white",
+                  border: "none",
+                  borderRadius: "7px",
+                  fontWeight: 600,
+                  cursor: "pointer"
+                }}
+                title="Export course-wise pass simulation (+0 to +10) to Excel"
+              >
+                <Download size={13} /> Excel (.xlsx)
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowSimPdfOptions(v => !v)}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "5px",
+                  padding: "5px 10px",
+                  fontSize: "11.5px",
+                  background: showSimPdfOptions ? "var(--accent-soft)" : "var(--bg)",
+                  color: showSimPdfOptions ? "var(--accent)" : "var(--ink)",
+                  border: `1px solid ${showSimPdfOptions ? "var(--accent)" : "var(--line)"}`,
+                  borderRadius: "7px",
+                  fontWeight: 600,
+                  cursor: "pointer"
+                }}
+                title="Customize PDF heading, layout, Subject-Wise PDFs & ZIP bundle"
+              >
+                <Sliders size={13} /> PDF &amp; Subject Options
+              </button>
+            </>
+          )}
+
+          {activeTab === "moderation" && processedRows.length > 0 && (
+            <>
+              <button
+                type="button"
+                onClick={handleDownloadModerationTemplate}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "5px",
+                  padding: "5px 10px",
+                  fontSize: "11.5px",
+                  background: "var(--bg)",
+                  color: "var(--ink)",
+                  border: "1px solid var(--line)",
+                  borderRadius: "7px",
+                  fontWeight: 600,
+                  cursor: "pointer"
+                }}
+              >
+                <FileDown size={13} /> Template
+              </button>
+              <button
+                type="button"
+                onClick={resetAllModeration}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "5px",
+                  padding: "5px 10px",
+                  fontSize: "11.5px",
+                  background: "transparent",
+                  color: "#ef4444",
+                  border: "1px solid rgba(239, 68, 68, 0.5)",
+                  borderRadius: "7px",
+                  fontWeight: 600,
+                  cursor: "pointer"
+                }}
+              >
+                Reset 0
+              </button>
+            </>
+          )}
+
           {activeTab === "comparison" && comparisonRecords.length > 0 && (
-            <button 
-              type="button" 
+            <button
+              type="button"
               onClick={handleExportComparisonExcel}
-              style={{ 
-                display: "flex", 
-                alignItems: "center", 
-                gap: "6px", 
-                padding: "5px 12px", 
-                fontSize: "12px", 
-                background: "#8b5cf6", 
-                color: "white", 
-                border: "none", 
-                borderRadius: "7px", 
-                fontWeight: 600, 
-                cursor: "pointer",
-                boxShadow: "0 1px 4px rgba(139, 92, 246, 0.25)"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "5px",
+                padding: "5px 11px",
+                fontSize: "12px",
+                background: "#8b5cf6",
+                color: "white",
+                border: "none",
+                borderRadius: "7px",
+                fontWeight: 600,
+                cursor: "pointer"
               }}
               title="Export Full Result & Ordinance Reconciliation Report to Excel"
             >
               <Download size={13} /> Export Comparison ({filteredComparisonRecords.length})
             </button>
           )}
-
-          {activeTab === "students" && processedRows.length > 0 && (
-            <button 
-              type="button" 
-              onClick={() => handleExportStudentSemesterExcel(filteredStudents)}
-              style={{ 
-                display: "flex", 
-                alignItems: "center", 
-                gap: "6px", 
-                padding: "5px 12px", 
-                fontSize: "12px", 
-                background: "#6366f1", 
-                color: "white", 
-                border: "none", 
-                borderRadius: "7px", 
-                fontWeight: 600, 
-                cursor: "pointer",
-                boxShadow: "0 1px 4px rgba(99, 102, 241, 0.25)"
-              }}
-              title="Export student semester results"
-            >
-              <Download size={13} /> Export Students ({filteredStudents.length !== studentSemesterData.length ? `${filteredStudents.length}/${studentMetrics.totalStudents}` : studentMetrics.totalStudents})
-            </button>
-          )}
-
-          {activeTab === "simulation" && processedRows.length > 0 && (
-            <button 
-              type="button" 
-              onClick={handleExportSimulationExcel}
-              style={{ 
-                display: "flex", 
-                alignItems: "center", 
-                gap: "6px", 
-                padding: "5px 12px", 
-                fontSize: "12px", 
-                background: "#10b981", 
-                color: "white", 
-                border: "none", 
-                borderRadius: "7px", 
-                fontWeight: 600, 
-                cursor: "pointer",
-                boxShadow: "0 1px 4px rgba(16, 185, 129, 0.25)"
-              }}
-              title="Export course-wise pass count under 0 to +10 moderation marks"
-            >
-              <Download size={13} /> Export Simulation (+0..+10)
-            </button>
-          )}
-
-          {/* Sidebar Collapse/Expand Toggle Button */}
-          <button
-            type="button"
-            onClick={() => setIsSidebarCollapsed(c => !c)}
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "6px",
-              padding: "5px 10px",
-              fontSize: "11.5px",
-              fontWeight: 600,
-              background: isSidebarCollapsed ? "var(--accent-soft)" : "var(--bg)",
-              color: isSidebarCollapsed ? "var(--accent)" : "var(--ink)",
-              border: `1px solid ${isSidebarCollapsed ? "var(--accent)" : "var(--line)"}`,
-              borderRadius: "7px",
-              cursor: "pointer",
-              transition: "all 0.15s ease"
-            }}
-            title={isSidebarCollapsed ? "Expand files and configuration sidebar" : "Collapse sidebar to maximize table width"}
-          >
-            {isSidebarCollapsed ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}
-            <span>{isSidebarCollapsed ? "Show Sidebar" : "Hide Sidebar"}</span>
-          </button>
         </div>
       </div>
 
       {/* Main Workspace Layout */}
       <div style={{ display: "flex", flex: 1, overflow: "hidden", position: "relative" }}>
         
-        {/* Left Sidebar / Config Panel (MacBook Air M2 Optimized Accordions) */}
-                <aside style={{ 
-          width: isSidebarCollapsed ? "0px" : "320px", 
+        {/* Left Sidebar / Config Panel (Compact Collapsible Accordions) */}
+        <aside style={{ 
+          width: isSidebarCollapsed ? "0px" : "300px", 
           borderRight: isSidebarCollapsed ? "none" : "1px solid var(--line)", 
           background: "var(--panel)", 
           display: isSidebarCollapsed ? "none" : "flex", 
           flexDirection: "column", 
           flexShrink: 0, 
           overflowY: "auto", 
-          padding: isSidebarCollapsed ? "0" : "16px", 
-          gap: "16px",
-          transition: "width 0.2s ease"
+          padding: isSidebarCollapsed ? "0" : "12px", 
+          gap: "10px"
         }}>
           
           {/* File Upload Box */}
@@ -7405,34 +7348,32 @@ export default function AdesSupplementaryCalculatorPage() {
             </button>
           </div>
 
-          {/* Previous Event(s) Baseline Reports Card for Supplementary & Improvement Carry Forward */}
+          {/* Previous Event(s) Baseline Reports Card (Collapsible Accordion) */}
           <div style={{ 
             background: previousReports.length > 0 ? "rgba(99, 102, 241, 0.05)" : "var(--bg)", 
-            border: previousReports.length > 0 ? "1.5px solid rgba(99, 102, 241, 0.35)" : "1px solid var(--line)", 
+            border: previousReports.length > 0 ? "1px solid rgba(99, 102, 241, 0.35)" : "1px solid var(--line)", 
             borderRadius: "8px", 
-            padding: "12px", 
-            display: "flex", 
-            flexDirection: "column", 
-            gap: "8px" 
+            overflow: "hidden"
           }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-              <div style={{ fontSize: "12px", fontWeight: 700, color: previousReports.length > 0 ? "#6366f1" : "var(--ink)", display: "flex", alignItems: "center", gap: "6px" }}>
-                <Layers size={14} color={previousReports.length > 0 ? "#6366f1" : "var(--muted)"} /> Earlier Event ADES (Baseline)
-              </div>
-              {previousReports.length > 0 ? (
-                <span style={{ fontSize: "10px", background: "#6366f1", color: "white", padding: "1px 6px", borderRadius: "10px", fontWeight: 700 }}>
-                  {previousReports.length} Files ({historicalCourseProfilesMap.size} Courses • {historicalRecordsMap.size} Records)
-                </span>
-              ) : (
-                <span style={{ fontSize: "10px", background: "rgba(99, 102, 241, 0.12)", color: "#6366f1", padding: "1px 6px", borderRadius: "10px", fontWeight: 700 }}>
-                  CE &amp; PR Baseline
-                </span>
-              )}
-            </div>
-
-            <div style={{ fontSize: "11px", color: "var(--muted)", lineHeight: "1.35" }}>
-              Upload one or more earlier event ADES reports. Automatically carries forward <strong>CE &amp; Practical marks</strong> and minimum/maximum standards for supplementary &amp; improvement candidates.
-            </div>
+            <button
+              type="button"
+              onClick={() => toggleSidebarSection("baseline")}
+              style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", padding: "9px 11px", background: "transparent", border: "none", cursor: "pointer", textAlign: "left" }}
+            >
+              <span style={{ fontSize: "12px", fontWeight: 700, color: previousReports.length > 0 ? "#6366f1" : "var(--ink)", display: "flex", alignItems: "center", gap: "6px" }}>
+                <Layers size={13} color={previousReports.length > 0 ? "#6366f1" : "var(--muted)"} /> Earlier Event ADES
+              </span>
+              <span style={{ display: "flex", alignItems: "center", gap: "5px" }}>
+                {previousReports.length > 0 ? (
+                  <span style={{ fontSize: "10px", background: "#6366f1", color: "white", padding: "1px 6px", borderRadius: "10px", fontWeight: 700 }}>
+                    {previousReports.length}
+                  </span>
+                ) : (
+                  <span style={{ fontSize: "9.5px", color: "var(--muted)" }}>Optional</span>
+                )}
+                {sidebarSections.baseline ? <ChevronDown size={13} color="var(--muted)" /> : <ChevronRight size={13} color="var(--muted)" />}
+              </span>
+            </button>
 
             <input 
               type="file" 
@@ -7442,6 +7383,11 @@ export default function AdesSupplementaryCalculatorPage() {
               onChange={handlePreviousReportsUpload}
               style={{ display: "none" }}
             />
+
+            <div style={{ display: sidebarSections.baseline ? "flex" : "none", flexDirection: "column", gap: "8px", padding: "0 11px 11px" }}>
+            <div style={{ fontSize: "11px", color: "var(--muted)", lineHeight: "1.35" }}>
+              Upload earlier event ADES reports to carry forward <strong>CE &amp; Practical marks</strong> and min/max rules.
+            </div>
 
             <div style={{ display: "flex", gap: "6px", marginTop: "2px" }}>
               <button 
@@ -7612,36 +7558,35 @@ export default function AdesSupplementaryCalculatorPage() {
                 </button>
               </div>
             </div>
+            </div>
           </div>
 
-          {/* Result Gazette (Optional Reappear Assurance) Card */}
+          {/* Result Gazette (Optional Reappear Assurance) Card (Collapsible Accordion) */}
           <div style={{ 
             background: gazetteReports.length > 0 ? "rgba(16, 185, 129, 0.05)" : "var(--bg)", 
-            border: gazetteReports.length > 0 ? "1.5px solid rgba(16, 185, 129, 0.35)" : "1px solid var(--line)", 
+            border: gazetteReports.length > 0 ? "1px solid rgba(16, 185, 129, 0.35)" : "1px solid var(--line)", 
             borderRadius: "8px", 
-            padding: "12px", 
-            display: "flex", 
-            flexDirection: "column", 
-            gap: "8px" 
+            overflow: "hidden"
           }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-              <div style={{ fontSize: "12px", fontWeight: 700, color: gazetteReports.length > 0 ? "#10b981" : "var(--ink)", display: "flex", alignItems: "center", gap: "6px" }}>
-                <FileCheck size={14} color={gazetteReports.length > 0 ? "#10b981" : "var(--muted)"} /> Result Gazette (Reappear Assurance)
-              </div>
-              {gazetteReports.length > 0 ? (
-                <span style={{ fontSize: "10px", background: "#10b981", color: "white", padding: "1px 6px", borderRadius: "10px", fontWeight: 700 }}>
-                  {gazetteReports.length} Files ({historicalGazetteMap.size} Students • {gazetteReports.reduce((acc, r) => acc + (r.reappearCount || 0), 0)} Backlogs)
-                </span>
-              ) : (
-                <span style={{ fontSize: "10px", background: "rgba(16, 185, 129, 0.12)", color: "#059669", padding: "1px 6px", borderRadius: "10px", fontWeight: 700 }}>
-                  Optional Assurance
-                </span>
-              )}
-            </div>
-
-            <div style={{ fontSize: "11px", color: "var(--muted)", lineHeight: "1.35" }}>
-              Upload University Result Gazettes / Tabulation Registers (one or multiple semesters). <strong>100% Optional</strong>: cross-verifies declared <strong>Reappear Paper Codes</strong> and prior semester pass/fail status.
-            </div>
+            <button
+              type="button"
+              onClick={() => toggleSidebarSection("gazette")}
+              style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", padding: "9px 11px", background: "transparent", border: "none", cursor: "pointer", textAlign: "left" }}
+            >
+              <span style={{ fontSize: "12px", fontWeight: 700, color: gazetteReports.length > 0 ? "#10b981" : "var(--ink)", display: "flex", alignItems: "center", gap: "6px" }}>
+                <FileCheck size={13} color={gazetteReports.length > 0 ? "#10b981" : "var(--muted)"} /> Result Gazette
+              </span>
+              <span style={{ display: "flex", alignItems: "center", gap: "5px" }}>
+                {gazetteReports.length > 0 ? (
+                  <span style={{ fontSize: "10px", background: "#10b981", color: "white", padding: "1px 6px", borderRadius: "10px", fontWeight: 700 }}>
+                    {gazetteReports.length}
+                  </span>
+                ) : (
+                  <span style={{ fontSize: "9.5px", color: "var(--muted)" }}>Optional</span>
+                )}
+                {sidebarSections.gazette ? <ChevronDown size={13} color="var(--muted)" /> : <ChevronRight size={13} color="var(--muted)" />}
+              </span>
+            </button>
 
             <input 
               type="file" 
@@ -7651,6 +7596,11 @@ export default function AdesSupplementaryCalculatorPage() {
               onChange={handleGazetteReportsUpload}
               style={{ display: "none" }}
             />
+
+            <div style={{ display: sidebarSections.gazette ? "flex" : "none", flexDirection: "column", gap: "8px", padding: "0 11px 11px" }}>
+            <div style={{ fontSize: "11px", color: "var(--muted)", lineHeight: "1.35" }}>
+              Optional: cross-verifies declared <strong>Reappear Paper Codes</strong> and evaluates full semester pass/fail.
+            </div>
 
             <div style={{ display: "flex", gap: "6px", marginTop: "2px" }}>
               <button 
@@ -7762,6 +7712,7 @@ export default function AdesSupplementaryCalculatorPage() {
                 ))}
               </div>
             )}
+            </div>
           </div>
 
           {/* Sheet Selector (if multiple sheets exist) */}
@@ -7786,40 +7737,32 @@ export default function AdesSupplementaryCalculatorPage() {
             </div>
           )}
 
-          {/* Absent Mark Entry Report Card */}
+          {/* Absent Mark Entry Report Card (Collapsible Accordion) */}
           <div style={{ 
             background: absentList.length > 0 ? "rgba(239, 68, 68, 0.05)" : "var(--bg)", 
-            border: absentList.length > 0 ? "1.5px solid rgba(239, 68, 68, 0.35)" : "1px solid var(--line)", 
+            border: absentList.length > 0 ? "1px solid rgba(239, 68, 68, 0.35)" : "1px solid var(--line)", 
             borderRadius: "8px", 
-            padding: "12px", 
-            display: "flex", 
-            flexDirection: "column", 
-            gap: "8px" 
+            overflow: "hidden"
           }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-              <div style={{ fontSize: "12px", fontWeight: 700, color: absentList.length > 0 ? "#ef4444" : "var(--ink)", display: "flex", alignItems: "center", gap: "6px" }}>
-                <UserX size={14} color={absentList.length > 0 ? "#ef4444" : "var(--muted)"} /> Absent Mark Entry
-              </div>
-              {absentList.length > 0 ? (
-                <span style={{ fontSize: "10px", background: "#ef4444", color: "white", padding: "1px 6px", borderRadius: "10px", fontWeight: 700 }}>
-                  {absentList.length} Absent Records
-                </span>
-              ) : (
-                <span style={{ fontSize: "10px", background: "var(--panel)", color: "var(--muted)", padding: "1px 6px", borderRadius: "10px", border: "1px solid var(--line)" }}>
-                  Optional
-                </span>
-              )}
-            </div>
-
-            <div style={{ fontSize: "11px", color: "var(--muted)", lineHeight: "1.35" }}>
-              {absentList.length > 0 ? (
-                <span>
-                  Active: <strong>{absentFileName}</strong> ({absentList.length} mapped). Mapped components show <strong style={{ color: "#ef4444" }}>Absent (Ab)</strong> &amp; <strong>Fail</strong>.
-                </span>
-              ) : (
-                "Upload one or multiple absent reports across programmes (select multiple .xlsx/.xls files) to replace 0 marks with \"Absent (Ab)\" and mark courses as Fail."
-              )}
-            </div>
+            <button
+              type="button"
+              onClick={() => toggleSidebarSection("absent")}
+              style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", padding: "9px 11px", background: "transparent", border: "none", cursor: "pointer", textAlign: "left" }}
+            >
+              <span style={{ fontSize: "12px", fontWeight: 700, color: absentList.length > 0 ? "#ef4444" : "var(--ink)", display: "flex", alignItems: "center", gap: "6px" }}>
+                <UserX size={13} color={absentList.length > 0 ? "#ef4444" : "var(--muted)"} /> Absent Mark Entry
+              </span>
+              <span style={{ display: "flex", alignItems: "center", gap: "5px" }}>
+                {absentList.length > 0 ? (
+                  <span style={{ fontSize: "10px", background: "#ef4444", color: "white", padding: "1px 6px", borderRadius: "10px", fontWeight: 700 }}>
+                    {absentList.length}
+                  </span>
+                ) : (
+                  <span style={{ fontSize: "9.5px", color: "var(--muted)" }}>Optional</span>
+                )}
+                {sidebarSections.absent ? <ChevronDown size={13} color="var(--muted)" /> : <ChevronRight size={13} color="var(--muted)" />}
+              </span>
+            </button>
 
             <input 
               type="file" 
@@ -7829,6 +7772,17 @@ export default function AdesSupplementaryCalculatorPage() {
               onChange={handleAbsentExcelUpload}
               style={{ display: "none" }}
             />
+
+            <div style={{ display: sidebarSections.absent ? "flex" : "none", flexDirection: "column", gap: "8px", padding: "0 11px 11px" }}>
+            <div style={{ fontSize: "11px", color: "var(--muted)", lineHeight: "1.35" }}>
+              {absentList.length > 0 ? (
+                <span>
+                  Active: <strong>{absentFileName}</strong> ({absentList.length} mapped).
+                </span>
+              ) : (
+                "Upload absent reports (.xlsx/.xls) to mark mapped components as Absent (Ab) & Fail."
+              )}
+            </div>
 
             <div style={{ display: "flex", gap: "6px", marginTop: "2px" }}>
               <button 
@@ -7901,34 +7855,30 @@ export default function AdesSupplementaryCalculatorPage() {
                 </button>
               )}
             </div>
+            </div>
           </div>
 
-          {/* Malpractice Student Records Management Card */}
-          <div style={{ background: "var(--bg)", border: "1px solid var(--line)", borderRadius: "8px", padding: "12px", display: "flex", flexDirection: "column", gap: "8px" }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "12px", fontWeight: 700, color: "var(--ink)" }}>
-                <ShieldAlert size={14} color="#d97706" /> Malpractice Record Entry
-              </div>
-              {malpracticeList.length > 0 ? (
-                <span style={{ fontSize: "10px", background: "rgba(245, 158, 11, 0.15)", color: "var(--warning-ink)", padding: "1px 6px", borderRadius: "10px", fontWeight: 700 }}>
-                  {malpracticeList.length} MP Records
-                </span>
-              ) : (
-                <span style={{ fontSize: "10px", background: "var(--panel)", color: "var(--muted)", padding: "1px 6px", borderRadius: "10px", border: "1px solid var(--line)" }}>
-                  Optional
-                </span>
-              )}
-            </div>
-
-            <div style={{ fontSize: "11px", color: "var(--muted)", lineHeight: "1.35" }}>
-              {malpracticeList.length > 0 ? (
-                <span>
-                  Active: <strong>{malpracticeFileName}</strong> ({malpracticeList.length} mapped). Mapped components show <strong style={{ color: "var(--warning-ink)" }}>Malpractice (MP)</strong> &amp; <strong>Fail</strong>.
-                </span>
-              ) : (
-                "Upload one or multiple malpractice reports across programmes (select multiple .xlsx/.xls files) to replace marks with \"Malpractice (MP)\" and mark courses as Fail."
-              )}
-            </div>
+          {/* Malpractice Student Records Management Card (Collapsible Accordion) */}
+          <div style={{ background: malpracticeList.length > 0 ? "rgba(245, 158, 11, 0.05)" : "var(--bg)", border: malpracticeList.length > 0 ? "1px solid rgba(245, 158, 11, 0.35)" : "1px solid var(--line)", borderRadius: "8px", overflow: "hidden" }}>
+            <button
+              type="button"
+              onClick={() => toggleSidebarSection("malpractice")}
+              style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", padding: "9px 11px", background: "transparent", border: "none", cursor: "pointer", textAlign: "left" }}
+            >
+              <span style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "12px", fontWeight: 700, color: malpracticeList.length > 0 ? "var(--warning-ink)" : "var(--ink)" }}>
+                <ShieldAlert size={13} color={malpracticeList.length > 0 ? "#d97706" : "var(--muted)"} /> Malpractice Entry
+              </span>
+              <span style={{ display: "flex", alignItems: "center", gap: "5px" }}>
+                {malpracticeList.length > 0 ? (
+                  <span style={{ fontSize: "10px", background: "rgba(245, 158, 11, 0.18)", color: "var(--warning-ink)", padding: "1px 6px", borderRadius: "10px", fontWeight: 700 }}>
+                    {malpracticeList.length}
+                  </span>
+                ) : (
+                  <span style={{ fontSize: "9.5px", color: "var(--muted)" }}>Optional</span>
+                )}
+                {sidebarSections.malpractice ? <ChevronDown size={13} color="var(--muted)" /> : <ChevronRight size={13} color="var(--muted)" />}
+              </span>
+            </button>
 
             <input 
               type="file" 
@@ -7938,6 +7888,17 @@ export default function AdesSupplementaryCalculatorPage() {
               onChange={handleMalpracticeExcelUpload}
               style={{ display: "none" }}
             />
+
+            <div style={{ display: sidebarSections.malpractice ? "flex" : "none", flexDirection: "column", gap: "8px", padding: "0 11px 11px" }}>
+            <div style={{ fontSize: "11px", color: "var(--muted)", lineHeight: "1.35" }}>
+              {malpracticeList.length > 0 ? (
+                <span>
+                  Active: <strong>{malpracticeFileName}</strong> ({malpracticeList.length} mapped).
+                </span>
+              ) : (
+                "Upload malpractice reports (.xlsx/.xls) to mark mapped components as MP & Fail."
+              )}
+            </div>
 
             <div style={{ display: "flex", gap: "6px", marginTop: "2px" }}>
               <button 
@@ -8010,31 +7971,47 @@ export default function AdesSupplementaryCalculatorPage() {
                 </button>
               )}
             </div>
+            </div>
           </div>
 
-          {/* Heldback Students Records Management Card */}
-          <div style={{ background: "var(--bg)", border: "1px solid var(--line)", borderRadius: "8px", padding: "12px", display: "flex", flexDirection: "column", gap: "8px" }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "12px", fontWeight: 700, color: "var(--ink)" }}>
-                <Lock size={14} color="#c026d3" /> Heldback Record Entry
-              </div>
-              {heldbackList.length > 0 ? (
-                <span style={{ fontSize: "10px", background: "rgba(192, 38, 211, 0.15)", color: "#c026d3", padding: "1px 6px", borderRadius: "10px", fontWeight: 700 }}>
-                  {heldbackList.length} Heldback
-                </span>
-              ) : (
-                <span style={{ fontSize: "10px", background: "var(--panel)", color: "var(--muted)", padding: "1px 6px", borderRadius: "10px", border: "1px solid var(--line)" }}>
-                  Optional
-                </span>
-              )}
-            </div>
+          {/* Heldback Students Records Management Card (Collapsible Accordion) */}
+          <div style={{ background: heldbackList.length > 0 ? "rgba(192, 38, 211, 0.05)" : "var(--bg)", border: heldbackList.length > 0 ? "1px solid rgba(192, 38, 211, 0.35)" : "1px solid var(--line)", borderRadius: "8px", overflow: "hidden" }}>
+            <button
+              type="button"
+              onClick={() => toggleSidebarSection("heldback")}
+              style={{ width: "100%", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", padding: "9px 11px", background: "transparent", border: "none", cursor: "pointer", textAlign: "left" }}
+            >
+              <span style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "12px", fontWeight: 700, color: heldbackList.length > 0 ? "#c026d3" : "var(--ink)" }}>
+                <Lock size={13} color={heldbackList.length > 0 ? "#c026d3" : "var(--muted)"} /> Heldback Entry
+              </span>
+              <span style={{ display: "flex", alignItems: "center", gap: "5px" }}>
+                {heldbackList.length > 0 ? (
+                  <span style={{ fontSize: "10px", background: "rgba(192, 38, 211, 0.15)", color: "#c026d3", padding: "1px 6px", borderRadius: "10px", fontWeight: 700 }}>
+                    {heldbackList.length}
+                  </span>
+                ) : (
+                  <span style={{ fontSize: "9.5px", color: "var(--muted)" }}>Optional</span>
+                )}
+                {sidebarSections.heldback ? <ChevronDown size={13} color="var(--muted)" /> : <ChevronRight size={13} color="var(--muted)" />}
+              </span>
+            </button>
 
+            <input 
+              type="file" 
+              ref={heldbackFileInputRef}
+              accept=".xlsx,.xls,.csv" 
+              multiple
+              onChange={handleHeldbackExcelUpload}
+              style={{ display: "none" }}
+            />
+
+            <div style={{ display: sidebarSections.heldback ? "flex" : "none", flexDirection: "column", gap: "8px", padding: "0 11px 11px" }}>
             {heldbackList.length > 0 ? (
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", background: "rgba(192, 38, 211, 0.08)", border: "1px solid rgba(192, 38, 211, 0.25)", borderRadius: "6px", padding: "6px 10px", gap: "8px" }}>
                 <div style={{ fontSize: "11px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", display: "flex", alignItems: "center", gap: "5px" }}>
                   <FileText size={13} color="#c026d3" style={{ flexShrink: 0 }} />
                   <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                    <strong style={{ color: "#c026d3" }}>{heldbackFileName}</strong> ({heldbackList.length} mapped)
+                    <strong style={{ color: "#c026d3" }}>{heldbackFileName}</strong> ({heldbackList.length})
                   </span>
                 </div>
                 <button
@@ -8061,18 +8038,9 @@ export default function AdesSupplementaryCalculatorPage() {
               </div>
             ) : (
               <div style={{ fontSize: "11px", color: "var(--muted)", lineHeight: "1.35" }}>
-                Upload one or multiple heldback reports across programmes (select multiple .xlsx/.xls files together) to lock matched students across papers from pass calculation, moderation marks, and pass simulation.
+                Upload heldback reports (.xlsx/.xls) to flag matched students.
               </div>
             )}
-
-            <input 
-              type="file" 
-              ref={heldbackFileInputRef}
-              accept=".xlsx,.xls,.csv" 
-              multiple
-              onChange={handleHeldbackExcelUpload}
-              style={{ display: "none" }}
-            />
 
             <div style={{ display: "flex", gap: "6px", marginTop: "2px" }}>
               <button 
@@ -8146,332 +8114,93 @@ export default function AdesSupplementaryCalculatorPage() {
                 </button>
               )}
             </div>
-          </div>
-
-          {/* Consolidated Overall Result Stat Card (Global / No Filter) */}
-          {processedRows.length > 0 && (
-            <div style={{ background: "var(--bg)", border: "1px solid var(--line)", borderRadius: "8px", padding: "12px", display: "flex", flexDirection: "column", gap: "10px" }}>
-              <div style={{ fontSize: "12px", fontWeight: 700, color: "var(--ink)", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                <span style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                  <Users size={14} color="#6366f1" /> Consolidated Overview
-                </span>
-                <span style={{ fontSize: "9.5px", background: "rgba(99, 102, 241, 0.12)", color: "#6366f1", padding: "1px 6px", borderRadius: "10px", fontWeight: 700 }}>
-                  All Data (No Filter)
-                </span>
-              </div>
-              
-              {/* Student Semester Level Cards */}
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", fontSize: "11px" }}>
-                <div style={{ background: "var(--panel)", padding: "8px", borderRadius: "6px", border: "1px solid var(--line)" }}>
-                  <div style={{ color: "var(--muted)" }}>Unique Students</div>
-                  <strong style={{ fontSize: "15px", color: "var(--ink)" }}>{consolidatedStudentMetrics.totalStudents}</strong>
-                  <div style={{ fontSize: "9.5px", color: "var(--muted)", marginTop: "1px" }}>
-                    {consolidatedStudentMetrics.totalPapersAttempted} papers (~{consolidatedStudentMetrics.avgPapersPerStudent}/st)
-                  </div>
-                </div>
-
-                <div style={{ background: "rgba(99, 102, 241, 0.08)", padding: "8px", borderRadius: "6px", border: "1px solid rgba(99, 102, 241, 0.25)" }}>
-                  <div style={{ color: "#6366f1", fontWeight: 600 }}>Semester Pass %</div>
-                  <strong style={{ fontSize: "15px", color: "#6366f1" }}>
-                    {consolidatedStudentMetrics.isGazetteUploaded ? `${consolidatedStudentMetrics.finalPassedPct}%` : "—"}
-                  </strong>
-                  <div style={{ fontSize: "9.5px", color: "#6366f1" }}>
-                    {consolidatedStudentMetrics.isGazetteUploaded ? "All Papers Rule" : "Requires Gazette"}
-                  </div>
-                </div>
-
-                <div style={{ background: "rgba(16, 185, 129, 0.1)", padding: "8px", borderRadius: "6px", border: "1px solid rgba(16, 185, 129, 0.3)" }}>
-                  <div style={{ color: "#10b981", fontWeight: 600 }}>Passed All Papers</div>
-                  <strong style={{ fontSize: "15px", color: "#10b981" }}>
-                    {consolidatedStudentMetrics.isGazetteUploaded ? consolidatedStudentMetrics.finalPassedStudents : "—"}
-                  </strong>
-                  <div style={{ fontSize: "9.5px", color: "#10b981" }}>
-                    {consolidatedStudentMetrics.isGazetteUploaded ? `(${consolidatedStudentMetrics.finalPassedPct}%)` : "Upload Gazette"}
-                  </div>
-                </div>
-
-                <div style={{ background: "rgba(239, 68, 68, 0.1)", padding: "8px", borderRadius: "6px", border: "1px solid rgba(239, 68, 68, 0.3)" }}>
-                  <div style={{ color: "#ef4444", fontWeight: 600 }}>Failed &ge; 1 Paper</div>
-                  <strong style={{ fontSize: "15px", color: "#ef4444" }}>
-                    {consolidatedStudentMetrics.isGazetteUploaded ? consolidatedStudentMetrics.failedStudents : "—"}
-                  </strong>
-                  <div style={{ fontSize: "9.5px", color: "#ef4444" }}>
-                    {consolidatedStudentMetrics.isGazetteUploaded ? `(${consolidatedStudentMetrics.failedPct}%)` : "Upload Gazette"}
-                  </div>
-                </div>
-              </div>
-
-              {/* Student Semester Moderation Impact */}
-              <div style={{ background: "var(--panel)", padding: "8px", borderRadius: "6px", border: "1px solid var(--line)", fontSize: "11px", display: "flex", flexDirection: "column", gap: "4px" }}>
-                <div style={{ fontWeight: 600, color: "var(--ink)", display: "flex", alignItems: "center", gap: "4px" }}>
-                  <Zap size={12} color="#f59e0b" /> Semester Moderation Impact:
-                </div>
-                <div style={{ display: "flex", justifyContent: "space-between", color: "var(--muted)" }}>
-                  <span>Raw Passed (0 Mod):</span>
-                  <strong>{consolidatedStudentMetrics.isGazetteUploaded ? `${consolidatedStudentMetrics.rawPassedStudents} (${consolidatedStudentMetrics.rawPassedPct}%)` : "—"}</strong>
-                </div>
-                <div style={{ display: "flex", justifyContent: "space-between", color: "#10b981", fontWeight: 600 }}>
-                  <span>Rescued to Semester Pass:</span>
-                  <span>{consolidatedStudentMetrics.isGazetteUploaded ? `+${consolidatedStudentMetrics.rescuedStudents} students (${consolidatedStudentMetrics.rescuedPct}%)` : "—"}</span>
-                </div>
-              </div>
-
-              {/* Student Cases & Special Statuses */}
-              {(consolidatedStudentMetrics.heldStudents > 0 || consolidatedStudentMetrics.absentStudents > 0 || consolidatedStudentMetrics.malpracticeStudents > 0) && (
-                <div style={{ background: "var(--panel)", padding: "8px", borderRadius: "6px", border: "1px solid var(--line)", fontSize: "11px", display: "flex", flexDirection: "column", gap: "4px" }}>
-                  <div style={{ fontWeight: 600, color: "var(--ink)", display: "flex", alignItems: "center", gap: "4px" }}>
-                    <AlertCircle size={12} color="#c026d3" /> Special Student Statuses:
-                  </div>
-                  {consolidatedStudentMetrics.heldStudents > 0 && (
-                    <div style={{ display: "flex", justifyContent: "space-between", color: "#c026d3" }}>
-                      <span>Held Students (Total):</span>
-                      <strong>{consolidatedStudentMetrics.heldStudents} ({consolidatedStudentMetrics.heldPct}%)</strong>
-                    </div>
-                  )}
-                  {consolidatedStudentMetrics.heldbackStudents > 0 && (
-                    <div style={{ display: "flex", justifyContent: "space-between", color: "var(--muted)", paddingLeft: "8px" }}>
-                      <span>&bull; Heldback Report:</span>
-                      <strong style={{ color: "#c026d3" }}>{consolidatedStudentMetrics.heldbackStudents}</strong>
-                    </div>
-                  )}
-                  {consolidatedStudentMetrics.heldMissingStudents > 0 && (
-                    <div style={{ display: "flex", justifyContent: "space-between", color: "var(--muted)", paddingLeft: "8px" }}>
-                      <span>&bull; Missing Component:</span>
-                      <strong style={{ color: "#9333ea" }}>{consolidatedStudentMetrics.heldMissingStudents}</strong>
-                    </div>
-                  )}
-                  {consolidatedStudentMetrics.absentStudents > 0 && (
-                    <div style={{ display: "flex", justifyContent: "space-between", color: "#dc2626" }}>
-                      <span>With Absences (&ge;1 Paper):</span>
-                      <strong>{consolidatedStudentMetrics.absentStudents} ({consolidatedStudentMetrics.absentPct}%)</strong>
-                    </div>
-                  )}
-                  {consolidatedStudentMetrics.malpracticeStudents > 0 && (
-                    <div style={{ display: "flex", justifyContent: "space-between", color: "#d97706" }}>
-                      <span>With Malpractice (&ge;1 Paper):</span>
-                      <strong>{consolidatedStudentMetrics.malpracticeStudents} ({consolidatedStudentMetrics.malpracticePct}%)</strong>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Course-Level Statistics Summary */}
-              <div style={{ background: "var(--panel)", padding: "8px", borderRadius: "6px", border: "1px solid var(--line)", fontSize: "11px", display: "flex", flexDirection: "column", gap: "4px" }}>
-                <div style={{ fontWeight: 600, color: "var(--ink)", display: "flex", alignItems: "center", gap: "4px" }}>
-                  <BookOpen size={12} color="var(--accent)" /> Course-Level Aggregate:
-                </div>
-                <div style={{ display: "flex", justifyContent: "space-between", color: "var(--muted)" }}>
-                  <span>Total Course Papers:</span>
-                  <strong>{consolidatedCourseMetrics.total}</strong>
-                </div>
-                <div style={{ display: "flex", justifyContent: "space-between", color: "#10b981" }}>
-                  <span>Course Papers Passed:</span>
-                  <strong>{consolidatedCourseMetrics.totalPassed} ({consolidatedCourseMetrics.passPct}%)</strong>
-                </div>
-                <div style={{ display: "flex", justifyContent: "space-between", color: "var(--muted)", fontSize: "10.5px" }}>
-                  <span>&bull; Raw / Via Mod:</span>
-                  <span><strong>{consolidatedCourseMetrics.rawPassed}</strong> / <strong style={{ color: "#10b981" }}>+{consolidatedCourseMetrics.moderatedPassed}</strong></span>
-                </div>
-                <div style={{ display: "flex", justifyContent: "space-between", color: "#ef4444" }}>
-                  <span>Course Papers Failed:</span>
-                  <strong>{consolidatedCourseMetrics.failed} ({consolidatedCourseMetrics.failedPct}%)</strong>
-                </div>
-                {consolidatedCourseMetrics.heldbackCount > 0 && (
-                  <div style={{ display: "flex", justifyContent: "space-between", color: "#c026d3" }}>
-                    <span>Held (Heldback Report):</span>
-                    <strong>{consolidatedCourseMetrics.heldbackCount}</strong>
-                  </div>
-                )}
-                {consolidatedCourseMetrics.missingCompCount > 0 && (
-                  <div style={{ display: "flex", justifyContent: "space-between", color: "#9333ea" }}>
-                    <span>Held (Missing Component):</span>
-                    <strong>{consolidatedCourseMetrics.missingCompCount}</strong>
-                  </div>
-                )}
-                {consolidatedCourseMetrics.absentCount > 0 && (
-                  <div style={{ display: "flex", justifyContent: "space-between", color: "#dc2626" }}>
-                    <span>Absent Papers:</span>
-                    <strong>{consolidatedCourseMetrics.absentCount}</strong>
-                  </div>
-                )}
-                {consolidatedCourseMetrics.malpracticeCount > 0 && (
-                  <div style={{ display: "flex", justifyContent: "space-between", color: "#d97706" }}>
-                    <span>Malpractice Papers:</span>
-                    <strong>{consolidatedCourseMetrics.malpracticeCount}</strong>
-                  </div>
-                )}
-              </div>
-
-              {/* Failure Breakdown */}
-              {consolidatedCourseMetrics.failed > 0 && (
-                <div style={{ background: "var(--panel)", padding: "8px", borderRadius: "6px", border: "1px solid var(--line)", fontSize: "11px", display: "flex", flexDirection: "column", gap: "4px" }}>
-                  <div style={{ fontWeight: 600, color: "var(--ink)" }}>Failure Breakdown:</div>
-                  <div style={{ display: "flex", justifyContent: "space-between", color: "var(--muted)" }}>
-                    <span>ESE Failed (&lt; 30%):</span>
-                    <strong style={{ color: "#ef4444" }}>{consolidatedCourseMetrics.eseFailed}</strong>
-                  </div>
-                  <div style={{ display: "flex", justifyContent: "space-between", color: "var(--muted)" }}>
-                    <span>Aggregate Failed (&lt; 35%):</span>
-                    <strong style={{ color: "#ef4444" }}>{consolidatedCourseMetrics.overallFailed}</strong>
-                  </div>
-                </div>
-              )}
-
-              {/* Course Pass Simulation (+0 to +10) Card */}
-              <div style={{ background: "rgba(16, 185, 129, 0.08)", padding: "10px", borderRadius: "6px", border: "1px solid rgba(16, 185, 129, 0.25)", fontSize: "11px", display: "flex", flexDirection: "column", gap: "6px" }}>
-                <div style={{ fontWeight: 700, color: "#10b981", display: "flex", alignItems: "center", gap: "5px" }}>
-                  <TrendingUp size={13} /> Pass Simulation (+0 to +10):
-                </div>
-                <div style={{ color: "var(--muted)", lineHeight: "1.3" }}>
-                  Pass counts calculated for every course across 0 to +10 moderation marks.
-                </div>
-                <div style={{ display: "flex", gap: "6px", marginTop: "2px" }}>
-                  <button
-                    type="button"
-                    onClick={handleExportSimulationExcel}
-                    style={{
-                      flex: 1,
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      gap: "4px",
-                      padding: "5px 8px",
-                      fontSize: "11px",
-                      background: "#10b981",
-                      color: "white",
-                      border: "none",
-                      borderRadius: "4px",
-                      fontWeight: 600,
-                      cursor: "pointer"
-                    }}
-                  >
-                    <Download size={12} /> Excel Report
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleExportSimulationPdf}
-                    title="Download Official Course-Wise Pass Simulation PDF"
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      gap: "4px",
-                      padding: "5px 8px",
-                      fontSize: "11px",
-                      background: "#6366f1",
-                      color: "white",
-                      border: "none",
-                      borderRadius: "4px",
-                      fontWeight: 600,
-                      cursor: "pointer"
-                    }}
-                  >
-                    <FileText size={12} /> PDF
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab("matrix")}
-                    style={{
-                      flex: 1,
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      gap: "4px",
-                      padding: "5px 8px",
-                      fontSize: "11px",
-                      background: "var(--panel)",
-                      color: "var(--ink)",
-                      border: "1px solid var(--line)",
-                      borderRadius: "4px",
-                      fontWeight: 600,
-                      cursor: "pointer"
-                    }}
-                  >
-                    View Matrix
-                  </button>
-                </div>
-              </div>
             </div>
-          )}
-
-          {/* Quick Rules Summary */}
-          <div style={{ background: "var(--bg)", border: "1px solid var(--line)", borderRadius: "8px", padding: "12px", fontSize: "11.5px", color: "var(--muted)", lineHeight: "1.4" }}>
-            <strong style={{ color: "var(--ink)", display: "block", marginBottom: "6px" }}>Evaluation Rules:</strong>
-            <ul style={{ margin: 0, paddingLeft: "16px", display: "flex", flexDirection: "column", gap: "4px" }}>
-              <li><strong>ESE Min:</strong> <code>ceil(30% × ESE Max)</code></li>
-              <li><strong>Overall Min:</strong> <code>ceil(35% × Overall Max)</code></li>
-              <li><strong>Pass Condition:</strong> <code>ESE Pass AND Overall Pass</code></li>
-              <li><strong>Moderation Rule:</strong> <code>marks_needed = max(ESE Deficit, Overall Deficit)</code></li>
-              <li><strong>ESE-TH Only (Default):</strong> Moderation applies only to courses with ESE Theory (TH) unless PR-only option is enabled.</li>
-            </ul>
-          </div>
-
-          {/* Status Message */}
-          <div style={{ marginTop: "auto", padding: "8px 12px", borderRadius: "6px", fontSize: "11.5px", background: statusType === "error" ? "var(--danger-soft)" : statusType === "success" ? "var(--accent-soft)" : "var(--bg)", color: statusType === "error" ? "var(--danger)" : statusType === "success" ? "var(--accent)" : "var(--muted)", border: "1px solid var(--line)" }}>
-            {statusMsg}
           </div>
 
         </aside>
 
-        <main style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", background: "var(--bg)" }}>
+        <main style={{ flex: 1, display: "flex", flexDirection: "column", overflowY: "auto", overflowX: "hidden", background: "var(--bg)" }}>
+          {showStatusBanner && statusMsg && statusMsg !== "Ready" && (
+            <div style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "10px",
+              padding: "6px 18px",
+              fontSize: "12px",
+              fontWeight: 500,
+              flexShrink: 0,
+              borderBottom: "1px solid var(--line)",
+              background: statusType === "error"
+                ? "var(--danger-soft)"
+                : statusType === "success"
+                  ? "rgba(16, 185, 129, 0.1)"
+                  : statusType === "warning"
+                    ? "rgba(245, 158, 11, 0.1)"
+                    : "rgba(99, 102, 241, 0.08)",
+              color: statusType === "error"
+                ? "var(--danger-ink, #dc2626)"
+                : statusType === "success"
+                  ? "#059669"
+                  : statusType === "warning"
+                    ? "var(--warning-ink, #d97706)"
+                    : "var(--ink)"
+            }}>
+              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{statusMsg}</span>
+              <button
+                type="button"
+                onClick={() => setShowStatusBanner(false)}
+                aria-label="Dismiss status message"
+                style={{ background: "none", border: "none", color: "inherit", cursor: "pointer", padding: "2px", display: "flex", flexShrink: 0 }}
+              >
+                <X size={14} />
+              </button>
+            </div>
+          )}
           
           {activeTab === "students" ? (
             /* Student-Wise Semester Results Panel */
-            <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", padding: "16px", gap: "14px" }}>
-              
-              {/* Header & Actions */}
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px", background: "var(--panel)", padding: "14px", borderRadius: "8px", border: "1px solid var(--line)" }}>
-                <div>
-                  <h3 style={{ fontSize: "15px", fontWeight: 700, margin: "0 0 4px", display: "flex", alignItems: "center", gap: "6px" }}>
-                    <Users size={18} color="var(--accent)" /> Student Semester Results & Breakdown
-                  </h3>
-                  <p style={{ margin: 0, fontSize: "12px", color: "var(--muted)" }}>
-                    Rule: A student passes the semester <strong>only if they pass ALL attempted papers</strong> in that term. Shows PRN/Seat, paper counts, moderation benefit, and course breakdown.
-                  </p>
-                </div>
+            <div style={{ display: "flex", flexDirection: "column", padding: "12px 18px", gap: "10px" }}>
 
-                <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
-                  <button 
-                    type="button"
-                    onClick={() => handleExportStudentSemesterExcel(filteredStudents)}
-                    style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "12px", padding: "7px 14px", background: "var(--accent)", color: "white", border: "none", borderRadius: "6px", cursor: "pointer", fontWeight: 600 }}
-                    title={filteredStudents.length !== studentSemesterData.length ? `Export current filtered view (${filteredStudents.length} students) across 3 sheets: Complete_Breakdown_View, Course_Breakdown_Flat, Student_Semester_Results` : "Export all students with complete course-by-course breakdown across 3 Excel sheets"}
-                  >
-                    <Download size={14} /> Export Complete Breakdown ({filteredStudents.length} Students)
-                  </button>
-                  {filteredStudents.length !== studentSemesterData.length && (
-                    <button 
+              {/* Gazette Not Uploaded Notice (Compact 1-Line Strip) */}
+              {!studentMetrics.isGazetteUploaded && !dismissGazetteNotice && (
+                <div style={{ background: "rgba(99, 102, 241, 0.07)", border: "1px solid rgba(99, 102, 241, 0.22)", borderRadius: "7px", padding: "6px 12px", fontSize: "11.5px", color: "var(--ink)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", flexWrap: "wrap" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                    <HelpCircle size={15} color="#6366f1" style={{ flexShrink: 0 }} />
+                    <span>
+                      <strong style={{ color: "#6366f1" }}>Semester Pass/Fail is blank</strong> until a Result Gazette is uploaded to cross-check historical backlogs.
+                    </span>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                    <button
                       type="button"
-                      onClick={() => handleExportStudentSemesterExcel(studentSemesterData, "student_semester_results_all.xlsx")}
-                      style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "12px", padding: "7px 12px", background: "transparent", color: "var(--ink)", border: "1px solid var(--line)", borderRadius: "6px", cursor: "pointer", fontWeight: 600 }}
-                      title="Export all student records without filters (.xlsx)"
+                      onClick={() => openSidebarAt("gazette")}
+                      style={{ padding: "3px 9px", fontSize: "11px", fontWeight: 600, background: "#6366f1", color: "white", border: "none", borderRadius: "5px", cursor: "pointer" }}
                     >
-                      <Download size={14} /> Export All ({studentSemesterData.length})
+                      Upload Gazette
                     </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Gazette Not Uploaded Notice */}
-              {!studentMetrics.isGazetteUploaded && (
-                <div style={{ background: "rgba(99, 102, 241, 0.08)", border: "1px solid rgba(99, 102, 241, 0.25)", borderRadius: "8px", padding: "10px 14px", fontSize: "12px", color: "var(--ink)", display: "flex", alignItems: "center", gap: "10px" }}>
-                  <HelpCircle size={18} color="#6366f1" style={{ flexShrink: 0 }} />
-                  <div>
-                    <strong style={{ color: "#6366f1" }}>Semester Pass/Fail is Blank:</strong> In supplementary examinations, candidates often attempt only a subset of uncleared courses. Semester-level pass/fail is only evaluated when the <strong>Result Gazette (Reappear Assurance)</strong> is uploaded to cross-check all historical backlogs.
+                    <button
+                      type="button"
+                      onClick={() => setDismissGazetteNotice(true)}
+                      aria-label="Dismiss gazette notice"
+                      style={{ background: "none", border: "none", color: "var(--muted)", cursor: "pointer", padding: "2px", display: "flex" }}
+                    >
+                      <X size={13} />
+                    </button>
                   </div>
                 </div>
               )}
 
-              {/* Student KPI Summary Cards */}
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: "10px" }}>
-                <div style={{ background: "var(--panel)", padding: "12px 14px", borderRadius: "8px", border: "1px solid var(--line)" }}>
-                  <div style={{ fontSize: "11px", color: "var(--muted)", fontWeight: 600, display: "flex", alignItems: "center", gap: "5px" }}>
-                    <Users size={14} color="var(--accent)" /> Unique Students
+              {/* Compact Student KPI Strip */}
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "8px" }}>
+                <div style={{ background: "var(--panel)", padding: "8px 12px", borderRadius: "7px", border: "1px solid var(--line)" }}>
+                  <div style={{ fontSize: "10.5px", color: "var(--muted)", fontWeight: 600, display: "flex", alignItems: "center", gap: "5px" }}>
+                    <Users size={13} color="var(--accent)" /> Unique Students
                   </div>
-                  <div style={{ fontSize: "20px", fontWeight: 700, color: "var(--ink)", marginTop: "3px" }}>
+                  <div style={{ fontSize: "17px", fontWeight: 700, color: "var(--ink)", marginTop: "2px", fontVariantNumeric: "tabular-nums" }}>
                     {studentMetrics.totalStudents}
                   </div>
-                  <div style={{ fontSize: "10.5px", color: "var(--muted)" }}>
+                  <div style={{ fontSize: "10px", color: "var(--muted)" }}>
                     Total: {studentMetrics.totalPapersAttempted} papers (~{studentMetrics.avgPapersPerStudent}/student)
                     {(studentMetrics.totalImprovementPapers > 0 || studentMetrics.totalSupplementaryPapers > 0) && (
                       <div style={{ marginTop: "3px", fontSize: "10px", display: "flex", gap: "6px", alignItems: "center" }}>
@@ -8663,11 +8392,12 @@ export default function AdesSupplementaryCalculatorPage() {
                   {filteredStudents.length > 0 && (
                     <button
                       type="button"
-                      onClick={() => handleExportStudentSemesterExcel(filteredStudents)}
-                      style={{ display: "flex", alignItems: "center", gap: "5px", padding: "5px 10px", fontSize: "11px", color: "white", background: "var(--accent)", border: "none", borderRadius: "5px", cursor: "pointer", fontWeight: 600 }}
-                      title="Download 3-sheet Excel with visual Complete_Breakdown_View, filterable Course_Breakdown_Flat, and Student_Semester_Results"
+                      onClick={handleToggleExpandAllStudents}
+                      style={{ display: "flex", alignItems: "center", gap: "4px", padding: "5px 9px", fontSize: "11px", color: "var(--ink)", background: "var(--panel)", border: "1px solid var(--line)", borderRadius: "5px", cursor: "pointer", fontWeight: 600 }}
+                      title={allFilteredStudentsExpanded ? "Collapse all student course breakdowns" : "Expand all student course breakdowns"}
                     >
-                      <Download size={11} /> Export Excel ({filteredStudents.length})
+                      {allFilteredStudentsExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                      {allFilteredStudentsExpanded ? "Collapse All" : "Expand All"}
                     </button>
                   )}
                 </div>
@@ -8774,8 +8504,8 @@ export default function AdesSupplementaryCalculatorPage() {
               </div>
 
               {/* Student Semester Table */}
-              <div style={{ flex: 1, overflow: "auto", background: "var(--panel)", border: "1px solid var(--line)", borderRadius: "8px" }}>
-                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "12px", textAlign: "left" }}>
+              <div style={{ minHeight: "500px", maxHeight: "calc(100vh - 165px)", overflow: "auto", background: "var(--panel)", border: "1px solid var(--line)", borderRadius: "8px" }}>
+                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "12.5px", textAlign: "left", fontVariantNumeric: "tabular-nums" }}>
                   <thead style={{ position: "sticky", top: 0, background: "var(--bg)", borderBottom: "2px solid var(--line)", zIndex: 10 }}>
                     <tr>
                       <th style={{ padding: "10px 12px", width: "40px" }}></th>
@@ -9215,7 +8945,7 @@ export default function AdesSupplementaryCalculatorPage() {
             </div>
           ) : activeTab === "moderation" ? (
             /* Moderation Management Panel */
-            <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", padding: "16px", gap: "14px" }}>
+            <div style={{ display: "flex", flexDirection: "column", padding: "12px 18px", gap: "10px" }}>
               
               {/* Header & Controls */}
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px", background: "var(--panel)", padding: "14px", borderRadius: "8px", border: "1px solid var(--line)" }}>
@@ -9462,8 +9192,8 @@ export default function AdesSupplementaryCalculatorPage() {
               </div>
 
               {/* Moderation Course List Table with Interactive Sort Headers */}
-              <div style={{ flex: 1, overflow: "auto", background: "var(--panel)", border: "1px solid var(--line)", borderRadius: "8px" }}>
-                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "12px", textAlign: "left" }}>
+              <div style={{ minHeight: "500px", maxHeight: "calc(100vh - 180px)", overflow: "auto", background: "var(--panel)", border: "1px solid var(--line)", borderRadius: "8px" }}>
+                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "12px", textAlign: "left", fontVariantNumeric: "tabular-nums" }}>
                   <thead style={{ position: "sticky", top: 0, background: "var(--bg)", borderBottom: "2px solid var(--line)", zIndex: 10 }}>
                     <tr>
                       {/* Course Code */}
@@ -9720,114 +9450,54 @@ export default function AdesSupplementaryCalculatorPage() {
             </div>
           ) : activeTab === "simulation" ? (
             /* Course Pass Simulation Panel (+0 to +10) */
-            <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", padding: "16px", gap: "14px" }}>
-              
-              {/* Header & Controls */}
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px", background: "var(--panel)", padding: "14px", borderRadius: "8px", border: "1px solid var(--line)" }}>
-                <div>
-                  <h3 style={{ fontSize: "15px", fontWeight: 700, margin: "0 0 4px", display: "flex", alignItems: "center", gap: "6px" }}>
-                    <TrendingUp size={18} color="#10b981" /> Course-Wise Pass Simulation (0 to +10 Moderation)
-                  </h3>
-                  <p style={{ margin: 0, fontSize: "12px", color: "var(--muted)" }}>
-                    Calculates and predicts how many students pass each course with normal marks vs incremental moderation from +1 up to +10 marks.
-                  </p>
-                </div>
+            <div style={{ display: "flex", flexDirection: "column", padding: "12px 18px", gap: "10px" }}>
 
-                <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
-                  {/* Search Filter */}
-                  <div style={{ position: "relative", width: "220px" }}>
-                    <Search size={14} style={{ position: "absolute", left: "8px", top: "50%", transform: "translateY(-50%)", color: "var(--muted)" }} />
-                    <input 
-                      type="text" 
-                      placeholder="Filter courses..." 
-                      value={simSearchQuery} 
-                      onChange={(e) => setSimSearchQuery(e.target.value)}
-                      style={{ width: "100%", padding: "5px 8px 5px 28px", fontSize: "12px", borderRadius: "6px", border: "1px solid var(--line)", background: "var(--bg)" }}
+              {/* Compact Search & Rules Toolbar */}
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "10px", background: "var(--panel)", padding: "8px 12px", borderRadius: "8px", border: "1px solid var(--line)" }}>
+                <div style={{ position: "relative", width: "260px", maxWidth: "100%" }}>
+                  <Search size={14} style={{ position: "absolute", left: "9px", top: "50%", transform: "translateY(-50%)", color: "var(--muted)" }} />
+                  <input 
+                    type="text" 
+                    placeholder="Filter courses..." 
+                    value={simSearchQuery} 
+                    onChange={(e) => setSimSearchQuery(e.target.value)}
+                    style={{ width: "100%", padding: "5px 28px 5px 30px", fontSize: "12px", borderRadius: "6px", border: "1px solid var(--line)", background: "var(--bg)", color: "var(--ink)" }}
+                  />
+                  {simSearchQuery && (
+                    <X 
+                      size={13} 
+                      onClick={() => setSimSearchQuery("")}
+                      style={{ position: "absolute", right: "8px", top: "50%", transform: "translateY(-50%)", cursor: "pointer", color: "var(--muted)" }}
                     />
-                    {simSearchQuery && (
-                      <X 
-                        size={13} 
-                        onClick={() => setSimSearchQuery("")}
-                        style={{ position: "absolute", right: "8px", top: "50%", transform: "translateY(-50%)", cursor: "pointer", color: "var(--muted)" }}
-                      />
-                    )}
-                  </div>
+                  )}
+                </div>
 
-                  {/* Export Simulation PDF Button */}
-                  <button
-                    type="button"
-                    onClick={handleExportSimulationPdf}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: "6px",
-                      fontSize: "12.5px",
-                      padding: "6px 14px",
-                      background: "#6366f1",
-                      color: "white",
-                      border: "none",
-                      borderRadius: "6px",
-                      fontWeight: 600,
-                      cursor: "pointer"
-                    }}
-                  >
-                    <FileText size={14} /> Download Course PDF (.pdf)
-                  </button>
-
-                  {/* Export Simulation Excel Button */}
-                  <button 
-                    type="button"
-                    onClick={handleExportSimulationExcel}
-                    style={{ 
-                      display: "flex", 
-                      alignItems: "center", 
-                      gap: "6px", 
-                      fontSize: "12.5px", 
-                      padding: "6px 14px", 
-                      background: "#10b981", 
-                      color: "white", 
-                      border: "none", 
-                      borderRadius: "6px", 
-                      fontWeight: 600, 
-                      cursor: "pointer" 
-                    }}
-                  >
-                    <Download size={14} /> Download Simulation Excel (.xlsx)
-                  </button>
+                <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", fontSize: "11.5px", color: "var(--muted)" }}>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", background: "rgba(59, 130, 246, 0.08)", color: "var(--ink)", padding: "3px 9px", borderRadius: "999px", border: "1px solid rgba(59, 130, 246, 0.22)" }}>
+                    <Sparkles size={12} color="#3b82f6" />
+                    <strong>30% ESE + 35% Overall</strong> both required
+                  </span>
+                  <span style={{ fontSize: "11px", background: "var(--bg)", padding: "3px 8px", borderRadius: "999px", border: "1px solid var(--line)" }}>
+                    {allowPrOnlyModeration ? "TH & PR-Only" : "ESE-TH Only"}
+                  </span>
                 </div>
               </div>
 
-              {/* Official Course-Wise & Subject-Wise PDF Report Controls */}
-              <SimulationPdfReportControls
-                courses={filteredSimulationCourses}
-                allCourses={courseSimulationData}
-                onStatus={(text, type) => setStatus(text, type)}
-              />
+              {/* Collapsible Official Course-Wise & Subject-Wise PDF Report Controls */}
+              {showSimPdfOptions && (
+                <SimulationPdfReportControls
+                  courses={filteredSimulationCourses}
+                  allCourses={courseSimulationData}
+                  onStatus={(text, type) => setStatus(text, type)}
+                />
+              )}
 
-              {/* Dual Pass Condition Verification Banner */}
-              <div style={{ background: "rgba(59, 130, 246, 0.08)", border: "1px solid rgba(59, 130, 246, 0.25)", borderRadius: "8px", padding: "10px 14px", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "10px", fontSize: "11.5px" }}>
-                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                  <Sparkles size={16} color="#3b82f6" />
-                  <div>
-                    <strong style={{ color: "var(--ink)" }}>Dual Pass Conditions Enforced for All Simulation Levels (+0 to +10):</strong>
-                    <span style={{ color: "var(--muted)", marginLeft: "6px" }}>
-                      1. <strong>30% ESE Rule</strong> (<code>ESE Overall + Mod &ge; ESE Min</code>) &nbsp;|&nbsp; 
-                      2. <strong>35% Overall Rule</strong> (<code>Course Overall + Mod &ge; Overall Min</code>) &nbsp;&rarr;&nbsp; 
-                      <span style={{ color: "#10b981", fontWeight: 700 }}>Pass awarded ONLY if BOTH rules pass.</span>
-                    </span>
-                  </div>
-                </div>
-                <div style={{ fontSize: "11px", color: "var(--muted)", background: "var(--bg)", padding: "3px 8px", borderRadius: "4px", border: "1px solid var(--line)" }}>
-                  Eligibility: {allowPrOnlyModeration ? "Applied to TH & PR-Only" : "Restricted to ESE-TH courses (Default)"}
-                </div>
-              </div>
-
-              {/* KPI Summary Cards */}
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: "10px" }}>
-                <div style={{ background: "var(--panel)", padding: "10px 12px", borderRadius: "8px", border: "1px solid var(--line)" }}>
+              {/* Compact KPI Summary Strip */}
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(135px, 1fr))", gap: "8px" }}>
+                <div style={{ background: "var(--panel)", padding: "7px 10px", borderRadius: "7px", border: "1px solid var(--line)" }}>
                   <div style={{ fontSize: "10.5px", color: "var(--muted)", fontWeight: 600 }}>Total Courses</div>
-                  <div style={{ fontSize: "17px", fontWeight: 700, color: "var(--ink)", marginTop: "2px" }}>{simTotals.totalCourses}</div>
-                  <div style={{ fontSize: "10.5px", color: "var(--muted)" }}>{simTotals.totalStudents} student entries</div>
+                  <div style={{ fontSize: "15.5px", fontWeight: 700, color: "var(--ink)", marginTop: "1px", fontVariantNumeric: "tabular-nums" }}>{simTotals.totalCourses}</div>
+                  <div style={{ fontSize: "10px", color: "var(--muted)" }}>{simTotals.totalStudents} student entries</div>
                 </div>
 
                 <div style={{ background: "rgba(239, 68, 68, 0.08)", padding: "10px 12px", borderRadius: "8px", border: "1px solid rgba(239, 68, 68, 0.25)" }}>
@@ -9874,8 +9544,8 @@ export default function AdesSupplementaryCalculatorPage() {
               </div>
 
               {/* Simulation Table Container */}
-              <div style={{ flex: 1, overflow: "auto", border: "1px solid var(--line)", borderRadius: "8px", background: "var(--panel)" }}>
-                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "12px" }}>
+              <div style={{ minHeight: "500px", maxHeight: "calc(100vh - 170px)", overflow: "auto", border: "1px solid var(--line)", borderRadius: "8px", background: "var(--panel)" }}>
+                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "12px", fontVariantNumeric: "tabular-nums" }}>
                   <thead style={{ position: "sticky", top: 0, background: "var(--bg)", zIndex: 10, borderBottom: "2px solid var(--line)" }}>
                     <tr>
                       <th style={{ padding: "10px 12px", textAlign: "left", color: "var(--muted)", fontWeight: 600, width: "110px" }}>Course Code</th>
@@ -10046,7 +9716,7 @@ export default function AdesSupplementaryCalculatorPage() {
             </div>
           ) : activeTab === "comparison" ? (
             /* Result & Ordinance Comparison Panel */
-            <div style={{ display: "flex", flexDirection: "column", height: "100%", overflowY: "auto", padding: "16px", gap: "16px", background: "var(--bg)" }}>
+            <div style={{ display: "flex", flexDirection: "column", padding: "12px 18px", gap: "10px", background: "var(--bg)" }}>
               {/* File Upload / Status Card */}
               {rawComparisonRows.length === 0 ? (
                 <div 
@@ -10979,42 +10649,7 @@ export default function AdesSupplementaryCalculatorPage() {
                         </select>
                       </div>
 
-                      {/* Focus / Maximize Button */}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsTableMaximized(v => !v);
-                          if (!isTableMaximized) setIsSidebarCollapsed(true);
-                        }}
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          gap: "4px",
-                          padding: "4px 8px",
-                          fontSize: "11px",
-                          fontWeight: 600,
-                          borderRadius: "5px",
-                          border: `1px solid ${isTableMaximized ? "var(--accent)" : "var(--line)"}`,
-                          background: isTableMaximized ? "var(--accent-soft)" : "var(--bg)",
-                          color: isTableMaximized ? "var(--accent)" : "var(--muted)",
-                          cursor: "pointer"
-                        }}
-                        title={isTableMaximized ? "Restore standard view" : "Focus Mode: maximize table to full workspace"}
-                      >
-                        {isTableMaximized ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
-                        <span>{isTableMaximized ? "Restore" : "Focus"}</span>
-                      </button>
-
                     </div>
-
-                    <button 
-                      type="button" 
-                      onClick={() => handleExportExcel(filteredRows)}
-                      style={{ display: "flex", alignItems: "center", gap: "4px", padding: "4px 9px", fontSize: "11px", borderRadius: "5px", border: "1px solid var(--accent)", background: "var(--accent-soft)", color: "var(--accent)", cursor: "pointer", fontWeight: 600 }}
-                      title={filteredRows.length !== processedRows.length ? `Export current filtered view (${filteredRows.length} rows) to 31-Col ADES XLSX` : "Export all rows to 31-Col ADES XLSX"}
-                    >
-                      <Download size={12} /> Export Current View ({filteredRows.length})
-                    </button>
 
                     <span style={{ fontSize: "11.5px", color: "var(--muted)", whiteSpace: "nowrap" }}>
                       Showing {filteredRows.length > 0 ? page * (pageSize === "ALL" ? filteredRows.length : pageSize) + 1 : 0} - {pageSize === "ALL" ? filteredRows.length : Math.min((page + 1) * pageSize, filteredRows.length)} of {filteredRows.length} rows
@@ -11169,12 +10804,13 @@ export default function AdesSupplementaryCalculatorPage() {
               </div>
 
               {/* Data Table Grid */}
-              <div style={{ flex: 1, overflow: "auto", position: "relative" }}>
+              <div style={{ minHeight: "500px", maxHeight: "calc(100vh - 195px)", overflow: "auto", position: "relative", background: "var(--panel)" }}>
                 <table style={{ 
                   width: "100%", 
                   borderCollapse: "collapse", 
-                  fontSize: tableDensity === "compact" ? "10.5px" : tableDensity === "comfortable" ? "12px" : "11.5px", 
-                  whiteSpace: "nowrap" 
+                  fontSize: tableDensity === "compact" ? "11px" : tableDensity === "comfortable" ? "12.5px" : "12px", 
+                  whiteSpace: "nowrap",
+                  fontVariantNumeric: "tabular-nums"
                 }}>
                   <thead style={{ position: "sticky", top: 0, background: "var(--panel)", zIndex: 10, borderBottom: "1px solid var(--line)", boxShadow: "0 1px 3px rgba(0,0,0,0.05)" }}>
                     <tr>
