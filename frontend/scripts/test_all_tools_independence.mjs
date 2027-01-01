@@ -18,6 +18,10 @@ import { combineFileRows, parseWorkbookFromBuffer } from '../src/utils/excelPars
 import { compareExamDates, formatExamDate as formatDayFirst } from '../src/utils/examDate.js';
 import { readDatabaseDump } from '../src/utils/sqlDump.js';
 import { addToZip, safeFileName, splitScripts, wrapText } from '../src/utils/pdf/reportPdf.js';
+import { cleanSignature, inkBounds } from '../src/utils/image/signature.js';
+import { layoutSheet, PAPERS } from '../src/utils/image/presets.js';
+import { padJpeg, withDpi } from '../src/utils/image/encode.js';
+import { pageToCorners, resizeTarget } from '../src/utils/image/render.js';
 import {
   normalizeKeyText, 
   cleanDisplayField,
@@ -7755,6 +7759,53 @@ test('Report PDFs keep Malayalam words whole and never drop a file from a ZIP', 
   const zip = new JSZip();
   ['a', 'b'].forEach((content) => addToZip(zip, 'PDF/Hall.pdf', content));
   assert.deepEqual(Object.keys(zip.files).filter((n) => n.endsWith('.pdf')), ['PDF/Hall.pdf', 'PDF/Hall (2).pdf']);
+});
+
+test('Image Tools: a signature is lifted off unevenly lit paper and dust is removed', () => {
+  const [width, height] = [200, 100];
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const paper = 240 - x * 0.6; // the right side is in shadow, darker than faint ink on the left would be
+      const ink = y >= 48 && y < 53 && x >= 20 && x < 180;
+      const dust = x === 100 && y === 10;
+      data.set(ink || dust ? [paper * 0.2, paper * 0.25, paper * 0.5, 255] : [paper, paper, paper, 255], (y * width + x) * 4);
+    }
+  }
+  cleanSignature({ data, width, height });
+  assert.deepEqual(inkBounds({ data, width, height }), { x: 20, y: 48, w: 160, h: 5 });
+});
+
+test('Image Tools: print sheets hold as many photos as fit and carry on to the next page', () => {
+  const a4 = PAPERS.find((p) => p.id === 'a4');
+  const sheet = layoutSheet({ paper: a4, w: 35, h: 45, gap: 3, margin: 6, count: 32 });
+  assert.equal(sheet.perPage, 30);
+  assert.deepEqual(sheet.pages.map((p) => p.length), [30, 2]);
+  assert.ok(sheet.pages[0].every((c) => c.x >= 6 && c.x + c.w <= 204.01 && c.y + c.h <= 291.01));
+  assert.deepEqual(layoutSheet({ paper: a4, w: 300, h: 300 }).pages, []);
+});
+
+test('Image Tools: files reach the smallest allowed size and carry their print resolution', () => {
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 1, 2, 3, 0xff, 0xd9]);
+  const dpi = withDpi(jpeg, 'image/jpeg', 300);
+  assert.equal(dpi.length, jpeg.length);
+  assert.deepEqual([...dpi.slice(13, 18)], [1, 1, 44, 1, 44]);
+  const padded = padJpeg(jpeg, 100000);
+  assert.ok(padded.length >= 100000 && padded.length < 100010);
+  assert.deepEqual([...padded.slice(-2)], [0xff, 0xd9]);
+});
+
+test('Image Tools: page corners and new sizes are worked out correctly', () => {
+  const corners = [[10, 20], [110, 10], [120, 220], [5, 200]];
+  const m = pageToCorners(100, 200, corners);
+  [[0, 0], [100, 0], [100, 200], [0, 200]].forEach(([x, y], i) => {
+    const z = m[6] * x + m[7] * y + 1;
+    assert.ok(Math.abs((m[0] * x + m[1] * y + m[2]) / z - corners[i][0]) < 1e-6);
+    assert.ok(Math.abs((m[3] * x + m[4] * y + m[5]) / z - corners[i][1]) < 1e-6);
+  });
+  assert.deepEqual(resizeTarget({ mode: 'px', lock: true, w: 400, h: '', last: 'w' }, 800, 600), [400, 300]);
+  assert.deepEqual(resizeTarget({ mode: 'px', lock: true, w: '', h: 300, last: 'h' }, 800, 600), [400, 300]);
+  assert.deepEqual(resizeTarget({ mode: 'percent', percent: 200 }, 800, 600), [1600, 1200]);
 });
 
 console.log(`\n=== ALL ${totalTests} TESTS PASSED CLEANLY (${passedTests}/${totalTests}) ===\n`);

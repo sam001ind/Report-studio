@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Camera } from 'lucide-react';
 
 /** Takes photos of pages with the computer's camera. Each photo is passed to onCapture as a file. */
-export default function ScanCamera({ onCapture, count }) {
+export default function ScanCamera({ onCapture, count, label, fileName }) {
   const video = useRef(null);
   const stream = useRef(null);
   const [state, setState] = useState('off');
@@ -44,7 +44,7 @@ export default function ScanCamera({ onCapture, count }) {
     canvas.width = video.current.videoWidth;
     canvas.height = video.current.videoHeight;
     canvas.getContext('2d').drawImage(video.current, 0, 0);
-    canvas.toBlob((blob) => onCapture(new File([blob], `scan_page_${count + 1}.jpg`, { type: 'image/jpeg' })), 'image/jpeg', 0.92);
+    canvas.toBlob((blob) => onCapture(new File([blob], fileName || `scan_page_${count + 1}.jpg`, { type: 'image/jpeg' })), 'image/jpeg', 0.92);
   };
 
   return (
@@ -53,7 +53,7 @@ export default function ScanCamera({ onCapture, count }) {
       <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', marginTop: state === 'on' ? '10px' : 0 }}>
         {state === 'on' ? (
           <>
-            <button type="button" onClick={capture}><Camera size={14} /> Take photo of page {count + 1}</button>
+            <button type="button" onClick={capture}><Camera size={14} /> {label || `Take photo of page ${count + 1}`}</button>
             <button type="button" className="secondary" onClick={() => { stop(); setState('off'); }}>Turn camera off</button>
             {cameras.length > 1 && (
               <select aria-label="Camera" onChange={(e) => start(e.target.value)} style={{ width: 'auto' }}>

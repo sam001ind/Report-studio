@@ -163,10 +163,10 @@ export const TOOL_CATALOG = [
     requiredPermission: 'can_access_studio',
     category: 'utilities',
     title: 'Image Tools & Signature Studio',
-    description: 'Clean signatures from paper, compress, resize, crop, upscale, watermark, blur sensitive data, and convert formats locally.',
+    description: 'Form-ready photos and signatures at the exact size and KB, background removal, print sheets, hiding details, and picture editing.',
     icon: Sparkles,
     guideKey: 'image-tools',
-    keywords: 'signature resize compress crop png jpg'
+    keywords: 'signature photo passport resize compress crop background remove print sheet hide face watermark kb png jpg webp'
   },
   {
     key: 'pdf-tools',

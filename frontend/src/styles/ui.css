@@ -789,14 +789,3 @@ img, canvas, video { max-width: 100%; }
   .pdf-tools-buttons > button { flex-shrink: 0; }
   .pdf-tools-main { overflow: visible; flex: none; }
 }
-
-/* Image Tools on a phone: tools, picture and settings one under the other */
-@media (max-width: 860px) {
-  .image-tools { height: auto !important; min-height: 100vh; overflow: visible !important; }
-  .image-tools > header { flex-wrap: wrap; gap: 8px; padding: 10px 14px !important; }
-  .image-tools > header > div { flex-wrap: wrap; }
-  .image-tools > div:has(> aside) { flex-direction: column; overflow: visible !important; }
-  .image-tools aside { width: 100% !important; overflow: visible !important; border: 0 !important; }
-  .image-tools main { flex: none !important; height: 60vh; }
-  .image-tools main canvas { max-width: calc(100vw - 32px) !important; max-height: 55vh !important; }
-}

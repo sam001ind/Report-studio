@@ -200,19 +200,23 @@ export const TOOL_GUIDES = {
   'image-tools': {
     title: 'Image Tools & Signature Studio - Logic & Guide',
     icon: 'Sparkles',
-    description: 'Clean signatures from paper, compress, resize, crop, upscale, watermark, blur sensitive data, and convert formats locally.',
+    description: 'Photos and signatures at the exact size a form asks for, signatures drawn or lifted from paper, print sheets, and everyday picture editing.',
     sections: [
       {
-        heading: '1. Paper Signature Cleaner',
-        content: 'Applies adaptive luminance thresholding to isolate dark ink from paper textures, creating transparent PNG signatures.'
+        heading: '1. Photo or signature for a form',
+        content: 'Choose a size, or type the pixels and KB from the notice and keep it in your own list. The face is found and placed for you; drag to change it. With several pictures open, "Do this to all" makes every one and lists those that need a look, such as a photo with no face or with two.'
       },
       {
-        heading: '2. Batch Resizing & Compression',
-        content: 'Resize and compress batches of student photos/signatures to strict university portal limits (e.g. <50KB).'
+        heading: '2. Signatures',
+        content: 'Draw with a mouse, finger or pen, type a name, or photograph a signature on paper. Shadows, lines and dust are removed and only the ink is kept. It can be saved with no background, fitted to a form size, or placed on another picture.'
       },
       {
-        heading: '3. Local Privacy',
-        content: 'All image processing runs 100% locally in your browser memory—no files are uploaded to any external server.'
+        heading: '3. Hiding private details',
+        content: 'Use the black box for register numbers, marks and signatures. Blur and pixels look softer but short numbers can sometimes be guessed back. The face finder can miss a face, so check the picture before sharing it.'
+      },
+      {
+        heading: '4. Your pictures stay on this computer',
+        content: 'Everything runs in the browser, including the face finder and the background remover. No picture is uploaded. Camera details and location are left out of every file you save.'
       }
     ]
   },

@@ -1,1206 +1,893 @@
-import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
-import HeaderControls from '../components/HeaderControls';
-import { 
-  Sparkles, 
-  Image as ImageIcon, 
-  Crop, 
-  Maximize2, 
-  Minimize2, 
-  RotateCw, 
-  Sliders, 
-  Download, 
-  Undo2, 
-  RotateCcw, 
-  Type, 
-  EyeOff, 
-  Code2, 
-  Palette,
-  FileImage,
-  Layers,
-  ArrowLeft
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Camera, CheckCircle2, Copy, Download, EyeOff, FileCheck2, FileDown, Files, ImagePlus, Images, Minus, PenLine, Plus, Printer, Redo2,
+  RotateCcw, Scissors, Sparkles, SplitSquareHorizontal, TriangleAlert, Undo2, X
 } from 'lucide-react';
+import ToolTopBar from '../components/ToolTopBar';
+import ScanCamera from '../components/pdf/ScanCamera';
+import { toast } from '../components/ui/feedback';
+import usePictures from '../components/image/usePictures';
+import SignatureStudio from '../components/image/SignatureStudio';
+import Stage, { Box, Corners, Surface, boxBetween } from '../components/image/Stage';
+import { PANELS } from '../components/image/panels';
+import { DEFAULTS, FOR_ALL, PER_PICTURE, SHOWS_AT_ONCE, TOOL_GROUPS, TOOLS } from '../components/image/tools';
+import { clamp, context, fileToCanvas, hasTransparency, loadImage, makeCanvas, shrinkToFit, tooLarge } from '../utils/image/canvas';
+import { encodeCanvas, extensionOf, saveBlob, sizeText } from '../utils/image/encode';
+import { loadOwnPresets, PAPERS, saveOwnPresets } from '../utils/image/presets';
+import { printTiles, renderCombine, renderers, renderForm, renderSheet, stampOf } from '../utils/image/render';
+import '../styles/image-tools.css';
 
-const TOOLS = [
-  { id: 'removebg', name: 'Signature / Remove BG', icon: Sparkles, hint: 'Clean scanned signatures or transparentize backgrounds' },
-  { id: 'compress', name: 'Compress Image', icon: Minimize2, hint: 'Reduce file size with fine-tuned quality control' },
-  { id: 'resize', name: 'Resize', icon: Maximize2, hint: 'Resize by exact pixel dimensions or percentage' },
-  { id: 'crop', name: 'Crop', icon: Crop, hint: 'Drag on the picture to choose what to keep' },
-  { id: 'convert', name: 'Convert Format', icon: FileImage, hint: 'Convert between PNG, JPG, and WebP' },
-  { id: 'editor', name: 'Photo Editor', icon: Sliders, hint: 'Adjust brightness, contrast, saturation, and filters' },
-  { id: 'upscale', name: 'Upscale', icon: Layers, hint: 'Enlarge 2, 3 or 4 times with smooth edges. It cannot add new detail' },
-  { id: 'watermark', name: 'Watermark', icon: Type, hint: 'Stamp custom text or copyright markings' },
-  { id: 'meme', name: 'Meme Generator', icon: Palette, hint: 'Add classic top & bottom caption text' },
-  { id: 'rotate', name: 'Rotate & Flip', icon: RotateCw, hint: 'Rotate 90°/180°/270° or flip horizontally/vertically' },
-  { id: 'blur', name: 'Privacy Blur', icon: EyeOff, hint: 'Drag over numbers, signatures or faces to hide them' },
-  { id: 'html', name: 'HTML to Image', icon: Code2, hint: 'Render pasted HTML code directly into an image' }
+const PREVIEW_SIDE = 1600;
+const isPicture = (f) => f.type.startsWith('image/') || /\.(svg|hei[cf])$/i.test(f.name);
+const baseName = (name) => name.replace(/\.[^/.]+$/, '');
+const fresh = (tool) => ({ ...DEFAULTS[tool], ...PER_PICTURE[tool] });
+
+const GOALS = [
+  { tool: 'form', icon: FileCheck2, title: 'Photo for a form', text: 'Exact size and KB, face in place' },
+  { tool: 'form', kind: 'signature', icon: FileDown, title: 'Signature for a form', text: 'Clean white paper, right size' },
+  { tool: 'sign', icon: PenLine, title: 'Make a signature', text: 'Draw, type or photograph it' },
+  { tool: 'background', icon: Scissors, title: 'Remove a background', text: 'People, ink on paper, or one colour' },
+  { tool: 'form', many: true, icon: Files, title: 'Many photos at once', text: 'A whole class, saved as one ZIP' },
+  { tool: 'sheet', icon: Printer, title: 'Print passport photos', text: 'Laid out on A4 or photo paper' },
+  { tool: 'hide', icon: EyeOff, title: 'Hide private details', text: 'Numbers, signatures and faces' },
+  { tool: 'save', icon: FileDown, title: 'Make a file smaller', text: 'Get under a KB limit' }
 ];
 
-// Browsers refuse larger canvases, and some return an empty picture instead of an error
-const MAX_SIDE = 16384;
-const MAX_PIXELS = 120_000_000;
-const HISTORY_PIXELS = 100_000_000; // about 400 MB of undo steps
-const tooLarge = (w, h) => w > MAX_SIDE || h > MAX_SIDE || w * h > MAX_PIXELS;
-const sizeText = (bytes) => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(2)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
+/** The picture being placed, drawn inside its box. */
+const StampView = ({ image, opacity, angle }) => {
+  const ref = useRef(null);
+  useEffect(() => {
+    const small = shrinkToFit(image, 900);
+    ref.current.width = small.width;
+    ref.current.height = small.height;
+    context(ref.current).drawImage(small, 0, 0);
+  }, [image]);
+  return <canvas ref={ref} style={{ opacity: opacity / 100, transform: `rotate(${angle}deg)` }} aria-hidden="true" />;
+};
+
+const Dialog = ({ title, onClose, children, footer, wide }) => {
+  const box = useRef(null);
+  useEffect(() => {
+    const before = document.activeElement;
+    box.current.focus();
+    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      before?.focus?.();
+    };
+  }, [onClose]);
+  return (
+    <div className="ui-modal-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div ref={box} tabIndex={-1} className={`ui-modal ${wide ? '' : 'ui-modal--md'}`} role="dialog" aria-modal="true" aria-label={title}>
+        <div className="it-dialog__head"><h2>{title}</h2><button type="button" className="ui-icon-btn" aria-label="Close" onClick={onClose}><X size={16} /></button></div>
+        <div className="it-dialog__body">{children}</div>
+        {footer && <div className="ui-modal__footer">{footer}</div>}
+      </div>
+    </div>
+  );
+};
 
 export default function ImageToolsPage() {
-  const [activeTool, setActiveTool] = useState('removebg');
-  const [files, setFiles] = useState([]);
-  const [activeFileIndex, setActiveFileIndex] = useState(0);
-  const [hasImage, setHasImage] = useState(false);
-  const [dimensions, setDimensions] = useState({ width: 0, height: 0 });
-  const [statusMsg, setStatusMsg] = useState('Ready');
-  const [statusType, setStatusType] = useState('info');
-  const [historyLength, setHistoryLength] = useState(0);
+  const showError = useCallback((message) => toast.error(message), []);
+  const pictures = usePictures(showError);
+  const { docs, active } = pictures;
+  const [tool, setTool] = useState('form');
+  const [started, setStarted] = useState(false);
+  const [settings, setSettings] = useState(DEFAULTS);
+  const [touched, setTouched] = useState(false);
+  const [idle, setIdle] = useState(false); // just applied: show the picture as it is until a setting changes
+  const [preview, setPreview] = useState(null);
+  const [file, setFile] = useState(null);
+  const [busy, setBusy] = useState('');
+  const [thinking, setThinking] = useState(false);
+  const [zoom, setZoom] = useState(1);
+  const [comparing, setComparing] = useState(false);
+  const [camera, setCamera] = useState(false);
+  const [batch, setBatch] = useState(null);
+  const [dropping, setDropping] = useState(false);
+  const [brushAt, setBrushAt] = useState(null);
+  const [drawing, setDrawing] = useState(false);
+  const [ownPresets, setOwnPresets] = useState(loadOwnPresets);
+  const [tiles, setTiles] = useState(null);
+  const input = useRef(null);
+  const stopBatch = useRef(false);
 
-  // Tool Specific Parameters State
-  const [bgMode, setBgMode] = useState('signature'); // 'signature' | 'corner' | 'green'
-  const [bgThreshold, setBgThreshold] = useState(52);
-  const [bgSoftness, setBgSoftness] = useState(24);
-  const [bgDarken, setBgDarken] = useState(true);
+  const p = settings[tool];
+  const source = active?.canvas || null;
+  const small = useMemo(() => (source ? shrinkToFit(source, PREVIEW_SIDE) : null), [source]);
+  const frame = active?.frames[settings.form.kind] || null;
+  const edits = Boolean(renderers[tool]);
 
-  const [compressFormat, setCompressFormat] = useState('image/jpeg');
-  const [compressQuality, setCompressQuality] = useState(0.85);
+  const set = useCallback((patch) => {
+    setSettings((all) => ({ ...all, [tool]: { ...all[tool], ...patch } }));
+    setTouched(true);
+    setIdle(false);
+    if (tool === 'form' && ['w', 'h', 'kind', 'clean'].some((k) => k in patch)) pictures.clearFrames();
+  }, [tool, pictures]);
 
-  const [resizeWidth, setResizeWidth] = useState(800);
-  const [resizeHeight, setResizeHeight] = useState(600);
-  const [resizePercent, setResizePercent] = useState(100);
-  const [resizeLock, setResizeLock] = useState(true);
+  const resetPicture = (id) => setSettings((all) => (PER_PICTURE[id] ? { ...all, [id]: { ...all[id], ...PER_PICTURE[id] } } : all));
 
-  const [cropX, setCropX] = useState(0);
-  const [cropY, setCropY] = useState(0);
-  const [cropW, setCropW] = useState(400);
-  const [cropH, setCropH] = useState(300);
+  /* ---------- Placing another picture ---------- */
+  const place = settings.place;
+  const stamp = useMemo(() => stampOf(place), [place]);
+  const placeBox = useMemo(() => {
+    if (place.box || !stamp || !source) return place.box;
+    const w = Math.min(0.35, (0.4 * source.height * stamp.width) / stamp.height / source.width);
+    const h = ((w * source.width) / stamp.width) * stamp.height / source.height;
+    return { x: 0.94 - w, y: 0.94 - h, w, h };
+  }, [place.box, stamp, source]);
 
-  const [convertFormat, setConvertFormat] = useState('image/png');
-  const [convertBg, setConvertBg] = useState('#ffffff');
-  const [convertQuality] = useState(0.92);
-
-  const [brightness, setBrightness] = useState(1.0);
-  const [contrast, setContrast] = useState(1.0);
-  const [saturate, setSaturate] = useState(1.0);
-  const [softBlur, setSoftBlur] = useState(0);
-  const [grayscale, setGrayscale] = useState(false);
-  const [sepia, setSepia] = useState(false);
-
-  const [upscaleFactor, setUpscaleFactor] = useState(2);
-
-  const [wmText, setWmText] = useState('CONFIDENTIAL');
-  const [wmColor, setWmColor] = useState('#ff0000');
-  const [wmSize, setWmSize] = useState(36);
-  const [wmOpacity, setWmOpacity] = useState(0.5);
-  const [wmPosition, setWmPosition] = useState('center');
-
-  const [memeTop, setMemeTop] = useState('TOP TEXT');
-  const [memeBottom, setMemeBottom] = useState('BOTTOM TEXT');
-  const [memeSize, setMemeSize] = useState(48);
-
-  const [blurX, setBlurX] = useState(50);
-  const [blurY, setBlurY] = useState(50);
-  const [blurW, setBlurW] = useState(200);
-  const [blurH, setBlurH] = useState(100);
-  const [blurAmount, setBlurAmount] = useState(16);
-
-  const [htmlCode, setHtmlCode] = useState('<div style="width:600px;height:350px;background:#176b87;color:#fff;display:flex;align-items:center;justify-content:center;font-family:sans-serif;border-radius:12px;"><h2>OpsGrid Workbench Image</h2></div>');
-  const [htmlW, setHtmlW] = useState(600);
-  const [htmlH, setHtmlH] = useState(350);
-
-  const [blurStyle, setBlurStyle] = useState('blur');
-  const [drag, setDrag] = useState(null);
-  const [estimate, setEstimate] = useState(null);
-
-  const canvasRef = useRef(null);
-  const editedRef = useRef(new Map()); // pictures in the queue keep their edits when you switch between them
-  const historyRef = useRef([]);
-  const originalRef = useRef(null);
-
-  const setStatus = (msg, type = 'info') => {
-    setStatusMsg(msg);
-    setStatusType(type);
-  };
-
-  const remember = () => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    const snap = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    historyRef.current.push({
-      width: canvas.width,
-      height: canvas.height,
-      imageData: snap
-    });
-    let pixels = historyRef.current.reduce((sum, h) => sum + h.width * h.height, 0);
-    while (historyRef.current.length > 1 && pixels > HISTORY_PIXELS) {
-      const oldest = historyRef.current.shift();
-      pixels -= oldest.width * oldest.height;
-    }
-    setHistoryLength(historyRef.current.length);
-  };
-
-  /** Keeps the size boxes of Resize, Crop and Blur in step with the picture. */
-  const showSize = (width, height) => {
-    setDimensions({ width, height });
-    setResizeWidth(width);
-    setResizeHeight(height);
-    setResizePercent(100);
-    setCropX(0);
-    setCropY(0);
-    setCropW(width);
-    setCropH(height);
-  };
-
-  const handleUndo = () => {
-    if (!historyRef.current.length) return;
-    const canvas = canvasRef.current;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    const last = historyRef.current.pop();
-    setHistoryLength(historyRef.current.length);
-    canvas.width = last.width;
-    canvas.height = last.height;
-    ctx.putImageData(last.imageData, 0, 0);
-    showSize(canvas.width, canvas.height);
-    setStatus('Undid last modification', 'info');
-  };
-
-  const handleReset = () => {
-    if (!originalRef.current) return;
-    remember();
-    const canvas = canvasRef.current;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    canvas.width = originalRef.current.width;
-    canvas.height = originalRef.current.height;
-    ctx.putImageData(originalRef.current.imageData, 0, 0);
-    showSize(canvas.width, canvas.height);
-    setStatus('Reset canvas to original image', 'info');
-  };
-
-  const loadFileToCanvas = (file) => {
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
-      setStatus(`"${file.name}" could not be opened. Use PNG, JPG, WebP or SVG.`, 'error');
-    };
-    img.onload = () => {
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-      // An SVG without a size of its own
-      let width = img.naturalWidth || 1000;
-      let height = img.naturalHeight || 1000;
-      const shrink = Math.min(1, MAX_SIDE / width, MAX_SIDE / height, Math.sqrt(MAX_PIXELS / (width * height)));
-      width = Math.round(width * shrink);
-      height = Math.round(height * shrink);
-      const ctx = canvas.getContext('2d', { willReadFrequently: true });
-      canvas.width = width;
-      canvas.height = height;
-      ctx.clearRect(0, 0, width, height);
-      ctx.drawImage(img, 0, 0, width, height);
-      URL.revokeObjectURL(url);
-      originalRef.current = { width, height, imageData: ctx.getImageData(0, 0, width, height) };
-      historyRef.current = [];
-      setHistoryLength(0);
-      const edited = editedRef.current.get(file);
-      if (edited) {
-        canvas.width = edited.width;
-        canvas.height = edited.height;
-        ctx.drawImage(edited, 0, 0);
-      }
-      showSize(canvas.width, canvas.height);
-      setHasImage(true);
-      setStatus(`Opened ${file.name}${edited ? ' with your changes' : ''}${shrink < 1 ? ', made smaller to fit' : ''}`, 'success');
-    };
-    img.src = url;
-  };
-
-  const handleFileUpload = (e) => {
-    const chosen = Array.from(e.target.files);
-    e.target.value = ''; // so the same file can be chosen again
-    const selected = chosen.filter(f => f.type.startsWith('image/') || /\.svg$/i.test(f.name));
-    if (!selected.length) {
-      if (chosen.length) setStatus('That is not an image file', 'error');
-      return;
-    }
-    editedRef.current.clear();
-    setFiles(selected);
-    setActiveFileIndex(0);
-    loadFileToCanvas(selected[0]);
-  };
-
-  const selectFileFromQueue = (index) => {
-    if (!files[index] || index === activeFileIndex) return;
-    if (historyRef.current.length && canvasRef.current) {
-      const copy = makeTempCanvas(canvasRef.current.width, canvasRef.current.height);
-      copy.ctx.drawImage(canvasRef.current, 0, 0);
-      editedRef.current.set(files[activeFileIndex], copy.canvas);
-    }
-    setActiveFileIndex(index);
-    loadFileToCanvas(files[index]);
-  };
-
-  // Helper Canvas
-  const makeTempCanvas = (w, h) => {
-    const c = document.createElement('canvas');
-    c.width = w;
-    c.height = h;
-    return { canvas: c, ctx: c.getContext('2d', { willReadFrequently: true }) };
-  };
-
-  // Action: Remove Background / Signature Extractor
-  const executeRemoveBg = () => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    remember();
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    const d = imgData.data;
-    const sample = [d[0], d[1], d[2]];
-
-    for (let i = 0; i < d.length; i += 4) {
-      if (d[i + 3] === 0) continue; // already see-through
-      const r = d[i], g = d[i + 1], b = d[i + 2];
-      // How far this pixel is from the background, compared with the tolerance
-      const beyond = bgMode === 'signature'
-        ? Math.max(0, 255 - Math.min(r, g, b)) + Math.abs(r - g) * 0.5 + Math.abs(g - b) * 0.5 - bgThreshold
-        : bgMode === 'green'
-          ? Math.max(10, 110 - bgThreshold) - (g - Math.max(r, b))
-          : Math.hypot(r - sample[0], g - sample[1], b - sample[2]) - bgThreshold;
-      const keep = bgSoftness <= 0 ? (beyond > 0 ? 1 : 0) : Math.max(0, Math.min(1, beyond / bgSoftness));
-      d[i + 3] = Math.round(d[i + 3] * keep);
-
-      if (bgDarken && bgMode === 'signature' && d[i + 3] > 0) {
-        const ink = Math.min(r, g, b) * 0.35;
-        d[i] = ink;
-        d[i + 1] = ink;
-        d[i + 2] = ink;
-      }
-    }
-    ctx.putImageData(imgData, 0, 0);
-    setStatus('Background removed. Download as PNG to keep it see-through', 'success');
-  };
-
-  // Action: Resize
-  const executeResize = () => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const targetW = Math.round(Number(resizeWidth));
-    const targetH = Math.round(Number(resizeHeight));
-    if (!(targetW >= 1 && targetH >= 1)) return setStatus('Type a width and height first', 'error');
-    if (tooLarge(targetW, targetH)) return setStatus('That size is too large for the browser', 'error');
-    remember();
-    const temp = makeTempCanvas(canvas.width, canvas.height);
-    temp.ctx.drawImage(canvas, 0, 0);
-    canvas.width = targetW;
-    canvas.height = targetH;
-    const ctx = canvas.getContext('2d');
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(temp.canvas, 0, 0, targetW, targetH);
-    showSize(targetW, targetH);
-    setStatus(`Resized to ${targetW} × ${targetH}px`, 'success');
-  };
-
-  // Action: Crop
-  const executeCrop = () => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    if (!(Number(cropW) >= 1 && Number(cropH) >= 1)) return setStatus('Drag on the picture to choose what to keep', 'error');
-    remember();
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    const x = Math.max(0, Math.min(canvas.width - 1, Number(cropX)));
-    const y = Math.max(0, Math.min(canvas.height - 1, Number(cropY)));
-    const w = Math.max(1, Math.min(canvas.width - x, Number(cropW)));
-    const h = Math.max(1, Math.min(canvas.height - y, Number(cropH)));
-    const cropped = ctx.getImageData(x, y, w, h);
-    canvas.width = w;
-    canvas.height = h;
-    ctx.putImageData(cropped, 0, 0);
-    showSize(w, h);
-    setStatus(`Cropped to ${w} × ${h}px`, 'success');
-  };
-
-  const filterText = [
-    brightness !== 1 ? `brightness(${brightness})` : '',
-    contrast !== 1 ? `contrast(${contrast})` : '',
-    saturate !== 1 ? `saturate(${saturate})` : '',
-    grayscale ? 'grayscale(1)' : '',
-    sepia ? 'sepia(1)' : '',
-    softBlur > 0 ? `blur(${softBlur}px)` : ''
-  ].filter(Boolean).join(' ');
-
-  const clearFilters = () => {
-    setBrightness(1);
-    setContrast(1);
-    setSaturate(1);
-    setSoftBlur(0);
-    setGrayscale(false);
-    setSepia(false);
-  };
-
-  // Action: Photo Filters
-  const executeFilters = () => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    remember();
-    const ctx = canvas.getContext('2d');
-    const temp = makeTempCanvas(canvas.width, canvas.height);
-    temp.ctx.drawImage(canvas, 0, 0);
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.filter = filterText || 'none';
-    ctx.drawImage(temp.canvas, 0, 0);
-    ctx.filter = 'none';
-    clearFilters(); // they are in the picture now, so they must not be added again
-    setStatus('Applied photo adjustments & filters', 'success');
-  };
-
-  // Action: Upscale
-  const executeUpscale = () => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const scale = Number(upscaleFactor || 2);
-    const targetW = canvas.width * scale;
-    const targetH = canvas.height * scale;
-    if (tooLarge(targetW, targetH)) return setStatus(`${targetW} × ${targetH} is too large for the browser. Choose a smaller size`, 'error');
-    remember();
-    const temp = makeTempCanvas(canvas.width, canvas.height);
-    temp.ctx.drawImage(canvas, 0, 0);
-    canvas.width = targetW;
-    canvas.height = targetH;
-    const ctx = canvas.getContext('2d');
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(temp.canvas, 0, 0, targetW, targetH);
-    showSize(targetW, targetH);
-    setStatus(`Upscaled ${scale}x to ${targetW} × ${targetH}px`, 'success');
-  };
-
-  // Action: Watermark
-  const executeWatermark = () => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    remember();
-    const ctx = canvas.getContext('2d');
-    ctx.save();
-    ctx.globalAlpha = Number(wmOpacity);
-    ctx.fillStyle = wmColor;
-    ctx.strokeStyle = 'rgba(0,0,0,0.35)';
-    ctx.lineWidth = Math.max(2, Number(wmSize) * 0.06);
-    ctx.font = `700 ${wmSize}px Inter, sans-serif`;
-    ctx.textBaseline = 'middle';
-    ctx.textAlign = 'center';
-
-    const draw = (x, y) => {
-      ctx.strokeText(wmText, x, y);
-      ctx.fillText(wmText, x, y);
-    };
-
-    const textWidth = ctx.measureText(wmText).width;
-    if (wmPosition === 'tile') {
-      ctx.rotate(-Math.PI / 8);
-      const reach = canvas.width + canvas.height;
-      for (let y = -reach; y < reach; y += wmSize * 3) {
-        for (let x = -reach; x < reach; x += textWidth + wmSize * 1.5) draw(x, y);
-      }
-    } else {
-      const padX = textWidth / 2 + wmSize * 0.6;
-      const padY = wmSize;
-      const positions = {
-        center: [canvas.width / 2, canvas.height / 2],
-        'top-left': [padX, padY],
-        'top-right': [canvas.width - padX, padY],
-        'bottom-left': [padX, canvas.height - padY],
-        'bottom-right': [canvas.width - padX, canvas.height - padY]
-      };
-      draw(...(positions[wmPosition] || positions.center));
-    }
-    ctx.restore();
-    setStatus('Applied watermark', 'success');
-  };
-
-  // Action: Meme
-  const executeMeme = () => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    remember();
-    const ctx = canvas.getContext('2d');
-    ctx.save();
-    ctx.font = `900 ${memeSize}px Impact, Arial Black, sans-serif`;
-    ctx.fillStyle = '#ffffff';
-    ctx.strokeStyle = '#000000';
-    ctx.lineWidth = Math.max(4, Number(memeSize) * 0.09);
-    ctx.textAlign = 'center';
-
-    if (memeTop) {
-      ctx.textBaseline = 'top';
-      ctx.strokeText(memeTop.toUpperCase(), canvas.width / 2, memeSize * 0.35, canvas.width * 0.9);
-      ctx.fillText(memeTop.toUpperCase(), canvas.width / 2, memeSize * 0.35, canvas.width * 0.9);
-    }
-    if (memeBottom) {
-      ctx.textBaseline = 'bottom';
-      ctx.strokeText(memeBottom.toUpperCase(), canvas.width / 2, canvas.height - memeSize * 0.35, canvas.width * 0.9);
-      ctx.fillText(memeBottom.toUpperCase(), canvas.width / 2, canvas.height - memeSize * 0.35, canvas.width * 0.9);
-    }
-    ctx.restore();
-    setStatus('Created meme', 'success');
-  };
-
-  // Action: Rotate
-  const executeRotate = (deg) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    remember();
-    const rad = (deg * Math.PI) / 180;
-    const swap = deg === 90 || deg === 270;
-    const temp = makeTempCanvas(canvas.width, canvas.height);
-    temp.ctx.drawImage(canvas, 0, 0);
-
-    canvas.width = swap ? temp.canvas.height : temp.canvas.width;
-    canvas.height = swap ? temp.canvas.width : temp.canvas.height;
-    const ctx = canvas.getContext('2d');
-    ctx.translate(canvas.width / 2, canvas.height / 2);
-    ctx.rotate(rad);
-    ctx.drawImage(temp.canvas, -temp.canvas.width / 2, -temp.canvas.height / 2);
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    showSize(canvas.width, canvas.height);
-    setStatus(`Rotated ${deg}°`, 'success');
-  };
-
-  // Action: Flip
-  const executeFlip = (dir) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    remember();
-    const temp = makeTempCanvas(canvas.width, canvas.height);
-    temp.ctx.drawImage(canvas, 0, 0);
-    const ctx = canvas.getContext('2d');
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.save();
-    if (dir === 'h') {
-      ctx.translate(canvas.width, 0);
-      ctx.scale(-1, 1);
-    } else {
-      ctx.translate(0, canvas.height);
-      ctx.scale(1, -1);
-    }
-    ctx.drawImage(temp.canvas, 0, 0);
-    ctx.restore();
-    setStatus(`Flipped ${dir === 'h' ? 'horizontally' : 'vertically'}`, 'success');
-  };
-
-  // Action: Blur Area
-  const executeBlurBox = () => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    remember();
-    const x = Math.max(0, Math.min(canvas.width - 1, Number(blurX)));
-    const y = Math.max(0, Math.min(canvas.height - 1, Number(blurY)));
-    const w = Math.max(1, Math.min(canvas.width - x, Number(blurW)));
-    const h = Math.max(1, Math.min(canvas.height - y, Number(blurH)));
-
-    const ctx = canvas.getContext('2d');
-    if (blurStyle === 'black') {
-      ctx.fillStyle = '#000';
-      ctx.fillRect(x, y, w, h);
-    } else {
-      // First average the area into a few large blocks, so the details are gone and cannot be sharpened back
-      const block = Math.max(4, Number(blurAmount));
-      const small = makeTempCanvas(Math.max(1, Math.ceil(w / block)), Math.max(1, Math.ceil(h / block)));
-      small.ctx.imageSmoothingQuality = 'high';
-      small.ctx.drawImage(canvas, x, y, w, h, 0, 0, small.canvas.width, small.canvas.height);
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(x, y, w, h);
-      ctx.clip();
-      ctx.imageSmoothingEnabled = blurStyle === 'blur';
-      ctx.drawImage(small.canvas, x, y, w, h);
-      ctx.restore();
-    }
-    setStatus('Area hidden', 'success');
-  };
-
-  // Action: Render HTML
-  const executeRenderHtml = async () => {
-    const [w, h] = [Math.round(Number(htmlW)), Math.round(Number(htmlH))];
-    if (!(w >= 1 && h >= 1) || tooLarge(w, h)) return setStatus('Type a width and height that the browser can draw', 'error');
-    const { htmlToXhtml } = await import('../utils/pdf/htmlToPdf');
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><foreignObject width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml">${htmlToXhtml(htmlCode)}</div></foreignObject></svg>`;
-    const img = new Image();
-    img.onerror = () => setStatus('This HTML could not be drawn. Check it for unusual characters', 'error');
-    img.onload = () => {
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-      if (hasImage) remember();
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext('2d', { willReadFrequently: true });
-      ctx.clearRect(0, 0, w, h);
-      ctx.drawImage(img, 0, 0);
-      originalRef.current = { width: w, height: h, imageData: ctx.getImageData(0, 0, w, h) };
-      showSize(w, h);
-      setHasImage(true);
-      setStatus(/<img[^>]+src=["']?https?:/i.test(htmlCode) ? 'Drawn. Pictures linked from the web are not included' : 'HTML drawn as a picture', 'success');
-    };
-    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
-  };
-
-  const encode = (fmt, q) => new Promise((resolve) => {
-    const canvas = canvasRef.current;
-    let target = canvas;
-    if (fmt === 'image/jpeg') {
-      const temp = makeTempCanvas(canvas.width, canvas.height);
-      temp.ctx.fillStyle = convertBg || '#ffffff';
-      temp.ctx.fillRect(0, 0, canvas.width, canvas.height);
-      temp.ctx.drawImage(canvas, 0, 0);
-      target = temp.canvas;
-    }
-    target.toBlob(resolve, fmt, q);
-  });
-
-  // Shows the size of the compressed file before it is downloaded
-  const encodeRef = useRef(encode);
-  useEffect(() => { encodeRef.current = encode; });
+  /* ---------- Live preview ---------- */
   useEffect(() => {
-    if (activeTool !== 'compress' || !hasImage) return undefined;
+    if (!small || !source) {
+      setPreview(null);
+      return undefined;
+    }
     let stopped = false;
+    const plain = { canvas: small, info: {}, from: source, tool };
+    if (idle || (!edits && tool !== 'form')) {
+      setPreview(plain);
+      return undefined;
+    }
+    const wait = setTimeout(() => { if (!stopped) setThinking(true); }, 180);
     const timer = setTimeout(async () => {
-      const blob = await encodeRef.current(compressFormat, Number(compressQuality));
-      if (!stopped) setEstimate(blob?.size ?? null);
-    }, 250);
+      try {
+        const result = tool === 'form'
+          ? await renderForm(small, { ...p, w: Number(p.w) || 1, h: Number(p.h) || 1, stripName: p.nameFromFile ? baseName(active.name) : p.stripName }, { frame })
+          : await renderers[tool](small, p, { preview: true, full: source });
+        if (!stopped) setPreview({ ...result, from: source, tool });
+      } catch (err) {
+        if (!stopped) setPreview({ ...plain, error: err.message });
+      } finally {
+        clearTimeout(wait);
+        if (!stopped) setThinking(false);
+      }
+    }, 0);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      clearTimeout(wait);
+    };
+  }, [small, source, tool, p, frame, idle, edits, active?.name]);
+
+  const shown = preview?.from === source && preview?.tool === tool ? preview : null;
+
+  /* ---------- Size of the finished file ---------- */
+  const formOptions = (f) => ({ type: 'image/jpeg', quality: 0.95, minKB: Number(f.min) || 0, maxKB: Number(f.max) || 0, dpi: f.dpi });
+  const saveOptions = (s) => (s.way === 'kb'
+    ? { type: s.type, maxKB: Number(s.maxKB) || 1, mayShrink: s.mayShrink, background: s.background }
+    : { type: s.type, quality: s.quality / 100, background: s.background });
+
+  useEffect(() => {
+    if (!shown || shown.error || (tool !== 'form' && tool !== 'save')) {
+      setFile(null);
+      return undefined;
+    }
+    let stopped = false;
+    const timer = setTimeout(() => {
+      encodeCanvas(tool === 'form' ? shown.canvas : source, tool === 'form' ? formOptions(p) : saveOptions(p))
+        .then((result) => { if (!stopped) setFile(result); })
+        .catch((err) => { if (!stopped) { setFile(null); toast.error(err.message); } });
+    }, tool === 'form' ? 120 : 300);
     return () => {
       stopped = true;
       clearTimeout(timer);
     };
-  }, [activeTool, hasImage, compressFormat, compressQuality, dimensions, historyLength, activeFileIndex]);
+  }, [shown, tool, p, source]);
 
-  // Action: Download
-  const executeDownload = async (fmt = 'image/png', q = 0.92) => {
-    if (!canvasRef.current || !hasImage) return;
-    const blob = await encode(fmt, Number(q));
-    if (!blob) return setStatus('The picture is too large to save. Make it smaller first', 'error');
-    const ext = blob.type === 'image/jpeg' ? 'jpg' : blob.type === 'image/webp' ? 'webp' : 'png';
-    const baseName = (files[activeFileIndex]?.name || 'image').replace(/\.[^/.]+$/, '');
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${baseName}_edited.${ext}`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
-    setStatus(`Downloaded ${baseName}_edited.${ext} (${sizeText(blob.size)})`, 'success');
-  };
+  const seeThrough = useMemo(() => Boolean(tool === 'save' && source && hasTransparency(source)), [tool, source]);
 
-  // Crop and Privacy Blur: drag on the picture to choose the area
-  const picksArea = hasImage && (activeTool === 'crop' || activeTool === 'blur');
-  const area = activeTool === 'crop' ? { x: cropX, y: cropY, w: cropW, h: cropH } : { x: blurX, y: blurY, w: blurW, h: blurH };
-  const setArea = (a) => {
-    if (activeTool === 'crop') {
-      setCropX(a.x); setCropY(a.y); setCropW(a.w); setCropH(a.h);
-    } else {
-      setBlurX(a.x); setBlurY(a.y); setBlurW(a.w); setBlurH(a.h);
+  /* ---------- Sheets and joined pictures ---------- */
+  const sheet = settings.sheet;
+  const sheetDocs = useMemo(() => (sheet.all ? docs : active ? [active] : []), [sheet.all, docs, active]);
+  const sheetKey = tool === 'sheet' ? JSON.stringify([sheetDocs.map((d) => [d.id, d.undo.length, d.redo.length]), sheet.w, sheet.h]) : '';
+  const joinKey = tool === 'combine' ? JSON.stringify(docs.map((d) => [d.id, d.undo.length, d.redo.length])) : '';
+  const manyKey = sheetKey || joinKey;
+  const needed = useRef({});
+  useEffect(() => { needed.current = { sheetDocs, docs, canvasOf: pictures.canvasOf }; });
+  useEffect(() => {
+    if (!manyKey) return undefined;
+    let stopped = false;
+    const load = async () => {
+      setThinking(true);
+      const made = [];
+      try {
+        for (const doc of sheetKey ? needed.current.sheetDocs : needed.current.docs) {
+          const canvas = await needed.current.canvasOf(doc);
+          if (stopped) return;
+          made.push(sheetKey ? (await printTiles([shrinkToFit(canvas, 2400)], { w: Number(sheet.w) || 35, h: Number(sheet.h) || 45 }))[0] : shrinkToFit(canvas, 3000));
+        }
+        if (!stopped) setTiles({ key: manyKey, list: made });
+      } catch (err) {
+        if (!stopped) toast.error(err.message);
+      } finally {
+        if (!stopped) setThinking(false);
+      }
+    };
+    load();
+    return () => { stopped = true; };
+  }, [manyKey, sheetKey, sheet.w, sheet.h]);
+
+  const ready = tiles?.key === manyKey && tiles?.list.length ? tiles.list : null;
+  const sheetPlan = useMemo(() => {
+    const copies = sheet.fill ? 0 : Math.max(1, Number(sheet.count) || 1) * (sheet.all ? sheetDocs.length : 1);
+    return { paper: PAPERS.find((x) => x.id === sheet.paper), w: Number(sheet.w) || 35, h: Number(sheet.h) || 45, gap: sheet.gap, margin: sheet.margin, count: copies, lines: sheet.lines };
+  }, [sheet, sheetDocs.length]);
+  const sheetView = useMemo(() => (tool === 'sheet' && ready ? renderSheet(ready, sheetPlan, { onlyPage: 0 }) : null), [tool, ready, sheetPlan]);
+  const joined = useMemo(() => (tool === 'combine' && ready ? renderCombine(ready, settings.combine, { side: PREVIEW_SIDE }) : null), [tool, ready, settings.combine]);
+
+  /* ---------- Applying ---------- */
+  const shows = edits && !idle && (touched || SHOWS_AT_ONCE.includes(tool)) && !shown?.error;
+  const canApply = shows && !(tool === 'hide' && !p.areas.length) && !(tool === 'place' && !p.image) && !(tool === 'caption' && !p.top.trim() && !p.bottom.trim());
+
+  const finished = async () => (await renderers[tool](source, tool === 'place' ? { ...p, box: placeBox } : p, { full: source })).canvas;
+
+  const run = async (label, job) => {
+    if (busy) return undefined;
+    setBusy(label);
+    await new Promise((resolve) => { setTimeout(resolve, 30); }); // lets the message appear before heavy work
+    try {
+      return await job();
+    } catch (err) {
+      toast.error(err.message || 'Something went wrong. Try again.');
+      return undefined;
+    } finally {
+      setBusy('');
     }
   };
-  const pointAt = (e) => {
-    const box = canvasRef.current.getBoundingClientRect();
-    return {
-      x: Math.round(Math.min(1, Math.max(0, (e.clientX - box.left) / box.width)) * dimensions.width),
-      y: Math.round(Math.min(1, Math.max(0, (e.clientY - box.top) / box.height)) * dimensions.height)
-    };
+
+  const apply = () => run('Applying…', async () => {
+    const canvas = await finished();
+    pictures.commit(active.id, canvas);
+    resetPicture(tool);
+    setTouched(false);
+    setIdle(true);
+    return true;
+  });
+
+  /** Changes that were started are kept when moving on. Undo takes them back. */
+  const settle = async () => {
+    if (!touched || !canApply || !source) return;
+    if (await apply()) toast.info(`${TOOLS[tool].name}: your changes were kept. Use Undo to take them back.`);
   };
-  const areaPercent = (v, total) => `${total ? (Number(v) / total) * 100 : 0}%`;
+
+  const openTool = async (id, patch) => {
+    if (id !== tool) await settle();
+    resetPicture(id);
+    if (patch) setSettings((all) => ({ ...all, [id]: { ...all[id], ...patch } }));
+    setTool(id);
+    setTouched(Boolean(patch?.image)); // a signature just made is kept, like any other change
+    setIdle(false);
+    setStarted(true);
+    setZoom(1);
+  };
+
+  const openPicture = async (id) => {
+    if (id === active?.id) return;
+    await settle();
+    resetPicture(tool);
+    setTouched(false);
+    setIdle(false);
+    setZoom(1);
+    pictures.select(id);
+  };
+
+  /* ---------- Opening ---------- */
+  const addFiles = async (list) => {
+    const chosen = Array.from(list).filter(isPicture);
+    if (!chosen.length) {
+      if (list.length) toast.error('That is not a picture. Use PNG, JPG, WebP or SVG.');
+      return;
+    }
+    await settle();
+    resetPicture(tool);
+    setTouched(false);
+    setIdle(false);
+    setZoom(1);
+    setStarted(true);
+    if (tool === 'sign' || tool === 'html') setTool('form');
+    pictures.addFiles(chosen);
+    if (chosen.length < list.length) toast.warning(`${list.length - chosen.length} files are not pictures and were left out.`);
+  };
+  const addRef = useRef(addFiles);
+  useEffect(() => { addRef.current = addFiles; });
+
+  useEffect(() => {
+    const onPaste = (e) => {
+      const files = Array.from(e.clipboardData?.files || []).filter(isPicture);
+      if (!files.length) return;
+      e.preventDefault();
+      addRef.current(files);
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, []);
+
+  const startGoal = (goal) => {
+    const photo = { preset: 'photo-small', kind: 'photo', w: 200, h: 230, min: 20, max: 50, dpi: 0 };
+    const signature = { preset: 'sign-small', kind: 'signature', w: 140, h: 60, min: 10, max: 20, dpi: 0 };
+    openTool(goal.tool, goal.tool === 'form' ? (goal.kind ? signature : photo) : null);
+    if (goal.tool === 'sign') return;
+    setStarted(false);
+    input.current.click();
+  };
+
+  /* ---------- Undo and keys ---------- */
+  const stepBack = (which) => {
+    if (!active?.[which].length) return;
+    pictures[which](active.id);
+    resetPicture(tool);
+    setTouched(false);
+    setIdle(true);
+  };
+  const startOver = () => {
+    pictures.commit(active.id, active.original);
+    setSettings((all) => ({ ...all, [tool]: fresh(tool) }));
+    setTouched(false);
+    setIdle(true);
+  };
+  const keys = useRef(null);
+  useEffect(() => { keys.current = stepBack; });
+  useEffect(() => {
+    const onKey = (e) => {
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'z' || e.target.matches?.('input[type="text"], input[type="number"], textarea')) return;
+      e.preventDefault();
+      keys.current(e.shiftKey ? 'redo' : 'undo');
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  /* ---------- Saving ---------- */
+  const said = (name, blob, note) => toast.success(`${name} (${sizeText(blob.size)}) downloaded.${note ? ` ${note}.` : ''}`);
+
+  const formCanvas = (canvas, doc, all) => renderForm(canvas, { ...p, w: Number(p.w) || 1, h: Number(p.h) || 1, batch: all, stripName: p.nameFromFile ? baseName(doc.name) : p.stripName }, { frame: doc.frames[p.kind] || null });
+
+  /** See-through pictures become PNG; photos stay JPG. */
+  const plainOptions = (canvas, doc) => (hasTransparency(canvas) || (doc.type !== 'image/jpeg' && doc.type !== 'image/webp' && !/hei/.test(doc.type)) ? { type: 'image/png' } : { type: 'image/jpeg', quality: 0.93 });
+
+  const download = () => run('Preparing the file…', async () => {
+    let result;
+    let name = baseName(active.name);
+    if (tool === 'form') {
+      const made = await formCanvas(source, active);
+      result = await encodeCanvas(made.canvas, formOptions(p));
+      name += p.kind === 'photo' ? '_photo' : '_signature';
+    } else if (tool === 'save') {
+      result = await encodeCanvas(source, saveOptions(p));
+    } else {
+      const canvas = canApply ? await finished() : source;
+      result = await encodeCanvas(canvas, plainOptions(canvas, active));
+      name += '_edited';
+    }
+    name += `.${extensionOf(result.type)}`;
+    saveBlob(result.blob, name);
+    if (result.fits) said(name, result.blob, result.note);
+    else toast.warning(`${name} was downloaded, but it is ${sizeText(result.blob.size)}. ${result.note}.`);
+  });
+
+  const copy = () => run('Copying…', async () => {
+    const canvas = canApply ? await finished() : tool === 'form' ? (await formCanvas(source, active)).canvas : source;
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': new Promise((resolve) => { canvas.toBlob(resolve, 'image/png'); }) })]);
+      toast.success('Copied. Paste it into Word, an email or a chat.');
+    } catch {
+      throw new Error('This browser did not allow copying. Use Download instead.');
+    }
+  });
+
+  const keepForm = () => run('Applying…', async () => {
+    pictures.commit(active.id, (await formCanvas(source, active)).canvas);
+    toast.success('The picture is now this size. Undo brings the original back.');
+    setTool('crop');
+    resetPicture('crop');
+    setTouched(false);
+    setIdle(true);
+  });
+
+  const downloadSheet = (kind) => run('Making the sheet…', async () => {
+    const { layout } = sheetView;
+    const name = `${sheet.all ? 'photos' : baseName(active.name)}_print_sheet`;
+    if (kind === 'png') {
+      const [page] = renderSheet(ready, sheetPlan, { dpi: 300, onlyPage: 0 }).pages;
+      const { blob } = await encodeCanvas(page, { type: 'image/png', dpi: 300 });
+      saveBlob(blob, `${name}.png`);
+      said(`${name}.png`, blob, layout.pages.length > 1 ? 'This is page 1 only. The PDF has every page' : '');
+      return;
+    }
+    const { jsPDF } = await import('jspdf');
+    const pdf = new jsPDF({ unit: 'mm', format: [layout.pw, layout.ph], orientation: layout.pw > layout.ph ? 'landscape' : 'portrait' });
+    const pictureData = ready.map((c) => c.toDataURL('image/jpeg', 0.95));
+    layout.pages.forEach((cells, i) => {
+      if (i) pdf.addPage([layout.pw, layout.ph], layout.pw > layout.ph ? 'landscape' : 'portrait');
+      cells.forEach((c) => {
+        const at = c.index % ready.length;
+        pdf.addImage(pictureData[at], 'JPEG', c.x, c.y, c.w, c.h, `photo${at}`);
+        if (sheet.lines) {
+          pdf.setDrawColor(156, 163, 175);
+          pdf.setLineWidth(0.1);
+          pdf.rect(c.x, c.y, c.w, c.h);
+        }
+      });
+    });
+    const blob = pdf.output('blob');
+    saveBlob(blob, `${name}.pdf`);
+    said(`${name}.pdf`, blob);
+  });
+
+  const join = () => run('Joining…', async () => {
+    const canvas = renderCombine(ready, settings.combine);
+    pictures.addCanvas(canvas, 'joined.png');
+    toast.success('Joined into a new picture. Choose how to save it.');
+    setTool('save');
+    setTouched(false);
+  });
+
+  const drawHtml = () => run('Drawing…', async () => {
+    const [w, h] = [Math.round(Number(p.w)), Math.round(Number(p.h))];
+    if (!(w >= 1 && h >= 1) || tooLarge(w, h)) throw new Error('Type a width and height that the browser can draw.');
+    const { htmlToXhtml } = await import('../utils/pdf/htmlToPdf');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><foreignObject width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml">${htmlToXhtml(p.code)}</div></foreignObject></svg>`;
+    const img = await loadImage(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`).catch(() => { throw new Error('This HTML could not be drawn. Check it for unusual characters.'); });
+    const canvas = makeCanvas(w, h);
+    context(canvas).drawImage(img, 0, 0);
+    pictures.addCanvas(canvas, 'html.png');
+    setTool('save');
+    setSettings((all) => ({ ...all, save: { ...all.save, type: 'image/png', way: 'quality' } }));
+  });
+
+  /* ---------- The same for every open picture ---------- */
+  const makeAll = async () => {
+    stopBatch.current = false;
+    const list = docs;
+    const results = [];
+    setBatch({ total: list.length, results, done: false });
+    for (const doc of list) {
+      if (stopBatch.current) break;
+      const row = { id: doc.id, name: doc.name, thumb: doc.thumb };
+      try {
+        const canvas = await pictures.canvasOf(doc);
+        let out = canvas;
+        let result;
+        if (tool === 'form') {
+          const made = await formCanvas(canvas, doc, true);
+          result = await encodeCanvas(made.canvas, formOptions(p));
+          if (p.kind === 'photo' && made.info.faces === 0) row.warn = 'No face found. Check it';
+          if (p.kind === 'photo' && made.info.faces > 1) row.warn = `${made.info.faces} faces found. Check it`;
+        } else if (tool === 'save') {
+          result = await encodeCanvas(canvas, saveOptions(p));
+        } else {
+          out = (await renderers[tool](canvas, p, { full: canvas })).canvas;
+          result = await encodeCanvas(out, plainOptions(out, doc));
+        }
+        Object.assign(row, { blob: result.blob, size: result.blob.size, width: result.width, height: result.height, ext: extensionOf(result.type) });
+        if (!result.fits) row.warn = result.note || 'Outside the size limit';
+      } catch (err) {
+        row.error = err.message;
+      }
+      results.push(row);
+      setBatch({ total: list.length, results: [...results], done: false });
+      await new Promise((resolve) => { setTimeout(resolve, 0); });
+    }
+    setBatch({ total: list.length, results: [...results], done: true });
+  };
+
+  const downloadZip = () => run('Making the ZIP…', async () => {
+    const { default: JSZip } = await import('jszip');
+    const zip = new JSZip();
+    const used = new Set();
+    batch.results.filter((r) => r.blob).forEach((r) => {
+      let name = `${baseName(r.name)}.${r.ext}`;
+      for (let n = 2; used.has(name.toLowerCase()); n += 1) name = `${baseName(r.name)} (${n}).${r.ext}`;
+      used.add(name.toLowerCase());
+      zip.file(name, r.blob);
+    });
+    const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
+    saveBlob(blob, 'pictures.zip');
+    said('pictures.zip', blob);
+  });
+  const closeBatch = useCallback(() => {
+    stopBatch.current = true;
+    setBatch(null);
+  }, []);
+  const closeCamera = useCallback(() => setCamera(false), []);
+
+  /* ---------- Settings that need the picture ---------- */
+  const turned = source ? (settings.crop.turns % 2 ? [source.height, source.width] : [source.width, source.height]) : [1, 1];
+  const shape = turned[0] / turned[1];
+  const boxRatio = settings.crop.ratio === 'free' ? 0 : Number(settings.crop.ratio) / shape;
+  const placeFile = async (chosen) => {
+    try {
+      set({ image: await fileToCanvas(chosen), name: chosen.name, box: null });
+    } catch (err) {
+      toast.error(err.message);
+    }
+  };
+
+  const ctx = {
+    info: shown?.info || {},
+    count: docs.length,
+    docs,
+    others: docs.filter((d) => d.id !== active?.id).slice(0, 12),
+    size: source || { width: 0, height: 0 },
+    original: active?.size || 0,
+    file,
+    seeThrough,
+    working: Boolean(busy),
+    ownPresets,
+    placed: Boolean(frame),
+    turnedSize: turned,
+    sheet: sheetView?.layout,
+    setFrame: (f) => pictures.setFrame(active.id, p.kind, f),
+    move: pictures.move,
+    remove: pictures.remove,
+    open: openTool,
+    placeFile,
+    placeDoc: async (d) => set({ image: await pictures.canvasOf(d), name: d.name, box: null }),
+    savePreset: (name) => {
+      const preset = { id: `own-${Date.now()}`, name, kind: p.kind, w: Math.round(p.w), h: Math.round(p.h), min: Number(p.min) || 0, max: Number(p.max) || 0 };
+      const list = [...ownPresets, preset];
+      setOwnPresets(list);
+      set({ preset: preset.id });
+      if (!saveOwnPresets(list)) toast.warning('This size is kept only until you close the page, because the browser blocks saving.');
+      else toast.success(`"${name}" is in your list of sizes.`);
+    },
+    forgetPreset: (id) => {
+      const list = ownPresets.filter((x) => x.id !== id);
+      setOwnPresets(list);
+      saveOwnPresets(list);
+      set({ preset: 'custom' });
+    },
+    setRatio: (ratio) => {
+      if (ratio === 'free') return set({ ratio });
+      const r = Number(ratio) / shape;
+      const w = Math.min(1, r) * 0.96;
+      const h = w / r;
+      return set({ ratio, box: { x: (1 - w) / 2, y: (1 - h) / 2, w, h } });
+    },
+    hideFaces: () => run('Looking for faces…', async () => {
+      const { findFaces } = await import('../utils/image/vision');
+      const faces = await findFaces(source);
+      if (!faces.length) {
+        toast.warning('No faces were found. Drag over the places to hide.');
+        return;
+      }
+      const areas = faces.map((f) => {
+        const [x, y] = [clamp(f.x - f.w * 0.15, 0, 1), clamp(f.y - f.h * 0.35, 0, 1)];
+        return { x, y, w: Math.min(1 - x, f.w * 1.3), h: Math.min(1 - y, f.h * 1.5) };
+      });
+      set({ areas: [...settings.hide.areas, ...areas] });
+      toast.info(`${faces.length} ${faces.length === 1 ? 'face' : 'faces'} hidden. Check that none was missed.`);
+    })
+  };
+
+  /* ---------- What can be done on the picture itself ---------- */
+  const overlay = () => {
+    if (!shown || comparing || busy) return null;
+    if (tool === 'form' && shown.info.frame) {
+      const { frame: now, step, area } = shown.info;
+      return (
+        <Surface
+          cursor="grab"
+          onDown={() => now}
+          onDrag={(at, from, begin) => ctx.setFrame({ ...begin, cx: begin.cx - (at.x - from.x) * p.w * step.x, cy: begin.cy - (at.y - from.y) * p.h * step.y })}
+        >
+          {p.kind === 'photo' && <div className="it-guide" style={{ height: `${area.h * 100}%` }}><i /></div>}
+        </Surface>
+      );
+    }
+    if (idle) return null;
+    if (tool === 'background') {
+      const mode = shown.info.mode;
+      if (p.brush !== 'off') {
+        const size = (p.brushSize / 100) * Math.max(source.width, source.height);
+        return (
+          <Surface
+            cursor="none"
+            onHover={setBrushAt}
+            onDown={(at) => { set({ strokes: [...p.strokes, { kind: p.brush, size: p.brushSize / 100, points: [[at.x, at.y]] }] }); }}
+            onDrag={(at) => setSettings((all) => {
+              const { strokes } = all.background;
+              const last = strokes[strokes.length - 1];
+              return { ...all, background: { ...all.background, strokes: [...strokes.slice(0, -1), { ...last, points: [...last.points, [at.x, at.y]] }] } };
+            })}
+          >
+            {brushAt && <span className={`it-brush is-${p.brush}`} style={{ left: `${brushAt.x * 100}%`, top: `${brushAt.y * 100}%`, width: `${(size / source.width) * 100}%`, height: `${(size / source.height) * 100}%` }} />}
+          </Surface>
+        );
+      }
+      if (mode === 'color') {
+        return (
+          <Surface onDown={(at) => {
+            const [x, y] = [clamp(Math.floor(at.x * small.width), 0, small.width - 1), clamp(Math.floor(at.y * small.height), 0, small.height - 1)];
+            set({ picked: Array.from(context(small).getImageData(x, y, 1, 1).data.slice(0, 3)) });
+          }}
+          />
+        );
+      }
+      const line = shown.info.outline;
+      return line && <div className="it-outline" style={{ left: `${line.x * 100}%`, top: `${line.y * 100}%`, width: `${line.w * 100}%`, height: `${line.h * 100}%` }} />;
+    }
+    if (tool === 'crop') {
+      return (
+        <Surface onDrag={(at, from) => { const box = boxBetween(from, at, boxRatio); if (box.w > 0.01 && box.h > 0.01) set({ box }); }}>
+          {p.box && <Box kind="crop" label="What to keep" box={p.box} ratio={boxRatio} onChange={(box) => set({ box })} />}
+        </Surface>
+      );
+    }
+    if (tool === 'hide') {
+      return (
+        <Surface
+          onDown={() => p.areas}
+          onDrag={(at, from, before) => {
+            const box = boxBetween(from, at);
+            if (box.w < 0.008 || box.h < 0.004) return;
+            setDrawing(true);
+            set({ areas: [...before, box] });
+          }}
+          onUp={() => setDrawing(false)}
+        >
+          {p.areas.map((a, i) => (
+            <Box
+              key={i}
+              label={`hidden place ${i + 1}`}
+              box={a}
+              onChange={(box) => set({ areas: p.areas.map((x, k) => (k === i ? box : x)) })}
+              onRemove={drawing ? undefined : () => set({ areas: p.areas.filter((_, k) => k !== i) })}
+            />
+          ))}
+        </Surface>
+      );
+    }
+    if (tool === 'flatten') return <Corners corners={p.corners} onChange={(corners) => set({ corners })} />;
+    if (tool === 'place' && stamp && placeBox) {
+      return (
+        <Box kind="place" label={p.name || 'Added picture'} free box={placeBox} ratio={placeBox.w / placeBox.h} onChange={(box) => set({ box })} onRemove={() => set({ image: null, box: null })}>
+          <StampView image={stamp} opacity={p.opacity} angle={p.angle} />
+        </Box>
+      );
+    }
+    if (tool === 'watermark' && !p.tile) {
+      return <Surface cursor="move" onDown={(at) => { set({ x: clamp(at.x, 0, 1), y: clamp(at.y, 0, 1) }); }} onDrag={(at) => set({ x: clamp(at.x, 0, 1), y: clamp(at.y, 0, 1) })} />;
+    }
+    return null;
+  };
+
+  /* ---------- The page ---------- */
+  const Panel = PANELS[tool];
+  const open = docs.length > 0;
+  const showStart = !open && !(started && (tool === 'sign' || tool === 'html'));
+  const several = docs.length > 1 && FOR_ALL.includes(tool);
+  const view = tool === 'sheet' ? sheetView?.pages[0] : tool === 'combine' ? joined : comparing ? active?.original : shown?.canvas;
+  const hint = {
+    form: 'Drag the picture to move it',
+    crop: 'Drag to choose what to keep',
+    hide: 'Drag over what you want to hide',
+    flatten: 'Put the dots on the corners of the page',
+    watermark: p.tile ? '' : 'Click or drag to move the words',
+    place: p.image ? 'Drag it into place. Pull a corner to change its size' : '',
+    sheet: sheetView?.layout.pages.length > 1 ? `Page 1 of ${sheetView.layout.pages.length}` : ''
+  }[tool];
+  const sized = tool === 'form' ? [p.w, p.h] : shown?.info.size || (source ? [source.width, source.height] : null);
+  const blocked = !source || Boolean(busy);
 
   return (
-    <div className="image-tools" style={{ display: 'flex', flexDirection: 'column', height: '100vh', width: '100%', overflow: 'hidden', background: 'var(--bg)', color: 'var(--ink)' }}>
-      {/* Top Bar */}
-      <header className="og-glass-nav" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 24px', borderBottom: '1px solid var(--line)', zIndex: 20 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-          <Link to="/" className="og-back-btn">
-            <ArrowLeft size={14} /> Portal
-          </Link>
-          <div style={{ height: '18px', width: '1px', background: 'var(--line)' }} />
-          <h2 style={{ fontSize: '16px', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Sparkles size={18} color="var(--accent)" /> Image Tools & Signature Studio
-          </h2>
-        </div>
+    <div
+      className={`image-tools ${dropping ? 'is-dropping' : ''}`}
+      onDragOver={(e) => {
+        if (!Array.from(e.dataTransfer.types).includes('Files')) return;
+        e.preventDefault();
+        setDropping(true);
+      }}
+      onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setDropping(false); }}
+      onDrop={(e) => {
+        if (!e.dataTransfer.files.length) return;
+        e.preventDefault();
+        setDropping(false);
+        addFiles(e.dataTransfer.files);
+      }}
+    >
+      <input ref={input} type="file" accept="image/*,.svg,.heic" multiple hidden data-no-drop aria-label="Choose pictures" onChange={(e) => { const list = Array.from(e.target.files); e.target.value = ''; addFiles(list); }} />
+      <ToolTopBar
+        title="Image Tools & Signature Studio"
+        icon={Sparkles}
+        compact
+        maxWidth={null}
+        actions={open && (
+          <>
+            <button type="button" className="secondary it-head" disabled={!active?.undo.length || Boolean(busy)} onClick={() => stepBack('undo')} title="Undo (Ctrl or ⌘ Z)"><Undo2 size={15} /><span>Undo</span></button>
+            <button type="button" className="secondary it-head" disabled={!active?.redo.length || Boolean(busy)} onClick={() => stepBack('redo')} title="Redo (Shift and Ctrl or ⌘ Z)" aria-label="Redo"><Redo2 size={15} /></button>
+            <button type="button" className="secondary it-head" disabled={!active?.undo.length || Boolean(busy)} onClick={startOver} title="Go back to the picture as you opened it"><RotateCcw size={15} /><span>Start over</span></button>
+            <button type="button" className="secondary it-head" onClick={() => input.current.click()}><ImagePlus size={15} /><span>Add pictures</span></button>
+          </>
+        )}
+      />
 
-        {/* Global Controls & Status */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <span role="status" className={`og-status-pill is-${statusType}`} title={statusMsg}>{statusMsg}</span>
-
-          <button 
-            type="button" 
-            className="secondary"
-            disabled={!historyLength}
-            onClick={handleUndo}
-            title="Undo"
-            style={{ display: 'flex', alignItems: 'center', gap: '4px', padding: '6px 12px', fontSize: '12px' }}
-          >
-            <Undo2 size={14} /> Undo ({historyLength})
+      {showStart ? (
+        <main className="it-start">
+          <button type="button" className="it-drop" onClick={() => input.current.click()}>
+            <Images size={34} />
+            <strong>Drop pictures here, or click to choose</strong>
+            <span>PNG, JPG, WebP or SVG, one or many. You can also paste with Ctrl or ⌘ V.</span>
           </button>
-
-          <button 
-            type="button" 
-            className="secondary"
-            disabled={!hasImage}
-            onClick={handleReset}
-            title="Reset"
-            style={{ display: 'flex', alignItems: 'center', gap: '4px', padding: '6px 12px', fontSize: '12px' }}
-          >
-            <RotateCcw size={14} /> Reset
-          </button>
-
-          <button 
-            type="button" 
-            disabled={!hasImage}
-            onClick={() => executeDownload(convertFormat, convertQuality)}
-            style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 16px', fontSize: '12px' }}
-          >
-            <Download size={14} /> Download Image
-          </button>
-          <HeaderControls />
-        </div>
-      </header>
-
-      {/* Main Workspace Layout */}
-      <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
-        {/* Left Tools Navigation */}
-        <aside style={{ width: '250px', background: 'var(--panel)', borderRight: '1px solid var(--line)', display: 'flex', flexDirection: 'column', overflowY: 'auto', padding: '12px' }}>
-          {/* File Dropzone */}
-          <label style={{
-            border: '1.5px dashed var(--accent)',
-            borderRadius: '8px',
-            padding: '14px 10px',
-            textAlign: 'center',
-            cursor: 'pointer',
-            background: 'var(--accent-soft)',
-            marginBottom: '14px',
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            gap: '4px'
-          }}>
-            <input type="file" accept="image/*,.svg" multiple onChange={handleFileUpload} style={{ display: 'none' }} />
-            <ImageIcon size={22} color="var(--accent)" />
-            <strong style={{ fontSize: '12px', color: 'var(--ink)' }}>Choose / Drop Images</strong>
-            <span style={{ fontSize: '10.5px', color: 'var(--muted)' }}>PNG, JPG, WebP, SVG</span>
-          </label>
-
-          {/* Queue List (if multiple files) */}
-          {files.length > 1 && (
-            <div style={{ marginBottom: '12px' }}>
-              <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', marginBottom: '6px', textTransform: 'uppercase' }}>Image Queue ({files.length})</div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', maxHeight: '100px', overflowY: 'auto' }}>
-                {files.map((file, idx) => (
-                  <button
-                    key={idx}
-                    type="button"
-                    onClick={() => selectFileFromQueue(idx)}
-                    style={{
-                      padding: '5px 8px',
-                      fontSize: '11.5px',
-                      textAlign: 'left',
-                      background: activeFileIndex === idx ? 'var(--accent)' : 'transparent',
-                      color: activeFileIndex === idx ? 'white' : 'var(--ink)',
-                      border: '1px solid var(--line)',
-                      borderRadius: '4px',
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis'
-                    }}
-                  >
-                    {file.name}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Tools Menu */}
-          <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--muted)', marginBottom: '6px', textTransform: 'uppercase' }}>Modules</div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-            {TOOLS.map((t) => {
-              const Icon = t.icon;
-              const isSelected = activeTool === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setActiveTool(t.id)}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '10px',
-                    padding: '8px 12px',
-                    borderRadius: '6px',
-                    border: '1px solid',
-                    borderColor: isSelected ? 'var(--accent)' : 'transparent',
-                    background: isSelected ? 'var(--accent-soft)' : 'transparent',
-                    color: isSelected ? 'var(--accent)' : 'var(--ink)',
-                    textAlign: 'left',
-                    fontSize: '12.5px',
-                    fontWeight: isSelected ? 700 : 500
-                  }}
-                >
-                  <Icon size={16} />
-                  <span style={{ flex: 1 }}>{t.name}</span>
-                </button>
-              );
+          <div className="it-row it-start__more">
+            <button type="button" className="secondary" onClick={() => setCamera(true)}><Camera size={15} /> Use the camera</button>
+            <button type="button" className="secondary" onClick={() => openTool('html')}>HTML to picture</button>
+          </div>
+          <h2>What do you want to do?</h2>
+          <div className="it-goals">
+            {GOALS.map((g) => {
+              const Icon = g.icon;
+              return <button key={g.title} type="button" onClick={() => startGoal(g)}><Icon size={20} /><span><strong>{g.title}</strong><small>{g.text}</small></span></button>;
             })}
           </div>
-        </aside>
-
-        {/* Center Canvas Stage */}
-        <main style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: 'var(--bg)', padding: '16px', position: 'relative', overflow: 'auto' }}>
-          <div
-            className="og-checkerboard"
-            style={{
-            position: 'relative',
-            boxShadow: '0 4px 20px rgba(0,0,0,0.1)',
-            borderRadius: '6px',
-            overflow: 'hidden',
-            maxWidth: '100%',
-            maxHeight: '100%',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center'
-          }}>
-            <div
-              style={{ position: 'relative', display: hasImage ? 'block' : 'none', lineHeight: 0, cursor: picksArea ? 'crosshair' : 'default', touchAction: picksArea ? 'none' : 'auto' }}
-              onPointerDown={(e) => {
-                if (!picksArea) return;
-                e.currentTarget.setPointerCapture(e.pointerId);
-                setDrag(pointAt(e));
-              }}
-              onPointerMove={(e) => {
-                if (!drag) return;
-                const p = pointAt(e);
-                setArea({ x: Math.min(drag.x, p.x), y: Math.min(drag.y, p.y), w: Math.max(1, Math.abs(drag.x - p.x)), h: Math.max(1, Math.abs(drag.y - p.y)) });
-              }}
-              onPointerUp={() => setDrag(null)}
-            >
-            <canvas 
-              ref={canvasRef} 
-              style={{
-                filter: activeTool === 'editor' ? filterText || 'none' : 'none',
-                display: 'block',
-                maxWidth: 'calc(100vw - 640px)',
-                maxHeight: 'calc(100vh - 160px)',
-                objectFit: 'contain'
-              }} 
-            />
-            {picksArea && (
-              <div style={{ position: 'absolute', pointerEvents: 'none', boxSizing: 'border-box', border: '2px dashed var(--accent)', background: activeTool === 'blur' ? 'rgba(0,0,0,0.25)' : 'transparent', left: areaPercent(area.x, dimensions.width), top: areaPercent(area.y, dimensions.height), width: areaPercent(Math.min(area.w, dimensions.width - area.x), dimensions.width), height: areaPercent(Math.min(area.h, dimensions.height - area.y), dimensions.height) }} />
-            )}
-            </div>
-
-            {!hasImage && (
-              <div style={{ padding: '60px 40px', textAlign: 'center', color: 'var(--muted)' }}>
-                <ImageIcon size={48} style={{ opacity: 0.3, marginBottom: '12px' }} />
-                <h3 style={{ margin: '0 0 6px 0', fontSize: '16px', color: 'var(--ink)' }}>No Image Loaded</h3>
-                <p style={{ margin: 0, fontSize: '13px' }}>Upload an image from the sidebar or use HTML to Image to begin.</p>
-              </div>
-            )}
-          </div>
-
-          {hasImage && (
-            <div style={{ position: 'absolute', bottom: '12px', left: '16px', fontSize: '11px', color: 'var(--muted)', background: 'rgba(255,255,255,0.85)', backdropFilter: 'blur(4px)', padding: '4px 10px', borderRadius: '12px', border: '1px solid var(--line)' }}>
-              Canvas: <strong>{dimensions.width} × {dimensions.height} px</strong>
-            </div>
-          )}
+          <p className="it-private">Your pictures stay on this computer. Nothing is uploaded, and location details are left out of every file you save.</p>
         </main>
-
-        {/* Right Settings & Action Panel */}
-        <aside style={{ width: '320px', background: 'var(--panel)', borderLeft: '1px solid var(--line)', padding: '16px 20px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '14px' }}>
-          <div>
-            <h3 style={{ margin: '0 0 4px 0', fontSize: '15px' }}>{TOOLS.find(t => t.id === activeTool)?.name}</h3>
-            <p style={{ margin: 0, fontSize: '12px', color: 'var(--muted)' }}>{TOOLS.find(t => t.id === activeTool)?.hint}</p>
-          </div>
-
-          <div style={{ height: '1px', background: 'var(--line)' }} />
-
-          {/* 1. Signature / Background Remover */}
-          {activeTool === 'removebg' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <div className="form-group">
-                <label>Extraction Mode</label>
-                <select value={bgMode} onChange={(e) => setBgMode(e.target.value)}>
-                  <option value="signature">Signature & Paper Cleaner</option>
-                  <option value="corner">Sample Top-Left Color</option>
-                  <option value="green">Green Screen Removal</option>
-                </select>
+      ) : (
+        <div className="it-work">
+          <nav className="it-tools" aria-label="Picture tools">
+            {TOOL_GROUPS.map((g) => (
+              <div key={g.name}>
+                <h3>{g.name}</h3>
+                {g.tools.map((t) => {
+                  const Icon = t.icon;
+                  return <button key={t.id} type="button" aria-current={t.id === tool ? 'page' : undefined} title={`${t.name}. ${t.hint}`} onClick={() => openTool(t.id)}><Icon size={16} /><span className="it-tools__long">{t.name}</span><span className="it-tools__short">{t.short}</span></button>;
+                })}
               </div>
+            ))}
+          </nav>
 
-              <div className="form-group">
-                <label>Paper / Color Tolerance: {bgThreshold}</label>
-                <input type="range" min="0" max="160" value={bgThreshold} onChange={(e) => setBgThreshold(Number(e.target.value))} />
-              </div>
+          {tool === 'sign' ? (
+            <SignatureStudio
+              onSave={(blob, name) => { saveBlob(blob, name); said(name, blob); }}
+              onPhoto={() => { openTool('background', { mode: 'signature' }); input.current.click(); }}
+              onCamera={() => { openTool('background', { mode: 'signature' }); setCamera(true); }}
+              onUse={(canvas, where) => {
+                if (where === 'place' && open) {
+                  openTool('place', { image: canvas, name: 'Signature', box: null, dropPaper: false });
+                  return;
+                }
+                if (where === 'place') {
+                  openTool('place', { image: canvas, name: 'Signature', box: null, dropPaper: false });
+                  input.current.click();
+                  return;
+                }
+                pictures.addCanvas(canvas, 'signature.png');
+                openTool('form', { preset: 'sign-small', kind: 'signature', w: 140, h: 60, min: 10, max: 20, dpi: 0, clean: true, ink: 'keep' });
+              }}
+            />
+          ) : (
+            <>
+              <main className="it-main">
+                {open ? <Stage canvas={view} zoom={zoom} onZoom={setZoom} label={comparing ? 'The original picture' : active?.name || 'Picture'}>{overlay()}</Stage> : (
+                  <div className="it-stage is-empty">
+                    {tool === 'html' ? <p>Your HTML shows here as a picture after you press Draw.</p> : <button type="button" onClick={() => input.current.click()}><ImagePlus size={16} /> Choose a picture</button>}
+                  </div>
+                )}
+                {(busy || thinking || (active && !source)) && <div className="it-busy" role="status"><i className="spin" />{busy || 'Working…'}</div>}
+                {shown?.error && !busy && <div className="it-problem" role="alert"><TriangleAlert size={16} />{shown.error}</div>}
+                {open && (
+                  <div className="it-bar">
+                    <span className="it-bar__info">{tool !== 'sheet' && tool !== 'combine' && sized && <strong>{sized[0]} × {sized[1]} px</strong>}{hint && <span>{hint}</span>}</span>
+                    {active?.original && tool !== 'sheet' && tool !== 'combine' && (
+                      <button
+                        type="button"
+                        className="secondary"
+                        aria-pressed={comparing}
+                        title="Hold to see the original"
+                        onPointerDown={() => setComparing(true)}
+                        onPointerUp={() => setComparing(false)}
+                        onPointerLeave={() => setComparing(false)}
+                        onPointerCancel={() => setComparing(false)}
+                        onKeyDown={(e) => { if (e.key === ' ' || e.key === 'Enter') setComparing(true); }}
+                        onKeyUp={() => setComparing(false)}
+                      >
+                        <SplitSquareHorizontal size={14} /> Hold for original
+                      </button>
+                    )}
+                    <div className="it-zoom">
+                      <button type="button" className="ui-icon-btn" aria-label="Zoom out" disabled={zoom <= 0.5} onClick={() => setZoom((z) => Math.max(0.5, z / 1.3))}><Minus size={14} /></button>
+                      <button type="button" className="it-link" title="Fit to the window" onClick={() => setZoom(1)}>{zoom === 1 ? 'Fit' : `${Math.round(zoom * 100)}%`}</button>
+                      <button type="button" className="ui-icon-btn" aria-label="Zoom in" disabled={zoom >= 8} onClick={() => setZoom((z) => Math.min(8, z * 1.3))}><Plus size={14} /></button>
+                    </div>
+                  </div>
+                )}
+                {docs.length > 1 && (
+                  <div className="it-strip" aria-label="Open pictures">
+                    {docs.map((d) => (
+                      <div key={d.id} className={d.id === active?.id ? 'is-on' : ''}>
+                        <button type="button" title={d.name} aria-label={`Open ${d.name}`} aria-pressed={d.id === active?.id} onClick={() => openPicture(d.id)}>
+                          {d.thumb && d.thumb !== 'none' ? <img src={d.thumb} alt="" /> : <span className="ui-skeleton" />}
+                          {(d.undo.length > 0 || Object.values(d.frames).some(Boolean)) && <i title="Changed" />}
+                        </button>
+                        <button type="button" className="it-strip__close" aria-label={`Close ${d.name}`} onClick={() => pictures.remove(d.id)}><X size={11} /></button>
+                      </div>
+                    ))}
+                    <button type="button" className="it-link" onClick={pictures.clear}>Close all</button>
+                  </div>
+                )}
+              </main>
 
-              <div className="form-group">
-                <label>Edge Softness: {bgSoftness}</label>
-                <input type="range" min="0" max="100" value={bgSoftness} onChange={(e) => setBgSoftness(Number(e.target.value))} />
-              </div>
-
-              {bgMode === 'signature' && (
-                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}>
-                  <input type="checkbox" checked={bgDarken} onChange={(e) => setBgDarken(e.target.checked)} />
-                  Enhance & Darken Ink
-                </label>
-              )}
-
-              <button type="button" onClick={executeRemoveBg} disabled={!hasImage}>
-                Remove background
-              </button>
-            </div>
+              <aside className="it-panel" aria-label={`${TOOLS[tool].name} settings`}>
+                <div className="it-panel__body">
+                  <div><h2>{TOOLS[tool].name}</h2><p>{TOOLS[tool].hint}</p></div>
+                  <Panel key={tool} p={p} set={set} ctx={ctx} />
+                </div>
+                <div className="it-panel__foot">
+                  {file && (
+                    <div className={`it-size ${file.fits ? 'is-good' : 'is-bad'}`} role="status">
+                      {file.fits ? <CheckCircle2 size={18} /> : <TriangleAlert size={18} />}
+                      <div>
+                        <strong>{sizeText(file.blob.size)}</strong> · {file.width} × {file.height} px
+                        <small>{file.note || (tool === 'form' && (p.max || p.min) ? `Within ${p.min ? `${p.min} to ` : ''}${p.max} KB` : 'Ready to download')}</small>
+                      </div>
+                    </div>
+                  )}
+                  {edits && (
+                    <>
+                      <button type="button" disabled={blocked || !canApply} onClick={apply}>{idle ? <><CheckCircle2 size={15} /> Applied</> : 'Apply'}</button>
+                      <div className="it-row">
+                        <button type="button" className="secondary" disabled={blocked} onClick={download}><Download size={15} /> Download</button>
+                        <button type="button" className="secondary" disabled={blocked} onClick={copy}><Copy size={15} /> Copy</button>
+                      </div>
+                    </>
+                  )}
+                  {(tool === 'form' || tool === 'save') && (
+                    <>
+                      <button type="button" disabled={blocked || Boolean(shown?.error)} onClick={download}><Download size={15} /> Download {tool === 'form' ? p.kind : extensionOf(p.type).toUpperCase()}</button>
+                      {tool === 'form' && !several && <button type="button" className="secondary" disabled={blocked || Boolean(shown?.error)} onClick={keepForm}>Keep editing at this size</button>}
+                    </>
+                  )}
+                  {several && (tool === 'form' || tool === 'save' || canApply) && <button type="button" className="secondary" disabled={Boolean(busy)} onClick={makeAll}><Files size={15} /> Do this to all {docs.length} pictures</button>}
+                  {tool === 'sheet' && (
+                    <>
+                      <button type="button" disabled={Boolean(busy) || !sheetView?.pages.length} onClick={() => downloadSheet('pdf')}><Download size={15} /> Download PDF to print</button>
+                      <button type="button" className="secondary" disabled={Boolean(busy) || !sheetView?.pages.length} onClick={() => downloadSheet('png')}>Download as a picture</button>
+                    </>
+                  )}
+                  {tool === 'combine' && <button type="button" disabled={Boolean(busy) || docs.length < 2 || !ready} onClick={join}>Join {docs.length} pictures</button>}
+                  {tool === 'html' && <button type="button" disabled={Boolean(busy)} onClick={drawHtml}>Draw</button>}
+                </div>
+              </aside>
+            </>
           )}
+        </div>
+      )}
 
-          {/* 2. Compress */}
-          {activeTool === 'compress' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <div className="form-group">
-                <label>Export Format</label>
-                <select value={compressFormat} onChange={(e) => setCompressFormat(e.target.value)}>
-                  <option value="image/jpeg">JPG (Standard Web)</option>
-                  <option value="image/webp">WebP (High Compression)</option>
-                  <option value="image/png">PNG (Lossless)</option>
-                </select>
-              </div>
+      {camera && (
+        <Dialog title="Take a photo" onClose={closeCamera}>
+          <ScanCamera count={docs.length} label="Take photo" fileName={`photo_${docs.length + 1}.jpg`} onCapture={(shot) => { setCamera(false); addFiles([shot]); }} />
+        </Dialog>
+      )}
 
-              <div className="form-group">
-                <label>Quality: {compressFormat === 'image/png' ? 'always full for PNG' : `${Math.round(compressQuality * 100)}%`}</label>
-                <input type="range" min="0.1" max="1.0" step="0.01" disabled={compressFormat === 'image/png'} value={compressQuality} onChange={(e) => setCompressQuality(Number(e.target.value))} />
-              </div>
-
-              {hasImage && estimate !== null && (
-                <div style={{ fontSize: '12.5px' }}>
-                  New size: <strong>{sizeText(estimate)}</strong>
-                  {files[activeFileIndex] && `, was ${sizeText(files[activeFileIndex].size)}`}
-                  {files[activeFileIndex] && estimate >= files[activeFileIndex].size && <div style={{ color: 'var(--warning-ink)', marginTop: '4px' }}>This is not smaller. Lower the quality, or try JPG or WebP.</div>}
-                </div>
-              )}
-
-              <button type="button" onClick={() => executeDownload(compressFormat, compressQuality)} disabled={!hasImage}>
-                Download Compressed Image
-              </button>
-            </div>
+      {batch && (
+        <Dialog
+          wide
+          title={batch.done ? `${batch.results.filter((r) => r.blob).length} of ${batch.total} pictures are ready` : `Working on ${Math.min(batch.total, batch.results.length + 1)} of ${batch.total}…`}
+          onClose={closeBatch}
+          footer={(
+            <>
+              <button type="button" className="ui-btn" onClick={closeBatch}>{batch.done ? 'Close' : 'Stop'}</button>
+              <button type="button" className="ui-btn ui-btn--primary" disabled={!batch.done || Boolean(busy) || !batch.results.some((r) => r.blob)} onClick={downloadZip}><Download size={15} /> Download ZIP</button>
+            </>
           )}
-
-          {/* 3. Resize */}
-          {activeTool === 'resize' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <div className="form-row">
-                <div className="form-group">
-                  <label>Width (px)</label>
-                  <input type="number" min="1" value={resizeWidth} onChange={(e) => {
-                    const w = Number(e.target.value);
-                    setResizeWidth(w);
-                    if (resizeLock && dimensions.width) setResizeHeight(Math.round((w / dimensions.width) * dimensions.height));
-                  }} />
-                </div>
-                <div className="form-group">
-                  <label>Height (px)</label>
-                  <input type="number" min="1" value={resizeHeight} onChange={(e) => {
-                    const h = Number(e.target.value);
-                    setResizeHeight(h);
-                    if (resizeLock && dimensions.height) setResizeWidth(Math.round((h / dimensions.height) * dimensions.width));
-                  }} />
-                </div>
-              </div>
-
-              <div className="form-group">
-                <label>Scaling Percentage: {resizePercent}%</label>
-                <input type="range" min="1" max="200" value={resizePercent} onChange={(e) => {
-                  const p = Number(e.target.value);
-                  setResizePercent(p);
-                  setResizeWidth(Math.max(1, Math.round((dimensions.width * p) / 100)));
-                  setResizeHeight(Math.max(1, Math.round((dimensions.height * p) / 100)));
-                }} />
-              </div>
-
-              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}>
-                <input type="checkbox" checked={resizeLock} onChange={(e) => setResizeLock(e.target.checked)} />
-                Lock Aspect Ratio
-              </label>
-
-              <button type="button" onClick={executeResize} disabled={!hasImage}>
-                Apply Dimensions
-              </button>
-            </div>
-          )}
-
-          {/* 4. Crop */}
-          {activeTool === 'crop' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <div className="form-row">
-                <div className="form-group">
-                  <label>X Offset</label>
-                  <input type="number" min="0" value={cropX} onChange={(e) => setCropX(Number(e.target.value))} />
-                </div>
-                <div className="form-group">
-                  <label>Y Offset</label>
-                  <input type="number" min="0" value={cropY} onChange={(e) => setCropY(Number(e.target.value))} />
-                </div>
-              </div>
-
-              <div className="form-row">
-                <div className="form-group">
-                  <label>Crop Width</label>
-                  <input type="number" min="1" value={cropW} onChange={(e) => setCropW(Number(e.target.value))} />
-                </div>
-                <div className="form-group">
-                  <label>Crop Height</label>
-                  <input type="number" min="1" value={cropH} onChange={(e) => setCropH(Number(e.target.value))} />
-                </div>
-              </div>
-
-              <button type="button" onClick={executeCrop} disabled={!hasImage}>
-                Crop
-              </button>
-            </div>
-          )}
-
-          {/* 5. Convert */}
-          {activeTool === 'convert' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <div className="form-group">
-                <label>Target Format</label>
-                <select value={convertFormat} onChange={(e) => setConvertFormat(e.target.value)}>
-                  <option value="image/png">PNG (Preserves Transparency)</option>
-                  <option value="image/jpeg">JPG (Solid Background)</option>
-                  <option value="image/webp">WebP (Optimized)</option>
-                </select>
-              </div>
-
-              {convertFormat === 'image/jpeg' && (
-                <div className="form-group">
-                  <label>Background Fill Color</label>
-                  <input type="color" value={convertBg} onChange={(e) => setConvertBg(e.target.value)} />
-                </div>
-              )}
-
-              <button type="button" onClick={() => executeDownload(convertFormat, convertQuality)} disabled={!hasImage}>
-                Download As {convertFormat.split('/')[1].toUpperCase()}
-              </button>
-            </div>
-          )}
-
-          {/* 6. Photo Editor */}
-          {activeTool === 'editor' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <div className="form-group">
-                <label>Brightness: {Math.round(brightness * 100)}%</label>
-                <input type="range" min="0" max="2" step="0.05" value={brightness} onChange={(e) => setBrightness(Number(e.target.value))} />
-              </div>
-
-              <div className="form-group">
-                <label>Contrast: {Math.round(contrast * 100)}%</label>
-                <input type="range" min="0" max="2" step="0.05" value={contrast} onChange={(e) => setContrast(Number(e.target.value))} />
-              </div>
-
-              <div className="form-group">
-                <label>Saturation: {Math.round(saturate * 100)}%</label>
-                <input type="range" min="0" max="2" step="0.05" value={saturate} onChange={(e) => setSaturate(Number(e.target.value))} />
-              </div>
-
-              <div className="form-group">
-                <label>Soft Blur: {softBlur}px</label>
-                <input type="range" min="0" max="8" step="0.5" value={softBlur} onChange={(e) => setSoftBlur(Number(e.target.value))} />
-              </div>
-
-              <div style={{ display: 'flex', gap: '16px' }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', cursor: 'pointer' }}>
-                  <input type="checkbox" checked={grayscale} onChange={(e) => setGrayscale(e.target.checked)} /> Grayscale
-                </label>
-                <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', cursor: 'pointer' }}>
-                  <input type="checkbox" checked={sepia} onChange={(e) => setSepia(e.target.checked)} /> Sepia
-                </label>
-              </div>
-
-              <button type="button" onClick={executeFilters} disabled={!hasImage}>
-                Apply Adjustments
-              </button>
-            </div>
-          )}
-
-          {/* 7. Upscale */}
-          {activeTool === 'upscale' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <div className="form-group">
-                <label>Multiplier</label>
-                <select value={upscaleFactor} onChange={(e) => setUpscaleFactor(Number(e.target.value))}>
-                  <option value={2}>2 times</option>
-                  <option value={3}>3 times</option>
-                  <option value={4}>4 times</option>
-                </select>
-              </div>
-
-              <button type="button" onClick={executeUpscale} disabled={!hasImage}>
-                Enlarge
-              </button>
-            </div>
-          )}
-
-          {/* 8. Watermark */}
-          {activeTool === 'watermark' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <div className="form-group">
-                <label>Watermark Text</label>
-                <input type="text" value={wmText} onChange={(e) => setWmText(e.target.value)} />
-              </div>
-
-              <div className="form-row">
-                <div className="form-group">
-                  <label>Font Size ({wmSize}px)</label>
-                  <input type="number" min="12" max="160" value={wmSize} onChange={(e) => setWmSize(Number(e.target.value))} />
-                </div>
-                <div className="form-group">
-                  <label>Color</label>
-                  <input type="color" value={wmColor} onChange={(e) => setWmColor(e.target.value)} />
-                </div>
-              </div>
-
-              <div className="form-group">
-                <label>Opacity: {Math.round(wmOpacity * 100)}%</label>
-                <input type="range" min="0.05" max="1" step="0.05" value={wmOpacity} onChange={(e) => setWmOpacity(Number(e.target.value))} />
-              </div>
-
-              <div className="form-group">
-                <label>Placement</label>
-                <select value={wmPosition} onChange={(e) => setWmPosition(e.target.value)}>
-                  <option value="center">Center</option>
-                  <option value="top-left">Top Left</option>
-                  <option value="top-right">Top Right</option>
-                  <option value="bottom-left">Bottom Left</option>
-                  <option value="bottom-right">Bottom Right</option>
-                  <option value="tile">Tile Across Entire Page</option>
-                </select>
-              </div>
-
-              <button type="button" onClick={executeWatermark} disabled={!hasImage}>
-                Stamp Watermark
-              </button>
-            </div>
-          )}
-
-          {/* 9. Meme Generator */}
-          {activeTool === 'meme' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <div className="form-group">
-                <label>Top Caption</label>
-                <input type="text" value={memeTop} onChange={(e) => setMemeTop(e.target.value)} />
-              </div>
-
-              <div className="form-group">
-                <label>Bottom Caption</label>
-                <input type="text" value={memeBottom} onChange={(e) => setMemeBottom(e.target.value)} />
-              </div>
-
-              <div className="form-group">
-                <label>Font Size ({memeSize}px)</label>
-                <input type="number" min="20" max="120" value={memeSize} onChange={(e) => setMemeSize(Number(e.target.value))} />
-              </div>
-
-              <button type="button" onClick={executeMeme} disabled={!hasImage}>
-                Render Caption
-              </button>
-            </div>
-          )}
-
-          {/* 10. Rotate & Flip */}
-          {activeTool === 'rotate' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              <button type="button" onClick={() => executeRotate(90)} disabled={!hasImage}>
-                Rotate right (90°)
-              </button>
-              <button type="button" onClick={() => executeRotate(180)} disabled={!hasImage}>
-                Rotate 180°
-              </button>
-              <button type="button" onClick={() => executeRotate(270)} disabled={!hasImage}>
-                Rotate left (90°)
-              </button>
-              <button type="button" className="secondary" onClick={() => executeFlip('h')} disabled={!hasImage}>
-                Flip Horizontally
-              </button>
-              <button type="button" className="secondary" onClick={() => executeFlip('v')} disabled={!hasImage}>
-                Flip Vertically
-              </button>
-            </div>
-          )}
-
-          {/* 11. Privacy Blur Box */}
-          {activeTool === 'blur' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <div className="form-row">
-                <div className="form-group">
-                  <label>X Position</label>
-                  <input type="number" min="0" value={blurX} onChange={(e) => setBlurX(Number(e.target.value))} />
-                </div>
-                <div className="form-group">
-                  <label>Y Position</label>
-                  <input type="number" min="0" value={blurY} onChange={(e) => setBlurY(Number(e.target.value))} />
-                </div>
-              </div>
-
-              <div className="form-row">
-                <div className="form-group">
-                  <label>Box Width</label>
-                  <input type="number" min="1" value={blurW} onChange={(e) => setBlurW(Number(e.target.value))} />
-                </div>
-                <div className="form-group">
-                  <label>Box Height</label>
-                  <input type="number" min="1" value={blurH} onChange={(e) => setBlurH(Number(e.target.value))} />
-                </div>
-              </div>
-
-              <div className="form-group">
-                <label>How to hide it</label>
-                <select value={blurStyle} onChange={(e) => setBlurStyle(e.target.value)}>
-                  <option value="blur">Blur</option>
-                  <option value="pixels">Large pixels</option>
-                  <option value="black">Black box (safest)</option>
-                </select>
-              </div>
-
-              <div className="form-group">
-                <label>Strength ({blurAmount}px)</label>
-                <input type="range" min="4" max="80" disabled={blurStyle === 'black'} value={blurAmount} onChange={(e) => setBlurAmount(Number(e.target.value))} />
-              </div>
-
-              <button type="button" onClick={executeBlurBox} disabled={!hasImage}>
-                Hide this area
-              </button>
-            </div>
-          )}
-
-          {/* 12. HTML to Image */}
-          {activeTool === 'html' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <div className="form-group">
-                <label>Custom HTML Code</label>
-                <textarea 
-                  rows={6}
-                  value={htmlCode} 
-                  onChange={(e) => setHtmlCode(e.target.value)} 
-                  style={{ width: '100%', padding: '8px', border: '1px solid var(--line)', borderRadius: '6px', fontFamily: 'monospace', fontSize: '11.5px' }} 
-                />
-              </div>
-
-              <div className="form-row">
-                <div className="form-group">
-                  <label>Width</label>
-                  <input type="number" min="100" value={htmlW} onChange={(e) => setHtmlW(Number(e.target.value))} />
-                </div>
-                <div className="form-group">
-                  <label>Height</label>
-                  <input type="number" min="100" value={htmlH} onChange={(e) => setHtmlH(Number(e.target.value))} />
-                </div>
-              </div>
-
-              <button type="button" onClick={executeRenderHtml}>
-                Draw HTML
-              </button>
-            </div>
-          )}
-        </aside>
-      </div>
+        >
+          <progress value={batch.results.length} max={batch.total} aria-label="Pictures done" />
+          {batch.done && batch.results.some((r) => r.warn || r.error) && <p className="it-note is-warning">{batch.results.filter((r) => r.warn || r.error).length} need a look. They are listed first. Open one, place it by hand, then run this again. Your placing is kept.</p>}
+          <ul className="it-results">
+            {[...batch.results].sort((a, b) => (batch.done ? Number(Boolean(b.error)) - Number(Boolean(a.error)) || Number(Boolean(b.warn)) - Number(Boolean(a.warn)) : 0)).map((r) => (
+              <li key={r.id}>
+                {r.thumb && r.thumb !== 'none' ? <img src={r.thumb} alt="" /> : <span />}
+                <span><strong>{r.name}</strong><small>{r.blob ? `${r.width} × ${r.height} px, ${sizeText(r.size)}` : ''}</small></span>
+                <span className={`ui-pill ${r.error ? 'ui-pill--red' : r.warn ? 'ui-pill--amber' : 'ui-pill--green'}`}>{r.error || r.warn || 'Ready'}</span>
+                {batch.done && (r.warn || r.error) && <button type="button" className="it-link" onClick={() => { closeBatch(); openPicture(r.id); }}>Open</button>}
+              </li>
+            ))}
+          </ul>
+        </Dialog>
+      )}
+      {dropping && <div className="it-dropping">Drop to open</div>}
     </div>
   );
 }
