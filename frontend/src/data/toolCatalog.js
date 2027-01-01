@@ -174,10 +174,10 @@ export const TOOL_CATALOG = [
     requiredPermission: 'can_access_studio',
     category: 'utilities',
     title: 'PDF Tool Studio',
-    description: 'Merge, split, compress, sign, redact and protect PDFs, read scans, and convert to and from Word, Excel, PowerPoint and pictures.',
+    description: 'Arrange, merge, split, sign, fill, number, black out, lock and shrink PDFs, clean and read scans, and convert to and from Word, Excel, PowerPoint and pictures.',
     icon: FileText,
     guideKey: 'pdf-tools',
-    keywords: 'pdf merge split compress watermark stamp'
+    keywords: 'pdf merge split compress watermark stamp sign redact form crop rotate header footer page number booklet scan ocr searchable password unlock word excel powerpoint jpg compare'
   },
   {
     key: 'admission-import',

@@ -7,6 +7,17 @@ import malUrl from '@tesseract.js-data/mal/4.0.0_best_int/mal.traineddata.gz?url
 const LANGUAGE_FILES = { eng: engUrl, mal: malUrl };
 const absolute = (url) => new URL(url, document.baseURI).href;
 
+const turned = (canvas, turn) => {
+  if (!turn) return canvas;
+  const out = document.createElement('canvas');
+  [out.width, out.height] = turn % 180 ? [canvas.height, canvas.width] : [canvas.width, canvas.height];
+  const ctx = out.getContext('2d');
+  ctx.translate(out.width / 2, out.height / 2);
+  ctx.rotate((turn * Math.PI) / 180);
+  ctx.drawImage(canvas, -canvas.width / 2, -canvas.height / 2);
+  return out;
+};
+
 /** `languages` is 'eng' or 'eng+mal'. Call `close()` when finished. */
 export const startOcr = async (languages = 'eng') => {
   const { createWorker } = await import('tesseract.js');
@@ -53,6 +64,21 @@ export const startOcr = async (languages = 'eng') => {
         }
       }
       return pieces;
+    },
+    /** { pdf, turn }: a page that holds only the words, unseen and in place, to lie over the scan, and how far the scan was turned to read it. Null when nothing was read. */
+    readLayer: async (canvas) => {
+      const look = async (turn) => {
+        const { data } = await worker.recognize(turned(canvas, turn), { pdfTextOnly: true }, { text: true, pdf: true });
+        return { turn, sure: data.text.trim() ? data.confidence : 0, pdf: data.pdf };
+      };
+      let best = await look(0);
+      // Hardly any sure words usually means the page was scanned sideways or upside down
+      if (best.sure < 60) for (const turn of [90, 270, 180]) {
+        const next = await look(turn);
+        if (next.sure > best.sure + 10) best = next;
+        if (best.sure > 75) break;
+      }
+      return best.sure ? { pdf: new Uint8Array(best.pdf), turn: best.turn } : null;
     },
     close: () => worker.terminate()
   };

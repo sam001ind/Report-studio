@@ -9,7 +9,7 @@ export const INK_COLORS = { black: '#111111', blue: '#12309a' };
 const hexToRgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 
 /** How bright the paper is around each pixel, from the brightest part of each small block. */
-const paperBrightness = (light, w, h) => {
+export const paperBrightness = (light, w, h) => {
   const block = Math.max(8, Math.round(Math.max(w, h) / 50));
   const bw = Math.ceil(w / block);
   const bh = Math.ceil(h / block);

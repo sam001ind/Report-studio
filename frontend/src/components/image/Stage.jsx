@@ -61,6 +61,7 @@ export const Surface = ({ onDown, onDrag, onUp, onHover, cursor = 'crosshair', c
     <div
       className="it-surface"
       style={{ cursor }}
+      onMouseDown={(e) => { if (e.target === e.currentTarget) e.preventDefault(); }} // a text box that opens on this click keeps the keyboard
       onPointerDown={(e) => {
         if (e.button) return;
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -102,13 +103,14 @@ export const boxBetween = (a, b, ratio = 0) => {
 
 const SMALLEST = 0.01;
 
-/** Move by dragging inside, resize from the dots, nudge with the arrow keys. */
-export const Box = ({ box, onChange, ratio = 0, kind = 'area', label, free = false, onRemove, children }) => {
+/** Move by dragging inside, resize from the dots, nudge with the arrow keys. A `quiet` box hides its dots until it is chosen. */
+export const Box = ({ box, onChange, ratio = 0, kind = 'area', label, free = false, quiet = false, onChoose, onRemove, children }) => {
   const drag = useRef(null);
   const moved = (x, y) => ({ ...box, x: free ? clamp(x, -box.w / 2, 1 - box.w / 2) : clamp(x, 0, 1 - box.w), y: free ? clamp(y, -box.h / 2, 1 - box.h / 2) : clamp(y, 0, 1 - box.h) });
   const begin = (e, handle) => {
     if (e.button) return;
     e.stopPropagation();
+    onChoose?.();
     const area = e.currentTarget.closest('.it-picture').getBoundingClientRect();
     e.currentTarget.setPointerCapture(e.pointerId);
     drag.current = { handle, area, x: e.clientX, y: e.clientY, box };
@@ -153,7 +155,8 @@ export const Box = ({ box, onChange, ratio = 0, kind = 'area', label, free = fal
   };
   return (
     <div
-      className={`it-box is-${kind}`}
+      className={`it-box is-${kind} ${quiet ? 'is-quiet' : ''}`}
+      onFocus={onChoose}
       role="group"
       aria-label={`${label}. Arrow keys move it.`}
       tabIndex={0}
@@ -165,10 +168,10 @@ export const Box = ({ box, onChange, ratio = 0, kind = 'area', label, free = fal
       onKeyDown={onKeyDown}
     >
       {children}
-      {HANDLES.map(([x, y], i) => ((ratio && (x === 0.5 || y === 0.5)) ? null : (
+      {!quiet && HANDLES.map(([x, y], i) => ((ratio && (x === 0.5 || y === 0.5)) ? null : (
         <i key={`${x}-${y}`} style={{ left: `${x * 100}%`, top: `${y * 100}%`, cursor: `${CURSORS[i]}-resize` }} onPointerDown={(e) => begin(e, [x, y])} onPointerMove={go} onPointerUp={end} onPointerCancel={end} />
       )))}
-      {onRemove && <button type="button" aria-label={`Remove ${label}`} onPointerDown={(e) => e.stopPropagation()} onClick={onRemove}>×</button>}
+      {onRemove && !quiet && <button type="button" aria-label={`Remove ${label}`} onPointerDown={(e) => e.stopPropagation()} onClick={onRemove}>×</button>}
     </div>
   );
 };

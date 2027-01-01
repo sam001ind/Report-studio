@@ -5,6 +5,7 @@
 import { PDFArray, PDFBool, PDFDict, PDFDocument, PDFName, PDFRawStream, StandardFonts, decodePDFRawStream, degrees, rgb } from '@cantoo/pdf-lib';
 import { canvasToBytes, closePdf, openPdf, readBlocks, readWords, renderPage } from './reader';
 import { escapeHtml, htmlToPdf, isPdfFontText } from './htmlToPdf';
+import { FIRST_LINE, LINE_HEIGHT, isOnPage, parsePages, placeOn, splitParts } from './items';
 
 const PDF = 'application/pdf';
 const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -12,8 +13,8 @@ const DOCX_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingm
 const A4 = [595.28, 841.89];
 
 export const baseName = (file) => file.name.replace(/\.[^/.]+$/, '');
-const pdfFile = (name, bytes) => ({ name, bytes, type: PDF });
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+export const pdfFile = (name, bytes) => ({ name, bytes, type: PDF });
+export const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** Loads a PDF for editing. Files that open without a password but carry an owner lock also load. */
 export const loadPdf = async (file, password) => {
@@ -29,35 +30,19 @@ export const loadPdf = async (file, password) => {
           // a real password is needed
         }
       }
-      throw new Error(password ? 'That password is not correct.' : `${file.name} is locked with a password. Use Unlock PDF first.`, { cause: err });
+      throw new Error(password ? 'That password is not correct.' : `${file.name} is locked with a password. Open it in PDF Tools and choose Remove a password first.`, { cause: err });
     }
     throw new Error(`${file.name} could not be read as a PDF. It may be damaged; try Repair PDF.`, { cause: err });
   }
 };
 
-/** "1-3, 5, 8-" to page indexes. An empty text means every page. */
-export const parsePages = (text, count) => {
-  const clean = String(text ?? '').trim();
-  if (!clean) return Array.from({ length: count }, (_, i) => i);
-  const pages = new Set();
-  for (const part of clean.split(/[,;\s]+(?![-–])/).filter(Boolean)) {
-    const m = part.replace(/\s+/g, '').match(/^(\d+)?([-–])?(\d+)?$/);
-    if (!m || (!m[1] && !m[3])) throw new Error(`"${part}" is not a page number. Write pages like 1-3, 5.`);
-    const from = m[1] ? Number(m[1]) : 1;
-    const to = m[2] ? (m[3] ? Number(m[3]) : count) : from;
-    for (let p = Math.min(from, to); p <= Math.max(from, to); p++) if (p >= 1 && p <= count) pages.add(p - 1);
-  }
-  if (!pages.size) throw new Error(`This file has ${plural(count, 'page')}. None of the pages you typed are in it.`);
-  return [...pages].sort((a, b) => a - b);
-};
-
-const hexToRgb = (hex) => {
+export const hexToRgb = (hex) => {
   const n = parseInt(String(hex || '#000000').replace('#', ''), 16);
   return rgb(((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255);
 };
 
 /** The page as people see it: size after rotation and crop, and a way to place things on it. */
-const visiblePage = (page) => {
+export const visiblePage = (page) => {
   const box = page.getCropBox();
   const angle = ((page.getRotation().angle % 360) + 360) % 360;
   const turned = angle === 90 || angle === 270;
@@ -93,7 +78,7 @@ const canvasFromText = (text, size, color, bold) => {
 };
 
 /** One stamp of text. Scripts that the built-in PDF font lacks, such as Malayalam, are stamped as a sharp picture. */
-const prepareText = async (pdf, text, { size, color, bold = false, opacity = 1 }) => {
+export const prepareText = async (pdf, text, { size, color, bold = false, opacity = 1 }) => {
   const font = await pdf.embedFont(bold ? StandardFonts.HelveticaBold : StandardFonts.Helvetica);
   if (!isPdfFontText(text)) {
     const pic = canvasFromText(text, size, color, bold);
@@ -120,7 +105,7 @@ const prepareText = async (pdf, text, { size, color, bold = false, opacity = 1 }
 };
 
 /** JPG and PNG as they are; anything else the browser can open is converted first. Photos keep their rotation. */
-const embedPicture = async (pdf, file) => {
+export const embedPicture = async (pdf, file) => {
   const bytes = new Uint8Array(await file.arrayBuffer());
   if (bytes[0] === 0x89 && bytes[1] === 0x50) {
     try {
@@ -175,7 +160,7 @@ const hasExifRotation = (bytes) => {
 };
 
 /** Runs `work(page, index, total)` for each page with pdf.js, then closes the file. */
-const withPages = async (file, work, { pages, password } = {}) => {
+export const withPages = async (file, work, { pages, password } = {}) => {
   const doc = await openPdf(await file.arrayBuffer(), password);
   try {
     const wanted = pages === undefined ? null : parsePages(pages, doc.numPages);
@@ -192,7 +177,7 @@ const withPages = async (file, work, { pages, password } = {}) => {
   }
 };
 
-const addPicturePage = async (pdf, canvas, width, height, { quality = 0.9 } = {}) => {
+export const addPicturePage = async (pdf, canvas, width, height, { quality = 0.9 } = {}) => {
   const page = pdf.addPage([width, height]);
   page.drawImage(await pdf.embedJpg(await canvasToBytes(canvas, 'image/jpeg', quality)), { x: 0, y: 0, width, height });
   return page;
@@ -209,41 +194,56 @@ export const merge = async (files) => {
   return { files: [pdfFile('merged_document.pdf', await out.save())], message: `Merged ${files.length} files into ${plural(out.getPageCount(), 'page')}.` };
 };
 
-export const split = async ([file], { splitMode, splitRange }, progress) => {
+export const split = async ([file], opts, progress) => {
   const src = await loadPdf(file);
-  const count = src.getPageCount();
-  const extract = async (indexes) => {
-    const out = await PDFDocument.create();
-    for (const page of await out.copyPages(src, indexes)) out.addPage(page);
-    return out.save();
-  };
-  if (splitMode === 'range') {
-    const indexes = parsePages(splitRange, count);
-    return { files: [pdfFile(`${baseName(file)}_split.pdf`, await extract(indexes))], message: `Took ${plural(indexes.length, 'page')} into a new PDF.` };
-  }
-  const groups =
-    splitMode === 'each-range'
-      ? String(splitRange).split(',').map((r) => r.trim()).filter(Boolean).map((r) => [r.replace(/\s/g, ''), parsePages(r, count)])
-      : src.getPageIndices().map((i) => [String(i + 1).padStart(String(count).length, '0'), [i]]);
-  if (!groups.length) throw new Error('Type the page ranges first, such as 1-3, 4-6.');
+  const parts = splitParts(opts, src.getPageCount());
+  if (!parts.length) throw new Error('Type the page ranges first, such as 1-3, 4-6.');
   const files = [];
-  for (const [label, indexes] of groups) {
-    progress?.(`Part ${files.length + 1} of ${groups.length}`);
-    files.push(pdfFile(`${baseName(file)}_page_${label}.pdf`, await extract(indexes)));
+  for (const { name, named, pages } of parts) {
+    if (parts.length > 1) progress?.(`Part ${files.length + 1} of ${parts.length}`);
+    const out = await PDFDocument.create();
+    for (const page of await out.copyPages(src, pages)) out.addPage(page);
+    files.push(pdfFile(named ? `${name}.pdf` : `${baseName(file)}_${name}.pdf`, await out.save()));
   }
+  if (opts.splitMode === 'range') return { files, message: `Took ${plural(parts[0].pages.length, 'page')} into a new PDF.` };
   return { files, zipName: `${baseName(file)}_pages.zip`, message: `Split into ${plural(files.length, 'file')}.` };
 };
 
-/** `order` is a list of { index, turn } in the new order. */
+/** `order` is a list of { index, turn, file?, blank? } in the new order. `file` is another PDF the page comes from. */
 export const organize = async ([file], { order }) => {
   if (!order?.length) throw new Error('Keep at least one page.');
-  const src = await loadPdf(file);
   const out = await PDFDocument.create();
-  const pages = [];
-  for (const { index } of order) pages.push((await out.copyPages(src, [index]))[0]);
-  pages.forEach((page, i) => {
-    if (order[i].turn) page.setRotation(degrees((page.getRotation().angle + order[i].turn) % 360));
-    out.addPage(page);
+  const pages = new Array(order.length);
+  const sources = new Map();
+  order.forEach((p, at) => {
+    if (p.blank) return;
+    const from = p.file || file;
+    if (!sources.has(from)) sources.set(from, []);
+    sources.get(from).push({ at, index: p.index });
+  });
+  for (const [from, wanted] of sources) {
+    const src = await loadPdf(from);
+    // Pages copied together share their fonts and pictures. A second copy of a page needs its own round.
+    let left = wanted;
+    while (left.length) {
+      const round = left.filter((w, i) => left.findIndex((x) => x.index === w.index) === i);
+      const copies = await out.copyPages(src, round.map((w) => w.index));
+      round.forEach((w, i) => { pages[w.at] = copies[i]; });
+      left = left.filter((w) => !round.includes(w));
+    }
+  }
+  let size = A4;
+  order.forEach((p, i) => {
+    if (p.blank) {
+      const near = pages.slice(i).find(Boolean);
+      const view = visiblePage(pages[i - 1] || near || out.addPage(A4));
+      size = [view.width, view.height];
+      if (!pages[i - 1] && !near) out.removePage(0);
+      pages[i] = out.addPage(size);
+      return;
+    }
+    if (p.turn) pages[i].setRotation(degrees((pages[i].getRotation().angle + p.turn) % 360));
+    out.addPage(pages[i]);
   });
   return { files: [pdfFile(`${baseName(file)}_organized.pdf`, await out.save())], message: `Saved ${plural(pages.length, 'page')} in the new order.` };
 };
@@ -455,6 +455,7 @@ const readDocument = async (file, { ocr, pageRange }, progress) => {
             if (!engine) engine = await (await import('./ocr')).startOcr(ocr);
             const canvas = await renderPage(page, OCR_SCALE);
             read = await readBlocks(page, await engine.read(canvas, OCR_SCALE));
+            if (!read.blocks.length) scanned -= 1; // an empty page, not a scan
           }
         }
         return { ...read, number: index + 1 };
@@ -471,7 +472,7 @@ const readDocument = async (file, { ocr, pageRange }, progress) => {
 };
 
 const ocrNote = ({ scanned, usedOcr }) =>
-  usedOcr ? ` ${plural(scanned, 'page')} was read from a scan, so check names and numbers.` : scanned ? ` ${plural(scanned, 'scanned page')} had no text and was skipped.` : '';
+  usedOcr && scanned ? ` ${plural(scanned, 'page')} ${scanned === 1 ? 'was' : 'were'} read from a scan, so check names and numbers.` : scanned ? ` ${plural(scanned, 'scanned page')} had no text and ${scanned === 1 ? 'was' : 'were'} skipped.` : '';
 
 /** Numbers become numbers, but PRNs, seat numbers and codes with leading zeros stay as text. */
 const cellValue = (text) => {
@@ -588,39 +589,76 @@ export const toPdfA = async ([file], _opts, progress) => {
 
 /* ------------------------------------------------------------------ edit */
 
-export const addText = async ([file], { editText, editPages, editX, editY, editSize, editColor }) => {
-  if (!editText.trim()) throw new Error('Type the text first.');
+const TICK = [[0.05, 0.55], [0.38, 0.9], [0.95, 0.1]];
+const CROSS = [[[0.1, 0.1], [0.9, 0.9]], [[0.9, 0.1], [0.1, 0.9]]];
+
+/** Draws everything placed on the pages in Edit and Sign. See items.js for what an item holds. */
+const placeItems = async (file, items, ending) => {
+  const ready = (items || []).filter((it) => it.type !== 'text' || it.text.trim());
+  if (!ready.length) throw new Error('Put something on a page first.');
   const pdf = await loadPdf(file);
   const pages = pdf.getPages();
-  const targets = parsePages(editPages, pages.length);
-  const lines = [];
-  for (const line of editText.split('\n')) lines.push(line ? await prepareText(pdf, line, { size: Number(editSize), color: editColor }) : null);
-  for (const i of targets) {
-    const view = visiblePage(pages[i]);
-    lines.forEach((line, n) => line?.draw(pages[i], view.point(Number(editX), Number(editY) - n * editSize * 1.25), view.angle));
+  const used = new Set();
+  for (const item of ready) {
+    const on = pages.filter((_, i) => isOnPage(item, i, pages.length));
+    if (!on.length) throw new Error(`One of the things you placed has no page to go on. Check its page numbers; this file has ${plural(pages.length, 'page')}.`);
+    const opacity = (item.opacity ?? 100) / 100;
+    const lines = [];
+    if (item.type === 'text') for (const line of item.text.split('\n')) lines.push(line.trim() ? await prepareText(pdf, line, { ...item, opacity }) : null);
+    const image = item.type === 'image' ? await pdf.embedPng(await canvasToBytes(item.canvas, 'image/png')) : null;
+    for (const page of on) {
+      used.add(page);
+      const view = visiblePage(page);
+      const { left, top, w, h } = placeOn(item, view.width, view.height);
+      const at = (x, y) => view.point(left + x * w, view.height - top - y * h);
+      const color = item.color ? hexToRgb(item.color) : undefined;
+      const stroke = (points) => points.slice(1).forEach((p, i) => page.drawLine({ start: at(...points[i]), end: at(...p), thickness: item.thick || 2, color, lineCap: 1, opacity }));
+      if (item.type === 'text') lines.forEach((line, n) => line?.draw(page, view.point(left, view.height - top - (FIRST_LINE + n * LINE_HEIGHT) * item.size), view.angle));
+      else if (image) page.drawImage(image, { ...at(0, 1), width: w, height: h, rotate: degrees(view.angle), opacity });
+      else if (item.type === 'pen') stroke(item.points.length > 1 ? item.points : [item.points[0], item.points[0]]);
+      else if (item.type === 'tick') stroke(TICK);
+      else if (item.type === 'cross') CROSS.forEach(stroke);
+      else {
+        const [p, q] = [at(0, 0), at(1, 1)];
+        const box = { x: Math.min(p.x, q.x), y: Math.min(p.y, q.y), width: Math.abs(p.x - q.x), height: Math.abs(p.y - q.y) };
+        if (item.type === 'box') page.drawRectangle({ ...box, borderColor: color, borderWidth: item.thick || 2, borderOpacity: opacity });
+        else page.drawRectangle({ ...box, color, ...(item.type === 'highlight' ? { blendMode: 'Multiply' } : {}) });
+      }
+    }
   }
-  return { files: [pdfFile(`${baseName(file)}_edited.pdf`, await pdf.save())], message: `Added the text to ${plural(targets.length, 'page')}.` };
+  return { files: [pdfFile(`${baseName(file)}_${ending}.pdf`, await pdf.save())], message: `Saved with your changes on ${plural(used.size, 'page')}.` };
 };
+export const edit = ([file], { items }) => placeItems(file, items, 'edited');
+export const sign = ([file], { items }) => placeItems(file, items, 'signed');
 
-export const watermark = async ([file], { wmText, wmSize, wmColor, wmOpacity, wmPosition, pageRange }) => {
-  if (!wmText.trim()) throw new Error('Type the watermark text first.');
+export const watermark = async ([file], { wmKind, wmImage, wmImageSize, wmText, wmSize, wmColor, wmOpacity, wmPosition, pageRange }) => {
+  const picture = wmKind === 'image';
+  if (picture && !wmImage) throw new Error('Choose the logo or picture first.');
+  if (!picture && !wmText.trim()) throw new Error('Type the watermark text first.');
   const pdf = await loadPdf(file);
   const pages = pdf.getPages();
   const targets = parsePages(pageRange, pages.length);
   const size = Number(wmSize) || 48;
-  const stamp = await prepareText(pdf, wmText, { size, color: wmColor, bold: true, opacity: Number(wmOpacity) / 100 });
+  const opacity = Number(wmOpacity) / 100;
+  const image = picture ? await embedPicture(pdf, wmImage) : null;
+  const stamp = picture ? null : await prepareText(pdf, wmText, { size, color: wmColor, bold: true, opacity });
   for (const i of targets) {
     const view = visiblePage(pages[i]);
+    const width = picture ? (view.width * Number(wmImageSize)) / 100 : stamp.width;
+    const height = picture ? (width * image.height) / image.width : size;
     const place = (cx, cy, tilt) => {
       const a = (tilt * Math.PI) / 180;
-      const [dx, dy] = [stamp.width / 2, size * 0.35];
-      stamp.draw(pages[i], view.point(cx - dx * Math.cos(a) + dy * Math.sin(a), cy - dx * Math.sin(a) - dy * Math.cos(a)), view.angle + tilt);
+      const [dx, dy] = [width / 2, picture ? height / 2 : size * 0.35];
+      const at = view.point(cx - dx * Math.cos(a) + dy * Math.sin(a), cy - dx * Math.sin(a) - dy * Math.cos(a));
+      if (picture) pages[i].drawImage(image, { ...at, width, height, rotate: degrees(view.angle + tilt), opacity });
+      else stamp.draw(pages[i], at, view.angle + tilt);
     };
+    const edge = picture ? height / 2 + 24 : size;
     if (wmPosition === 'tile') {
-      const [stepX, stepY] = [stamp.width * 0.9 + size, stamp.width * 0.55 + size * 1.5];
+      const [stepX, stepY] = [width * 0.9 + height, width * 0.55 + height * 1.5];
       for (let y = stepY / 2; y < view.height + stepY / 2; y += stepY) for (let x = stepX / 2; x < view.width + stepX / 2; x += stepX) place(x, y, 30);
-    } else if (wmPosition === 'top') place(view.width / 2, view.height - size, 0);
-    else if (wmPosition === 'bottom') place(view.width / 2, size, 0);
+    } else if (wmPosition === 'top') place(view.width / 2, view.height - edge, 0);
+    else if (wmPosition === 'bottom') place(view.width / 2, edge, 0);
     else place(view.width / 2, view.height / 2, wmPosition === 'diagonal' ? 45 : 0);
   }
   return { files: [pdfFile(`${baseName(file)}_watermarked.pdf`, await pdf.save())], message: `Watermark added to ${plural(targets.length, 'page')}.` };
@@ -634,15 +672,17 @@ export const rotate = async ([file], { rotateAngle, pageRange }) => {
   return { files: [pdfFile(`${baseName(file)}_rotated.pdf`, await pdf.save())], message: `Turned ${plural(targets.length, 'page')}.` };
 };
 
-export const pageNumbers = async ([file], { pnPosition, pnFormat, pnStart, pnSize, pageRange }) => {
+export const pageNumbers = async ([file], { pnPosition, pnFormat, pnStart, pnSize, pageRange, at }) => {
   const pdf = await loadPdf(file);
   const pages = pdf.getPages();
   const targets = parsePages(pageRange, pages.length);
   const size = Number(pnSize) || 10;
-  const last = Number(pnStart) + targets.length - 1;
+  // `at` is set for the preview, which holds one page of a longer file
+  const last = Number(pnStart) + (at ? at.numbered : targets.length) - 1;
+  const first = Number(pnStart) + (at ? at.place : 0);
   const [vertical, side] = pnPosition.split('-');
   for (const [n, i] of targets.entries()) {
-    const label = pnFormat.replaceAll('{n}', Number(pnStart) + n).replaceAll('{total}', last);
+    const label = pnFormat.replaceAll('{n}', first + n).replaceAll('{total}', last);
     const text = await prepareText(pdf, label, { size, color: '#404040' });
     const view = visiblePage(pages[i]);
     const x = side === 'left' ? 36 : side === 'right' ? view.width - text.width - 36 : (view.width - text.width) / 2;
@@ -665,10 +705,16 @@ export const crop = async ([file], { cropTop, cropBottom, cropLeft, cropRight, p
     const rect = [Math.min(p.x, q.x), Math.min(p.y, q.y), Math.abs(p.x - q.x), Math.abs(p.y - q.y)];
     pages[i].setCropBox(...rect);
   }
-  return { files: [pdfFile(`${baseName(file)}_cropped.pdf`, await pdf.save())], message: `Cropped ${plural(targets.length, 'page')}. The trimmed part is hidden, not deleted; use Redact PDF for private details.` };
+  return { files: [pdfFile(`${baseName(file)}_cropped.pdf`, await pdf.save())], message: `Cropped ${plural(targets.length, 'page')}. The trimmed part is hidden, not deleted; use Black out details for anything private.` };
 };
 
 const normal = (text) => text.normalize('NFC').toLowerCase();
+
+const PATTERNS = {
+  phone: /(?<!\d)(?:\+?91[\s-]?|0)?[6-9]\d{4}[\s-]?\d{5}(?!\d)/g,
+  email: /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g,
+  aadhaar: /(?<!\d)[2-9]\d{3}[\s-]?\d{4}[\s-]?\d{4}(?!\d)/g
+};
 
 /** Boxes (from the top left, in points) around every place where `term` is written. */
 const findText = ({ words }, term) => {
@@ -687,12 +733,38 @@ const findText = ({ words }, term) => {
   return boxes;
 };
 
+const findPattern = ({ words }, name) => {
+  let text = '';
+  const spans = words.map((w) => {
+    const from = text.length;
+    text += `${w.text} `;
+    return [from, text.length - 1];
+  });
+  const hits = new Set();
+  for (const m of text.matchAll(PATTERNS[name])) spans.forEach(([a, b], i) => { if (a < m.index + m[0].length && b > m.index) hits.add(i); });
+  return [...hits].flatMap((i) => words[i].boxes);
+};
+
+const termsOf = ({ redactTerms, redactPatterns }) => [
+  ...String(redactTerms || '').split('\n').map((t) => t.trim()).filter(Boolean).map((text) => ({ name: text, find: (words) => findText(words, text) })),
+  ...(redactPatterns || []).map((p) => ({ name: { phone: 'phone numbers', email: 'email addresses', aadhaar: 'Aadhaar numbers' }[p], find: (words) => findPattern(words, p) }))
+];
+const widen = (h) => ({ x: h.x - 1.5, y: h.y - 1, w: h.w + 3, h: h.h + 2 });
+
+/** What Redact would black out on one page because of the words typed, as parts of the page. */
+export const redactMatches = async (page, opts) => {
+  const terms = termsOf(opts);
+  if (!terms.length) return [];
+  const text = await readWords(page);
+  return terms.flatMap((t) => t.find(text)).map(widen).map((b) => ({ x: b.x / text.width, y: b.y / text.height, w: b.w / text.width, h: b.h / text.height }));
+};
+
 /**
  * Real redaction. Each page with something to hide becomes a picture with the black boxes burnt in, and its old
  * text, pictures and notes are dropped from the file, so nothing can be copied from under a box.
  */
-export const redact = async ([file], { redactBoxes, redactTerms }, progress) => {
-  const terms = String(redactTerms || '').split('\n').map((t) => t.trim()).filter(Boolean);
+export const redact = async ([file], { redactBoxes, redactTerms, redactPatterns }, progress) => {
+  const terms = termsOf({ redactTerms, redactPatterns });
   if (!redactBoxes?.length && !terms.length) throw new Error('Draw a box on the page, or type the text to black out.');
   const src = await loadPdf(file);
   const pages = src.getPages();
@@ -703,14 +775,14 @@ export const redact = async ([file], { redactBoxes, redactTerms }, progress) => 
   await withPages(file, async (page, index, total) => {
     progress?.(`Page ${index + 1} of ${total}`);
     const { width, height } = page.getViewport({ scale: 1 });
-    const boxes = (redactBoxes || []).filter((b) => b.page === index).map((b) => ({ x: b.x, y: height - b.y - b.h, w: b.w, h: b.h }));
+    const boxes = (redactBoxes || []).filter((b) => b.page === index).map((b) => ({ x: b.x * width, y: b.y * height, w: b.w * width, h: b.h * height }));
     if (terms.length) {
       const text = await readWords(page);
       if (!text.words.length) scanned += 1;
       for (const term of terms) {
-        const hits = findText(text, term);
+        const hits = term.find(text);
         if (hits.length) found.add(term);
-        boxes.push(...hits.map((h) => ({ x: h.x - 1.5, y: h.y - 1, w: h.w + 3, h: h.h + 2 })));
+        boxes.push(...hits.map(widen));
       }
     }
     // A cropped page still holds the part outside the crop, which the search above cannot see
@@ -741,26 +813,11 @@ export const redact = async ([file], { redactBoxes, redactTerms }, progress) => 
   await src.flush();
   const out = await PDFDocument.create();
   for (const page of await out.copyPages(src, src.getPageIndices())) out.addPage(page);
-  const missing = terms.filter((t) => !found.has(t));
+  const missing = terms.filter((t) => !found.has(t)).map((t) => t.name);
   return {
     files: [pdfFile(`${baseName(file)}_redacted.pdf`, await out.save())],
     message: `Blacked out ${plural(count, 'place')} on ${plural(changed.length, 'page')}. The hidden content is removed from the file.${missing.length ? ` Not found: ${missing.join(', ')}.` : ''}${note} Look through the result before you send it.`
   };
-};
-
-export const sign = async ([file], { sigImage, sigPages, sigX, sigY, sigWidth }) => {
-  if (!sigImage) throw new Error('Choose the signature or seal image first.');
-  const pdf = await loadPdf(file);
-  const pages = pdf.getPages();
-  const targets = parsePages(sigPages, pages.length);
-  const image = await embedPicture(pdf, sigImage);
-  const width = Number(sigWidth) || 150;
-  for (const i of targets) {
-    const view = visiblePage(pages[i]);
-    const at = view.point(Number(sigX), Number(sigY));
-    pages[i].drawImage(image, { x: at.x, y: at.y, width, height: (width * image.height) / image.width, rotate: degrees(view.angle) });
-  }
-  return { files: [pdfFile(`${baseName(file)}_signed.pdf`, await pdf.save())], message: `Stamped ${plural(targets.length, 'page')}.` };
 };
 
 export const protect = async ([file], { password, password2, allowPrinting, allowCopying, allowEditing }) => {
@@ -822,7 +879,7 @@ export const fillForm = async ([file], { formValues, formFlatten }) => {
   const pdf = await loadPdf(file);
   const form = pdf.getForm();
   const fields = form.getFields();
-  if (!fields.length) throw new Error('This PDF has no form fields. Use Edit PDF to write on it.');
+  if (!fields.length) throw new Error('This PDF has no form fields. Use Write and mark to type on it.');
   let filled = 0;
   let western = true;
   for (const field of fields) {
@@ -844,6 +901,33 @@ export const fillForm = async ([file], { formValues, formFlatten }) => {
   }
   if (formFlatten) form.flatten();
   return { files: [pdfFile(`${baseName(file)}_filled.pdf`, await pdf.save())], message: `Saved ${plural(filled, 'answer')}${formFlatten ? ' and locked them' : ''}.` };
+};
+
+const plainName = (text) => String(text).toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, '');
+export const matchColumns = (fields, headers) => Object.fromEntries(
+  fields.filter((f) => f.type !== 'other' && !f.readOnly).map((f) => [f.name, headers.find((h) => plainName(h) && plainName(h) === plainName(f.name))]).filter(([, h]) => h)
+);
+
+/** One filled copy of the form for each row of a spreadsheet. `formColumns` says which column fills which field. */
+export const fillMany = async ([file], { formRows, formColumns, formNameColumn, formValues, formFields, formFlatten }, progress) => {
+  const columns = Object.entries(formColumns || {}).filter(([, h]) => h);
+  if (!formRows?.length) throw new Error('Choose the Excel file first.');
+  if (!columns.length) throw new Error('Choose a column for at least one field.');
+  const files = [];
+  for (const [i, row] of formRows.entries()) {
+    progress?.(`Form ${i + 1} of ${formRows.length}`);
+    const values = { ...formValues };
+    for (const [name, header] of columns) {
+      const field = formFields.find((f) => f.name === name);
+      const value = String(row[header] ?? '').trim();
+      if (field.type === 'choice' && value && !field.options.includes(value)) throw new Error(`Row ${i + 2}: "${value}" is not one of the choices for ${name}.`);
+      values[name] = field.type === 'check' ? /^(yes|y|true|1|x|✓)$/i.test(value) : value;
+    }
+    const made = await fillForm([file], { formValues: values, formFlatten });
+    const label = String(row[formNameColumn] ?? '').trim().replace(/[\\/:*?"<>|]+/g, '_').slice(0, 80);
+    files.push({ ...made.files[0], name: `${label || `${baseName(file)}_${String(i + 1).padStart(String(formRows.length).length, '0')}`}.pdf` });
+  }
+  return { files, zipName: `${baseName(file)}_filled.zip`, message: `Filled ${plural(files.length, 'form')}.` };
 };
 
 export const exportForm = async (files, { formValues }) => {
@@ -926,35 +1010,54 @@ const shrinkImages = async (pdf, { maxSide, quality }, progress) => {
   }
 };
 
-const kb = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+export const kb = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
-export const compress = async ([file], { compressLevel }, progress) => {
-  const src = await loadPdf(file);
-  let bytes;
-  if (compressLevel === 'strong') {
+const PICTURE_LEVELS = { light: { maxSide: 2200, quality: 0.8 }, medium: { maxSide: 1500, quality: 0.62 }, low: { maxSide: 1000, quality: 0.5 } };
+const PAGE_LEVELS = { strong: { dpi: 110, quality: 0.55 }, stronger: { dpi: 90, quality: 0.42 }, strongest: { dpi: 72, quality: 0.32 } };
+
+const squeeze = async (file, level, progress) => {
+  if (PAGE_LEVELS[level]) {
+    const { dpi, quality } = PAGE_LEVELS[level];
     const out = await PDFDocument.create();
     await withPages(file, async (page, index, total) => {
       progress?.(`Page ${index + 1} of ${total}`);
       const { width, height } = page.getViewport({ scale: 1 });
-      await addPicturePage(out, await renderPage(page, 110 / 72), width, height, { quality: 0.55 });
+      await addPicturePage(out, await renderPage(page, dpi / 72), width, height, { quality });
     });
-    bytes = await out.save();
-  } else {
-    await shrinkImages(src, compressLevel === 'light' ? { maxSide: 2200, quality: 0.8 } : { maxSide: 1500, quality: 0.62 }, progress);
-    // Copying the pages leaves out anything the file no longer uses; forms need the original structure
-    if (src.catalog.has(PDFName.of('AcroForm')) || src.catalog.has(PDFName.of('Outlines'))) bytes = await src.save();
-    else {
-      const out = await PDFDocument.create();
-      for (const page of await out.copyPages(src, src.getPageIndices())) out.addPage(page);
-      bytes = await out.save();
-    }
+    return out.save();
   }
+  const src = await loadPdf(file);
+  await shrinkImages(src, PICTURE_LEVELS[level], progress);
+  // Copying the pages leaves out anything the file no longer uses; forms need the original structure
+  if (src.catalog.has(PDFName.of('AcroForm')) || src.catalog.has(PDFName.of('Outlines'))) return src.save();
+  const out = await PDFDocument.create();
+  for (const page of await out.copyPages(src, src.getPageIndices())) out.addPage(page);
+  return out.save();
+};
+
+const alreadySmall = (message) => Object.assign(new Error(message), { alreadySmall: true });
+
+export const compress = async ([file], { compressLevel, compressKB }, progress) => {
+  let bytes;
+  let level = compressLevel;
+  let missed = '';
+  if (level === 'kb') {
+    const limit = Math.max(1, Number(compressKB) || 0) * 1024;
+    if (file.size <= limit) throw alreadySmall(`This file is ${kb(file.size)}, which is already under ${kb(limit)}.`);
+    for (const next of ['light', 'medium', 'low', 'strong', 'stronger', 'strongest']) {
+      const made = await squeeze(file, next, (t) => progress?.(`Trying to get under ${kb(limit)}. ${t}`));
+      if (!bytes || made.length < bytes.length) [bytes, level] = [made, next];
+      if (bytes.length <= limit) break;
+    }
+    if (bytes.length > limit) missed = ` It could not get under ${kb(limit)}. Split it, or remove some pages.`;
+  } else bytes = await squeeze(file, level, progress);
   if (bytes.length >= file.size * 0.98) {
-    throw new Error(`This file is already small (${kb(file.size)}), so no new copy was made.${compressLevel === 'strong' ? '' : ' "Smallest" may still help if it is a scan.'}`);
+    throw alreadySmall(`This file is already small (${kb(file.size)}), so no new copy was made.${PAGE_LEVELS[level] ? '' : ' "Smallest" may still help if it is a scan.'}${missed}`);
   }
   return {
     files: [pdfFile(`${baseName(file)}_compressed.pdf`, bytes)],
-    message: `${kb(file.size)} is now ${kb(bytes.length)} (${Math.round((1 - bytes.length / file.size) * 100)}% smaller).${compressLevel === 'strong' ? ' Pages are pictures now, so text cannot be selected.' : ''}`
+    warn: Boolean(missed),
+    message: `${kb(file.size)} is now ${kb(bytes.length)} (${Math.round((1 - bytes.length / file.size) * 100)}% smaller).${PAGE_LEVELS[level] ? ' Pages are pictures now, so text cannot be selected.' : ''}${missed}`
   };
 };
 

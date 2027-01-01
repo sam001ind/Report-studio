@@ -43,7 +43,7 @@ const trimmedCanvas = (canvas) => {
 };
 
 /** Make a signature by drawing, typing, or from a photo of one on paper. */
-export default function SignatureStudio({ onUse, onSave, onPhoto, onCamera }) {
+export default function SignatureStudio({ onUse, onSave, onPhoto, onCamera, useLabel }) {
   const [way, setWay] = useState('draw');
   const [strokes, setStrokes] = useState([]);
   const [width, setWidth] = useState(9);
@@ -157,7 +157,7 @@ export default function SignatureStudio({ onUse, onSave, onPhoto, onCamera }) {
               <p>The paper, shadows and dust are taken away, so only the ink is left. This gives the most natural signature.</p>
               <div className="it-row">
                 <button type="button" onClick={onPhoto}>Choose a picture</button>
-                <button type="button" className="secondary" onClick={onCamera}><Camera size={14} /> Use the camera</button>
+                {onCamera && <button type="button" className="secondary" onClick={onCamera}><Camera size={14} /> Use the camera</button>}
               </div>
             </div>
           )}
@@ -179,10 +179,14 @@ export default function SignatureStudio({ onUse, onSave, onPhoto, onCamera }) {
         </div>
         {way !== 'photo' && (
           <div className="it-panel__foot">
-            <button type="button" disabled={empty} onClick={savePng}><Download size={15} /> Download PNG, no background</button>
-            {way === 'draw' && <button type="button" className="secondary" disabled={empty} onClick={saveSvg}>Download SVG, sharp at any size</button>}
-            <button type="button" className="secondary" disabled={empty} onClick={() => use('form')}><FileCheck2 size={15} /> Fit to a form&apos;s size</button>
-            <button type="button" className="secondary" disabled={empty} onClick={() => use('place')}><Stamp size={15} /> Put it on a picture</button>
+            {useLabel ? <button type="button" disabled={empty} onClick={() => use()}><FileCheck2 size={15} /> {useLabel}</button> : (
+              <>
+                <button type="button" disabled={empty} onClick={savePng}><Download size={15} /> Download PNG, no background</button>
+                {way === 'draw' && <button type="button" className="secondary" disabled={empty} onClick={saveSvg}>Download SVG, sharp at any size</button>}
+                <button type="button" className="secondary" disabled={empty} onClick={() => use('form')}><FileCheck2 size={15} /> Fit to a form&apos;s size</button>
+                <button type="button" className="secondary" disabled={empty} onClick={() => use('place')}><Stamp size={15} /> Put it on a picture</button>
+              </>
+            )}
           </div>
         )}
       </aside>

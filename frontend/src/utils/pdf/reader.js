@@ -39,7 +39,7 @@ export const openPdf = async (bytes, password) => {
   } catch (err) {
     task.destroy();
     if (err?.name === 'PasswordException') {
-      throw new Error(password ? 'That password is not correct.' : 'This PDF is locked with a password. Use Unlock PDF first.', { cause: err });
+      throw Object.assign(new Error(password ? 'That password is not correct.' : 'This PDF is locked with a password. Open it in PDF Tools and choose Remove a password first.', { cause: err }), { locked: true });
     }
     throw new Error('This file could not be read as a PDF. It may be damaged; try Repair PDF.', { cause: err });
   }
@@ -111,6 +111,44 @@ const textPieces = async (page, turn = null) => {
     });
   }
   return { pieces, width: viewport.width, height: viewport.height, viewport, base, turns };
+};
+
+/** The pictures on a page, as canvases. Small ones such as bullets and lines are left out. */
+export const readPictures = async (page) => {
+  const { OPS, ImageKind } = pdfjs;
+  const list = await page.getOperatorList();
+  const out = [];
+  const seen = new Set();
+  for (const [i, fn] of list.fnArray.entries()) {
+    if (fn !== OPS.paintImageXObject && fn !== OPS.paintInlineImageXObject) continue;
+    const arg = list.argsArray[i][0];
+    if (typeof arg === 'string' && seen.has(arg)) continue;
+    seen.add(arg);
+    const store = typeof arg === 'string' && arg.startsWith('g_') ? page.commonObjs : page.objs;
+    const image = typeof arg === 'string' ? await new Promise((resolve) => { store.get(arg, resolve); }) : arg;
+    if (!image || image.width < 40 || image.height < 40) continue;
+    const canvas = document.createElement('canvas');
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const ctx = canvas.getContext('2d');
+    if (image.bitmap) ctx.drawImage(image.bitmap, 0, 0);
+    else {
+      const pixels = new ImageData(image.width, image.height);
+      const { data, kind } = image;
+      const row = (image.width + 7) >> 3;
+      for (let y = 0, k = 0; y < image.height; y++) {
+        for (let x = 0; x < image.width; x++, k++) {
+          const bit = kind === ImageKind.GRAYSCALE_1BPP ? ((data[y * row + (x >> 3)] >> (7 - (x & 7))) & 1) * 255 : 0;
+          const at = kind === ImageKind.RGBA_32BPP ? k * 4 : k * 3;
+          for (let c = 0; c < 3; c++) pixels.data[k * 4 + c] = kind === ImageKind.GRAYSCALE_1BPP ? bit : data[at + c];
+          pixels.data[k * 4 + 3] = kind === ImageKind.RGBA_32BPP ? data[at + 3] : 255;
+        }
+      }
+      ctx.putImageData(pixels, 0, 0);
+    }
+    out.push({ canvas, id: typeof arg === 'string' && arg.startsWith('g_') ? arg : null });
+  }
+  return out;
 };
 
 /** Straight lines drawn on the page (table borders), in page points from the top left. */

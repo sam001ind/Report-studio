@@ -223,19 +223,23 @@ export const TOOL_GUIDES = {
   'pdf-tools': {
     title: 'PDF Tool Studio - Logic & Guide',
     icon: 'FileText',
-    description: '28 PDF tools: merge, split and organize pages, convert to and from Word, Excel, PowerPoint and pictures, read scans, sign, redact, protect and compress.',
+    description: '36 PDF tools: arrange, merge and split pages, write, sign and fill forms, clean and read scans, black out, lock and shrink, and convert to and from Word, Excel, PowerPoint and pictures.',
     sections: [
       {
         heading: '1. Your files stay on this computer',
         content: 'Every tool runs in the browser. No PDF is sent to a server, and scanned text in English and Malayalam is read here too.'
       },
       {
-        heading: '2. What to check afterwards',
+        heading: '2. Working on a file',
+        content: 'Add your files once and use one tool after another. Most tools show the finished page before you download. Keep working on it applies the change and leaves the file open for the next tool, and Undo takes it back. Split can start a new file wherever words such as Register No appear. Fill a form can make one form for each row of an Excel file. Several steps in one go runs a saved list of steps on many files; passwords are never saved with the list.'
+      },
+      {
+        heading: '3. What to check afterwards',
         content: 'Text read from a scan can have mistakes, so compare names, numbers and marks with the original. Converted Word and PowerPoint files keep text, tables and pictures, but the layout can differ a little, and charts are left out.'
       },
       {
-        heading: '3. Redact and protect',
-        content: 'Redact turns the page into a picture, so the hidden words are really gone. Protect encrypts the file with your password; nobody can open it if the password is lost. Sign PDF places a picture of a signature, which is not a digital certificate.'
+        heading: '4. Black out and lock',
+        content: 'Black out details turns the page into a picture, so the hidden words are really gone. Crop margins only hides the trimmed part. Lock with a password encrypts the file with your password; nobody can open it if the password is lost. Sign PDF places a picture of a signature, which is not a digital certificate.'
       }
     ]
   },

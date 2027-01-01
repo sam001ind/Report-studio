@@ -17,6 +17,7 @@ import JSZip from 'jszip';
 import { combineFileRows, parseWorkbookFromBuffer } from '../src/utils/excelParser.js';
 import { compareExamDates, formatExamDate as formatDayFirst } from '../src/utils/examDate.js';
 import { readDatabaseDump } from '../src/utils/sqlDump.js';
+import { parsePages, splitParts } from '../src/utils/pdf/items.js';
 import { addToZip, safeFileName, splitScripts, wrapText } from '../src/utils/pdf/reportPdf.js';
 import { cleanSignature, inkBounds } from '../src/utils/image/signature.js';
 import { layoutSheet, PAPERS } from '../src/utils/image/presets.js';
@@ -7757,6 +7758,17 @@ const dumpSql = "CREATE TABLE public.st (\n  id int,\n  note text DEFAULT 'a,b(c
 const dump = await readDatabaseDump(new Blob([dumpSql]));
 test('Dump Extractor reads INSERT over several lines and COPY blocks', () => {
   assert.deepEqual(dump, { st: { cols: ['id', 'note'], rows: [['1', "O'Brien; (A)"], ['2', ''], ['003', 'line\nnext']] } });
+});
+
+test('PDF Tools read typed page numbers and divide a file without losing a page', () => {
+  assert.deepEqual(parsePages('', 3), [0, 1, 2]);
+  assert.deepEqual(parsePages('1 - 3, 5', 9), [0, 1, 2, 4]);
+  assert.deepEqual(parsePages('8-', 9), [7, 8]);
+  assert.throws(() => parsePages('x', 9), /not a page number/);
+  assert.throws(() => parsePages('20', 9), /None of the pages/);
+  const byWords = splitParts({ splitMode: 'text', splitCuts: [2, 5], splitNames: { 0: 'KU1', 2: 'KU2', 5: 'KU3' } }, 6);
+  assert.deepEqual(byWords.map((p) => [p.name, p.pages.length]), [['KU1', 2], ['KU2', 3], ['KU3', 1]]);
+  assert.deepEqual(splitParts({ splitMode: 'every', splitEvery: 4 }, 10).flatMap((p) => p.pages), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
 });
 
 test('Report PDFs keep Malayalam words whole and never drop a file from a ZIP', () => {

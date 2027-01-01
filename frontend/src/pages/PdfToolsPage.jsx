@@ -1,642 +1,741 @@
 // The PDF, Excel and Word libraries load when a tool runs, so this page opens quickly.
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Camera, CheckCircle2, Copy, Download, FilePlus2, FileText, FileUp, Redo2, Search, TriangleAlert, Undo2, Unlock, X } from 'lucide-react';
 import ToolTopBar from '../components/ToolTopBar';
-import PdfPagePreview from '../components/pdf/PdfPagePreview';
-import PdfPageGrid from '../components/pdf/PdfPageGrid';
 import ScanCamera from '../components/pdf/ScanCamera';
-import {
-  FileText, Layers, Scissors, Minimize2, Image as ImageIcon, RotateCw, Type, Hash, Trash2, Lock, Unlock, PenTool,
-  Download, Upload, ArrowUp, ArrowDown, X, FileCheck, FileSpreadsheet, FileCode, Camera, EyeOff, Crop, GitCompare,
-  Wrench, Archive, CheckSquare, FileEdit, Search, Presentation, Copy
-} from 'lucide-react';
+import FileBoard, { FileFace } from '../components/pdf/FileBoard';
+import PdfPagePreview, { usePageCanvas } from '../components/pdf/PdfPagePreview';
+import { OrganizeGrid, RemoveGrid, SplitGrid, plainOrder } from '../components/pdf/PdfPageGrid';
+import { CropLayer, FormLayer, ItemsLayer, RedactLayer } from '../components/pdf/overlays';
+import { PANELS, useAbout } from '../components/pdf/panels';
+import { DEFAULTS, GOALS, PER_FILE, TOOLS, TOOL_COUNT, TOOL_GROUPS } from '../components/pdf/catalog';
+import usePdfDocument from '../components/pdf/usePdfDocument';
+import usePdfWork, { newId } from '../components/pdf/usePdfWork';
+import useLivePreview from '../components/pdf/useLivePreview';
+import Dialog from '../components/image/Dialog';
+import SignatureStudio from '../components/image/SignatureStudio';
+import { toast } from '../components/ui/feedback';
+import { fitText, pagesOrNone, splitParts } from '../utils/pdf/items';
+import { fileMatchesAccept } from '../utils/fileDrop';
+import { saveBlob, sizeText } from '../utils/image/encode';
+import { cropCanvas, fileToCanvas, fromPixels, pixelsOf, shrinkToFit } from '../utils/image/canvas';
+import { cleanSignature, inkBounds, looksLikePaper } from '../utils/image/signature';
+import '../styles/image-tools.css';
+import '../styles/pdf-tools.css';
 
-const CATEGORIES = ['All', 'Organize', 'Convert to PDF', 'Convert from PDF', 'Edit & Security'];
-
-const ALL_PDF_TOOLS = [
-  // 1. Organize
-  { id: 'merge', name: 'Merge PDF', category: 'Organize', icon: Layers, hint: 'Combine multiple PDF files into a single document in any order' },
-  { id: 'split', name: 'Split PDF', category: 'Organize', icon: Scissors, hint: 'Take out some pages, or save every page as its own file' },
-  { id: 'organize', name: 'Organize PDF', category: 'Organize', icon: Layers, hint: 'Move, turn, copy or remove pages' },
-  { id: 'deletePages', name: 'Remove Pages', category: 'Organize', icon: Trash2, hint: "Click the pages you don't want" },
-  { id: 'scan', name: 'Scan to PDF', category: 'Organize', icon: Camera, hint: 'Photograph pages with the camera, or add photos, and save them as one PDF' },
-
-  // 2. Convert to PDF
-  { id: 'jpg2pdf', name: 'JPG / Images to PDF', category: 'Convert to PDF', icon: ImageIcon, hint: 'Put JPG, PNG or WebP images into one PDF' },
-  { id: 'word2pdf', name: 'Word to PDF', category: 'Convert to PDF', icon: FileText, hint: 'Convert a .docx file with its headings, tables and pictures' },
-  { id: 'excel2pdf', name: 'Excel to PDF', category: 'Convert to PDF', icon: FileSpreadsheet, hint: 'Convert every sheet of an Excel or CSV file to PDF tables' },
-  { id: 'ppt2pdf', name: 'PowerPoint to PDF', category: 'Convert to PDF', icon: Presentation, hint: 'Convert each slide of a .pptx file to a PDF page' },
-  { id: 'html2pdf', name: 'HTML to PDF', category: 'Convert to PDF', icon: FileCode, hint: 'Turn HTML code into a PDF' },
-
-  // 3. Convert from PDF
-  { id: 'pdf2jpg', name: 'PDF to JPG / PNG', category: 'Convert from PDF', icon: ImageIcon, hint: 'Save pages as pictures' },
-  { id: 'pdf2excel', name: 'PDF to Excel', category: 'Convert from PDF', icon: FileSpreadsheet, hint: 'Copy tables and text into an Excel file' },
-  { id: 'pdf2word', name: 'PDF to Word', category: 'Convert from PDF', icon: FileText, hint: 'Copy text and tables into a Word file you can edit' },
-  { id: 'pdf2text', name: 'PDF to Text / OCR', category: 'Convert from PDF', icon: Search, hint: 'Copy the text, including from scanned pages in English or Malayalam' },
-  { id: 'pdf2pdfa', name: 'PDF to PDF/A', category: 'Convert from PDF', icon: Archive, hint: 'Save in the PDF/A-2b format used for long-term records' },
-
-  // 4. Edit & Security
-  { id: 'edit', name: 'Edit PDF', category: 'Edit & Security', icon: FileEdit, hint: 'Write text on a page. Click the page to choose the place' },
-  { id: 'watermark', name: 'Watermark PDF', category: 'Edit & Security', icon: Type, hint: 'Put text such as CONFIDENTIAL across the pages' },
-  { id: 'rotate', name: 'Rotate PDF', category: 'Edit & Security', icon: RotateCw, hint: 'Turn all pages, or only some' },
-  { id: 'pageNumbers', name: 'Page Numbers', category: 'Edit & Security', icon: Hash, hint: 'Number the pages at the top or bottom' },
-  { id: 'crop', name: 'Crop PDF', category: 'Edit & Security', icon: Crop, hint: 'Trim the margins. Drag on the page to choose what stays' },
-  { id: 'redact', name: 'Redact PDF', category: 'Edit & Security', icon: EyeOff, hint: 'Black out names or numbers and delete them from the file' },
-  { id: 'sign', name: 'Sign PDF', category: 'Edit & Security', icon: PenTool, hint: 'Place a signature or seal image on the page' },
-  { id: 'protect', name: 'Protect PDF', category: 'Edit & Security', icon: Lock, hint: 'Lock a PDF with a password' },
-  { id: 'unlock', name: 'Unlock PDF', category: 'Edit & Security', icon: Unlock, hint: 'Save a copy without the password. You need to know the password' },
-  { id: 'compare', name: 'Compare PDF', category: 'Edit & Security', icon: GitCompare, hint: 'See what changed between two PDFs, side by side' },
-  { id: 'forms', name: 'PDF Forms', category: 'Edit & Security', icon: CheckSquare, hint: 'Fill in a PDF form, or copy its answers to Excel' },
-  { id: 'compress', name: 'Compress PDF', category: 'Edit & Security', icon: Minimize2, hint: 'Make a PDF smaller' },
-  { id: 'repair', name: 'Repair PDF', category: 'Edit & Security', icon: Wrench, hint: 'Recover the pages of a damaged PDF' }
-];
-
-
-const INPUTS = {
-  jpg2pdf: { accept: 'image/*', label: 'images', multiple: true },
-  scan: { accept: 'image/*', label: 'photos of pages', multiple: true },
-  excel2pdf: { accept: '.xlsx,.xls,.xlsm,.csv', label: 'Excel or CSV files', multiple: true },
-  word2pdf: { accept: '.docx', label: 'Word files (.docx)', multiple: true },
-  ppt2pdf: { accept: '.pptx', label: 'PowerPoint files (.pptx)', multiple: true },
-  html2pdf: null
+const PDF_TYPE = 'application/pdf';
+const ANY = '.pdf,application/pdf,image/*,.docx,.xlsx,.xls,.xlsm,.csv,.pptx';
+const baseName = (name) => name.replace(/\.[^/.]+$/, '');
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const loadTools = async () => {
+  const [tools, extras] = await Promise.all([import('../utils/pdf/tools'), import('../utils/pdf/extras')]);
+  return { ...tools, ...extras };
 };
-const PDF_INPUT = { accept: '.pdf,application/pdf', label: 'PDF files', multiple: true };
-const ONE_PDF = { accept: '.pdf,application/pdf', label: 'a PDF file', multiple: false };
-// These work on one file at a time because the pages are shown on screen
-const ONE_FILE_TOOLS = new Set(['organize', 'deletePages', 'edit', 'crop', 'redact', 'sign', 'forms']);
-const inputFor = (id) => (id in INPUTS ? INPUTS[id] : ONE_FILE_TOOLS.has(id) ? ONE_PDF : PDF_INPUT);
+const runAction = (action) => async (...args) => (await loadTools())[action](...args);
+const RUNNERS = Object.fromEntries(Object.values(TOOLS).map((t) => [t.id, runAction(t.action)]));
+const readForm = async (file) => (await loadTools()).readForm(file);
+const readHidden = async (file) => (await loadTools()).readHidden(file);
 
-const DEFAULTS = {
-  splitMode: 'range', splitRange: '1', removePages: '', order: null,
-  imgPageSize: 'a4', imgOrientation: 'auto', imgMargin: 20, sheetOrientation: 'auto',
-  htmlCode: '<h1>Official Report</h1>\n<p>Type or paste your HTML here.</p>',
-  imageFormat: 'jpg', imageDpi: 150, pageRange: '', excelLayout: 'single', textFormat: 'txt', ocr: 'eng',
-  editText: 'Approved by Controller of Examinations', editPages: '1', editX: 50, editY: 50, editSize: 14, editColor: '#000000',
-  wmText: 'CONFIDENTIAL', wmSize: 48, wmColor: '#ff0000', wmOpacity: 25, wmPosition: 'diagonal',
-  rotateAngle: 90, pnPosition: 'bottom-center', pnFormat: 'Page {n} of {total}', pnStart: 1, pnSize: 10,
-  cropTop: 30, cropBottom: 30, cropLeft: 30, cropRight: 30,
-  redactBoxes: [], redactTerms: '',
-  sigImage: null, sigPages: '1', sigX: 350, sigY: 80, sigWidth: 150,
-  password: '', password2: '', allowPrinting: true, allowCopying: true, allowEditing: true,
-  formValues: null, formFields: null, formFlatten: false, compressLevel: 'medium'
+/** The tool a file most likely needs when none was chosen yet. */
+const toolFor = (files) => {
+  const first = files.find((f) => fileMatchesAccept(f, ANY));
+  if (!first) return null;
+  if (fileMatchesAccept(first, TOOLS.organize.input.accept)) return files.length > 1 ? 'merge' : 'organize';
+  return ['jpg2pdf', 'word2pdf', 'excel2pdf', 'ppt2pdf'].find((id) => fileMatchesAccept(first, TOOLS[id].input.accept));
 };
-// Typed for one file, so these are cleared when the file changes
-const PER_FILE = ['removePages', 'order', 'redactBoxes', 'formValues', 'formFields', 'password', 'password2'];
+const HINTS = { crop: 'Drag to choose what stays', redact: 'Drag over anything to hide', sign: 'Drag it into place. Pull a corner to change its size', forms: 'Click a box and type' };
+const STYLES = { text: { color: '#000000', size: 14 }, tick: { color: '#15803d', thick: 2.5 }, cross: { color: '#dc2626', thick: 2.5 }, pen: { color: '#12309a', thick: 2 }, highlight: { color: '#fde047' }, box: { color: '#dc2626', thick: 2 }, cover: { color: '#ffffff' } };
 
-const ACTIONS = {
-  merge: ['merge', 'Merge files'],
-  split: ['split', 'Split PDF'],
-  organize: ['organize', 'Save new order'],
-  deletePages: ['deletePages', 'Remove pages'],
-  scan: ['imagesToPdf', 'Save as PDF'],
-  jpg2pdf: ['imagesToPdf', 'Make PDF'],
-  word2pdf: ['wordToPdf', 'Convert to PDF'],
-  excel2pdf: ['excelToPdf', 'Convert to PDF'],
-  ppt2pdf: ['pptToPdf', 'Convert to PDF'],
-  html2pdf: ['htmlCodeToPdf', 'Make PDF'],
-  pdf2jpg: ['pdfToImages', 'Save pages as pictures'],
-  pdf2excel: ['pdfToExcel', 'Convert to Excel'],
-  pdf2word: ['pdfToWord', 'Convert to Word'],
-  pdf2text: ['pdfToText', 'Copy the text'],
-  pdf2pdfa: ['toPdfA', 'Save as PDF/A'],
-  edit: ['addText', 'Add the text'],
-  watermark: ['watermark', 'Add watermark'],
-  rotate: ['rotate', 'Turn pages'],
-  pageNumbers: ['pageNumbers', 'Add page numbers'],
-  crop: ['crop', 'Crop pages'],
-  redact: ['redact', 'Black out and save'],
-  sign: ['sign', 'Stamp signature'],
-  protect: ['protect', 'Lock with password'],
-  unlock: ['unlock', 'Remove password'],
-  compare: ['comparePdfs', 'Compare files'],
-  forms: ['fillForm', 'Save filled form'],
-  compress: ['compress', 'Make smaller'],
-  repair: ['repair', 'Repair PDF']
+const LockedCard = ({ file, onOpen }) => {
+  const [password, setPassword] = useState('');
+  const [problem, setProblem] = useState('');
+  const [busy, setBusy] = useState(false);
+  const open = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const made = await (await loadTools()).unlock([file], { password });
+      onOpen(made.files[0].bytes);
+    } catch (err) {
+      setProblem(err.message);
+      setBusy(false);
+    }
+  };
+  return (
+    <form className="pt-locked" onSubmit={open}>
+      <Unlock size={30} />
+      <h2>{file.name} is locked</h2>
+      <p>Type its password to open it here. Copies you save from here will not have the password.</p>
+      <input type="password" autoFocus autoComplete="off" aria-label="Password" value={password} onChange={(e) => { setPassword(e.target.value); setProblem(''); }} />
+      {problem && <p className="it-note is-warning" role="alert">{problem}</p>}
+      <button type="submit" disabled={!password || busy}>{busy ? 'Opening…' : 'Open'}</button>
+    </form>
+  );
 };
-const TAKES_ALL_FILES = new Set(['merge', 'jpg2pdf', 'scan', 'compare', 'html2pdf']);
 
-const Field = ({ label, hint, children }) => (
-  <div className="form-group">
-    <label>{label}</label>
-    {children}
-    {hint && <span style={{ fontSize: '11.5px', color: 'var(--muted)' }}>{hint}</span>}
-  </div>
-);
+const Comparison = ({ result, onSave, onClose }) => {
+  const [onlyChanged, setOnlyChanged] = useState(true);
+  const differs = (p) => !p.left || !p.right || p.removed.length || p.added.length || p.pictureChanged;
+  const changed = result.pages.filter(differs);
+  const list = onlyChanged && changed.length ? changed : result.pages;
+  return (
+    <div className="pt-compare">
+      <div className="pt-gridbar">
+        <strong>{changed.length ? `${changed.length} of ${plural(result.pages.length, 'page')} differ` : 'No differences found'}</strong>
+        <span><i className="is-old" /> only in {result.names[0]}</span>
+        <span><i className="is-new" /> only in {result.names[1]}</span>
+        <span className="pt-gridbar__end">
+          {changed.length > 0 && changed.length < result.pages.length && <button type="button" className="it-link" onClick={() => setOnlyChanged(!onlyChanged)}>{onlyChanged ? 'Show every page' : 'Show only changes'}</button>}
+          <button type="button" className="secondary" onClick={onSave}><Download size={14} /> Save the list</button>
+          <button type="button" className="secondary" onClick={onClose}>Back to the files</button>
+        </span>
+      </div>
+      {list.map((p) => (
+        <section key={p.number}>
+          <h3>Page {p.number}: {!p.left || !p.right ? 'only in one file' : p.removed.length || p.added.length ? `${plural(p.removed.length, 'word')} removed, ${p.added.length} added` : p.pictureChanged ? (p.noText ? 'looks different (scanned page, so words are not compared)' : 'same words, but the page looks different') : 'no difference'}</h3>
+          <div>{[p.left, p.right].map((src, i) => (src ? <img key={i} src={src} alt={`Page ${p.number} of ${result.names[i]}`} /> : <p key={i}>No page {p.number} in this file</p>))}</div>
+        </section>
+      ))}
+    </div>
+  );
+};
 
 export default function PdfToolsPage() {
-  const [selectedCategory, setSelectedCategory] = useState('All');
-  const [activeTool, setActiveTool] = useState('merge');
-  const [pdfFiles, setPdfFiles] = useState([]);
-  const [status, setStatusState] = useState({ text: 'Ready', type: 'info' });
-  const [isProcessing, setIsProcessing] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [opts, setOpts] = useState(DEFAULTS);
+  const work = usePdfWork();
+  const { docs, edits, change } = work;
+  const [toolId, setToolId] = useState(null);
+  const [started, setStarted] = useState(false);
+  const [shared, setShared] = useState(DEFAULTS);
+  const [pageAt, setPageAt] = useState({ id: null, page: 0 });
+  const [busy, setBusy] = useState('');
   const [result, setResult] = useState(null);
-  const [comparison, setComparison] = useState(null);
-  const [pageInfo, setPageInfo] = useState(null);
+  const [idle, setIdle] = useState(false); // just kept: show the page as it is until a setting changes
+  const [search, setSearch] = useState('');
+  const [dropping, setDropping] = useState(false);
+  const [dialog, setDialog] = useState('');
+  const [mode, setMode] = useState('choose');
+  const [chosen, setChosen] = useState(null);
+  const [styles, setStyles] = useState(STYLES);
+  const [signatures, setSignatures] = useState([]);
+  const [found, setFound] = useState({ key: null, list: [] });
+  const [sheetState, setSheetState] = useState(null);
+  const input = useRef(null);
+  const photo = useRef(null);
   const runId = useRef(0);
 
-  const tool = ALL_PDF_TOOLS.find((t) => t.id === activeTool);
-  const input = inputFor(activeTool);
-  const file = pdfFiles[0] || null;
-  const setStatus = (text, type = 'info') => setStatusState({ text, type });
-  const set = (patch) => { setOpts((o) => ({ ...o, ...patch })); };
-  const clearResult = () => { setResult(null); setComparison(null); };
+  const tool = TOOLS[toolId] || TOOLS.organize;
+  const usable = useMemo(() => (tool.input ? docs.filter((d) => fileMatchesAccept(d.file, tool.input.accept)) : []), [docs, tool]);
+  const active = usable.find((d) => d.id === work.active) || usable[0] || null;
+  const file = active?.file || null;
+  const isPdf = tool.input?.accept === TOOLS.organize.input.accept;
+  const opened = usePdfDocument(isPdf ? file : null);
+  const pages = opened.doc?.numPages || 0;
+  const page = pageAt.id === active?.id ? Math.min(pageAt.page, Math.max(0, pages - 1)) : 0;
+  const shownPage = pageAt.id === active?.id ? pageAt.page : 0;
+  const setPage = (n) => setPageAt({ id: active?.id, page: n });
 
-  const loadFormFields = async (chosen) => {
-    try {
-      const { readForm } = await import('../utils/pdf/tools');
-      const fields = await readForm(chosen);
-      set({ formFields: fields, formValues: Object.fromEntries(fields.filter((f) => f.type !== 'other').map((f) => [f.name, f.value])) });
-      setStatus(fields.length ? `${fields.length} form fields found` : 'This PDF has no form fields', fields.length ? 'success' : 'warning');
-    } catch (err) {
-      setStatus(err.message, 'error');
-    }
+  const optsOf = useCallback((doc) => ({ ...shared, ...Object.fromEntries(PER_FILE.map((k) => [k, DEFAULTS[k]])), ...edits[doc?.id] }), [shared, edits]);
+  const p = useMemo(() => optsOf(active), [optsOf, active]);
+
+  const fresh = () => { setResult(null); setIdle(false); };
+  const set = (patch, tag) => {
+    fresh();
+    const own = Object.fromEntries(Object.entries(patch).filter(([k]) => PER_FILE.includes(k)));
+    const rest = Object.fromEntries(Object.entries(patch).filter(([k]) => !PER_FILE.includes(k)));
+    if (Object.keys(rest).length) setShared((s) => ({ ...s, ...rest }));
+    if (active && Object.keys(own).length) change((w) => ({ ...w, edits: { ...w.edits, [active.id]: { ...w.edits[active.id], ...own } } }), tag || `set-${Object.keys(own).join()}`);
   };
 
-  const takeFiles = (chosen, toolId = activeTool) => {
-    const many = inputFor(toolId)?.multiple;
-    setPdfFiles((prev) => (many ? [...prev, ...chosen] : chosen.slice(0, 1)));
-    setOpts((o) => ({ ...o, ...Object.fromEntries(PER_FILE.map((k) => [k, DEFAULTS[k]])) }));
-    clearResult();
-    setStatus(chosen.length === 1 ? `${chosen[0].name} added` : `${chosen.length} files added`, 'success');
-    if (toolId === 'forms') loadFormFields(chosen[0]);
-  };
-
-  const handleFileUpload = (e) => {
-    const chosen = Array.from(e.target.files);
-    e.target.value = ''; // so the same file can be chosen again
-    if (chosen.length) takeFiles(chosen);
-  };
-
-  const changeTool = (id) => {
-    if (id === activeTool) return;
+  /* ---------- Opening files ---------- */
+  const openTool = (id) => {
     runId.current += 1;
-    setIsProcessing(false);
-    const next = inputFor(id);
-    // Keep the file when the next tool can use it too
-    const keep = next && input && next.accept === input.accept ? (next.multiple ? pdfFiles : pdfFiles.slice(0, 1)) : [];
-    setActiveTool(id);
-    setPdfFiles(keep);
-    setOpts((o) => ({ ...o, ...Object.fromEntries(PER_FILE.map((k) => [k, DEFAULTS[k]])) }));
-    clearResult();
-    setStatus('Ready');
-    if (id === 'forms' && keep.length) loadFormFields(keep[0]);
+    setBusy('');
+    setToolId(id);
+    setStarted(true);
+    setSearch('');
+    setMode('choose');
+    setChosen(null);
+    if (id !== toolId) setShared((s) => ({ ...s, pageRange: '', password: '', password2: '' }));
+    fresh();
   };
+  const pick = () => input.current.click();
+  const addFiles = (list, wanted = toolId) => {
+    const all = Array.from(list);
+    if (!all.length) return;
+    let id = wanted;
+    let good = TOOLS[id]?.input ? all.filter((f) => fileMatchesAccept(f, TOOLS[id].input.accept)) : [];
+    if (!good.length) {
+      id = toolFor(all);
+      if (!id) {
+        toast.error('This kind of file cannot be used here. Use a PDF, a picture, or a Word, Excel or PowerPoint file.');
+        return;
+      }
+      good = all.filter((f) => fileMatchesAccept(f, TOOLS[id].input.accept));
+      if (wanted) toast.info(`Opened in ${TOOLS[id].name}, because ${TOOLS[wanted].name} does not use this kind of file.`);
+    }
+    if (good.length < all.length) toast.warning(`${plural(all.length - good.length, 'file')} of another kind left out.`);
+    const added = good.map((f) => ({ id: newId(), file: f }));
+    if (id !== toolId) openTool(id);
+    setStarted(true);
+    fresh();
+    setChosen(null);
+    change((w) => ({ ...w, docs: [...w.docs, ...added], active: added[0].id }));
+  };
+  const addRef = useRef(addFiles);
+  useEffect(() => { addRef.current = addFiles; });
+  useEffect(() => {
+    const onPaste = (e) => {
+      const files = Array.from(e.clipboardData?.files || []);
+      if (!files.length) return;
+      e.preventDefault();
+      addRef.current(files);
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, []);
 
-  const removeFile = (index) => { setPdfFiles((prev) => prev.filter((_, i) => i !== index)); clearResult(); };
-  const moveFile = (index, step) => {
-    setPdfFiles((prev) => {
-      const copy = [...prev];
-      const [item] = copy.splice(index, 1);
-      copy.splice(index + step, 0, item);
-      return copy;
+  const look = (id) => {
+    work.look(id);
+    setChosen(null);
+    fresh();
+  };
+  const closeFile = (id) => {
+    fresh();
+    change((w) => ({ ...w, docs: w.docs.filter((d) => d.id !== id) }));
+  };
+  const moveFile = (from, to) => {
+    fresh();
+    change((w) => {
+      const order = usable.map((d) => d.id);
+      const [id] = order.splice(from, 1);
+      order.splice(to, 0, id);
+      let n = 0;
+      return { ...w, docs: w.docs.map((d) => (order.includes(d.id) ? w.docs.find((x) => x.id === order[n++]) : d)) };
     });
   };
+  const replaceFile = (id, bytes) => change((w) => ({
+    ...w,
+    docs: w.docs.map((d) => (d.id === id ? { ...d, changed: true, file: new File([bytes], d.file.name, { type: PDF_TYPE }) } : d)),
+    edits: { ...w.edits, [id]: undefined }
+  }));
 
-  const saveBlob = ({ name, bytes, type }) => {
-    const url = URL.createObjectURL(new Blob([bytes], { type }));
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = name;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 30000);
-  };
+  /* ---------- What the panels need to know ---------- */
+  const formInfo = useAbout(toolId === 'forms' ? file : null, readForm);
+  const fields = useMemo(() => formInfo.value || [], [formInfo.value]);
+  const formValues = useMemo(() => ({ ...Object.fromEntries(fields.filter((f) => f.type !== 'other').map((f) => [f.name, f.value])), ...p.form }), [fields, p.form]);
+  const hidden = useAbout(toolId === 'removeHidden' ? file : null, readHidden).value;
+  const sheet = sheetState?.file === file ? sheetState : null;
 
-  const finish = async (out) => {
-    let download = out.files[0];
-    if (out.files.length > 1) {
-      const { default: JSZip } = await import('jszip');
-      const zip = new JSZip();
-      const used = new Set();
-      for (const f of out.files) {
-        let name = f.name;
-        for (let n = 2; used.has(name); n++) name = f.name.replace(/(\.[^.]+)$/, `_${n}$1`);
-        used.add(name);
-        zip.file(name, f.bytes);
-      }
-      download = { name: out.zipName || 'pdf_tools_files.zip', bytes: await zip.generateAsync({ type: 'uint8array' }), type: 'application/zip' };
-    }
-    saveBlob(download);
-    setResult({ download, message: out.message, text: out.text });
-    setStatus('Done', 'success');
-  };
+  const grid = tool.view === 'grid';
+  const base = usePageCanvas(!grid && isPdf ? file : null, page);
+  const live = useLivePreview({ on: Boolean(tool.live && !idle && opened.doc), tool: tool.id, file, page: shownPage, pages, opts: p, run: RUNNERS[tool.id] });
 
-  const run = async (action = ACTIONS[activeTool][0]) => {
-    const id = ++runId.current;
-    const alive = () => runId.current === id;
-    const progress = (text) => { if (alive()) setStatus(text); };
-    setIsProcessing(true);
-    clearResult();
-    setStatus('Working…');
+  const words = tool.id === 'redact' && (p.redactTerms.trim() || p.redactPatterns.length) ? JSON.stringify([p.redactTerms, p.redactPatterns]) : '';
+  useEffect(() => {
+    if (!words || !base) return undefined;
+    let stopped = false;
+    const timer = setTimeout(async () => {
+      const [redactTerms, redactPatterns] = JSON.parse(words);
+      const { redactMatches } = await loadTools();
+      const list = await redactMatches(base.pdfPage, { redactTerms, redactPatterns });
+      if (!stopped) setFound({ page: base.pdfPage, words, list });
+    }, 250);
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [words, base]);
+  const marks = words && found.page === base?.pdfPage && found.words === words ? found.list : [];
+
+  const order = useMemo(() => p.order || plainOrder(pages), [p.order, pages]);
+  const parts = useMemo(() => {
+    if (tool.id !== 'split' || !pages) return [];
     try {
-      const tools = await import('../utils/pdf/tools');
-      if (action === 'comparePdfs') {
-        const pages = await tools.comparePdfs(pdfFiles, progress);
-        if (!alive()) return;
-        setComparison({ pages, names: pdfFiles.map((f) => f.name) });
-        const changed = pages.filter((p) => !p.left || !p.right || p.removed.length || p.added.length || p.pictureChanged).length;
-        setStatus(changed ? `${changed} of ${pages.length} pages differ` : 'No differences found', 'success');
-        return;
+      return splitParts(p, pages);
+    } catch {
+      return [];
+    }
+  }, [tool.id, p, pages]);
+
+  /* ---------- Things placed on the page ---------- */
+  const size = base && { width: base.width, height: base.height };
+  const item = p.items.find((it) => it.id === chosen) || null;
+  const setItems = (items, tag) => set({ items }, tag);
+  const make = (kind, at) => {
+    const common = { id: newId(), type: kind, page, on: 'page', pageW: size.width, pageH: size.height, ...styles[kind] };
+    if (kind === 'text') {
+      const made = fitText({ ...common, text: 'Text', fresh: true, x: at.x, y: at.y });
+      return { ...made, y: clampTo(at.y - made.h / 2, made.h) };
+    }
+    if (kind === 'pen') return { ...common, x: at.x, y: at.y, w: 0.004, h: 0.004, points: [[0.5, 0.5]] };
+    const [w, h] = [22 / size.width, 22 / size.height];
+    return { ...common, x: clampTo(at.x - w / 2, w), y: clampTo(at.y - h / 2, h), w, h };
+  };
+  const clampTo = (v, part) => Math.max(0, Math.min(1 - part, v));
+  const place = (made) => {
+    setItems([...p.items, made]);
+    setChosen(made.id);
+    setMode('choose');
+  };
+  const addSignature = (canvas) => {
+    if (!size) return;
+    const w = Math.min(0.32, (0.14 * size.height * canvas.width) / canvas.height / size.width);
+    const h = ((w * size.width) / canvas.width) * canvas.height / size.height;
+    const shift = (p.items.length % 5) * 0.03;
+    place({ id: newId(), type: 'image', canvas, page, on: 'page', pageW: size.width, pageH: size.height, x: clampTo(0.6 - shift, w), y: clampTo(0.78 - shift, h), w, h });
+  };
+  const remember = (canvas) => setSignatures((list) => [{ canvas, url: shrinkToFit(canvas, 200).toDataURL() }, ...list].slice(0, 6));
+  const addPicture = async (chosenFile, clean) => {
+    try {
+      let canvas = shrinkToFit(await fileToCanvas(chosenFile), 2000);
+      if (clean && looksLikePaper(pixelsOf(shrinkToFit(canvas, 300)))) {
+        const image = cleanSignature(pixelsOf(canvas));
+        const ink = inkBounds(image, 8);
+        if (ink) canvas = cropCanvas(fromPixels(image), ink.x, ink.y, ink.w, ink.h);
       }
-      if (TAKES_ALL_FILES.has(activeTool) || pdfFiles.length === 1) {
-        const out = await tools[action](pdfFiles, opts, progress);
-        if (alive()) await finish(out);
-        return;
-      }
-      // Several files: one failing file does not stop the others
-      const files = [];
-      const failed = [];
-      let text = '';
-      for (const [i, one] of pdfFiles.entries()) {
-        progress(`File ${i + 1} of ${pdfFiles.length}`);
-        try {
-          const out = await tools[action]([one], opts, (t) => progress(`File ${i + 1} of ${pdfFiles.length}: ${t}`));
-          files.push(...out.files);
-          if (out.text) text += `${out.text}\n\n`;
-        } catch (err) {
-          failed.push(`${one.name}: ${err.message}`);
-        }
-        if (!alive()) return;
-      }
-      if (!files.length) throw new Error(failed.join(' '));
-      await finish({ files, text, message: `${pdfFiles.length - failed.length} of ${pdfFiles.length} files done.${failed.length ? ` Not done: ${failed.join(' ')}` : ''}` });
+      if (clean) remember(canvas);
+      addSignature(canvas);
     } catch (err) {
-      if (!alive()) return;
-      console.warn(err);
-      setStatus('Not done', 'error');
-      setResult({ error: err.message || 'Something went wrong with this file.' });
+      toast.error(err.message);
+    }
+  };
+
+  /* ---------- Running ---------- */
+  const tellMe = (err) => {
+    console.warn(err);
+    setResult({ error: err.message || 'Something went wrong with this file.' });
+  };
+  const begin = (label) => {
+    const id = ++runId.current;
+    setBusy(label);
+    setResult(null);
+    return { alive: () => runId.current === id, say: (text) => { if (runId.current === id) setBusy(text); }, end: () => { if (runId.current === id) setBusy(''); } };
+  };
+  const pack = async (files, zipName) => {
+    if (files.length === 1) return files[0];
+    const { default: JSZip } = await import('jszip');
+    const zip = new JSZip();
+    const used = new Set();
+    for (const f of files) {
+      let { name } = f;
+      for (let n = 2; used.has(name.toLowerCase()); n++) name = f.name.replace(/(\.[^.]+)$/, `_${n}$1`);
+      used.add(name.toLowerCase());
+      zip.file(name, f.bytes);
+    }
+    return { name: zipName || 'pdf_tools_files.zip', bytes: await zip.generateAsync({ type: 'uint8array' }), type: 'application/zip' };
+  };
+  const save = ({ name, bytes, type }) => saveBlob(new Blob([bytes], { type }), name);
+  const deliver = async (out) => {
+    const download = await pack(out.files, out.zipName);
+    save(download);
+    setResult({ download, message: out.message, text: out.text, warn: out.warn });
+  };
+
+  const readyOpts = async (doc, job) => {
+    const o = optsOf(doc);
+    if (tool.id === 'organize') return { ...o, order: o.order || plainOrder(pages) };
+    if (tool.id === 'forms') return { ...o, formValues };
+    if (tool.id === 'steps') return { ...o, steps: o.steps.map((s) => ({ name: TOOLS[s.tool].name, action: TOOLS[s.tool].action, opts: s.opts })) };
+    if (tool.id === 'split' && o.splitMode === 'text' && !o.splitCuts.length) {
+      const { cuts, names } = await (await loadTools()).findStarts(doc.file, o.splitText, job.say);
+      if (!cuts.length) throw new Error(`"${o.splitText}" was not found. If this is a scan, use Make a scan searchable first.`);
+      return { ...o, splitCuts: cuts, splitNames: names };
+    }
+    return o;
+  };
+
+  /** keep: the result takes the place of the open file instead of being downloaded. */
+  const run = async (keep = false) => {
+    const job = begin('Working…');
+    try {
+      const tools = await loadTools();
+      if (tool.id === 'compare') {
+        const list = await tools.comparePdfs(usable.map((d) => d.file), job.say);
+        if (job.alive()) setResult({ comparison: { pages: list, names: usable.map((d) => d.file.name) } });
+        return;
+      }
+      const act = tools[tool.action];
+      const targets = tool.all ? [null] : tool.one ? [active] : usable;
+      const outs = [];
+      const failed = [];
+      for (const [i, doc] of targets.entries()) {
+        const which = targets.length > 1 ? `File ${i + 1} of ${targets.length}. ` : '';
+        const say = (t) => job.say(`${which}${t}`);
+        try {
+          outs.push({ doc, ...(await act(doc ? [doc.file] : usable.map((d) => d.file), doc ? await readyOpts(doc, { say }) : p, say)) });
+        } catch (err) {
+          if (targets.length === 1) throw err;
+          failed.push(`${doc.file.name}: ${err.message}`); // one failing file does not stop the others
+        }
+        if (!job.alive()) return;
+      }
+      if (!outs.length) throw new Error(failed.join(' '));
+      const message = targets.length === 1 ? outs[0].message : `${outs.length} of ${targets.length} files done.${failed.length ? ` Not done: ${failed.join(' ')}` : ''}`;
+      const warn = failed.length > 0 || outs.some((o) => o.warn);
+      if (!keep) {
+        const many = targets.length > 1;
+        await deliver({ files: outs.flatMap((o) => o.files), zipName: many ? undefined : outs[0].zipName, text: outs.map((o) => o.text).filter(Boolean).join('\n\n'), message, warn });
+        return;
+      }
+      if (tool.all || !isPdf) {
+        // Pictures, Office files or several PDFs have become new PDFs, which are open now
+        const made = outs.map((o) => ({ id: newId(), changed: true, file: new File([o.files[0].bytes], o.files[0].name, { type: PDF_TYPE }) }));
+        const gone = new Set((tool.all ? usable : outs.map((o) => o.doc)).map((d) => d.id));
+        change((w) => ({ ...w, docs: [...w.docs.filter((d) => !gone.has(d.id)), ...made], active: made[0].id }));
+        setToolId(tool.id === 'scan' ? 'cleanScan' : 'organize');
+      } else {
+        const ready = new Map(outs.map((o) => [o.doc.id, o.files[0].bytes]));
+        change((w) => ({
+          ...w,
+          docs: w.docs.map((d) => (ready.has(d.id) ? { ...d, changed: true, file: new File([ready.get(d.id)], d.file.name, { type: PDF_TYPE }) } : d)),
+          edits: Object.fromEntries(Object.entries(w.edits).filter(([id]) => !ready.has(id)))
+        }));
+        if (tool.id === 'crop') setShared((s) => ({ ...s, cropTop: 0, cropBottom: 0, cropLeft: 0, cropRight: 0 }));
+        setIdle(true);
+      }
+      setChosen(null);
+      setResult({ kept: true, message, warn });
+    } catch (err) {
+      if (job.alive()) tellMe(err);
     } finally {
-      if (alive()) setIsProcessing(false);
+      job.end();
     }
   };
+  const side = async (label, work2) => {
+    const job = begin(label);
+    try {
+      const out = await work2(await loadTools(), job);
+      if (out?.files && job.alive()) await deliver(out);
+    } catch (err) {
+      if (job.alive()) tellMe(err);
+    } finally {
+      job.end();
+    }
+  };
+  const downloadOpen = () => {
+    const list = usable.filter((d) => d.changed);
+    side('Preparing…', async () => ({
+      files: await Promise.all((list.length ? list : usable).map(async (d) => ({ name: `${baseName(d.file.name)}_edited.pdf`, bytes: new Uint8Array(await d.file.arrayBuffer()), type: PDF_TYPE }))),
+      zipName: 'edited_pdfs.zip', message: ''
+    }));
+  };
 
-  const filteredTools = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return ALL_PDF_TOOLS.filter((t) => (q || selectedCategory === 'All' || t.category === selectedCategory) && (!q || `${t.name} ${t.hint}`.toLowerCase().includes(q)));
-  }, [searchQuery, selectedCategory]);
+  /* ---------- Undo and keys ---------- */
+  const stepBack = (which) => {
+    work[which]();
+    setChosen(null);
+    setResult(null);
+    setIdle(Boolean(tool.live)); // show the file itself, not the same change put on again
+  };
+  const keys = useRef(null);
+  useEffect(() => { keys.current = { stepBack, busy }; });
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        setMode('choose');
+        setChosen(null);
+      }
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'z' || e.target.matches?.('input:not([type="checkbox"]):not([type="range"]), textarea')) return;
+      e.preventDefault();
+      if (!keys.current.busy) keys.current.stepBack(e.shiftKey ? 'redo' : 'undo');
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
-  const number = (key, extra = {}) => <input type="number" value={opts[key]} onChange={(e) => set({ [key]: e.target.value === '' ? '' : Number(e.target.value) })} {...extra} />;
-  const textInput = (key, extra = {}) => <input type="text" value={opts[key]} onChange={(e) => set({ [key]: e.target.value })} {...extra} />;
-  const select = (key, options) => (
-    <select value={opts[key]} onChange={(e) => set({ [key]: e.target.value })}>
-      {options.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-    </select>
-  );
-  const check = (key, label) => (
-    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', cursor: 'pointer' }}>
-      <input type="checkbox" checked={opts[key]} onChange={(e) => set({ [key]: e.target.checked })} style={{ width: 'auto' }} /> {label}
-    </label>
-  );
-  const pagesField = (key = 'pageRange', label = 'Pages') => <Field label={label} hint="Empty means every page">{textInput(key, { placeholder: 'Such as 1-3, 5' })}</Field>;
-  const ocrField = <Field label="Read scanned pages" hint="Scans are read on this computer. Check names and numbers afterwards.">{select('ocr', [['eng', 'Yes, English'], ['eng+mal', 'Yes, English and Malayalam'], ['off', 'No']])}</Field>;
-  const colour = (key) => <input type="color" value={opts[key]} onChange={(e) => set({ [key]: e.target.value })} style={{ height: '34px', padding: '2px' }} />;
-
-  const minFiles = activeTool === 'merge' || activeTool === 'compare' ? 2 : input ? 1 : 0;
-  const removeList = opts.removePages.split(',').map((p) => Number(p) - 1).filter((n) => n >= 0);
+  /* ---------- Why the button is not ready ---------- */
+  const least = tool.least ?? 1;
+  const targetsOpen = tool.view !== 'page' || opened.doc || ['repair', 'unlock'].includes(tool.id) || usable.length > 1;
   const blocked =
-    pdfFiles.length < minFiles ? (minFiles === 2 ? 'Add two files first' : 'Add a file first')
-      : activeTool === 'compare' && pdfFiles.length > 2 ? 'Keep only two files'
-        : activeTool === 'sign' && !opts.sigImage ? 'Choose the signature image'
-          : activeTool === 'redact' && !opts.redactBoxes.length && !opts.redactTerms.trim() ? 'Draw a box or type some text'
-            : activeTool === 'deletePages' && !opts.removePages ? 'Click the pages to remove'
-              : activeTool === 'organize' && !opts.order?.length ? 'Opening the pages'
-                : activeTool === 'protect' && !opts.password ? 'Type a password'
-                  : activeTool === 'forms' && !opts.formFields?.length ? 'No form fields in this file' : '';
+    usable.length < least ? (least === 2 ? 'Add two files first' : 'Add a file first')
+      : tool.most && usable.length > tool.most ? 'Keep only two files'
+        : isPdf && opened.locked && tool.id !== 'unlock' && tool.view !== 'board' && usable.length === 1 ? 'Open the file with its password first'
+        : isPdf && !targetsOpen ? (opened.loading ? 'Opening the file' : 'This file cannot be opened')
+          : tool.view === 'grid' && !pages ? 'Opening the file'
+            : ['edit', 'sign'].includes(tool.id) && !p.items.length ? 'Put something on a page first'
+              : tool.id === 'redact' && !p.redactBoxes.length && !words ? 'Draw a box or type some words'
+                : tool.id === 'deletePages' && !p.removePages.trim() ? 'Click the pages to remove'
+                  : tool.id === 'protect' && (!p.password || p.password !== p.password2) ? 'Type the password twice'
+                    : tool.id === 'forms' && !fields.length ? 'No form boxes in this file'
+                      : tool.id === 'watermark' && p.wmKind === 'image' && !p.wmImage ? 'Choose the picture'
+                        : tool.id === 'steps' && !p.steps.length ? 'Add a step'
+                          : tool.id === 'steps' && p.steps.some((s) => s.tool === 'protect' && (!s.opts.password || s.opts.password !== s.opts.password2)) ? 'Open the step Lock with a password and type the password twice'
+                          : tool.id === 'split' && p.splitMode === 'cuts' && !p.splitCuts.length ? 'Click where to cut' : '';
+  const canSplit = tool.id !== 'split' || parts.length > 0 || (p.splitMode === 'text' && !p.splitCuts.length);
 
-  const settings = {
-    merge: <p style={{ fontSize: '12.5px', color: 'var(--muted)', margin: 0 }}>Files are joined in the order shown. Use the arrows to change it.</p>,
-    split: (
-      <>
-        <Field label="How to split">{select('splitMode', [['range', 'Take some pages into one PDF'], ['each-range', 'One PDF for each range'], ['all', 'One PDF for every page']])}</Field>
-        {opts.splitMode !== 'all' && <Field label="Pages" hint={opts.splitMode === 'each-range' ? 'Each part between commas becomes a file' : undefined}>{textInput('splitRange', { placeholder: 'Such as 1-3, 5' })}</Field>}
-      </>
-    ),
-    deletePages: <Field label="Pages to remove">{textInput('removePages', { placeholder: 'Such as 2, 5' })}</Field>,
-    jpg2pdf: (
-      <>
-        <Field label="Page size">{select('imgPageSize', [['a4', 'A4'], ['letter', 'US Letter'], ['fit', 'Same as the image']])}</Field>
-        {opts.imgPageSize !== 'fit' && <Field label="Direction">{select('imgOrientation', [['auto', 'Match each image'], ['portrait', 'Portrait'], ['landscape', 'Landscape']])}</Field>}
-        <Field label="Margin (points)">{number('imgMargin', { min: 0, max: 150 })}</Field>
-      </>
-    ),
-    excel2pdf: <Field label="Direction" hint="Long tables get smaller text, and wide ones use A3">{select('sheetOrientation', [['auto', 'Choose by number of columns'], ['portrait', 'Portrait'], ['landscape', 'Landscape']])}</Field>,
-    word2pdf: <p style={{ fontSize: '12.5px', color: 'var(--muted)', margin: 0 }}>Headings, tables, pictures and Malayalam text are kept. For an exact copy of a complex layout, use Save as PDF in Word.</p>,
-    ppt2pdf: <p style={{ fontSize: '12.5px', color: 'var(--muted)', margin: 0 }}>Text, shapes, tables and pictures are kept. Charts and SmartArt are not; use PowerPoint for those.</p>,
-    html2pdf: <Field label="HTML code"><textarea rows={12} value={opts.htmlCode} onChange={(e) => set({ htmlCode: e.target.value })} style={{ fontSize: '12px', fontFamily: 'monospace' }} /></Field>,
-    pdf2jpg: (
-      <>
-        <Field label="Picture type">{select('imageFormat', [['jpg', 'JPG (smaller)'], ['png', 'PNG (sharper)']])}</Field>
-        <Field label="Quality">{select('imageDpi', [[96, 'Screen (96 dpi)'], [150, 'Good (150 dpi)'], [300, 'Print (300 dpi)']])}</Field>
-        {pagesField()}
-      </>
-    ),
-    pdf2excel: (
-      <>
-        <Field label="Layout">{select('excelLayout', [['single', 'Everything in one sheet'], ['tables', 'Only the tables, in one sheet'], ['pages', 'One sheet for each page']])}</Field>
-        {pagesField()}
-        {ocrField}
-      </>
-    ),
-    pdf2word: <>{pagesField()}{ocrField}</>,
-    pdf2text: (
-      <>
-        <Field label="Save as">{select('textFormat', [['txt', 'Text file (.txt)'], ['csv', 'Table file (.csv)']])}</Field>
-        {pagesField()}
-        {ocrField}
-      </>
-    ),
-    edit: (
-      <>
-        <Field label="Text"><textarea rows={3} value={opts.editText} onChange={(e) => set({ editText: e.target.value })} /></Field>
-        <div className="form-row">
-          <Field label="Size">{number('editSize', { min: 4, max: 200 })}</Field>
-          <Field label="Colour">{colour('editColor')}</Field>
-        </div>
-        <div className="form-row">
-          <Field label="From left">{number('editX')}</Field>
-          <Field label="From bottom">{number('editY')}</Field>
-        </div>
-        {pagesField('editPages', 'Write on pages')}
-      </>
-    ),
-    watermark: (
-      <>
-        <Field label="Text">{textInput('wmText')}</Field>
-        <Field label="Place">{select('wmPosition', [['diagonal', 'Slanted across the middle'], ['center', 'Straight in the middle'], ['tile', 'Repeated over the page'], ['top', 'Top'], ['bottom', 'Bottom']])}</Field>
-        <div className="form-row">
-          <Field label="Size">{number('wmSize', { min: 6, max: 300 })}</Field>
-          <Field label="Colour">{colour('wmColor')}</Field>
-        </div>
-        <Field label={`Strength: ${opts.wmOpacity}%`}><input type="range" min="5" max="100" step="5" value={opts.wmOpacity} onChange={(e) => set({ wmOpacity: Number(e.target.value) })} /></Field>
-        {pagesField()}
-      </>
-    ),
-    rotate: <><Field label="Turn">{select('rotateAngle', [[90, 'Right (90°)'], [180, 'Upside down (180°)'], [270, 'Left (90°)']])}</Field>{pagesField()}</>,
-    pageNumbers: (
-      <>
-        <Field label="Place">{select('pnPosition', [['bottom-center', 'Bottom centre'], ['bottom-right', 'Bottom right'], ['bottom-left', 'Bottom left'], ['top-center', 'Top centre'], ['top-right', 'Top right'], ['top-left', 'Top left']])}</Field>
-        <Field label="Style">{select('pnFormat', [['Page {n} of {total}', 'Page 1 of 10'], ['{n} / {total}', '1 / 10'], ['{n}', '1'], ['- {n} -', '- 1 -']])}</Field>
-        <div className="form-row">
-          <Field label="Start from">{number('pnStart', { min: 0 })}</Field>
-          <Field label="Size">{number('pnSize', { min: 5, max: 40 })}</Field>
-        </div>
-        {pagesField()}
-      </>
-    ),
-    crop: (
-      <>
-        <div className="form-row"><Field label="Top">{number('cropTop', { min: 0 })}</Field><Field label="Bottom">{number('cropBottom', { min: 0 })}</Field></div>
-        <div className="form-row"><Field label="Left">{number('cropLeft', { min: 0 })}</Field><Field label="Right">{number('cropRight', { min: 0 })}</Field></div>
-        <span style={{ fontSize: '11.5px', color: 'var(--muted)' }}>In points. 72 points is one inch.</span>
-        {pagesField()}
-      </>
-    ),
-    redact: (
-      <>
-        <Field label="Text to black out on every page" hint="One name or number on each line"><textarea rows={4} value={opts.redactTerms} onChange={(e) => set({ redactTerms: e.target.value })} /></Field>
-        <div style={{ fontSize: '12.5px' }}>
-          {opts.redactBoxes.length ? `${opts.redactBoxes.length} box${opts.redactBoxes.length === 1 ? '' : 'es'} drawn` : 'Or drag on the page to draw black boxes.'}
-          {opts.redactBoxes.length > 0 && <button type="button" className="ui-btn ui-btn--sm" style={{ marginLeft: '8px' }} onClick={() => set({ redactBoxes: opts.redactBoxes.slice(0, -1) })}>Undo last box</button>}
-        </div>
-      </>
-    ),
-    sign: (
-      <>
-        <Field label="Signature or seal image">
-          <input type="file" data-no-drop accept="image/*" onChange={(e) => set({ sigImage: e.target.files[0] || null })} />
-        </Field>
-        <Field label="Width (points)">{number('sigWidth', { min: 10, max: 800 })}</Field>
-        <div className="form-row"><Field label="From left">{number('sigX')}</Field><Field label="From bottom">{number('sigY')}</Field></div>
-        {pagesField('sigPages', 'Stamp on pages')}
-        <span style={{ fontSize: '11.5px', color: 'var(--muted)' }}>This places a picture. It is not a certificate-based digital signature.</span>
-      </>
-    ),
-    protect: (
-      <>
-        <Field label="Password"><input type="password" autoComplete="new-password" value={opts.password} onChange={(e) => set({ password: e.target.value })} /></Field>
-        <Field label="Type it again"><input type="password" autoComplete="new-password" value={opts.password2} onChange={(e) => set({ password2: e.target.value })} /></Field>
-        {check('allowPrinting', 'Allow printing')}
-        {check('allowCopying', 'Allow copying text')}
-        {check('allowEditing', 'Allow changes')}
-      </>
-    ),
-    unlock: <Field label="Password" hint="Leave empty if the file opens without one but blocks printing or copying"><input type="password" autoComplete="off" value={opts.password} onChange={(e) => set({ password: e.target.value })} /></Field>,
-    forms: (
-      <>
-        {check('formFlatten', 'Lock the answers so they cannot be changed')}
-        <button type="button" className="secondary" disabled={!opts.formFields?.length || isProcessing} onClick={() => run('exportForm')}><FileSpreadsheet size={14} /> Copy answers to Excel</button>
-      </>
-    ),
-    compress: <Field label="How small">{select('compressLevel', [['light', 'Light: best picture quality'], ['medium', 'Medium: good for email'], ['strong', 'Smallest: pages become pictures']])}</Field>,
-    pdf2pdfa: <p style={{ fontSize: '12.5px', color: 'var(--muted)', margin: 0 }}>If the file has fonts or features PDF/A does not allow, its pages are saved as pictures.</p>,
-    repair: <p style={{ fontSize: '12.5px', color: 'var(--muted)', margin: 0 }}>Rebuilds the file from the pages that can still be read.</p>,
-    organize: <button type="button" className="secondary" disabled={!opts.order} onClick={() => set({ order: Array.from({ length: pageInfo?.pages || 0 }, (_, index) => ({ index, turn: 0 })) })}>Back to the original order</button>
-  };
-  settings.scan = settings.jpg2pdf;
+  const camera = tool.id === 'scan' ? <button type="button" className="secondary" onClick={() => setDialog('camera')}><Camera size={15} /> Use the camera</button> : null;
+  const findBlanks = () => side('Looking for blank pages…', async (tools, job) => {
+    const blank = await tools.findBlankPages(file, job.say);
+    if (!job.alive()) return;
+    if (!blank.length) toast.info('No blank pages were found.');
+    else if (tool.id === 'organize') {
+      const left = order.filter((o) => o.file || o.blank || !blank.includes(o.index));
+      if (!left.length) throw new Error('Every page looks blank, so none was removed.');
+      set({ order: left });
+      toast.success(`${plural(order.length - left.length, 'blank page')} removed. Undo brings ${order.length - left.length === 1 ? 'it' : 'them'} back.`);
+    } else {
+      set({ removePages: [...new Set([...pagesOrNone(p.removePages || '0', pages), ...blank])].sort((a, b) => a - b).map((n) => n + 1).join(', ') });
+      toast.info(`${plural(blank.length, 'blank page')} marked. Check them before you save.`);
+    }
+  });
 
-  const pageCountReady = (pages) => {
-    setPageInfo({ pages });
-    setOpts((o) => (o.order || activeTool !== 'organize' ? o : { ...o, order: Array.from({ length: pages }, (_, index) => ({ index, turn: 0 })) }));
-  };
-  const sigUrl = useMemo(() => (opts.sigImage ? URL.createObjectURL(opts.sigImage) : ''), [opts.sigImage]);
-
-  const preview = () => {
-    if (!file) return null;
-    if (activeTool === 'organize') return <PdfPageGrid file={file} order={opts.order} onOrder={(order) => set({ order })} onReady={pageCountReady} />;
-    if (activeTool === 'deletePages') {
-      return <PdfPageGrid file={file} selected={removeList} onReady={pageCountReady} onToggle={(i) => set({ removePages: (removeList.includes(i) ? removeList.filter((n) => n !== i) : [...removeList, i]).sort((a, b) => a - b).map((n) => n + 1).join(', ') })} />;
+  const ctx = {
+    count: usable.length, busy: Boolean(busy), page, mode, item, signatures, found: marks.length, hidden, camera,
+    style: styles[mode] || {},
+    setStyle: (patch) => setStyles((s) => ({ ...s, [mode]: { ...s[mode], ...patch } })),
+    setMode: (m) => { setMode(m); setChosen(null); },
+    changeItem: (id, patch, tag) => {
+      const before = p.items.find((it) => it.id === id);
+      const next = { ...before, ...patch, fresh: false };
+      setItems(p.items.map((it) => (it.id === id ? (next.type === 'text' ? fitText(next) : next) : it)), tag && `${tag}-${id}`);
+      const look2 = Object.fromEntries(Object.entries(patch).filter(([k]) => ['color', 'size', 'thick', 'bold'].includes(k)));
+      if (Object.keys(look2).length) setStyles((s) => ({ ...s, [before.type]: { ...s[before.type], ...look2 } }));
+    },
+    removeItem: (id) => { setItems(p.items.filter((it) => it.id !== id)); setChosen(null); },
+    addPicture, addSignature,
+    addText: (text) => { if (size) place(fitText({ ...make('text', { x: 0.62, y: 0.87 + (p.items.length % 3) * 0.035 }), text, fresh: text === 'Name' })); },
+    openStudio: () => setDialog('signature'),
+    blankButton: <button type="button" className="secondary" disabled={!pages || Boolean(busy)} onClick={findBlanks}><Search size={14} /> {tool.id === 'organize' ? 'Remove blank pages' : 'Find blank pages'}</button>,
+    findStarts: () => side('Looking…', async (tools, job) => {
+      const { cuts, names } = await tools.findStarts(file, p.splitText, job.say);
+      if (!job.alive()) return;
+      if (!cuts.length) throw new Error(`"${p.splitText}" was not found. If this is a scan, use Make a scan searchable first.`);
+      set({ splitCuts: cuts, splitNames: names });
+    }),
+    exportForm: () => side('Working…', (tools) => tools.exportForm([file], { formValues })),
+    form: {
+      fields, values: formValues, loading: Boolean(file) && !formInfo.file && !formInfo.failed, sheet,
+      setValue: (name, value) => set({ form: { ...p.form, [name]: value } }, `form-${name}`),
+      setSheet: setSheetState,
+      readSheet: async (excel) => {
+        try {
+          const [XLSX, { readWorkbook }, { matchColumns }] = await Promise.all([import('xlsx'), import('../utils/readWorkbook.js'), loadTools()]);
+          const book = readWorkbook(await excel.arrayBuffer(), { cellDates: true });
+          const rows = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]], { raw: false, defval: '' });
+          if (!rows.length) throw new Error('The first sheet of this file has no rows.');
+          const headers = Object.keys(rows[0]);
+          setSheetState({ file, name: excel.name, rows, headers, columns: matchColumns(fields, headers), nameColumn: headers[0] });
+        } catch (err) {
+          toast.error(err.message);
+        }
+      },
+      fillAll: () => side('Filling…', (tools, job) => tools.fillMany([file], { formRows: sheet.rows, formColumns: sheet.columns, formNameColumn: sheet.nameColumn, formValues, formFields: fields, formFlatten: p.formFlatten }, job.say))
     }
-    if (activeTool === 'edit') {
-      return (
-        <PdfPagePreview
-          file={file} hint="Click the page where the text should start." onPageInfo={setPageInfo}
-          onPlace={(x, y, page) => set({ editX: Math.round(x), editY: Math.round(y), editPages: String(page + 1) })}
-          marks={[{ x: opts.editX, y: opts.editY - (opts.editText.split('\n').length - 1) * opts.editSize * 1.25 - opts.editSize * 0.25, w: pageInfo?.width ? pageInfo.width - opts.editX : 200, ink: opts.editColor, content: <svg viewBox={`0 0 ${(pageInfo?.width || 600) - opts.editX} ${opts.editText.split('\n').length * opts.editSize * 1.25}`} style={{ display: 'block', width: '100%', overflow: 'visible' }}>{opts.editText.split('\n').map((line, i) => <text key={i} x="0" y={(i + 1) * opts.editSize * 1.25 - opts.editSize * 0.25} fontSize={opts.editSize} fontFamily="Helvetica, Arial, sans-serif" fill={opts.editColor}>{line}</text>)}</svg> }]}
-        />
-      );
-    }
-    if (activeTool === 'sign') {
-      return (
-        <PdfPagePreview
-          file={file} hint={opts.sigImage ? 'Click the page where the bottom left corner of the signature should be.' : 'Choose the signature image on the right, then click the page to place it.'} onPageInfo={setPageInfo}
-          onPlace={(x, y, page) => set({ sigX: Math.round(x), sigY: Math.round(y), sigPages: String(page + 1) })}
-          marks={sigUrl ? [{ x: opts.sigX, y: opts.sigY, w: opts.sigWidth, border: '1px dashed var(--accent)', content: <img src={sigUrl} alt="" style={{ display: 'block', width: '100%' }} /> }] : []}
-        />
-      );
-    }
-    if (activeTool === 'redact') {
-      return <PdfPagePreview file={file} hint="Drag over anything that must be hidden." onDraw={(box) => set({ redactBoxes: [...opts.redactBoxes, box] })} marks={opts.redactBoxes.map((b) => ({ ...b, color: '#000' }))} />;
-    }
-    if (activeTool === 'crop') {
-      const w = pageInfo?.width;
-      const h = pageInfo?.height;
-      return (
-        <PdfPagePreview
-          file={file} hint="Drag over the part to keep." onPageInfo={setPageInfo}
-          onDraw={(b) => set({ cropLeft: Math.round(b.x), cropBottom: Math.round(b.y), cropRight: Math.round(w - b.x - b.w), cropTop: Math.round(h - b.y - b.h) })}
-          marks={w ? [{ x: opts.cropLeft, y: opts.cropBottom, w: Math.max(1, w - opts.cropLeft - opts.cropRight), h: Math.max(1, h - opts.cropTop - opts.cropBottom), border: '2px dashed var(--accent)' }] : []}
-        />
-      );
-    }
-    if (activeTool === 'forms' && opts.formFields?.length) {
-      const setValue = (name, value) => set({ formValues: { ...opts.formValues, [name]: value } });
-      return (
-        <div className="card" style={{ margin: 0, padding: '14px 18px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: '10px 16px' }}>
-          {opts.formFields.map((f) => (
-            <Field key={f.name} label={f.name}>
-              {f.type === 'check' ? <input type="checkbox" aria-label={f.name} disabled={f.readOnly} checked={Boolean(opts.formValues[f.name])} onChange={(e) => setValue(f.name, e.target.checked)} style={{ width: 'auto', alignSelf: 'flex-start' }} />
-                : f.type === 'choice' ? <select aria-label={f.name} disabled={f.readOnly} value={opts.formValues[f.name]} onChange={(e) => setValue(f.name, e.target.value)}><option value="">Not chosen</option>{f.options.map((o) => <option key={o}>{o}</option>)}</select>
-                  : f.type === 'long' ? <textarea rows={2} aria-label={f.name} disabled={f.readOnly} value={opts.formValues[f.name]} onChange={(e) => setValue(f.name, e.target.value)} />
-                    : f.type === 'text' ? <input type="text" aria-label={f.name} disabled={f.readOnly} value={opts.formValues[f.name]} onChange={(e) => setValue(f.name, e.target.value)} />
-                      : <span style={{ fontSize: '12px', color: 'var(--muted)' }}>Cannot be filled here</span>}
-            </Field>
-          ))}
-        </div>
-      );
-    }
-    return null;
   };
 
-  const ActionIcon = tool.icon;
+  /* ---------- The middle of the page ---------- */
+  const middle = () => {
+    if (result?.comparison) {
+      return <Comparison result={result.comparison} onClose={() => setResult(null)} onSave={async () => save((await loadTools()).compareReport(result.comparison.pages, result.comparison.names).files[0])} />;
+    }
+    if (result?.text) {
+      return (
+        <div className="pt-text">
+          <div className="pt-gridbar"><strong>Text from {usable.length > 1 ? plural(usable.length, 'file') : file.name}</strong><span className="pt-gridbar__end"><button type="button" className="secondary" onClick={() => navigator.clipboard.writeText(result.text).then(() => toast.success('Text copied'), () => toast.error('The browser blocked copying'))}><Copy size={14} /> Copy all</button><button type="button" className="secondary" onClick={() => setResult(null)}>Back to the page</button></span></div>
+          <pre>{result.text}</pre>
+        </div>
+      );
+    }
+    if (tool.view === 'html') return <iframe className="pt-html" title="How the HTML looks" sandbox="" srcDoc={p.htmlCode} />;
+    if (!usable.length) {
+      return (
+        <div className="it-stage is-empty">
+          <div className="pt-empty">
+            <button type="button" onClick={pick}><FileUp size={16} /> Choose {tool.least === 2 ? 'two or more' : ''} {tool.input.label}</button>
+            {camera}
+            <p>or drop them anywhere on this page</p>
+          </div>
+        </div>
+      );
+    }
+    if (tool.view === 'board') return <FileBoard docs={usable} onMove={tool.all ? moveFile : undefined} onRemove={closeFile} onAdd={tool.most && usable.length >= tool.most ? undefined : pick} addLabel="Add more" />;
+    if (opened.locked && tool.id !== 'unlock') return <LockedCard key={active.id} file={file} onOpen={(bytes) => { replaceFile(active.id, bytes); toast.success('Opened.'); }} />;
+    if (opened.error) {
+      return (
+        <div className="it-stage is-empty"><div className="pt-empty">
+          <TriangleAlert size={26} />
+          <p>{opened.locked ? `${file.name} is locked. Type its password on the right, then download.` : opened.error}</p>
+          {!opened.locked && tool.id !== 'repair' && <button type="button" onClick={() => openTool('repair')}>Open Repair PDF</button>}
+        </div></div>
+      );
+    }
+    if (grid) {
+      if (!pages) return null;
+      if (tool.id === 'organize') return <OrganizeGrid key={active.id} file={file} order={order} busy={Boolean(busy)} onOrder={(next) => set({ order: next })} onError={(m) => toast.warning(m)} onSaveSome={(list) => side('Saving…', (tools) => tools.organize([file], { order: list }).then((o) => ({ ...o, files: [{ ...o.files[0], name: `${baseName(file.name)}_selected.pdf` }], message: `Saved ${plural(list.length, 'page')}.` })))} />;
+      if (tool.id === 'deletePages') {
+        const gone = p.removePages.trim() ? pagesOrNone(p.removePages, pages) : [];
+        return <RemoveGrid file={file} pages={pages} marked={gone} onToggle={(i) => set({ removePages: (gone.includes(i) ? gone.filter((n) => n !== i) : [...gone, i]).sort((a, b) => a - b).map((n) => n + 1).join(', ') })} />;
+      }
+      const cut = p.splitMode === 'cuts' || p.splitMode === 'text';
+      return <SplitGrid file={file} pages={pages} parts={parts} onCut={cut ? (i) => set({ splitCuts: p.splitCuts.includes(i) ? p.splitCuts.filter((c) => c !== i) : [...p.splitCuts, i] }) : undefined} />;
+    }
+    const layers = base && !busy && (
+      tool.id === 'edit' || tool.id === 'sign' ? <ItemsLayer items={p.items} page={page} pages={pages} size={size} mode={mode} make={make} chosen={chosen} onChoose={setChosen} onItems={setItems} onMade={(made) => { setChosen(made.id); setMode('choose'); }} />
+        : tool.id === 'redact' ? <RedactLayer boxes={p.redactBoxes} found={marks} page={page} onBoxes={(redactBoxes, tag) => set({ redactBoxes }, tag)} />
+          : tool.id === 'crop' ? <CropLayer margins={[p.cropTop, p.cropBottom, p.cropLeft, p.cropRight]} size={size} onMargins={([cropTop, cropBottom, cropLeft, cropRight]) => set({ cropTop, cropBottom, cropLeft, cropRight })} />
+            : tool.id === 'forms' ? <FormLayer pdfPage={base.pdfPage} fields={fields} values={formValues} onValue={ctx.form.setValue} /> : null
+    );
+    const total = live.pages || pages;
+    return (
+      <PdfPagePreview
+        page={Math.min(shownPage, Math.max(0, total - 1))} pages={total} onPage={(n) => { setPage(n); setChosen(null); }}
+        canvas={live.canvas || base?.canvas} label={`Page ${page + 1} of ${file.name}`} hint={live.note || HINTS[tool.id] || (tool.live && !idle && live.canvas ? 'This is how the page will look' : '')}
+      >
+        {layers}
+      </PdfPagePreview>
+    );
+  };
+
+  /* ---------- The page ---------- */
+  const Panel = PANELS[tool.id];
+  const showStart = !docs.length && !started;
+  const matches = (t) => !search.trim() || `${t.name} ${t.hint} ${t.short}`.toLowerCase().includes(search.trim().toLowerCase());
+  const groups = TOOL_GROUPS.map((g) => ({ ...g, tools: g.tools.filter(matches) })).filter((g) => g.tools.length);
+  const chooseTool = (id) => {
+    openTool(id);
+    if (!TOOLS[id].input) return;
+    if (!docs.some((d) => fileMatchesAccept(d.file, TOOLS[id].input.accept))) {
+      input.current.accept = TOOLS[id].input.accept;
+      pick();
+    }
+  };
+  const finder = (
+    <div className="pt-find">
+      <Search size={14} />
+      <input type="search" placeholder={`Search ${TOOL_COUNT} tools`} aria-label="Search PDF tools" value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && search.trim() && groups.length) (showStart ? chooseTool : openTool)(groups[0].tools[0].id); }} />
+    </div>
+  );
+  const several = !tool.one && !tool.all && usable.length > 1;
+  const changedFile = active?.changed;
+  const MainIcon = ['compare', 'pdf2text'].includes(tool.id) ? tool.icon : Download;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', width: '100%', overflow: 'hidden', background: 'var(--bg)', color: 'var(--ink)' }}>
+    <div
+      className="image-tools pdf-tools"
+      onDragOver={(e) => {
+        if (!Array.from(e.dataTransfer.types).includes('Files')) return;
+        e.preventDefault();
+        setDropping(true);
+      }}
+      onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setDropping(false); }}
+      onDrop={(e) => {
+        if (!e.dataTransfer.files.length) return;
+        e.preventDefault();
+        setDropping(false);
+        addFiles(e.dataTransfer.files);
+      }}
+    >
+      <input ref={input} type="file" hidden multiple data-no-drop data-testid="pdf-files" accept={toolId && tool.input ? tool.input.accept : ANY} aria-label="Choose files" onChange={(e) => { const list = Array.from(e.target.files); e.target.value = ''; addFiles(list); }} />
+      <input ref={photo} type="file" hidden data-no-drop accept="image/*" aria-label="Photo of a signature" onChange={(e) => { const [f] = e.target.files; e.target.value = ''; if (f) { setDialog(''); addPicture(f, true); } }} />
       <ToolTopBar
         title="PDF Tools"
-        subtitle="Everything runs on this computer. Files are never uploaded."
         icon={FileText}
-        badge={`${ALL_PDF_TOOLS.length} tools`}
+        compact
         maxWidth={null}
-        actions={<span role="status" className={`og-status-pill is-${status.type}`} title={status.text}>{status.text}</span>}
+        actions={!showStart && (
+          <>
+            <button type="button" className="secondary it-head" disabled={!work.canUndo || Boolean(busy)} onClick={() => stepBack('undo')} title="Undo (Ctrl or ⌘ Z)"><Undo2 size={15} /><span>Undo</span></button>
+            <button type="button" className="secondary it-head" disabled={!work.canRedo || Boolean(busy)} onClick={() => stepBack('redo')} title="Redo (Shift and Ctrl or ⌘ Z)" aria-label="Redo"><Redo2 size={15} /></button>
+            {tool.input && <button type="button" className="secondary it-head" onClick={pick}><FilePlus2 size={15} /><span>Add files</span></button>}
+          </>
+        )}
       />
 
-      <div className="pdf-tools-layout">
-        <aside className="pdf-tools-list">
-          <div style={{ position: 'relative' }}>
-            <input
-              type="text" placeholder="Search PDF tools..." aria-label="Search PDF tools" value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              style={{ width: '100%', padding: '6px 8px 6px 28px', fontSize: '12.5px' }}
-            />
-            <Search size={14} color="var(--muted)" style={{ position: 'absolute', left: '8px', top: '9px' }} />
-          </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
-            {CATEGORIES.map((cat) => (
-              <button
-                key={cat} type="button" aria-pressed={selectedCategory === cat} onClick={() => { setSelectedCategory(cat); setSearchQuery(''); }}
-                style={{ padding: '3px 8px', fontSize: '11px', borderRadius: '12px', border: '1px solid', borderColor: selectedCategory === cat ? 'var(--accent)' : 'var(--line)', background: selectedCategory === cat ? 'var(--accent)' : 'transparent', color: selectedCategory === cat ? 'white' : 'var(--muted)', fontWeight: 600 }}
-              >
-                {cat}
-              </button>
-            ))}
-          </div>
-          <div className="pdf-tools-buttons">
-            {filteredTools.map((t) => {
-              const Icon = t.icon;
-              const isSelected = activeTool === t.id;
-              return (
-                <button
-                  key={t.id} type="button" title={t.hint} aria-current={isSelected} onClick={() => changeTool(t.id)}
-                  style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '7px 10px', borderRadius: '6px', border: '1px solid', borderColor: isSelected ? 'var(--accent)' : 'transparent', background: isSelected ? 'var(--accent-soft)' : 'transparent', color: isSelected ? 'var(--accent)' : 'var(--ink)', textAlign: 'left', fontSize: '12.5px', fontWeight: isSelected ? 700 : 500 }}
-                >
-                  <Icon size={15} />
-                  <span style={{ flex: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{t.name}</span>
-                </button>
-              );
+      {showStart ? (
+        <main className="it-start">
+          <button type="button" className="it-drop" onClick={pick}>
+            <FileUp size={34} />
+            <strong>Drop files here, or click to choose</strong>
+            <span>PDF, pictures, Word, Excel or PowerPoint, one or many</span>
+          </button>
+          <p className="it-private">Your files stay on this computer. Nothing is uploaded.</p>
+          <h2>What do you want to do?</h2>
+          <div className="it-goals">
+            {GOALS.map((g) => {
+              const Icon = TOOLS[g.tool].icon;
+              return <button key={g.title} type="button" onClick={() => { if (g.tool === 'split') setShared((s) => ({ ...s, splitMode: 'text' })); chooseTool(g.tool); }}><Icon size={20} /><span><strong>{g.title}</strong><small>{g.text}</small></span></button>;
             })}
-            {!filteredTools.length && <span style={{ fontSize: '12.5px', color: 'var(--muted)' }}>No tool matches that search.</span>}
           </div>
-        </aside>
-
-        <main className="pdf-tools-main">
-          <div style={{ maxWidth: comparison ? '1400px' : '900px', width: '100%', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '14px' }}>
-            <div>
-              <h2 style={{ margin: '0 0 2px', fontSize: '18px' }}>{tool.name}</h2>
-              <p style={{ margin: 0, fontSize: '13px', color: 'var(--muted)' }}>{tool.hint}</p>
-            </div>
-
-            {result && (
-              <div role="alert" style={{ padding: '12px 16px', borderRadius: '10px', background: result.error ? 'var(--danger-soft)' : 'var(--success-soft)', color: result.error ? 'var(--danger-ink)' : 'var(--success-ink)', fontSize: '13px', display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                <span style={{ flex: 1, minWidth: '220px' }}>{result.error || <><strong>{result.download.name}</strong> downloaded. {result.message}</>}</span>
-                {result.text && <button type="button" className="ui-btn ui-btn--sm" onClick={() => navigator.clipboard.writeText(result.text).then(() => setStatus('Text copied', 'success'), () => setStatus('The browser blocked copying', 'error'))}><Copy size={13} /> Copy text</button>}
-                {result.download && <button type="button" className="ui-btn ui-btn--sm" onClick={() => saveBlob(result.download)}><Download size={13} /> Download again</button>}
+          <div className="pt-all"><h2>All tools</h2>{finder}</div>
+          {groups.map((g) => (
+            <section key={g.name} className="pt-all__group">
+              <h3>{g.name}</h3>
+              <div>{g.tools.map((t) => { const Icon = t.icon; return <button key={t.id} type="button" title={t.hint} onClick={() => chooseTool(t.id)}><Icon size={16} />{t.name}</button>; })}</div>
+            </section>
+          ))}
+          {!groups.length && <p className="it-private">No tool matches that search.</p>}
+        </main>
+      ) : (
+        <div className="it-work">
+          <nav className="it-tools" aria-label="PDF tools">
+            {finder}
+            {groups.map((g) => (
+              <div key={g.name}>
+                <h3>{g.name}</h3>
+                {g.tools.map((t) => {
+                  const Icon = t.icon;
+                  return <button key={t.id} type="button" aria-current={t.id === tool.id ? 'page' : undefined} disabled={Boolean(busy)} title={`${t.name}. ${t.hint}`} onClick={() => openTool(t.id)}><Icon size={16} /><span className="it-tools__long">{t.name}</span><span className="it-tools__short">{t.short}</span></button>;
+                })}
               </div>
-            )}
+            ))}
+            {!groups.length && <p className="pt-hint">No tool matches that search.</p>}
+          </nav>
 
-            {input && (
-              <div className="card" style={{ padding: pdfFiles.length ? '12px' : '24px', margin: 0, textAlign: 'center', border: '1.5px dashed var(--accent)', background: 'var(--accent-soft)' }}>
-                <input type="file" id="pdfUploadInput" accept={input.accept} multiple={input.multiple} onChange={handleFileUpload} style={{ display: 'none' }} />
-                <label htmlFor="pdfUploadInput" style={{ cursor: 'pointer', display: 'flex', flexDirection: pdfFiles.length ? 'row' : 'column', justifyContent: 'center', alignItems: 'center', gap: '8px' }}>
-                  <Upload size={pdfFiles.length ? 16 : 30} color="var(--accent)" />
-                  <strong style={{ fontSize: '13.5px', color: 'var(--ink)' }}>
-                    {!pdfFiles.length ? `Choose or drop ${activeTool === 'compare' ? 'two PDF files' : input.label}` : input.multiple ? 'Add more files' : 'Choose a different file'}
-                  </strong>
-                </label>
-              </div>
-            )}
-
-            {activeTool === 'scan' && <ScanCamera count={pdfFiles.length} onCapture={(photo) => takeFiles([photo])} />}
-
-            {pdfFiles.length > 0 && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                {pdfFiles.map((f, idx) => (
-                  <div key={`${f.name}-${idx}`} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 10px', background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: '6px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', overflow: 'hidden' }}>
-                      <FileCheck size={15} color="var(--accent)" />
-                      <span style={{ fontSize: '12.5px', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{f.name}</span>
-                      <span style={{ fontSize: '11.5px', color: 'var(--muted)', whiteSpace: 'nowrap' }}>{f.size > 1048576 ? `${(f.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(f.size / 1024))} KB`}</span>
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                      {pdfFiles.length > 1 && TAKES_ALL_FILES.has(activeTool) && (
-                        <>
-                          <button type="button" className="secondary" aria-label={`Move ${f.name} up`} onClick={() => moveFile(idx, -1)} disabled={idx === 0} style={{ padding: '3px 6px' }}><ArrowUp size={12} /></button>
-                          <button type="button" className="secondary" aria-label={`Move ${f.name} down`} onClick={() => moveFile(idx, 1)} disabled={idx === pdfFiles.length - 1} style={{ padding: '3px 6px' }}><ArrowDown size={12} /></button>
-                        </>
-                      )}
-                      <button type="button" className="secondary" aria-label={`Remove ${f.name}`} onClick={() => removeFile(idx)} style={{ padding: '3px 6px' }}><X size={12} /></button>
-                    </div>
+          <main className="it-main">
+            {middle()}
+            {(busy || live.working || (isPdf && opened.loading)) && <div className="it-busy" role="status"><i className="spin" />{busy || (opened.loading ? 'Opening the file…' : 'Working…')}{busy && <button type="button" className="it-link" onClick={() => { runId.current += 1; setBusy(''); }}>Stop</button>}</div>}
+            {live.problem && !busy && !live.working && <div className="it-problem" role="alert"><TriangleAlert size={16} />{live.note}</div>}
+            {tool.view !== 'board' && usable.length > 1 && !result?.comparison && (
+              <div className="it-strip pt-strip" aria-label="Open files">
+                {usable.map((d) => (
+                  <div key={d.id} className={d.id === active?.id ? 'is-on' : ''}>
+                    <button type="button" title={d.file.name} aria-label={`Open ${d.file.name}`} aria-pressed={d.id === active?.id} onClick={() => look(d.id)}><FileFace file={d.file} />{d.changed && <i title="Changed" />}</button>
+                    <button type="button" className="it-strip__close" aria-label={`Close ${d.file.name}`} onClick={() => closeFile(d.id)}><X size={11} /></button>
+                    <small>{d.file.name}</small>
                   </div>
                 ))}
               </div>
             )}
+          </main>
 
-            {preview()}
-
-            {result?.text && <pre className="card" style={{ margin: 0, padding: '14px', maxHeight: '420px', overflow: 'auto', whiteSpace: 'pre-wrap', fontSize: '12.5px' }}>{result.text}</pre>}
-
-            {comparison && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap', fontSize: '12.5px' }}>
-                  <span><span style={{ background: 'rgba(239,68,68,0.35)', padding: '0 8px' }} /> only in {comparison.names[0]}</span>
-                  <span><span style={{ background: 'rgba(34,197,94,0.35)', padding: '0 8px' }} /> only in {comparison.names[1]}</span>
-                  <button type="button" className="ui-btn ui-btn--sm" onClick={async () => { const { compareReport } = await import('../utils/pdf/tools'); saveBlob(compareReport(comparison.pages, comparison.names).files[0]); }}><Download size={13} /> Download the list</button>
+          <aside className="it-panel" aria-label={`${tool.name} settings`}>
+            <div className="it-panel__body">
+              <div><h2>{tool.name}</h2><p>{tool.hint}</p></div>
+              {(usable.length > 0 || !tool.input || tool.id === 'steps') && <Panel key={`${tool.id}-${tool.one ? active?.id : ''}`} p={p} set={set} ctx={ctx} />}
+            </div>
+            <div className="it-panel__foot">
+              {result && !result.comparison && (
+                <div className={`it-size ${result.error || result.warn ? 'is-bad' : 'is-good'}`} role={result.error ? 'alert' : 'status'}>
+                  {result.error || result.warn ? <TriangleAlert size={18} /> : <CheckCircle2 size={18} />}
+                  <div className="pt-result">
+                    {result.download && <><strong>{result.download.name}</strong> <span>{sizeText(result.download.bytes.length)}</span></>}
+                    {result.kept && <strong>Kept. You can go on with another tool.</strong>}
+                    <small>{result.error || result.message}</small>
+                    {result.download && <button type="button" className="it-link" onClick={() => save(result.download)}>Download again</button>}
+                  </div>
                 </div>
-                {comparison.pages.map((p) => (
-                  <section key={p.number}>
-                    <h3 style={{ margin: '0 0 6px', fontSize: '14px' }}>
-                      Page {p.number}: {!p.left || !p.right ? 'only in one file' : p.removed.length || p.added.length ? `${p.removed.length} words removed, ${p.added.length} added` : p.pictureChanged ? (p.noText ? 'looks different (scanned page, so words are not compared)' : 'same words, but the page looks different') : 'no difference'}
-                    </h3>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-                      {[p.left, p.right].map((src, i) => (src ? <img key={i} src={src} alt={`Page ${p.number} of ${comparison.names[i]}`} style={{ width: '100%', border: '1px solid var(--line)' }} /> : <div key={i} style={{ border: '1px dashed var(--line)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--muted)', fontSize: '12.5px', minHeight: '120px' }}>No page {p.number} in this file</div>))}
-                    </div>
-                  </section>
-                ))}
-              </div>
-            )}
-          </div>
-        </main>
+              )}
+              {idle ? <button type="button" disabled={Boolean(busy)} onClick={downloadOpen}><Download size={15} /> Download PDF</button> : (
+                <>
+                  <button type="button" disabled={Boolean(blocked) || !canSplit || Boolean(busy)} onClick={() => run()}><MainIcon size={15} /> {several ? `${tool.verb} (${usable.length} files)` : tool.id === 'split' && parts.length > 1 ? `Download ${parts.length} files` : tool.verb}</button>
+                  {tool.keep && <button type="button" className="secondary" disabled={Boolean(blocked) || Boolean(busy)} title="Use the result with another tool. Undo takes it back." onClick={() => run(true)}>Keep working on it</button>}
+                  {changedFile && isPdf && <button type="button" className="secondary" disabled={Boolean(busy)} onClick={downloadOpen}>Download without this step</button>}
+                  {blocked && usable.length > 0 && <small className="pt-hint">{blocked}.</small>}
+                </>
+              )}
+            </div>
+          </aside>
+        </div>
+      )}
 
-        <aside className="pdf-tools-settings">
-          {settings[activeTool]}
-          <button type="button" disabled={Boolean(blocked) || isProcessing} onClick={() => run()} title={blocked}>
-            <ActionIcon size={14} /> {isProcessing ? 'Working…' : ACTIONS[activeTool][1]}
-          </button>
-          {blocked && <span style={{ fontSize: '12px', color: 'var(--muted)' }}>{blocked}.</span>}
-          {isProcessing && <button type="button" className="secondary" onClick={() => { runId.current += 1; setIsProcessing(false); setStatus('Stopped'); }}>Stop</button>}
-        </aside>
-      </div>
+      {dialog === 'camera' && (
+        <Dialog title="Photograph the pages" wide onClose={() => setDialog('')} footer={<button type="button" className="ui-btn ui-btn--primary" onClick={() => setDialog('')}>Done{usable.length ? `, ${plural(usable.length, 'page')}` : ''}</button>}>
+          <ScanCamera count={usable.length} onCapture={(shot) => addFiles([shot], 'scan')} />
+        </Dialog>
+      )}
+      {dialog === 'signature' && (
+        <Dialog title="Make a signature" wide onClose={() => setDialog('')}>
+          <div className="pt-studio"><SignatureStudio useLabel="Put it on the page" onPhoto={() => photo.current.click()} onUse={(canvas) => { remember(canvas); addSignature(canvas); setDialog(''); }} /></div>
+        </Dialog>
+      )}
+      {dropping && <div className="it-dropping">Drop to open</div>}
     </div>
   );
 }
